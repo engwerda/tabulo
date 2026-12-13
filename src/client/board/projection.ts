@@ -125,11 +125,13 @@ export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${nu
 /**
  * Each issue as the newest read that lists it has it, and when; a tie keeps the read met first. A
  * read sent later may still reach the server first, so that order decides only Forgejo's facts of
- * the issue and which reads leave it out (`goneIssues`). Its plan is the one of the highest
- * revision that any read that lists the same issue has (`laterPlan`), or the server answered this
- * session (`OrgReads.known`) when that is later still, whatever order the reads reached the server
- * in. Plans are compared by the issue's identity, never by its key, which names another issue once
- * a repository takes the name of one renamed away.
+ * the issue, the name it is under among them, and which reads leave it out (`goneIssues`). An
+ * issue is under one key only: the one the newest read that lists it, by its identity, has, never
+ * the name a read from before a rename or transfer of its repository lists it under (`renamedIn`).
+ * Its plan is the one of the highest revision that any read that lists the same issue has
+ * (`laterPlan`), or the server answered this session (`OrgReads.known`) when that is later still,
+ * whatever order the reads reached the server in. Plans are compared by the issue's identity, never
+ * by its key, which names another issue once a repository takes the name of one renamed away.
  */
 export const newestCards = (reads: OrgReads) => {
   const newest = new Map<string, NewestCard>()
@@ -149,8 +151,17 @@ export const newestCards = (reads: OrgReads) => {
   }
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
+  const named = new Map<string, NewestCard>()
+  for (const seen of newest.values()) {
+    const known = named.get(identityOf(seen.data))
+    if (known === undefined || seen.readAt > known.readAt) named.set(identityOf(seen.data), seen)
+  }
   for (const [key, seen] of newest) {
     const id = identityOf(seen.data)
+    if (named.get(id) !== seen) {
+      newest.delete(key)
+      continue
+    }
     const read = plans.get(id) ?? null
     const known = reads.known.get(id) ?? null
     const plan = laterPlan(known, read) ? known : read
@@ -163,6 +174,16 @@ export const newestCards = (reads: OrgReads) => {
  * An issue as the newest read that lists it has it, when that read landed, and which read it is.
  */
 type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef }
+
+/**
+ * The key each issue is under in `newest` (`newestCards`), by its identity, for a card a read
+ * lists: another key than the card's once a newer read lists the issue under its repository's new
+ * name; undefined once a newer read lists another issue under every key the issue had.
+ */
+const renamedIn = (newest: ReadonlyMap<string, SeenCard>) => {
+  const keys = new Map([...newest.values()].map(({ data }) => [identityOf(data), data.key]))
+  return (card: BoardCard) => keys.get(identityOf(card))
+}
 
 /**
  * The issues the moves and placements on their way were dropped beside (`beside`) as the member
@@ -406,9 +427,9 @@ export const newestBoardSettings = (reads: OrgReads) => {
   return <B extends ShownBoard>(board: B): B => boardWith(board, settings.get(board.board.id))
 }
 
-/** `cards` without those `gone` names; `cards` itself when it has none of them. */
-const without = (cards: ReadonlyArray<BoardCard>, gone: ReadonlySet<string>) =>
-  cards.some((card) => gone.has(card.key)) ? cards.filter((card) => !gone.has(card.key)) : cards
+/** `cards` with only those `shown` has a card under; `cards` itself when it has every one. */
+const onlyShown = (cards: ReadonlyArray<BoardCard>, shown: ReadonlyMap<string, BoardCard>) =>
+  cards.every((card) => shown.has(card.key)) ? cards : cards.filter((card) => shown.has(card.key))
 
 /**
  * The rank the server gives `key` once a write names `place` for it, worked out as
@@ -879,28 +900,38 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
 }
 
 /**
- * `view`, a plan as it shows, with each sprint's `unlisted` as the server will count it where the
- * board's newest settings, as a save on its way or newer settings have them, read other
- * repositories than its own `read`. The read counted the issues of a repository the board reads
- * anew without naming them, so the page cannot tell which of them it lists now: a sprint it counted
- * any issue of leaves `unlisted` until a read under these settings counts them, and one it counted
- * none of still has none. Each issue the read lists in one of the board's sprints, as the writes on
- * their way leave its plan (`plans`), in a repository the board no longer reads counts.
+ * `view`, a plan as it shows, with each sprint's `unlisted` as the server will count it, which
+ * counts every issue of the sprint that is no item. Where the board's newest settings, as a save on
+ * its way or newer settings have them, read other repositories than its own `read`: the read
+ * counted the issues of a repository the board reads anew without naming them, so the page cannot
+ * tell which of them it lists now, and a sprint it counted any issue of leaves `unlisted` until a
+ * read under these settings counts them, while one it counted none of still has none. Each issue
+ * the read lists in one of the board's sprints, as the writes on their way leave its plan
+ * (`plans`), counts when the board no longer reads its repository, or when a newer read lists it
+ * under another name (`renamed`) that the view does not list it under.
  */
 const withUnlistedOff = (
   view: ShownPlan,
   read: Plan,
   plans: ReadonlyMap<string, CardPlan | null>,
+  renamed: (card: BoardCard) => string | undefined,
 ): ShownPlan => {
-  if (view.board === read.board) return view
-  const enters = view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))
+  const settled = view.board === read.board
+  const enters =
+    !settled && view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))
   const unlisted = enters
     ? Object.fromEntries(Object.entries(view.unlisted).filter(([, count]) => count === 0))
     : { ...view.unlisted }
   let changed = enters
   for (const item of read.items) {
-    const sprint = plans.get(item.key)?.sprint
-    if (sprint == null || !Object.hasOwn(unlisted, sprint) || readsRepo(view, item.repo)) continue
+    const key = renamed(item) ?? item.key
+    const sprint = plans.get(key)?.sprint
+    if (sprint == null || !Object.hasOwn(unlisted, sprint)) continue
+    const listed =
+      key === item.key
+        ? settled || readsRepo(view, item.repo)
+        : view.items.some((each) => sameIssue(each, item))
+    if (listed) continue
     unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
     changed = true
   }
@@ -960,13 +991,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const settings = newestSettings(reads)
   const boards = new Map<string, ShownBoard>()
   for (const [id, { data }] of reads.boards) {
-    const cards = without(data.cards, gone)
+    const cards = onlyShown(data.cards, shown)
     const board = boardWith(cards === data.cards ? data : { ...data, cards }, settings.get(id))
     boards.set(id, withCards(board, shown))
   }
   const lists = new Map<string, ShownPlan>()
   for (const [id, { data }] of reads.plans) {
-    const items = without(data.items, gone)
+    const items = onlyShown(data.items, shown)
     const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))
     lists.set(id, withBoardCards(plan, shown))
   }
@@ -1034,10 +1065,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     else if (made._tag === "Place") projectPlacement(projecting, write, made)
   }
   changeBefore(queue.pending.length)
+  const renamed = renamedIn(newest)
   for (const [id, view] of projecting.lists) {
     const read = reads.plans.get(id)
     if (read !== undefined) {
-      projecting.lists.set(id, withUnlistedOff(view, read.data, plans))
+      projecting.lists.set(id, withUnlistedOff(view, read.data, plans, renamed))
     }
   }
   return { boards: projecting.boards, plans: projecting.lists, placedBy: projecting.placedBy }

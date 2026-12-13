@@ -297,6 +297,10 @@ the board.
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server
     first, and two plans of the same revision are the same plan: the page keeps the one it has.
+    An issue shows under one name, the one the newest read that lists it, by its repository id and
+    number, has: a board or plan whose read lists it under the name its repository had before a
+    rename or transfer shows it there no more, and under the new name only where it reads that name,
+    and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
