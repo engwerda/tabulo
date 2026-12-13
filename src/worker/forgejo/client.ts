@@ -96,7 +96,8 @@ export type Listing<A> = { readonly items: ReadonlyArray<A>; readonly complete: 
 /**
  * An issue listing, and whether it changed while Tabulo read its pages: a page counted a different
  * total than another, or repeated an issue. Forgejo pages by position, so an issue that closes or
- * reopens moves the issues after it to another page, and one is then missed or read twice.
+ * reopens moves the issues after it to another page, and one is then missed or read twice. A
+ * changed listing ends at the page that showed the change, since it must be read again whole.
  */
 export type IssueListingRead = Listing<ForgejoRepoIssue> & { readonly changed: boolean }
 
@@ -662,6 +663,8 @@ export const makeForgejoClient = (
             ? { type: "issues", state: "open" }
             : { type: "issues", state: "closed", since: issues.updatedSince }
         const totals = new Set<number>()
+        const numbers = new Set<number>()
+        let changed = false
         return paginate(
           budget,
           (number) =>
@@ -673,21 +676,19 @@ export const makeForgejoClient = (
             ).pipe(
               Effect.map((read) => {
                 if (read.total !== undefined) totals.add(read.total)
+                for (const issue of read.items) {
+                  if (numbers.has(issue.number)) changed = true
+                  numbers.add(issue.number)
+                }
+                if (totals.size > 1) changed = true
                 return read
               }),
             ),
-          undefined,
+          () => changed,
           "total",
           MAX_PAGES,
         ).pipe(
-          Effect.map(
-            ({ items, complete }): IssueListingRead => ({
-              items,
-              complete,
-              changed:
-                totals.size > 1 || new Set(items.map((issue) => issue.number)).size < items.length,
-            }),
-          ),
+          Effect.map(({ items, complete }): IssueListingRead => ({ items, complete, changed })),
         )
       }),
     issue: (token, repo, number) =>

@@ -230,22 +230,29 @@ describe("GET /api/board", () => {
   })
 
   describe("when an issue changes state between two pages of a listing", () => {
-    const listingRead = (method: string, path: string, query: URLSearchParams, state: string) =>
+    const listingRead = (
+      method: string,
+      path: string,
+      query: URLSearchParams,
+      state: string,
+      page: number,
+    ) =>
       method === "GET" &&
       path === "/api/v1/repos/acme/api/issues" &&
       query.get("state") === state &&
-      query.get("page") === "2"
+      query.get("page") === String(page)
 
     /**
      * `count` issues of `api`, of which `closed` are closed, and the repositories `others`, on
-     * pages of `pageSize`. Each read of the second page of api's `state` listing first runs the next
-     * of `changes`.
+     * pages of `pageSize`. Each read of page `changeAt` of api's `state` listing first runs the
+     * next of `changes`.
      */
     const shiftingBoard = async ({
       closed = [],
       state = "open",
       count = 5,
       pageSize = 2,
+      changeAt = 2,
       omitTotalCount = false,
       others = [],
       intercept = () => undefined,
@@ -254,6 +261,7 @@ describe("GET /api/board", () => {
       readonly state?: "open" | "closed"
       readonly count?: number
       readonly pageSize?: number
+      readonly changeAt?: number
       readonly omitTotalCount?: boolean
       readonly others?: ReadonlyArray<FakeRepo>
       readonly intercept?: FakeForgejoFixtures["intercept"]
@@ -277,7 +285,7 @@ describe("GET /api/board", () => {
         maxPageSize: pageSize,
         omitTotalCount,
         intercept: (method, path, query) => {
-          if (listingRead(method, path, query, state)) changes.shift()?.()
+          if (listingRead(method, path, query, state, changeAt)) changes.shift()?.()
           return intercept(method, path, query)
         },
       })
@@ -354,8 +362,13 @@ describe("GET /api/board", () => {
     })
 
     it("gives the second read of a listing its own 100 pages", async () => {
-      // One issue a page: the first read takes 52 pages and the second 51, more than 100 together.
-      const { forgejo, changes, read } = await shiftingBoard({ count: 52, pageSize: 1 })
+      // One issue a page: the first read takes 50 pages before the change shows, and the second 51,
+      // more than 100 together.
+      const { forgejo, changes, read } = await shiftingBoard({
+        count: 52,
+        pageSize: 1,
+        changeAt: 50,
+      })
       const first = forgejo.issue("acme", "api", 1)
       if (first === undefined) throw new Error("no api#1")
       changes.push(() => setState(first)("closed"))
@@ -365,6 +378,27 @@ describe("GET /api/board", () => {
       expect(board.failedRepos).toEqual([])
       expect(board.cards.filter((card) => card.column === "todo")).toHaveLength(51)
       expect(board.cards.find((card) => card.key === "acme/api#1")?.column).toBe("done")
+    })
+
+    it("stops reading a listing at the page that shows it changed", async () => {
+      // On Workers Free a request takes one of 50 subrequests, which the second read needs.
+      const { forgejo, changes, read } = await shiftingBoard({ count: 25, pageSize: 1 })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.cards.filter((card) => card.column === "todo")).toHaveLength(24)
+      const pages = forgejo.requests
+        .slice(asked)
+        .filter(
+          ({ path, query }) =>
+            path === "/api/v1/repos/acme/api/issues" && query.get("state") === "open",
+        )
+        .map(({ query }) => Number(query.get("page")))
+      expect(pages).toEqual([1, 2, ...Array.from({ length: 24 }, (_, index) => index + 1)])
     })
 
     it("lists each closed issue once when one reopens between the closed listing's pages", async () => {
