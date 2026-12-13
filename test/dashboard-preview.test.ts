@@ -10,6 +10,7 @@ import {
   type Preview,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
+import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import {
   type HeldPreview,
   issueNameTaken,
@@ -181,6 +182,27 @@ describe("findPreview", () => {
     expect(fromItem?.notification).toBeNull()
     // A preview no row opened, as from a link, attaches no notification of another repository.
     expect(findPreview(data, "acme/web#9")?.notification).toBeNull()
+  })
+
+  it("keeps one panel for an issue across its repository's rename, and mounts a replacement's afresh", () => {
+    // A refresh after web was renamed site lists the issue the member opened as site#9.
+    const before = item("acme/web", 9)
+    const after = { ...item("acme/site", 9), repoId: before.repoId }
+    const replacement = item("acme/web", 9, { repoId: before.repoId + 1, title: "New" })
+    const opened = findPreview(dashboard({ assigned: loaded([before]) }), "acme/web#9")
+    const refreshed = findPreview(
+      dashboard({ assigned: loaded([after]) }),
+      "acme/web#9",
+      before.repoId,
+    )
+    const taken = findPreview(dashboard({ assigned: loaded([replacement]) }), "acme/web#9")
+    if (opened === undefined || refreshed === undefined || taken === undefined) {
+      throw new Error("no preview")
+    }
+
+    expect(refreshed.issue.key).toBe("acme/site#9")
+    expect(panelMountKey(refreshed.issue)).toBe(panelMountKey(opened.issue))
+    expect(panelMountKey(taken.issue)).not.toBe(panelMountKey(opened.issue))
   })
 
   it("previews, from a link, the issue the page lists first under its name, in page order", () => {

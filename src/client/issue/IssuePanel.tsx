@@ -25,6 +25,7 @@ import {
   issueQueryKey,
   linksIntoRepo,
   type PanelIssue,
+  panelMountKey,
   panelRead,
   type Replaced,
   storeDetailComment,
@@ -829,7 +830,7 @@ export const IssuePanel = ({
                   {canComment && (
                     <div className="mt-4">
                       <CommentBox
-                        key={`${issue.repoId}:${issue.key}`}
+                        key={panelMountKey(issue)}
                         issue={issue}
                         ready={answer !== undefined}
                         onCommented={onCommented}

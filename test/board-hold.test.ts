@@ -25,6 +25,7 @@ import {
   withoutCardParams,
 } from "../src/client/board/board-view.ts"
 import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
+import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -696,6 +697,16 @@ describe("the card the board's panel shows", () => {
       replaced: false,
     })
     expect(panelCard(held.cards, "api#9", undefined)).toEqual({ card: undefined, replaced: false })
+  })
+
+  it("keeps the panel of a card whose repository was renamed, and mounts a replacement's afresh", () => {
+    const first = panelCard(held.cards, "api#2", testRepoId("api")).card
+    const renamed = { ...card(2, "todo", "a1"), key: "acme/core#2", repo: "core" }
+    const shown = panelCard([renamed], "core#2", testRepoId("api")).card
+    if (first === undefined || shown === undefined) throw new Error("no card to show")
+
+    expect(panelMountKey(shown)).toBe(panelMountKey(first))
+    expect(panelMountKey(replacement)).not.toBe(panelMountKey(first))
   })
 
   it("names the card's repository in the address, which a new tab, Back, and Forward keep", () => {

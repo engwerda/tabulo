@@ -303,8 +303,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   board, and a drag's `repoId` from the card it picked up at the press, and its `fromColumn` too
   when the board shows another repository's issue under the key (`pickCard`, `seenFrom`), so
   the server refuses a move
-  made on a stale layout or of an issue another repository's replaced under its key. Cards and the
-  card panel mount by `cardMountKey`, so a replacement closes a menu or picker opened on the first.
+  made on a stale layout or of an issue another repository's replaced under its key. Cards mount by
+  `cardMountKey`, and every issue panel, the card panel's included, and its comment box by
+  `panelMountKey` in `src/client/issue/panel-issue.ts`, the repository's id and number: a
+  replacement closes a menu or picker opened on the first, and a rename keeps a comment on its way.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, which must
   wrap every column, each kind's handling an entry of `Record<DragKind, DragBehaviour>`. While a
   card is held, the columns are not drop targets. Each column's sorting strategy opens the gap at

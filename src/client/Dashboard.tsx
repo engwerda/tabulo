@@ -14,6 +14,7 @@ import {
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
+import { panelMountKey } from "./issue/panel-issue.ts"
 import { useIssuePreview } from "./issue/use-issue-preview.tsx"
 import { ItemRow, NotificationRow } from "./rows.tsx"
 import { SectionCard } from "./SectionCard.tsx"
@@ -215,7 +216,7 @@ export const DashboardView = () => {
     homeSection: () => SECTIONS.notifications.id,
     render: (shown, { close, restoreFocus, nameTaken }) => (
       <DashboardPanel
-        key={`${shown.issue.repoId}:${shown.issue.key}`}
+        key={panelMountKey(shown.issue)}
         preview={shown}
         onMarkedRead={(id) => {
           void queryClient.cancelQueries({ queryKey: DASHBOARD }).then(() => {

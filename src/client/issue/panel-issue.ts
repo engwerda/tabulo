@@ -37,6 +37,14 @@ export const panelIssue = (
 }
 
 /**
+ * The React key of an issue's panel and its comment box: its repository's id and number, which a
+ * rename keeps, so a panel keeps a comment on its way and a notice it shows once a read gives the
+ * issue its repository's new name, and another repository's issue under the name mounts afresh.
+ */
+export const panelMountKey = ({ repoId, number }: Pick<PanelIssue, "repoId" | "number">) =>
+  `${repoId}#${number}`
+
+/**
  * The key of a panel's read of `issue`: its repository's id and name, so the server refuses another
  * repository's issue under the name, and its number.
  */

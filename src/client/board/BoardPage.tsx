@@ -25,7 +25,7 @@ import {
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
-import { readAsReplaced } from "../issue/panel-issue.ts"
+import { panelMountKey, readAsReplaced } from "../issue/panel-issue.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
 import { PlanProperties } from "../plan/PlanProperties.tsx"
@@ -83,7 +83,6 @@ import {
   CARD_PARAM,
   CARD_REPO_PARAM,
   type CardMove,
-  cardMountKey,
   cardRef,
   cardRepoId,
   FILTER_PARAMS,
@@ -1444,7 +1443,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
           {data !== undefined && selectedCard !== undefined && (
             <CardPanel
-              key={cardMountKey(selectedCard)}
+              key={panelMountKey(selectedCard)}
               org={data.org}
               card={selectedCard}
               columns={data.columns}
