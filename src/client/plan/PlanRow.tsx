@@ -531,7 +531,7 @@ const RowContents = memo(function RowContents({
             link.current = element
             if (movable) keyboard.ref(element)
           }}
-          {...previewLink(ref, actions.preview)}
+          {...previewLink(ref, actions.preview, item.repoId ?? undefined)}
           href={item.url}
           target="_blank"
           rel="noreferrer"

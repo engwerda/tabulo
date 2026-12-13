@@ -203,7 +203,8 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const shown = visibleEpics(all, params)
   const twins = sharedTitles(all)
   const preview = useIssuePreview({
-    find: (ref) => (epics.data === undefined ? undefined : findEpicPreview(epics.data, ref)),
+    find: (ref, repoId) =>
+      epics.data === undefined ? undefined : findEpicPreview(epics.data, ref, repoId),
     fresh: epics.isFetchedAfterMount && epics.isSuccess,
     missing: (ref) => (epics.data === undefined ? null : epicPreviewMiss(epics.data, ref)),
     homeSection: (previewed) => epicPreviewHome(previewed, shown),

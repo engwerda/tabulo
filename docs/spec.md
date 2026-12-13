@@ -1118,7 +1118,8 @@ gives no advice on closing a sprint until a read answers.
   members, as `/user/orgs` lists them for the user's token, can change them. A plan write reads
   the issue as the user first, so a user plans only issues they can read.
 - **Address.** `/plan/<org>` opens the default board's plan and `/plan/<org>/<id>` another
-  board's. `item=<owner>/<repo>#<number>` opens the issue's preview, as on the dashboard, with
+  board's. `item=<owner>/<repo>#<number>` opens the issue's preview, as on the dashboard, of the
+  repository of the row that opened it, with
   where the plan has the issue, its list and place or New, its sprint, and its estimate, beside
   its description.
 
@@ -1478,7 +1479,8 @@ it was copied from an issue they cannot read.
   `item=<owner>/<repo>#<number>`, percent-encoded, so Back closes it and a reload keeps it. A click
   with a modifier key or the middle button opens Forgejo in a new tab, and an unavailable issue
   has no link. `findEpicPreview` looks the address up among every epic in the answer, whatever the
-  filters show, by its repository's current name and its number. An address that the epics do not
+  filters show, by its repository's current name and its number, and, for a preview a row opened,
+  by the id of that row's repository, as on the dashboard. An address that the epics do not
   list once a read since the page opened has succeeded closes with a notice that says which epics
   the page lists, the open ones and those closed in the last `closedDays` days, however old the
   answer, unless a repository failed to load. Its title says only that the page cannot show the

@@ -610,11 +610,16 @@ export type PlanPreview = {
 export const planItemRef = (org: string, item: Pick<ShownCard, "repo" | "number">) =>
   `${org}/${item.repo}#${item.number}`
 
-/** The preview of `ref` among the lists of `org`'s plan, matching without regard to case. */
+/**
+ * The preview of `ref` among the lists of `org`'s plan, matching without regard to case. A preview
+ * a row opened is of that row's repository, `repoId`: a read after another repository took the
+ * name lists another issue under `ref`.
+ */
 export const findPlanPreview = (
   org: string,
   lists: PlanLists,
   ref: string,
+  repoId?: number,
 ): PlanPreview | undefined => {
   const wanted = ref.toLowerCase()
   const shown: ReadonlyArray<PlanListId> = [
@@ -625,7 +630,10 @@ export const findPlanPreview = (
   for (const list of shown) {
     const items = listItems(lists, list)
     const index = items.findIndex(
-      (item) => isAnswered(item) && planItemRef(org, item).toLowerCase() === wanted,
+      (item) =>
+        isAnswered(item) &&
+        planItemRef(org, item).toLowerCase() === wanted &&
+        (repoId === undefined || item.repoId === repoId),
     )
     const item = items[index]
     if (item !== undefined && isAnswered(item)) {

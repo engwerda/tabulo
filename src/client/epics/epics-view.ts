@@ -199,10 +199,16 @@ const named = (ref: string) => (issue: { readonly key: string }) => issue.key ==
  * the filters show, matching without regard to case: an issue of an epic, or the issue that
  * describes one, whose own plan the answer carries, so the preview names its epic and estimate
  * even when the page does not list that epic. An issue shows under its repository's current name
- * only.
+ * only. A preview a row opened is of that row's repository, `repoId`: a read after another
+ * repository took the name lists another issue under `ref`.
  */
-export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefined => {
-  const isRef = named(ref)
+export const findEpicPreview = (
+  data: Epics,
+  ref: string,
+  repoId?: number,
+): EpicPreview | undefined => {
+  const isRef = (issue: ReadEpicIssue | ReadEpicLink) =>
+    named(ref)(issue) && (repoId === undefined || issue.repoId === repoId)
   let member: { readonly read: ReadEpicIssue; readonly epic: Epic } | undefined
   let link: { readonly read: ReadEpicLink; readonly describes: Epic } | undefined
   for (const candidate of data.epics) {

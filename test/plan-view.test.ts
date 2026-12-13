@@ -970,6 +970,16 @@ describe("findPlanPreview and planPreviewMiss", () => {
     expect(findPlanPreview("acme", lists, "acme/api#4")).toBeUndefined()
   })
 
+  it("finds the issue of the repository of the row that opened the preview", () => {
+    const lists = planLists(backlog)
+    const shown = findPlanPreview("acme", lists, "acme/api#2")
+    if (shown === undefined) throw new Error("the plan does not list api#2")
+
+    expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId)?.item).toBe(shown.item)
+    // A read after another repository took api's name lists its #2 under the same key.
+    expect(findPlanPreview("acme", lists, "acme/api#2", shown.issue.repoId + 1)).toBeUndefined()
+  })
+
   it("closes a preview the plan does not list, unless a repository failed to load", () => {
     expect(planPreviewMiss(backlog, "acme/api#77")).toEqual({
       title: "acme/api#77 is not in this plan",

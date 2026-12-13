@@ -203,6 +203,16 @@ describe("epic preview", () => {
     })
   })
 
+  it("finds the issue of the repository of the row that opened the preview", () => {
+    // A read after another repository took web's name lists its #9 under the same key.
+    const replacement = issue("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const data = answer([epic(1, 1, 0, { issues: [replacement] })])
+
+    expect(findEpicPreview(data, "acme/web#9", 99)?.read).toBe(replacement)
+    expect(findEpicPreview(data, "acme/web#9", "acme/web".length)).toBeUndefined()
+    expect(findEpicPreview(data, "acme/web#9")?.read).toBe(replacement)
+  })
+
   it("finds the issue that describes an epic, and the epic the same issue is in", () => {
     const describing = read("acme/api", 41, { title: "Search epic" })
     const search = epic(1, 0, 0, { title: "Ship search", issue: describing })

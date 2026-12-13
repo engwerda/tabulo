@@ -116,7 +116,7 @@ const IssueRow = ({
       <IssueIcon issue={issue} />
       <div className="min-w-0 flex-1">
         <a
-          {...previewLink(issue.key, onPreview)}
+          {...previewLink(issue.key, onPreview, issue.repoId)}
           href={issue.url}
           target="_blank"
           rel="noreferrer"
@@ -329,7 +329,7 @@ export const EpicCard = ({
             Described by
             {link._tag === "Issue" ? (
               <a
-                {...previewLink(link.key, onPreview)}
+                {...previewLink(link.key, onPreview, link.repoId)}
                 href={link.url}
                 target="_blank"
                 rel="noreferrer"

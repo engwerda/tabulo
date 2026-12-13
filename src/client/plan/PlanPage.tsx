@@ -278,8 +278,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   const preview = useIssuePreview({
-    find: (ref) =>
-      data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
+    find: (ref, repoId) =>
+      data === undefined || lists === undefined
+        ? undefined
+        : findPlanPreview(data.org, lists, ref, repoId),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
     homeSection: (previewed) => planSectionId(previewed.list),
@@ -289,7 +291,12 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
         <PlanPanel
           preview={previewed}
           listed={
-            findPlanPreview(data.org, lists, planItemRef(data.org, previewed.item)) !== undefined
+            findPlanPreview(
+              data.org,
+              lists,
+              planItemRef(data.org, previewed.item),
+              previewed.item.repoId,
+            ) !== undefined
           }
           failure={data.failedRepos.find(
             (failed) => failed.repo.toLowerCase() === previewed.item.repo.toLowerCase(),
