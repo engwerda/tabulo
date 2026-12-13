@@ -261,7 +261,10 @@ the board.
     once, the leaving one's first and then the other's, so it settles on reads that overlap neither.
     It reads both again the same way when both list an issue and differ in what Forgejo says of it:
     whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
-    and its own plan, its column. It reads none while a write of the member's waits, whose end
+    and its own plan, its column. Two reads of one view on their way together keep only the one
+    that lands last, which may be the one that reached the server first: when it says otherwise
+    than the one before it of anything but the window it was read for, the page reads that view
+    again, once. It reads none while a write of the member's waits, whose end
     reads every board and plan again. So once every read has landed and no write waits, the page
     shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page

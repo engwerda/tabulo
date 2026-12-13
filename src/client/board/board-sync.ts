@@ -158,12 +158,48 @@ export const enterOpenEpics = <E>(
 const isAnswer = (data: unknown): data is object => typeof data === "object" && data !== null
 
 /**
+ * The answers that say otherwise than the answer of their view before them, whose read was on its
+ * way while theirs was: either may have reached the server last (`settleOverlappingReads`).
+ */
+const overlapped = new WeakSet<object>()
+
+/** An answer without the bounds of the window it was read for, which follow the clock. */
+const withoutWindow = (answer: object) => ({
+  ...answer,
+  closedSince: null,
+  sprintSince: null,
+  sprintLimit: null,
+})
+
+/** Whether two answers say otherwise of anything but the window they were read for. */
+const disagree = (a: object, b: object) => {
+  const bounded = withoutWindow(a)
+  return replaceEqualDeep(bounded, withoutWindow(b)) !== bounded
+}
+
+/**
  * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was
- * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's. An
+ * answer whose read was sent before the read of `previous` came, and that says otherwise, is
+ * `overlapped`.
  */
 const sharedAsSent = (previous: unknown, next: unknown) => {
+  const before = isAnswer(previous) ? readTimesOf(previous) : undefined
   const shared = replaceEqualDeep(previous, next)
-  if (isAnswer(next) && isAnswer(shared)) keepReadTimes(next, shared)
+  if (isAnswer(next) && isAnswer(shared)) {
+    keepReadTimes(next, shared)
+    const times = readTimesOf(next)
+    if (
+      isAnswer(previous) &&
+      before !== undefined &&
+      times !== undefined &&
+      times.sentAt !== before.sentAt &&
+      times.sentAt < before.landedAt &&
+      disagree(previous, next)
+    ) {
+      overlapped.add(shared)
+    }
+  }
   return shared
 }
 
@@ -280,37 +316,51 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
  * newest read that lists it (`overlappingReads`): either may have reached the server last, so the
  * views show the issue as the newest read that lists it has it until reads that overlap neither
  * land. It reads the other read's view first, then the newest one's, one after the other, so the
- * two new reads do not overlap; a read that lands meanwhile is looked at once they did. It reads
- * nothing while a write of the organization is pending, whose end reads the boards and plans
- * again, nor a view no page read itself.
+ * two new reads do not overlap; a read that lands meanwhile is looked at once they did. So too a
+ * view whose answer says otherwise than the answer before it, whose read was on its way with its
+ * own (`overlapped`), since the earlier may have landed last. It reads nothing while a write of the
+ * organization is pending, whose end reads the boards and plans again, nor a view no page read
+ * itself.
  */
 export const settleOverlappingReads = (queryClient: QueryClient) => {
   const settling = new Set<string>()
-  // When each view's read the last settling started from was sent, by organization and view.
-  const settled = new Map<string, number>()
+  // When each view's read the last settling started from was sent, by query.
+  const settled = new Map<string, number | undefined>()
   const settle = async (org: string) => {
     if (settling.has(org) || writingBoards(queryClient, org)) return
+    const cache = queryClient.getQueryCache()
     const reads = orgReads(queryClient, org)
-    const sentAt = (ref: ReadRef) =>
-      (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt
-    const name = (ref: ReadRef) => JSON.stringify([org, ref.kind, ref.board])
-    const fresh = (ref: ReadRef) => settled.get(name(ref)) !== sentAt(ref)
-    const views = new Map<string, ReadRef>()
-    for (const { other, newest } of overlappingReads(reads)) {
-      if (fresh(other) || fresh(newest)) {
-        views.set(name(other), other)
-        views.set(name(newest), newest)
+    const views = new Map<
+      string,
+      { readonly queryKey: QueryKey; readonly sentAt: number | undefined }
+    >()
+    const fresh = (queryKey: QueryKey, sentAt: number | undefined) =>
+      settled.get(hashKey(queryKey)) !== sentAt
+    const view = (ref: ReadRef) => ({
+      queryKey: ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board),
+      sentAt: (ref.kind === "board" ? reads.boards : reads.plans).get(ref.board)?.readAt,
+    })
+    for (const pair of overlappingReads(reads)) {
+      const [other, newest] = [view(pair.other), view(pair.newest)]
+      if (fresh(other.queryKey, other.sentAt) || fresh(newest.queryKey, newest.sentAt)) {
+        views.set(hashKey(other.queryKey), other)
+        views.set(hashKey(newest.queryKey), newest)
       }
+    }
+    for (const query of cache.findAll({ queryKey: everyBoardQueryKey(org) })) {
+      const data = query.state.data
+      if (!isAnswer(data) || !overlapped.has(data)) continue
+      const sentAt = readTimesOf(data)?.sentAt
+      if (fresh(query.queryKey, sentAt))
+        views.set(query.queryHash, { queryKey: query.queryKey, sentAt })
     }
     if (views.size === 0) return
     settling.add(org)
     try {
-      for (const [view, ref] of views) settled.set(view, sentAt(ref) ?? 0)
-      for (const ref of views.values()) {
+      for (const [hash, { sentAt }] of views) settled.set(hash, sentAt)
+      for (const { queryKey } of views.values()) {
         if (writingBoards(queryClient, org)) break
-        const queryKey =
-          ref.kind === "board" ? boardQueryKey(org, ref.board) : planQueryKey(org, ref.board)
-        const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+        const query = cache.find({ queryKey, exact: true })
         if (query?.options.queryFn === undefined) continue
         await queryClient.refetchQueries({ queryKey, exact: true, type: "all" })
       }

@@ -2952,3 +2952,42 @@ describe("reads that land in another order than they were sent", () => {
     expect(shown?.plan?.points).toBe(5)
   })
 })
+
+describe("two reads of one view on their way together", () => {
+  const plan = { kind: "plan", board: "default" } as const
+  const titleOf = (client: OrgClient, number: number) =>
+    client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === number)?.title
+
+  for (const renamed of [true, false]) {
+    it(
+      renamed
+        ? "reads the view again once the earlier read, which disagrees, lands last"
+        : "reads nothing more when the earlier read, landing last, says the same",
+      async () => {
+        const { forgejo, cookies } = await session()
+        const client = orgClient(
+          tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+          cookies.ada,
+        )
+        // The page's read of the plan takes the worker's answer and waits on its way back.
+        await client.open(plan)
+        // Someone renames api#1, or does not, and a read of the plan sent since, as after a write
+        // whose outcome is unknown, lands first.
+        if (renamed) Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+        await client.readPlan("default")
+
+        await client.land(plan)
+
+        expect(client.reading()).toEqual(renamed ? [plan] : [])
+        await client.landAll()
+        expect(titleOf(client, 1)).toBe(
+          renamed ? "Renamed" : forgejo.issue("acme", "api", 1)?.title,
+        )
+        client.close(plan)
+      },
+    )
+  }
+})
