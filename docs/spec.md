@@ -269,7 +269,8 @@ the board.
     holds its page's view still: it stops the view's reads on their way, and the page reads it no
     more until the drag ends, not even as a write ends, so none lands mid-drag; when it stopped one, or the view was to be read
     again meanwhile, the page reads it as the drag ends, or at the end of the write its drop makes,
-    whether or not a page shows it by then. So once every
+    whether or not a page shows it by then, and again at the end of each later write that stops
+    that read, until it lands or fails. So once every
     read has landed and no write waits, the page
     shows each board and plan as the server has it.
   - **Newest settings.** A board and its plan show by the newest settings of the board that the page

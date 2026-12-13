@@ -140,20 +140,34 @@ const heldByDrag = (queryClient: QueryClient, hash: string) => {
   return hold !== undefined
 }
 
-/**
- * By query client, the views whose drag ended while a write was pending, which the last write's
- * end reads (`holdForDrag`), by query hash.
- */
-const readAtWritesEnd = new WeakMap<QueryClient, Map<string, QueryKey>>()
+/** A read the end of a drag owes its view (`holdForDrag`). */
+type OwedRead = { readonly queryKey: QueryKey }
 
 /**
- * Reads the view `queryKey` through its query, also when no page shows it or every page that keeps
- * it has it disabled, which `refetchQueries` skips; a read on its way serves.
+ * By query client, the reads the ends of drags owe their views (`holdForDrag`), by query hash, each
+ * until it lands or fails: one a write stops, or that waits for a write's end, the last write's end
+ * reads.
  */
-const readView = (queryClient: QueryClient, queryKey: QueryKey) => {
-  const query = queryClient.getQueryCache().find({ queryKey, exact: true })
-  if (query?.options.queryFn === undefined) return
-  void query.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+const owedReads = new WeakMap<QueryClient, Map<string, OwedRead>>()
+
+/**
+ * Reads the view `owed` names through its query, also when no page shows it or every page that
+ * keeps it has it disabled, which `refetchQueries` skips; a read on its way serves. The view owes
+ * nothing once the read lands or fails, or the cache no longer holds it.
+ */
+const readOwed = async (queryClient: QueryClient, hash: string, owed: OwedRead) => {
+  const query = queryClient.getQueryCache().find({ queryKey: owed.queryKey, exact: true })
+  const before = query?.state
+  const sentAt = isAnswer(before?.data) ? readTimesOf(before.data)?.sentAt : undefined
+  await query?.fetch(undefined, { cancelRefetch: false }).catch(() => undefined)
+  const now = query?.state
+  const stopped =
+    now !== undefined &&
+    query?.options.queryFn !== undefined &&
+    now.errorUpdateCount === before?.errorUpdateCount &&
+    (!isAnswer(now.data) || readTimesOf(now.data)?.sentAt === sentAt)
+  const owing = owedReads.get(queryClient)
+  if (!stopped && owing?.get(hash) === owed) owing.delete(hash)
 }
 
 /**
@@ -162,8 +176,9 @@ const readView = (queryClient: QueryClient, queryKey: QueryKey) => {
  * neither settling (`settleOverlappingReads`), a write's end (`syncBoardsWithWrites`), nor a read
  * after a write that may have been saved (`readBoardsAgain`) reads it. Answers what the drag's end
  * does: read the view again when the drag stopped a read, whose answer never landed, or another
- * read passed it by, or, while a write of the organization is pending, leave it to the last
- * write's end, whether or not a page shows it by then.
+ * read passed it by, now or, while a write of the organization is pending, at the last write's
+ * end, whether or not a page shows it by then, and at each later last write's end until that read
+ * lands or fails (`owedReads`).
  */
 export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: QueryKey) => {
   const hash = hashKey(queryKey)
@@ -182,9 +197,10 @@ export const holdForDrag = (queryClient: QueryClient, org: string, queryKey: Que
     // The write a drop makes, which the page sends once the drag ended, starts first.
     queueMicrotask(() => {
       if (!hold.readAgain) return
-      if (!writingBoards(queryClient, org)) return readView(queryClient, queryKey)
-      const later = readAtWritesEnd.get(queryClient) ?? new Map<string, QueryKey>()
-      readAtWritesEnd.set(queryClient, later.set(hash, queryKey))
+      const owed = { queryKey }
+      const owing = owedReads.get(queryClient) ?? new Map<string, OwedRead>()
+      owedReads.set(queryClient, owing.set(hash, owed))
+      if (!writingBoards(queryClient, org)) void readOwed(queryClient, hash, owed)
     })
   }
 }
@@ -366,11 +382,11 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
       ...boards,
       predicate: (query) => !heldByDrag(queryClient, query.queryHash),
     })
-    const later = readAtWritesEnd.get(queryClient)
-    for (const [hash, queryKey] of later ?? []) {
-      if (queryKey[1] !== boards.queryKey[1]) continue
-      later?.delete(hash)
-      if (!heldByDrag(queryClient, hash)) readView(queryClient, queryKey)
+    const owing = owedReads.get(queryClient)
+    for (const [hash, owed] of owing ?? []) {
+      if (owed.queryKey[1] !== boards.queryKey[1]) continue
+      if (heldByDrag(queryClient, hash)) owing?.delete(hash)
+      else void readOwed(queryClient, hash, owed)
     }
     for (const write of writes.findAll({ mutationKey: boardWriteKey(org) })) {
       if (write.state.status !== "pending") writes.remove(write)
