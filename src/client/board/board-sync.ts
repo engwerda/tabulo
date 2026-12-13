@@ -181,18 +181,21 @@ const disagree = (a: object, b: object) => {
  * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was
  * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's. An
  * answer whose read was sent before the read of `previous` came, and that says otherwise, is
- * `overlapped`; one whose read was sent after it came is not, though it keeps `previous`.
+ * `overlapped`; one whose read was sent after it came is not, though it keeps `previous`. An answer
+ * a store edits (`editCached`) stays as it was.
  */
 const sharedAsSent = (previous: unknown, next: unknown) => {
+  // Taken first: when the answers are equal, `shared` is `previous`, which takes the times of `next`.
   const before = isAnswer(previous) ? readTimesOf(previous) : undefined
   const shared = replaceEqualDeep(previous, next)
-  if (isAnswer(next) && isAnswer(shared)) {
-    keepReadTimes(next, shared)
-    const times = readTimesOf(next)
-    if (times === undefined || before === undefined || times.sentAt === before.sentAt) return shared
-    if (times.sentAt >= before.landedAt) overlapped.delete(shared)
-    else if (isAnswer(previous) && disagree(previous, next)) overlapped.add(shared)
-  }
+  if (!isAnswer(next) || !isAnswer(shared)) return shared
+  keepReadTimes(next, shared)
+  const times = readTimesOf(next)
+  if (!isAnswer(previous) || before === undefined || times === undefined) return shared
+  if (times.sentAt === before.sentAt) {
+    if (overlapped.has(previous)) overlapped.add(shared)
+  } else if (times.sentAt >= before.landedAt) overlapped.delete(shared)
+  else if (disagree(previous, next)) overlapped.add(shared)
   return shared
 }
 
@@ -312,8 +315,8 @@ export const syncBoardsWithWrites = (queryClient: QueryClient) => {
  * two new reads do not overlap; a read that lands meanwhile is looked at once they did. So too a
  * view whose answer says otherwise than the answer before it, whose read was on its way with its
  * own (`overlapped`), since the earlier may have landed last. It reads nothing while a write of the
- * organization is pending, whose end reads the boards and plans again, nor a view no page read
- * itself.
+ * organization is pending, whose end reads the boards and plans again, and then reads such a view
+ * that no page shows any more too; nor does it read a view no page read itself.
  */
 export const settleOverlappingReads = (queryClient: QueryClient) => {
   const settling = new Set<string>()
@@ -362,11 +365,21 @@ export const settleOverlappingReads = (queryClient: QueryClient) => {
     }
     await settle(org)
   }
-  return queryClient.getQueryCache().subscribe((event) => {
+  const reads = queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const [scope, org] = event.query.queryKey
     if (scope === BOARD_READ && typeof org === "string") void settle(org)
   })
+  const writes = queryClient.getMutationCache().subscribe((event) => {
+    if (event.type !== "updated") return
+    if (event.action.type !== "success" && event.action.type !== "error") return
+    const [scope, org] = event.mutation.options.mutationKey ?? []
+    if (scope === BOARD_WRITE && typeof org === "string") void settle(org)
+  })
+  return () => {
+    reads()
+    writes()
+  }
 }
 
 /**
