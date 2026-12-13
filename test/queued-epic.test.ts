@@ -14,7 +14,7 @@ import {
 } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../src/client/epics/epics-view.ts"
 import { epicFailedNotice } from "../src/client/plan/epic-notices.ts"
-import { planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
+import { PLAN_REFRESH_MS, planLists, type ShownPlan } from "../src/client/plan/plan-view.ts"
 import type { EpicResult, Epics, OpenEpics } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
@@ -741,5 +741,55 @@ describe("the Epics page's writes of an epic", () => {
       detail:
         "The epic changed since the page last read it. Tabulo reads it again; look at it, then try again.",
     })
+  })
+})
+
+describe("an open epic picker", () => {
+  it("reads the open epics again at the page's interval, so it names an epic as the plan does", async () => {
+    const { client, epic, post } = await session([1])
+    const checkout = epic(0)
+    const picker = await client.openEpicPicker()
+    expect(picker.titles()).toEqual(["Checkout", "Search"])
+    // Someone renames Checkout in a request of their own while the picker is open.
+    const renamed = await post("/api/epics/update", {
+      org: "acme",
+      epic: checkout.id,
+      version: 1,
+      title: "Later",
+      state: "open",
+    })
+    expect(renamed.status).toBe(200)
+
+    client.passTime(PLAN_REFRESH_MS)
+    await picker.settle()
+
+    expect(picker.reads()).toBe(2)
+    expect(picker.titles()).toEqual(["Later", "Search"])
+    picker.close()
+  })
+
+  it("reads nothing while a write of the organization is on its way, and reads again once it ends", async () => {
+    const { client, epic, post } = await session([1])
+    const checkout = epic(0)
+    const picker = await client.openEpicPicker()
+    client.chooseEpic("default", "acme/api#2", { id: checkout.id, title: checkout.title })
+    const renamed = await post("/api/epics/update", {
+      org: "acme",
+      epic: checkout.id,
+      version: 1,
+      title: "Later",
+      state: "open",
+    })
+    expect(renamed.status).toBe(200)
+
+    client.passTime(PLAN_REFRESH_MS)
+    await picker.settle()
+    expect(picker.reads()).toBe(1)
+
+    expect(await client.step()).toMatchObject(fulfilled)
+    await picker.settle()
+    expect(picker.reads()).toBe(2)
+    expect(picker.titles()).toEqual(["Later", "Search"])
+    picker.close()
   })
 })

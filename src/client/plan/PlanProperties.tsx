@@ -1,11 +1,12 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type KeyboardEvent, useId, useRef, useState } from "react"
 import { Link } from "wouter"
 import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
 import { fetchOpenEpics } from "../api.ts"
+import { boardWriteKey } from "../board/board-view.ts"
 import type { IssueSprint } from "../board/card-plan.ts"
 import type { ChosenEpic } from "../board/writes.ts"
-import { epicChoices, openEpicsQueryKey } from "../epics/epics-view.ts"
+import { epicChoices } from "../epics/epics-view.ts"
 import { Property } from "../issue/IssuePanel.tsx"
 import { orgViewHref } from "../scope/views.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
@@ -15,6 +16,7 @@ import { SearchField } from "../ui/SearchField.tsx"
 import {
   COMMON_POINTS,
   isNewSprint,
+  openEpicsRead,
   type PointsChoice,
   parsePoints,
   pointsChoice,
@@ -406,15 +408,15 @@ const EpicValue = ({ epic }: { epic: ChosenEpic | null }) =>
     </span>
   )
 
-const openEpicsQuery = (org: string) => ({
-  queryKey: openEpicsQueryKey(org),
-  queryFn: () => fetchOpenEpics(org),
-})
+/** The open epics a picker offers (`openEpicsRead`), settled while no write is pending. */
+const openEpicsQuery = (org: string, settled: boolean) =>
+  openEpicsRead(org, settled, () => fetchOpenEpics(org))
 
 /**
  * The epic the issue is in, as a picker that reads as its value: none, or one of the
- * organization's open epics (`GET /api/epics/open`), read when it opens, which the search narrows
- * by title. Choosing one puts the issue in it, which takes it out of any other; None takes it out.
+ * organization's open epics (`GET /api/epics/open`), read when it opens and as its page refreshes
+ * while it is open, which the search narrows by title. Choosing one puts the issue in it, which
+ * takes it out of any other; None takes it out.
  */
 const EpicPicker = ({
   org,
@@ -450,7 +452,7 @@ const EpicPicker = ({
         onOpenChange={(next) => {
           // The read enters the cache on the click: entering it while a board renders would change
           // the cache that the board's views follow in the middle of its render.
-          if (next) void queryClient.prefetchQuery(openEpicsQuery(org))
+          if (next) void queryClient.prefetchQuery(openEpicsQuery(org, true))
           setOpen(next)
           if (!next) setSearch("")
         }}
@@ -491,7 +493,10 @@ const EpicPicker = ({
   )
 }
 
-/** The open epics an epic picker offers, read while it is open, with None and the search. */
+/**
+ * The open epics an epic picker offers, read while it is open, and again as its page refreshes
+ * while no write of the organization is pending (`openEpicsRead`), with None and the search.
+ */
 const EpicChoices = ({
   org,
   epic,
@@ -509,7 +514,8 @@ const EpicChoices = ({
   onChoose: (choice: ChosenEpic | null) => void
   close: () => void
 }) => {
-  const epics = useQuery(openEpicsQuery(org))
+  const settled = useIsMutating({ mutationKey: boardWriteKey(org) }) === 0
+  const epics = useQuery(openEpicsQuery(org, settled))
   const text = search.trim()
   const listed = epics.data?.epics ?? []
   const { unlisted, shown } = epicChoices(listed, epic, search)

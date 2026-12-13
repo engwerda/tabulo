@@ -40,6 +40,7 @@ import type {
   SprintFields,
   SprintWrite,
 } from "../board/writes.ts"
+import { openEpicsQueryKey } from "../epics/epics-view.ts"
 import { sentence } from "../format.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -95,6 +96,18 @@ export const planPageReads = <P, H>(
     queryFn: read.history,
     ...planPageRefresh(settled),
   },
+})
+
+/**
+ * The open epics an issue's epic picker offers while it is open (`GET /api/epics/open`), which
+ * `read` makes. It refreshes as the Plan page's reads do (`planPageRefresh`), so the epic the
+ * picker checks keeps the title the issue's plan shows, and reads nothing while a write of the
+ * organization is pending (`settled` false), whose end reads it again (`syncBoardsWithWrites`).
+ */
+export const openEpicsRead = <E>(org: string, settled: boolean, read: () => Promise<E>) => ({
+  queryKey: openEpicsQueryKey(org),
+  queryFn: read,
+  ...planPageRefresh(settled),
 })
 
 /** The mutation key of an organization's placements, which are board writes. */

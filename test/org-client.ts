@@ -106,6 +106,7 @@ import {
 } from "../src/client/plan/place-notices.ts"
 import {
   historyQueryKey,
+  openEpicsRead,
   type PickedIssue,
   type Placement,
   planPageReads,
@@ -123,6 +124,7 @@ import {
   EpicResult,
   Epics,
   MoveCardResult,
+  OpenEpics,
   Plan,
   PlanResult,
   type SavedBoard,
@@ -375,6 +377,58 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       watched()
       for (const { interval } of observers) timeoutManager.clearInterval(interval as number)
     })
+  }
+  /**
+   * Opens an issue's epic picker as a page shows it: its open epics (`openEpicsRead`), read as it
+   * opens and refreshing as the picker's read does, settled while no write of the organization is
+   * pending, as the page renders again when a write starts or ends. TanStack Query runs no refetch
+   * interval outside a browser, so the interval runs on the fake timers here (`passTime`). `reads`
+   * counts its reads, and `settle` waits for the one in flight.
+   */
+  const openEpicPicker = async () => {
+    queryClient.mount()
+    let reads = 0
+    const read = () => {
+      reads += 1
+      return get(`/api/epics/open?${new URLSearchParams({ org })}`, OpenEpics)
+    }
+    const options = () => openEpicsRead(org, !writingBoards(queryClient, org), read)
+    const observer = new QueryObserver(queryClient, options())
+    const unsubscribe = observer.subscribe(() => {})
+    let interval: unknown
+    const render = () => {
+      const { refetchInterval = false, ...next } = options() as ReturnType<typeof options> & {
+        readonly refetchInterval?: number | false
+      }
+      observer.setOptions({ ...observer.options, ...next, refetchInterval })
+      timeoutManager.clearInterval(interval as number)
+      interval =
+        refetchInterval === false
+          ? undefined
+          : timeoutManager.setInterval(() => void observer.refetch(), refetchInterval)
+    }
+    render()
+    const rendered = queryClient.getMutationCache().subscribe(render)
+    const settle = async () => {
+      for (
+        let tick = 0;
+        tick < 100 && observer.getCurrentResult().fetchStatus === "fetching";
+        tick += 1
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    }
+    await settle()
+    return {
+      titles: () => observer.getCurrentResult().data?.epics.map(({ title }) => title),
+      reads: () => reads,
+      settle,
+      close: () => {
+        rendered()
+        unsubscribe()
+        timeoutManager.clearInterval(interval as number)
+      },
+    }
   }
   /** Leaves the Plan page of `board`, whose plan and history stay in the cache. */
   const leavePlanPage = (board: string) => {
@@ -1051,6 +1105,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     failedRequests,
     lostAnswers,
     passTime,
+    openEpicPicker,
   }
 }
 
