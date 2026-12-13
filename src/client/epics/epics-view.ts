@@ -1,4 +1,10 @@
-import type { Epic, EpicIssue, EpicLink, Epics } from "../../shared/api.ts"
+import {
+  compareEpicTitles,
+  type Epic,
+  type EpicIssue,
+  type EpicLink,
+  type Epics,
+} from "../../shared/api.ts"
 import { everyBoardQueryKey } from "../board/board-view.ts"
 import { type PanelIssue, panelIssue } from "../issue/panel-issue.ts"
 import type { MissNotice } from "../issue/preview.ts"
@@ -263,12 +269,18 @@ export const epicPreviewHome = (preview: EpicPreview, shown: ReadonlyArray<Epic>
 
 type TitledEpic = { readonly id: number; readonly title: string }
 
-/** The ids of the epics whose title another of them has too, which the pages show by id as well. */
-export const sharedTitles = (epics: ReadonlyArray<TitledEpic>): ReadonlySet<number> => {
-  const counts = new Map<string, number>()
-  for (const { title } of epics) counts.set(title, (counts.get(title) ?? 0) + 1)
-  return new Set(epics.flatMap(({ id, title }) => ((counts.get(title) ?? 0) > 1 ? [id] : [])))
-}
+/**
+ * The ids of the epics whose title another of them has too, as the server orders titles, case and
+ * accents aside (`compareEpicTitles`), which the pages show by id as well.
+ */
+export const sharedTitles = (epics: ReadonlyArray<TitledEpic>): ReadonlySet<number> =>
+  new Set(
+    epics.flatMap(({ id, title }) =>
+      epics.some((other) => other.id !== id && compareEpicTitles(other.title, title) === 0)
+        ? [id]
+        : [],
+    ),
+  )
 
 /**
  * What an epic picker lists: the open epics whose title has the search, each marked `twin` when

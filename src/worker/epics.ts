@@ -1,14 +1,15 @@
 import { Effect, Schema } from "effect"
-import type {
-  CreateEpicRequest,
-  DeleteEpicRequest,
-  Epic,
-  EpicIssue,
-  EpicLink,
-  EpicResult,
-  Epics,
-  OpenEpics,
-  UpdateEpicRequest,
+import {
+  type CreateEpicRequest,
+  compareEpicTitles,
+  type DeleteEpicRequest,
+  type Epic,
+  type EpicIssue,
+  type EpicLink,
+  type EpicResult,
+  type Epics,
+  type OpenEpics,
+  type UpdateEpicRequest,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
 import {
@@ -87,9 +88,6 @@ export const deleteEpic = (token: AccessToken, login: string, request: DeleteEpi
     return {}
   })
 
-/** Titles as people read them: case and accents aside. */
-const byTitle = new Intl.Collator("en", { sensitivity: "base" }).compare
-
 /**
  * The organization's open epics by title, then by id, for anyone who can see the organization.
  */
@@ -99,7 +97,7 @@ export const listOpenEpics = (token: AccessToken, query: { readonly org: string 
     yield* requireOrgVisible(token, org)
     const epics = yield* PlanStore.use((store) => store.openEpics(org))
     return {
-      epics: epics.toSorted((a, b) => byTitle(a.title, b.title) || a.id - b.id),
+      epics: epics.toSorted((a, b) => compareEpicTitles(a.title, b.title) || a.id - b.id),
     } satisfies OpenEpics
   })
 

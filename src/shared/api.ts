@@ -626,6 +626,12 @@ export const EpicTitle = Schema.String.check(
   ),
 )
 
+/**
+ * Epic titles as people read them, case and accents aside: the order of the open epics, and
+ * whether two titles are one, which the pages then tell apart by id.
+ */
+export const compareEpicTitles = new Intl.Collator("en", { sensitivity: "base" }).compare
+
 /** An organization's open epics, by title, for pickers. */
 export const OpenEpics = Schema.Struct({
   epics: Schema.Array(Schema.Struct({ id: Schema.Number, title: Schema.String })),

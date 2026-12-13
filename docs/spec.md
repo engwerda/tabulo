@@ -735,8 +735,9 @@ issue's epic, and a member picks another there, or None, which takes the issue o
 picker lists the organization's open epics by title, which a search field narrows, read as it
 opens and every minute while it stays open, except while a write of the organization is on its
 way, whose end reads them again, so an epic renamed meanwhile shows its new title in the picker as
-on the issue. It shows an epic's id after its title when another open epic has that title; the
-Epics page shows a card's id alike when another listed epic has its title. The issue's epic, when the open epics leave it out, shows
+on the issue. It shows an epic's id after its title when another open epic has that title, case
+and accents aside, as the server orders titles; the Epics page shows a card's id alike when another
+listed epic has its title. The issue's epic, when the open epics leave it out, shows
 as chosen, as not among the open epics, and cannot be chosen. An epic puts a New issue at the
 bottom of the backlog, which the picker says, and the page then says "Added api#1 to the backlog",
 or, when someone placed it first, "Added api#1 to “Checkout”. It keeps its place in the plan." A

@@ -680,6 +680,17 @@ describe("an epic picker's choices", () => {
     expect(sharedTitles([...listed, { id: 9, title: "Billing" }])).toEqual(new Set([3, 5, 8, 9]))
   })
 
+  it("takes titles that the server orders as one, case and accents aside, for one title", () => {
+    expect(
+      sharedTitles([
+        { id: 1, title: "Draft" },
+        { id: 2, title: "draft" },
+        { id: 3, title: "Dräft" },
+        { id: 4, title: "Drafts" },
+      ]),
+    ).toEqual(new Set([1, 2, 3]))
+  })
+
   it("says of the issue's epic only that the open epics leave it out", () => {
     expect(epicChoices(listed, { id: 9, title: "Old" }, "sea")).toEqual({
       unlisted: { id: 9, title: "Old", said: "Not among the open epics" },
