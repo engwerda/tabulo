@@ -402,10 +402,11 @@ the board.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a
-  card added, removed, moved, or reordered, or a column added, removed, or moved, wait while the
-  user uses the board: while a mouse or pen is over the columns or a card's menu, for a second after
-  a touch or a scroll in them, while the new-issue composer shows, and during a drag. Focus does not
-  count, and a change only to cards the filters hide never waits. Meanwhile the header shows a
+  card added, removed, moved, or reordered, another repository's issue in a card's place under its
+  name, or a column added, removed, or moved, wait while the user uses the board: while a mouse or
+  pen is over the columns or a card's menu, for a second after a touch or a scroll in them, while
+  the new-issue composer shows, and during a drag. Focus does not count, and a change only to cards
+  the filters hide never waits. Meanwhile the header shows a
   "Changes waiting" button, and the layout lands once the use ends. Until then the board says of
   its cards what the read they came from says: which repositories failed, whether a column or the
   sprint has no issues, and how much of the sprint is done. The user's own writes, the read
@@ -438,8 +439,12 @@ the board.
   login, `@me` for the viewer, or `@none`), `label` (a full label name or `@none`), and
   `milestone` (a title or `@none`). `assignee` and `label` can repeat; a card matches any of
   their values. `sprint=all` shows every issue of a board with an active sprint (**Sprint**).
-  `card=<repo>#<number>` opens that card's details. Logins cannot contain `@`; a milestone
-  titled `@none` cannot be chosen by name.
+  `card=<repo>#<number>` opens that card's details. The history entry a click on a card adds
+  keeps the Forgejo id of its repository, and an address opened without one keeps the repository
+  of the card it first showed, so the details stay on that issue. When the board then lists the
+  name only as another repository's issue, as after a rename, the details close with a notice
+  ("web#9 is now another issue"). Logins cannot contain `@`; a milestone titled `@none` cannot be
+  chosen by name.
 
 | Endpoint | Result |
 |---|---|

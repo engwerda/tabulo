@@ -77,12 +77,16 @@ import {
   boardWriteKey,
   type CardMove,
   cardMountKey,
+  cardRef,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
   ME,
   matchesFilters,
+  panelCard,
   panelCards,
+  panelEntry,
+  panelEntryRepoId,
   readFilters,
   type ShownBoard,
   type ShownCard,
@@ -168,9 +172,6 @@ const readCollapsed = (key: string): ReadonlySet<string> => {
   }
 }
 
-/** `repo#number`, the card parameter's value. */
-const cardRef = (card: ShownCard) => `${card.repo}#${card.number}`
-
 const BoardSkeleton = () => (
   <div className="flex h-full gap-3 overflow-hidden px-4 pb-4 sm:px-6" aria-hidden="true">
     {[5, 3, 4, 2, 3].map((count, column) => (
@@ -235,6 +236,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const searchText = useDeferredValue(filters.text)
   const boardFilters = { ...filters, text: searchText }
   const selectedRef = params.get(CARD_PARAM)
+  /** The reference and repository of the card the panel last showed (`panelCard`). */
+  const shownPanel = useRef<{ readonly ref: string; readonly repoId: number } | null>(null)
   const [dragging, setDragging] = useState(false)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
@@ -353,15 +356,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     navigate(boardViewHref("board", org, DEFAULT_BOARD_ID), { replace: true })
   }, [boardMissing, org, boardId, loadedBefore, toast, navigate])
 
-  const setCardParam = (value: string | null, replace: boolean) =>
+  /** Opens the panel of `card`, or closes it for null, recording the card's repository. */
+  const setCardParam = (card: ShownCard | null, replace: boolean) =>
     setParams(
       (current) => {
         const next = new URLSearchParams(current)
-        if (value === null) next.delete(CARD_PARAM)
-        else next.set(CARD_PARAM, value)
+        if (card === null) next.delete(CARD_PARAM)
+        else next.set(CARD_PARAM, cardRef(card))
         return next
       },
-      { replace },
+      card?.repoId == null ? { replace } : { replace, state: panelEntry(card.repoId) },
     )
 
   const columnTitle = (key: string) =>
@@ -685,13 +689,21 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // board is judged by the read its cards came from.
   const unloaded = unloadedColumns(data, shownRead)
 
-  const selectedCard =
+  // The open card stays the issue it opened on: the repository its history entry records, else, for
+  // an address opened without one, the one it first showed.
+  const panelRepoId =
+    panelEntryRepoId(window.history.state) ??
+    (shownPanel.current !== null && shownPanel.current.ref === selectedRef?.toLowerCase()
+      ? shownPanel.current.repoId
+      : undefined)
+  const { card: selectedCard, replaced: selectedReplaced } =
     selectedRef === null || data === undefined
-      ? undefined
-      : data.cards.find(
-          (card): card is BoardCard =>
-            isAnswered(card) && cardRef(card).toLowerCase() === selectedRef.toLowerCase(),
-        )
+      ? { card: undefined, replaced: false }
+      : panelCard(data.cards, selectedRef, panelRepoId)
+  if (selectedRef === null) shownPanel.current = null
+  else if (selectedCard !== undefined) {
+    shownPanel.current = { ref: selectedRef.toLowerCase(), repoId: selectedCard.repoId }
+  }
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
@@ -702,7 +714,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       : selectedColumn.findIndex((card) => card.key === selectedCard.key)
   const step = (offset: -1 | 1) => {
     const target = selectedColumn[selectedIndex + offset]
-    if (target !== undefined) setCardParam(cardRef(target), true)
+    if (target !== undefined) setCardParam(target, true)
   }
   // What hides the open card from the columns: the filters, or the sprint alone.
   const selectedHidden =
@@ -785,7 +797,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (selectedRef === null) pushedFrom.current = null
     else if (previous === null && !viaHistory) pushedFrom.current = boardAddress()
   })
-  const openPanel = (card: ShownCard) => setCardParam(cardRef(card), selectedRef !== null)
+  const openPanel = (card: ShownCard) => setCardParam(card, selectedRef !== null)
   const closePanel = () => {
     if (pushedFrom.current !== null && pushedFrom.current === boardAddress()) {
       window.history.back()
@@ -799,6 +811,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // A card in the address that the board does not have, such as a closed issue's old link.
   useEffect(() => {
     if (selectedRef === null || data === undefined || selectedCard !== undefined) return
+    if (selectedReplaced) {
+      toast({
+        tone: "warning",
+        title: `${selectedRef} is now another issue`,
+        detail: "Its repository was renamed or replaced meanwhile, so Tabulo closed its details.",
+      })
+      setCardParam(null, true)
+      return
+    }
     // A repository that failed to load this time keeps its card open until it loads again.
     const repo = selectedRef.split("#")[0]?.toLowerCase()
     if (data.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return

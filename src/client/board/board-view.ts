@@ -251,6 +251,40 @@ export const pickCard = (
 export const cardName = (card: Pick<ShownCard, "key" | "repo" | "number" | "title">) =>
   isNewIssue(card.key) ? `the new issue “${card.title}”` : `${card.repo}#${card.number}`
 
+/** `repo#number`, which names a card in the board's address (`?card=`). */
+export const cardRef = (card: Pick<ShownCard, "repo" | "number">) => `${card.repo}#${card.number}`
+
+/** The history entry a click on a card adds: the repository id of the card it opened. */
+export const panelEntry = (repoId: number) => ({ cardRepoId: repoId })
+
+/** The repository id of the card the panel was opened on, as its history entry `state` has it. */
+export const panelEntryRepoId = (state: unknown): number | undefined =>
+  typeof state === "object" &&
+  state !== null &&
+  "cardRepoId" in state &&
+  typeof state.cardRepoId === "number"
+    ? state.cardRepoId
+    : undefined
+
+/**
+ * The card the panel of `ref` (`cardRef`) shows: the board's card of the repository `repoId` when
+ * the panel knows it, else the first under the reference. `replaced` when the board has the
+ * reference only as another repository's issue, as after a rename, so the panel closes rather than
+ * show and write that issue.
+ */
+export const panelCard = (
+  cards: ReadonlyArray<ShownCard>,
+  ref: string,
+  repoId: number | undefined,
+) => {
+  const named = cards.filter(
+    (card): card is BoardCard =>
+      isAnswered(card) && cardRef(card).toLowerCase() === ref.toLowerCase(),
+  )
+  const card = named.find((each) => repoId === undefined || each.repoId === repoId)
+  return { card, replaced: card === undefined && named.length > 0 }
+}
+
 /**
  * The cards the issue panel's previous and next step through for the open card `key`: its
  * column's cards that the filters show, in order, with the open card among them even when the
@@ -874,6 +908,12 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
   const seen = visibleOn(held)
   const shows = visibleOn(live)
   const liveCards = new Map(live.cards.map((card) => [card.key, card] as const))
+  // `live`'s card of the issue `card` is: none when another repository's issue took its key, as
+  // after a rename, so the held card stays as it was and the board changed.
+  const liveOf = (card: ShownCard) => {
+    const now = liveCards.get(card.key)
+    return now?.repoId === card.repoId ? now : undefined
+  }
   const heldKeys = new Set(held.cards.map((card) => card.key))
   const sameSprint = held.sprint?.id === live.sprint?.id
   // Cards the filters hide in both boards cannot move anything on screen, so they never wait.
@@ -882,7 +922,7 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     sameKeys(held.columns, live.columns) &&
     sameKeys(held.allColumns, live.allColumns) &&
     held.cards.every((card) => {
-      const now = liveCards.get(card.key)
+      const now = liveOf(card)
       if (now === undefined) return !seen(card)
       return seen(card) === shows(now) && (!seen(card) || samePlacement(card, now))
     }) &&
@@ -893,7 +933,7 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
   const failedRepos = held.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase()))
   // The result keeps `held`'s sprint, so its filters judge a card as they judge one of `held`.
   const cards = held.cards.map((card) => {
-    const now = liveCards.get(card.key)
+    const now = liveOf(card)
     if (now === undefined || seen(card) !== seen(now)) return card
     if (samePlacement(card, now)) return now
     const { column, state, closedAt } = card

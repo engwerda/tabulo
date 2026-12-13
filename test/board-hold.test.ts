@@ -14,6 +14,9 @@ import {
   NO_HOLD,
   nextHold,
   nextSeen,
+  panelCard,
+  panelEntry,
+  panelEntryRepoId,
   type ShownBoard,
   shownSprint,
   shownThrough,
@@ -146,6 +149,15 @@ describe("heldBoard while someone uses the board", () => {
       title: "Shipped",
       assignees,
     })
+  })
+
+  it("keeps a card as it was when another repository's issue took its key, and the layout waits", () => {
+    // Another repository took api's name since; its #2 has no plan.
+    const live = change(held, 2, { repoId: 99, title: "Replacement", plan: null })
+    const shown = heldBoard(held, live, anyCard)
+
+    expect(shown).not.toBe(live)
+    expect(find(shown, 2)).toEqual(card(2, "todo", "a1"))
   })
 
   it("is the live board itself when a read answers the same plans", () => {
@@ -648,5 +660,28 @@ describe("a change of the active sprint", () => {
     expect(shown.sprint).toBeNull()
     expect(shownSprint(shown, ALL_ISSUES)).toBeNull()
     expect(heldBoard(shown, started, all)).toBe(shown)
+  })
+})
+
+describe("the card the board's panel shows", () => {
+  const replacement = { ...card(2, "todo", "a1"), repoId: 99, title: "Replacement" }
+
+  it("shows the card of the repository it opened on, never another repository's under the reference", () => {
+    expect(panelCard(held.cards, "API#2", testRepoId("api")).card).toBe(held.cards[1])
+    expect(panelCard([replacement], "api#2", testRepoId("api"))).toEqual({
+      card: undefined,
+      replaced: true,
+    })
+    expect(panelCard([replacement], "api#2", undefined)).toEqual({
+      card: replacement,
+      replaced: false,
+    })
+    expect(panelCard(held.cards, "api#9", undefined)).toEqual({ card: undefined, replaced: false })
+  })
+
+  it("reads the repository from the history entry a click on a card adds", () => {
+    expect(panelEntryRepoId(panelEntry(7))).toBe(7)
+    expect(panelEntryRepoId(null)).toBeUndefined()
+    expect(panelEntryRepoId({ cardRepoId: "7" })).toBeUndefined()
   })
 })
