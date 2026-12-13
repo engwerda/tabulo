@@ -401,6 +401,39 @@ describe("GET /api/board", () => {
       expect(pages).toEqual([1, 2, ...Array.from({ length: 24 }, (_, index) => index + 1)])
     })
 
+    it("stops reading the other listing too once one shows a change", async () => {
+      // Three open issues, 25 closed in the Done window, and #29, closed before it, which reopens:
+      // only the open listing changes, and the closed one's other pages would be read for nothing.
+      const { forgejo, changes, read } = await shiftingBoard({
+        count: 29,
+        closed: Array.from({ length: 25 }, (_, index) => index + 4),
+        pageSize: 1,
+      })
+      const old = forgejo.issue("acme", "api", 29)
+      if (old === undefined) throw new Error("no api#29")
+      old.state = "closed"
+      old.closed_at = "2025-01-06T09:00:00Z"
+      old.updated_at = "2025-01-06T09:00:00Z"
+      changes.push(() => setState(old)("open"))
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.filter((card) => card.column === "todo")).toHaveLength(4)
+      expect(board.cards.filter((card) => card.column === "done")).toHaveLength(25)
+      const listings = forgejo.requests
+        .slice(asked)
+        .filter(({ path }) => path === "/api/v1/repos/acme/api/issues")
+      const secondRead = listings.findLastIndex(
+        ({ query }) => query.get("state") === "open" && query.get("page") === "1",
+      )
+      const firstClosedPages = listings
+        .slice(0, secondRead)
+        .filter(({ query }) => query.get("state") === "closed")
+      expect(firstClosedPages.length).toBeLessThanOrEqual(3)
+    })
+
     it("lists each closed issue once when one reopens between the closed listing's pages", async () => {
       const { forgejo, changes, read } = await shiftingBoard({
         closed: [1, 2, 3, 4, 5],

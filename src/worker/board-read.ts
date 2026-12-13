@@ -9,6 +9,7 @@ import {
   type AccessToken,
   ForgejoClient,
   type IssueListingRead,
+  type IssuesRead,
   type PageBudget,
 } from "./forgejo/client.ts"
 import type { ForgejoRepo, ForgejoRepoIssue } from "./forgejo/schemas.ts"
@@ -127,16 +128,26 @@ export const readBoardRepos = (
       known?: ForgejoRepo,
     ): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
       const ref = { owner: org, name }
-      return Effect.all(
-        [
-          known === undefined ? forgejo.repo(token, ref) : Effect.succeed(known),
-          forgejo.repoIssues(token, ref, { state: "open" }, pool),
-          closedSince === null
-            ? Effect.succeed(NO_ISSUES)
-            : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }, pool),
-        ],
-        { concurrency: "unbounded", mode: "result" },
-      ).pipe(
+      return Effect.suspend(() => {
+        // Each run is a read of its own, whose two listings both end once either sees a change.
+        const read: IssuesRead = { changed: false }
+        return Effect.all(
+          [
+            known === undefined ? forgejo.repo(token, ref) : Effect.succeed(known),
+            forgejo.repoIssues(token, ref, { state: "open" }, read, pool),
+            closedSince === null
+              ? Effect.succeed(NO_ISSUES)
+              : forgejo.repoIssues(
+                  token,
+                  ref,
+                  { state: "closed", updatedSince: closedSince },
+                  read,
+                  pool,
+                ),
+          ],
+          { concurrency: "unbounded", mode: "result" },
+        )
+      }).pipe(
         Effect.flatMap(([repo, open, closed]): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
           // A refused token refreshes, whichever read failed first.
           const outcomes: ReadonlyArray<Result.Result<unknown, ForgejoError>> = [repo, open, closed]

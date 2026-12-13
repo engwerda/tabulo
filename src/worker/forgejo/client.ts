@@ -94,11 +94,15 @@ export const sharePages = (pool: PageBudget, readers: number) => {
 export type Listing<A> = { readonly items: ReadonlyArray<A>; readonly complete: boolean }
 
 /**
- * An issue listing, and whether it changed while Tabulo read its pages: a page counted a different
- * total than another, or repeated an issue. Forgejo pages by position, so an issue that closes or
- * reopens moves the issues after it to another page, and one is then missed or read twice. A
- * changed listing ends at the page that showed the change, since it must be read again whole.
+ * One read of a repository's issue listings, and whether a page of one showed that the issues
+ * changed while Tabulo read them: it counted a different total than another page, or repeated an
+ * issue. Forgejo pages by position, so an issue that closes or reopens moves the issues after it to
+ * another page, and one is then missed or read twice. Once a page shows that, no listing of the
+ * read reads another page, since the read must be made again whole.
  */
+export type IssuesRead = { changed: boolean }
+
+/** An issue listing, and whether its read (`IssuesRead`) saw the issues change. */
 export type IssueListingRead = Listing<ForgejoRepoIssue> & { readonly changed: boolean }
 
 export type IssueSearch = "review_requested" | "assigned" | "mentioned" | "created"
@@ -178,6 +182,7 @@ export class ForgejoClient extends Context.Service<
       token: AccessToken,
       repo: RepoRef,
       listing: IssueListing,
+      read: IssuesRead,
       budget?: PageBudget,
     ) => Effect.Effect<IssueListingRead, ForgejoError>
     readonly issue: (
@@ -654,7 +659,7 @@ export const makeForgejoClient = (
       api(token, repoPath(repo), {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
     repoById: (token, id) =>
       api(token, `/repositories/${id}`, {}, ForgejoRepo).pipe(Effect.map(({ body }) => body)),
-    repoIssues: (token, repo, issues, pool) =>
+    repoIssues: (token, repo, issues, read, pool) =>
       // Each run takes its own 100 pages when no pool is given, and counts its own totals.
       Effect.suspend(() => {
         const budget = pool ?? { remaining: MAX_PAGES }
@@ -664,7 +669,6 @@ export const makeForgejoClient = (
             : { type: "issues", state: "closed", since: issues.updatedSince }
         const totals = new Set<number>()
         const numbers = new Set<number>()
-        let changed = false
         return paginate(
           budget,
           (number) =>
@@ -674,21 +678,23 @@ export const makeForgejoClient = (
               { ...query, limit: String(PAGE_SIZE), page: String(number) },
               ForgejoRepoIssue,
             ).pipe(
-              Effect.map((read) => {
-                if (read.total !== undefined) totals.add(read.total)
-                for (const issue of read.items) {
-                  if (numbers.has(issue.number)) changed = true
+              Effect.map((listed) => {
+                if (listed.total !== undefined) totals.add(listed.total)
+                for (const issue of listed.items) {
+                  if (numbers.has(issue.number)) read.changed = true
                   numbers.add(issue.number)
                 }
-                if (totals.size > 1) changed = true
-                return read
+                if (totals.size > 1) read.changed = true
+                return listed
               }),
             ),
-          () => changed,
+          () => read.changed,
           "total",
           MAX_PAGES,
         ).pipe(
-          Effect.map(({ items, complete }): IssueListingRead => ({ items, complete, changed })),
+          Effect.map(
+            ({ items, complete }): IssueListingRead => ({ items, complete, changed: read.changed }),
+          ),
         )
       }),
     issue: (token, repo, number) =>
