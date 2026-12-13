@@ -27,7 +27,7 @@ import { pickerEnd, writtenKey } from "../board/writes.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
-import { PREVIEW_PARAM, previewedRepoId } from "../issue/preview.ts"
+import { issueRef } from "../issue/preview.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { ShortcutsDialog } from "../palette/ShortcutsDialog.tsx"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
@@ -129,7 +129,6 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const now = useNow()
   const online = useOnline()
   const [, navigate] = useLocation()
-  const [params] = useSearchParams()
   const [dragging, setDragging] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
@@ -326,12 +325,11 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       ),
     shortcuts: PLAN_SHORTCUTS,
   })
-  const previewRef = params.get(PREVIEW_PARAM)
-  // The row of the issue the preview shows, of the repository the row that opened it named.
+  // The row of the issue the preview shows, while the plan lists that issue.
   const selected =
-    previewRef === null || data === undefined || lists === undefined
+    preview.shown === undefined || data === undefined || lists === undefined
       ? undefined
-      : findPlanPreview(data.org, lists, previewRef, previewedRepoId(window.history.state))
+      : findPlanPreview(data.org, lists, issueRef(preview.shown.issue), preview.shown.issue.repoId)
   const selectedKey = selected?.item.key ?? null
 
   // Rows are memoized, so they get one actions object for good that calls the latest handlers.

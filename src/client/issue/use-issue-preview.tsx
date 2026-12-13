@@ -252,5 +252,6 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const panel = shown !== undefined && (
     <Suspense fallback={null}>{render(shown, { open, close, restoreFocus })}</Suspense>
   )
-  return { open, panel }
+  /** `shown` is the preview open now, of the issue it resolved. */
+  return { open, panel, shown }
 }
