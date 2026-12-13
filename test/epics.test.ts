@@ -531,7 +531,8 @@ describe("GET /api/epics?org=", () => {
       epicIssue.labels = [epicLabel]
       epicIssue.body = "- acme/api#1"
     }
-    const { post, cookies, readEpics } = await setup({ orgs: [org, globex()] })
+    const { post, cookies, estimate, readEpics } = await setup({ orgs: [org, globex()] })
+    await estimate("secret", 4, 13)
     const imported = await post("/api/epics/import", {
       org: "acme",
       repos: ["secret"],
@@ -549,9 +550,48 @@ describe("GET /api/epics?org=", () => {
     expect(data.epics[0]?.issue).toEqual({ _tag: "Unavailable" })
     expect(issueKeys(firstEpic(data))).toEqual(["acme/api#1"])
     expect(text).not.toMatch(/secret/i)
+    expect(text).not.toMatch(/"points":13/)
     expect((await readEpics()).data.epics[0]?.issue).toMatchObject({
       _tag: "Issue",
       key: "acme/secret#4",
+      points: 13,
+    })
+  })
+
+  it("answers the estimate and epic of the issue that describes an epic, after its epic leaves the list", async () => {
+    const org = planOrg()
+    const web = org.repos.find(({ name }) => name === "web")
+    const describing = web?.issues[0]
+    if (describing !== undefined) {
+      describing.labels = [epicLabel]
+      describing.body = "- acme/api#1"
+    }
+    const { time, post, addEpic, addTo, estimate, readEpics } = await setup({
+      orgs: [org, globex()],
+    })
+    const old = await addEpic("Old")
+    await addTo(old.id, "web", 9)
+    await estimate("web", 9, 8)
+    const closed = await post("/api/epics/update", {
+      org: "acme",
+      epic: old.id,
+      version: 1,
+      title: "Old",
+      state: "closed",
+    })
+    expect(closed.status).toBe(200)
+    time.advance(16 * DAY)
+    const imported = await post("/api/epics/import", { org: "acme", repos: ["web"], dryRun: false })
+    expect(imported.status).toBe(200)
+
+    const { data } = await readEpics()
+
+    expect(data.epics.map(({ title }) => title)).toEqual(["Dark mode toggle"])
+    expect(firstEpic(data).issue).toMatchObject({
+      _tag: "Issue",
+      key: "acme/web#9",
+      points: 8,
+      epic: { id: old.id, title: "Old" },
     })
   })
 

@@ -361,7 +361,8 @@ export const loadEpics = (
         byColumn[read.column] = (byColumn[read.column] ?? 0) + 1
         if (read.column === DONE.key) pointsDone += member.points ?? 0
       }
-      const link = epic.issue === null ? null : outcomeOf(epic.issue)
+      const describing = epic.issue
+      const link = describing === null ? null : outcomeOf(describing)
       return {
         id: epic.id,
         title: epic.title,
@@ -369,10 +370,15 @@ export const loadEpics = (
         version: epic.version,
         updatedAt: new Date(epic.updatedAt).toISOString(),
         issue:
-          link === null
+          describing === null || link === null
             ? null
             : link._tag === "Read"
-              ? ({ _tag: "Issue", ...readFields(link.issue) } satisfies EpicLink)
+              ? ({
+                  _tag: "Issue",
+                  ...readFields(link.issue),
+                  points: describing.points,
+                  epic: describing.epic,
+                } satisfies EpicLink)
               : { _tag: "Unavailable" },
         progress: {
           total: issues.length,

@@ -1155,9 +1155,17 @@ export const EpicIssue = Schema.Union([
 ])
 export type EpicIssue = typeof EpicIssue.Type
 
-/** The issue that describes an imported epic, read or unavailable as an epic's issues are. */
+/**
+ * The issue that describes an imported epic, read or unavailable as an epic's issues are. A read
+ * one carries its own plan's estimate and epic, which may be one the answer does not list; null
+ * without them.
+ */
 export const EpicLink = Schema.Union([
-  Schema.TaggedStruct("Issue", ReadIssueFields),
+  Schema.TaggedStruct("Issue", {
+    ...ReadIssueFields,
+    points: Schema.NullOr(Schema.Number),
+    epic: Schema.NullOr(Schema.Struct({ id: Schema.Number, title: Schema.String })),
+  }),
   Schema.TaggedStruct("Unavailable", {}),
 ])
 export type EpicLink = typeof EpicLink.Type

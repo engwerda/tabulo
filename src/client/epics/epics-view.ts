@@ -156,13 +156,25 @@ export const incompleteNotice = ({ children }: Epics["incomplete"]) =>
         children === 1 ? "1 issue, which shows" : `${children} issues, which show`
       } as unavailable. Refresh to read them again.`
 
-/** What the Epics page's preview shows: an issue, the epic it is in, and the epic it describes. */
+/** The epic an issue is in, and that epic as the page lists it, when it lists it. */
+export type PreviewEpic = {
+  readonly id: number
+  readonly title: string
+  readonly listed: Epic | undefined
+}
+
+/**
+ * What the Epics page's preview shows: an issue, the epic it is in and its estimate, by its own
+ * plan, and the epic it describes.
+ */
 export type EpicPreview = {
   readonly issue: PanelIssue
   /** The issue as the epics read it. */
   readonly read: ReadEpicIssue | ReadEpicLink
-  /** The epic it is in, if any. */
-  readonly epic: Epic | undefined
+  /** The epic it is in, null for none. */
+  readonly epic: PreviewEpic | null
+  /** Its estimate, null for none. */
+  readonly points: number | null
   /** The epic it describes, if any. */
   readonly describes: Epic | undefined
 }
@@ -172,27 +184,26 @@ const named = (ref: string) => (issue: { readonly key: string }) => issue.key ==
 /**
  * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
  * the filters show, matching without regard to case: an issue of an epic, or the issue that
- * describes one. An issue shows under its repository's current name only.
+ * describes one, whose own plan the answer carries, so the preview names its epic and estimate
+ * even when the page does not list that epic. An issue shows under its repository's current name
+ * only.
  */
 export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefined => {
   const isRef = named(ref)
-  let read: ReadEpicIssue | ReadEpicLink | undefined
-  let epic: Epic | undefined
-  let describes: Epic | undefined
+  let member: { readonly read: ReadEpicIssue; readonly epic: Epic } | undefined
+  let link: { readonly read: ReadEpicLink; readonly describes: Epic } | undefined
   for (const candidate of data.epics) {
-    const member = candidate.issues.find(
+    const found = candidate.issues.find(
       (issue): issue is ReadEpicIssue => issue._tag === "Issue" && isRef(issue),
     )
-    if (member !== undefined && epic === undefined) {
-      epic = candidate
-      read = member
-    }
-    if (candidate.issue?._tag === "Issue" && isRef(candidate.issue) && describes === undefined) {
-      describes = candidate
-      read ??= candidate.issue
+    if (found !== undefined) member ??= { read: found, epic: candidate }
+    if (candidate.issue?._tag === "Issue" && isRef(candidate.issue)) {
+      link ??= { read: candidate.issue, describes: candidate }
     }
   }
+  const read = member?.read ?? link?.read
   if (read === undefined) return undefined
+  const ownEpic = member?.epic ?? link?.read.epic ?? null
   return {
     issue: panelIssue(read.repo, read.number, {
       kind: "issue",
@@ -201,8 +212,16 @@ export const findEpicPreview = (data: Epics, ref: string): EpicPreview | undefin
       closed: read.state === "closed",
     }),
     read,
-    epic,
-    describes,
+    epic:
+      ownEpic === null
+        ? null
+        : {
+            id: ownEpic.id,
+            title: ownEpic.title,
+            listed: data.epics.find(({ id }) => id === ownEpic.id),
+          },
+    points: read.points,
+    describes: link?.describes,
   }
 }
 
@@ -226,7 +245,7 @@ export const epicPreviewMiss = (data: Epics, ref: string): MissNotice | null => 
  * its issue is in, else the one it describes; null when neither shows.
  */
 export const epicPreviewHome = (preview: EpicPreview, shown: ReadonlyArray<Epic>) => {
-  const home = [preview.epic, preview.describes].find(
+  const home = [preview.epic?.listed, preview.describes].find(
     (epic) => epic !== undefined && shown.some(({ id }) => id === epic.id),
   )
   return home === undefined ? null : epicSection(home)

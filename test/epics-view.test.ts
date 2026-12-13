@@ -34,15 +34,15 @@ const read = (repo: string, number: number, fields: Partial<EpicLink> = {}) =>
     column: "todo",
     labels: [],
     assignees: [],
+    points: null,
+    epic: null,
     ...fields,
   }) as const
 
-const issue = (repo: string, number: number, fields: Partial<EpicIssue> = {}): EpicIssue => ({
-  ...read(repo, number),
-  points: null,
-  rank: "a0",
-  ...fields,
-})
+const issue = (repo: string, number: number, fields: Partial<EpicIssue> = {}): EpicIssue => {
+  const { epic: _, ...readFields } = read(repo, number)
+  return { ...readFields, rank: "a0", ...fields } as EpicIssue
+}
 
 const UNAVAILABLE = { _tag: "Unavailable" } as const
 
@@ -176,7 +176,8 @@ describe("epic preview", () => {
         closed: true,
       },
       read: member,
-      epic: checkout,
+      epic: { id: 1, title: "Checkout", listed: checkout },
+      points: null,
       describes: undefined,
     })
   })
@@ -187,11 +188,28 @@ describe("epic preview", () => {
     const parent = epic(2, 1, 0, { issues: [issue("acme/api", 41, { title: "Search epic" })] })
 
     const alone = findEpicPreview(answer([search]), "acme/api#41")
-    expect(alone).toMatchObject({ read: describing, epic: undefined, describes: search })
+    expect(alone).toMatchObject({ read: describing, epic: null, describes: search })
     expect(alone?.issue.title).toBe("Search epic")
 
     const both = findEpicPreview(answer([search, parent]), "acme/api#41")
-    expect(both).toMatchObject({ epic: parent, describes: search })
+    expect(both).toMatchObject({ epic: { id: 2, listed: parent }, describes: search })
+  })
+
+  it("names the epic and estimate of the issue that describes an epic by its own plan, also of an epic the page does not list", () => {
+    const describing = read("acme/web", 9, { points: 8, epic: { id: 11, title: "Old" } })
+    const dark = epic(12, 0, 0, { title: "Dark mode toggle", issue: describing })
+
+    const preview = findEpicPreview(answer([dark]), "acme/web#9")
+
+    expect(preview).toMatchObject({
+      read: describing,
+      epic: { id: 11, title: "Old", listed: undefined },
+      points: 8,
+      describes: dark,
+    })
+    expect(
+      findEpicPreview(answer([dark, epic(11, 1, 0, { title: "Old" })]), "acme/web#9")?.epic?.listed,
+    ).toMatchObject({ id: 11 })
   })
 
   it("finds an issue of a transferred repository under its new owner only", () => {

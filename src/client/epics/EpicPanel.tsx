@@ -26,18 +26,21 @@ type EpicPanelProps = PreviewControls & {
   readonly board: LinkedBoard | undefined
 }
 
-/** An epic by its title and progress, as a property of the issue that is in it or describes it. */
-const EpicValue = ({ epic }: { epic: Epic }) => (
+/**
+ * An epic by its title, and its progress when the page lists it, as a property of the issue that
+ * is in it or describes it.
+ */
+const EpicValue = ({ title, epic }: { title: string; epic: Epic | undefined }) => (
   <span className={`${plain} min-w-0`}>
-    <span className="block font-medium wrap-anywhere text-zinc-900 dark:text-zinc-50">
-      {epic.title}
-    </span>
-    <span className={`block text-xs tabular-nums ${muted}`}>
-      {epic.state === "closed" ? "Closed · " : ""}
-      {epic.progress.total === 0
-        ? "No issues"
-        : `${epic.progress.done} of ${epic.progress.total} done · ${completion(epic.progress)}%`}
-    </span>
+    <span className="block font-medium wrap-anywhere text-zinc-900 dark:text-zinc-50">{title}</span>
+    {epic !== undefined && (
+      <span className={`block text-xs tabular-nums ${muted}`}>
+        {epic.state === "closed" ? "Closed · " : ""}
+        {epic.progress.total === 0
+          ? "No issues"
+          : `${epic.progress.done} of ${epic.progress.total} done · ${completion(epic.progress)}%`}
+      </span>
+    )}
   </span>
 )
 
@@ -55,10 +58,9 @@ export const EpicPanel = ({
   close,
   restoreFocus,
 }: EpicPanelProps) => {
-  const { issue, read, epic, describes } = preview
+  const { issue, read, epic, points, describes } = preview
   const repo = shortRepo(org, `${issue.owner}/${issue.repo}`)
   const onBoard = boardCardHref(org, board, read)
-  const points = "points" in read ? read.points : null
   return (
     <IssuePanel
       issue={issue}
@@ -82,24 +84,22 @@ export const EpicPanel = ({
             </span>
           </Property>
           <Property name="Epic">
-            {epic === undefined ? (
+            {epic === null ? (
               <span className={`${plain} ${muted}`}>None</span>
             ) : (
-              <EpicValue epic={epic} />
+              <EpicValue title={epic.title} epic={epic.listed} />
             )}
           </Property>
           {describes !== undefined && (
             <Property name="Describes">
-              <EpicValue epic={describes} />
+              <EpicValue title={describes.title} epic={describes} />
             </Property>
           )}
-          {epic !== undefined && (
-            <Property name="Points">
-              <span className={`${plain} tabular-nums ${points === null ? muted : ""}`}>
-                {points === null ? "None" : pointsLabel(points)}
-              </span>
-            </Property>
-          )}
+          <Property name="Points">
+            <span className={`${plain} tabular-nums ${points === null ? muted : ""}`}>
+              {points === null ? "None" : pointsLabel(points)}
+            </span>
+          </Property>
           <Property name="Assignees">
             {read.assignees.length === 0 ? (
               <span className={`${plain} ${muted}`}>Nobody</span>

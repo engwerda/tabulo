@@ -137,8 +137,17 @@ export type ShownEpic = EpicRecord & {
   readonly closedAt: number | null
   /** When a member last changed it, in epoch milliseconds. */
   readonly updatedAt: number
-  /** The issue that describes it, which only the import sets. */
-  readonly issue: PlanIssue | null
+  /**
+   * The issue that describes it, which only the import sets, with the parts of its own plan the
+   * page shows: its estimate and the epic it is in, either null without a plan.
+   */
+  readonly issue: DescribingIssue | null
+}
+
+/** The issue that describes an epic, with its estimate and the epic its own plan names. */
+export type DescribingIssue = PlanIssue & {
+  readonly points: number | null
+  readonly epic: { readonly id: EpicId; readonly title: string } | null
 }
 
 /** An issue of a shown epic, with the parts of its plan the Epics page shows. */
@@ -419,11 +428,17 @@ RETURNING rank, sprint_id, points, epic_id,
    WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
   list_changes, revision;`,
   "read-open-epics": `SELECT id, title FROM epics WHERE org = ?1 AND state = 'open';`,
-  "read-epics": `SELECT id, title, state, closed_at, issue_repo_id, issue_number, version, updated_at FROM epics
-WHERE org = ?1 AND state = 'open'
-UNION ALL
-SELECT id, title, state, closed_at, issue_repo_id, issue_number, version, updated_at FROM epics
-WHERE org = ?1 AND state = 'closed' AND closed_at >= ?2;`,
+  "read-epics": `SELECT e.id, e.title, e.state, e.closed_at, e.issue_repo_id, e.issue_number, e.version,
+  e.updated_at, p.points AS issue_points, p.epic_id AS issue_epic_id,
+  pe.title AS issue_epic_title
+FROM (SELECT org, id, title, state, closed_at, issue_repo_id, issue_number, version, updated_at
+      FROM epics WHERE org = ?1 AND state = 'open'
+      UNION ALL
+      SELECT org, id, title, state, closed_at, issue_repo_id, issue_number, version, updated_at
+      FROM epics WHERE org = ?1 AND state = 'closed' AND closed_at >= ?2) AS e
+LEFT JOIN issue_plans AS p
+  ON p.org = e.org AND p.repo_id = e.issue_repo_id AND p.number = e.issue_number
+LEFT JOIN epics AS pe ON pe.org = p.org AND pe.id = p.epic_id;`,
   "read-epic-issues": `SELECT epic_id, repo_id, number, rank, points FROM issue_plans
 WHERE org = ?1
   AND epic_id IN (SELECT id FROM epics WHERE org = ?1 AND state = 'open'
@@ -941,6 +956,9 @@ const ShownEpicRow = Schema.Struct({
   issue_repo_id: Schema.NullOr(RepoIdNumber),
   issue_number: Schema.NullOr(Schema.Int),
   updated_at: Schema.Int,
+  issue_points: Points,
+  issue_epic_id: Schema.NullOr(EpicIdNumber),
+  issue_epic_title: Schema.NullOr(Schema.String),
 })
 
 const toShownEpic = (row: unknown): ShownEpic => {
@@ -952,11 +970,20 @@ const toShownEpic = (row: unknown): ShownEpic => {
     version: epic.version,
     closedAt: epic.closed_at,
     updatedAt: epic.updated_at,
-    // The table's CHECK sets both parts of the link or neither.
+    // The table's CHECK sets both parts of the link or neither, and a plan's epic is one of the
+    // organization's, whose title the join finds.
     issue:
       epic.issue_repo_id === null || epic.issue_number === null
         ? null
-        : { repoId: epic.issue_repo_id, number: epic.issue_number },
+        : {
+            repoId: epic.issue_repo_id,
+            number: epic.issue_number,
+            points: epic.issue_points,
+            epic:
+              epic.issue_epic_id === null || epic.issue_epic_title === null
+                ? null
+                : { id: epic.issue_epic_id, title: epic.issue_epic_title },
+          },
   }
 }
 

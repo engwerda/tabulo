@@ -1829,10 +1829,12 @@ INSERT INTO result SELECT 'R boardSprints, of closed sprints, leaves out planned
 -- Organization 'ep': Alpha (open), Beta (closed at 50), and Gamma (closed at 5, before the Done
 -- window starts at 10). Alpha holds 42#2 (rank a0, 5 points), 41#1 (a5, no estimate), and 41#3
 -- (b0, 2 points), so key order is not rank order; Beta holds 41#9 (c0, 1 point), and Gamma 41#10
--- (d0, 3 points).
-INSERT INTO epics (org, title, state, closed_at, version, updated_at, updated_by)
-VALUES ('ep', 'Alpha', 'open', NULL, 1, 100, 'ada'), ('ep', 'Beta', 'closed', 50, 2, 200, 'ada'),
-  ('ep', 'Gamma', 'closed', 5, 2, 300, 'ada');
+-- (d0, 3 points). 41#99, which has no plan, describes Alpha, and 41#10 describes Beta.
+INSERT INTO epics (org, title, state, closed_at, issue_repo_id, issue_number, version, updated_at,
+  updated_by)
+VALUES ('ep', 'Alpha', 'open', NULL, 41, 99, 1, 100, 'ada'),
+  ('ep', 'Beta', 'closed', 50, 41, 10, 2, 200, 'ada'),
+  ('ep', 'Gamma', 'closed', 5, NULL, NULL, 2, 300, 'ada');
 INSERT INTO issue_plans (org, repo_id, number, rank, points, epic_id, updated_at, updated_by)
 SELECT 'ep', json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
   json_extract(value, '$[3]'),
@@ -1844,10 +1846,12 @@ FROM json_each('[[42,2,"a0",5,"Alpha"],[41,1,"a5",null,"Alpha"],[41,3,"b0",2,"Al
 .output epics.tmp
 .read statements/read-epics.sql
 .output stdout
-INSERT INTO result SELECT 'R shownEpics answers open epics and those closed since the Done window, with when each last changed',
+INSERT INTO result SELECT 'R shownEpics answers open epics and those closed since the Done window, with when each last changed, and the estimate and epic of the plan of the issue that describes each, even an epic it does not answer',
   trim(readfile('epics.tmp'), char(10)) =
-    (SELECT id FROM epics WHERE org = 'ep' AND title = 'Alpha') || '|Alpha|open||||1|100' || char(10)
-    || (SELECT id FROM epics WHERE org = 'ep' AND title = 'Beta') || '|Beta|closed|50|||2|200'
+    (SELECT id FROM epics WHERE org = 'ep' AND title = 'Alpha') || '|Alpha|open||41|99|1|100|||'
+    || char(10) || (SELECT id FROM epics WHERE org = 'ep' AND title = 'Beta')
+    || '|Beta|closed|50|41|10|2|200|3|' || (SELECT id FROM epics WHERE org = 'ep' AND title = 'Gamma')
+    || '|Gamma'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .output epic-issues.tmp
 .read statements/read-epic-issues.sql

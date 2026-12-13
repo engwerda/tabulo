@@ -1403,7 +1403,9 @@ issue they cannot read.
   likeliest reason, unless a repository failed to load. A preview keeps showing its issue when a
   refresh no longer lists it, until it closes. It reads and comments through the endpoints of the
   dashboard's preview, and shows the issue's column, **Epic**, the epic it belongs to, the epic it
-  describes, its estimate, assignees, and labels. When the organization's last board, as this tab
+  describes, its estimate, assignees, and labels. The issue that describes an epic carries its own
+  plan's estimate and epic, from the same batch and only when the user can read it, so its
+  preview names that epic even when the page does not list it. When the organization's last board, as this tab
   loaded it, shows an open issue of the organization, **Open on board** goes to its card there.
   While it is open, `O` opens the issue in Forgejo and `Escape` closes the preview.
 
