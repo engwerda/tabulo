@@ -12,6 +12,7 @@ import {
   attentionPage,
   formatWindowStart,
   insightsSummary,
+  milestonePage,
   priorLabel,
   repoPage,
 } from "../src/client/insights/summary.ts"
@@ -50,7 +51,18 @@ const insights: Insights = {
   punchcard: [],
   languages: [],
   ci: null,
-  milestones: [],
+  milestones: [
+    {
+      repo: "web",
+      fullName: "acme/web",
+      repoId: testRepoId("web"),
+      title: "1.0",
+      url: "https://forgejo.example/acme/web/milestone/31",
+      openIssues: 2,
+      closedIssues: 3,
+      dueOn: "2026-12-01T00:00:00Z",
+    },
+  ],
   attention: [
     {
       kind: "failing_ci",
@@ -253,6 +265,58 @@ describe("a repository's Forgejo page", () => {
     expect(
       linkOf(repoPage({ ...web, fullName: "acme/site", url: "https://forgejo.example/acme/site" })),
     ).toBe("https://forgejo.example/acme/site")
+  })
+})
+
+describe("a milestone's Forgejo page", () => {
+  const [milestone] = insights.milestones
+  if (milestone === undefined) throw new Error("no milestone 1.0")
+
+  it("is the milestone's of the repository as its read answered it, with no number", () => {
+    expect(milestonePage(milestone)).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("web"),
+      number: null,
+      url: "https://forgejo.example/acme/web/milestone/31",
+    })
+  })
+
+  it("links nothing once a panel's read says another repository took its repository's name", async () => {
+    // Insights read web as acme/web; web was renamed since, and another repository took its
+    // name, which a panel's read of web#9 under it answered.
+    const queryClient = new QueryClient()
+    keepReplacedReads(queryClient)
+    const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
+    expect(linkOf(milestonePage(milestone))).toBe(milestone.url)
+
+    const panel = panelIssue("acme/web", milestone.repoId, 9, {
+      kind: "issue",
+      title: "Fix the login",
+      url: "https://forgejo.example/acme/web/issues/9",
+      closed: false,
+    })
+    await queryClient
+      .fetchQuery({
+        ...panelQuery(queryClient, "issue-detail", panel, () =>
+          Promise.reject(
+            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
+          ),
+        ),
+        retry: false,
+      })
+      .catch(() => undefined)
+
+    expect(linkOf(milestonePage(milestone))).toBeNull()
+    expect(
+      linkOf(
+        milestonePage({
+          ...milestone,
+          fullName: "acme/site",
+          url: "https://forgejo.example/acme/site/milestone/31",
+        }),
+      ),
+    ).toBe("https://forgejo.example/acme/site/milestone/31")
   })
 })
 

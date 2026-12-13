@@ -5,6 +5,7 @@ import {
   type IncompleteListing,
   type InsightDays,
   type Insights,
+  type MilestoneInsight,
   type RepoInsight,
 } from "../../shared/api.ts"
 import { formatCount, formatHours, formatPercent, formatSpan } from "../charts/scale.ts"
@@ -80,6 +81,13 @@ export const attentionPage = (item: AttentionItem): ForgejoPage =>
 /** A repository's own Forgejo page, by its name as the read that built its address answered it. */
 export const repoPage = (repo: RepoInsight): ForgejoPage =>
   forgejoPage(repo.fullName, { repoId: repo.repoId, number: null, url: repo.url })
+
+/**
+ * A milestone's Forgejo page, which names no number, by its repository's name as the read that
+ * built its address answered it.
+ */
+export const milestonePage = (milestone: MilestoneInsight): ForgejoPage =>
+  forgejoPage(milestone.fullName, { repoId: milestone.repoId, number: null, url: milestone.url })
 
 const signed = (value: number) => `${value > 0 ? "+" : ""}${formatCount(value)}`
 

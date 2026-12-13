@@ -778,6 +778,8 @@ export const buildInsights = (input: InsightsInput): Insights => {
       .flatMap(({ activity }) =>
         activity.milestones.map((milestone) => ({
           repo: activity.repo.name,
+          fullName: activity.repo.full_name,
+          repoId: activity.repo.id,
           title: milestone.title,
           url: `${activity.repo.html_url}/milestone/${milestone.id}`,
           openIssues: milestone.open_issues,

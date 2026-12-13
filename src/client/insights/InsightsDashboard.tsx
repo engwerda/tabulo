@@ -14,6 +14,7 @@ import { ShowAll } from "../charts/ShowAll.tsx"
 import { StatFigure, StatTile } from "../charts/StatTile.tsx"
 import { formatCount, formatHours, formatMinutes, formatPercent } from "../charts/scale.ts"
 import { useWidth } from "../charts/use-width.ts"
+import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { cardClass, Segmented } from "../ui/primitives.tsx"
 import { AllClear, AttentionList, type BoardHref } from "./AttentionList.tsx"
 import { type Cell, packRows, type Row } from "./layout.ts"
@@ -26,7 +27,7 @@ import {
   timeBuckets,
 } from "./periods.ts"
 import { RepoHealthTable } from "./RepoHealthTable.tsx"
-import { formatWindowStart, priorLabel } from "./summary.ts"
+import { formatWindowStart, milestonePage, priorLabel } from "./summary.ts"
 
 const SERIES = {
   opened: "var(--chart-1)",
@@ -708,6 +709,11 @@ const dueWithYearFormat = new Intl.DateTimeFormat(undefined, {
   year: "numeric",
 })
 
+/**
+ * Open milestones, nearest due date first. A milestone's title links its Forgejo page by the
+ * address `forgejoUrl` gives it, and is plain text without one, as once a panel's read found
+ * another repository under its repository's name.
+ */
 const Milestones = ({
   insights,
   className,
@@ -722,6 +728,7 @@ const Milestones = ({
     return (due.getFullYear() === thisYear ? dueFormat : dueWithYearFormat).format(due)
   }
   const [expanded, setExpanded] = useState(false)
+  const forgejoLink = useForgejoLinks()
   const { milestones } = insights
   return (
     <ChartCard
@@ -736,20 +743,30 @@ const Milestones = ({
             milestone.dueOn !== null &&
             Date.parse(milestone.dueOn) < now &&
             milestone.openIssues > 0
+          const url = forgejoLink(milestonePage(milestone))
+          const name = (
+            <>
+              <span className="text-zinc-800 dark:text-zinc-200">{milestone.title}</span>{" "}
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">{milestone.repo}</span>
+            </>
+          )
           return (
             // The name's link stretches over the row, so the whole row is one target.
             <li key={milestone.url} className="relative">
               <div className="mb-1.5 flex items-baseline justify-between gap-3 text-sm">
-                <a
-                  href={milestone.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="min-w-0 truncate before:absolute before:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
-                >
-                  <span className="text-zinc-800 dark:text-zinc-200">{milestone.title}</span>{" "}
-                  <span className="text-xs text-zinc-500 dark:text-zinc-400">{milestone.repo}</span>
-                  <span className="sr-only"> (opens in Forgejo)</span>
-                </a>
+                {url === null ? (
+                  <span className="min-w-0 truncate">{name}</span>
+                ) : (
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="min-w-0 truncate before:absolute before:inset-0 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+                  >
+                    {name}
+                    <span className="sr-only"> (opens in Forgejo)</span>
+                  </a>
+                )}
                 {total > 0 && (
                   <span className="shrink-0 text-xs font-medium text-zinc-700 tabular-nums dark:text-zinc-300">
                     {Math.round((milestone.closedIssues / total) * 100)}%

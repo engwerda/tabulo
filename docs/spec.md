@@ -90,11 +90,12 @@ browser; a tab whose session changes to another user reloads.
   while the organization's repository listing names another repository by it (`repoId`). It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
   name, and the palette offers no command that opens that repository in Forgejo.
-  The board, the dashboard, the Plan and Epics pages, insights' attention list and copied summary,
-  every issue panel, and the palette follow it, an open menu or palette too, as soon as a panel
-  answers. A menu or palette item then offers neither Copy issue link nor Open in Forgejo, a row or
-  palette item that only opened Forgejo links or lists nothing, and a row link that opens a preview
-  links the page itself, so a click with a modifier key or the middle button opens Tabulo.
+  The board, the dashboard, the Plan and Epics pages, insights' attention list, milestones,
+  repository rows, and copied summary, every issue panel, and the palette follow it, an open menu
+  or palette too, as soon as a panel answers. A menu or palette item then offers neither Copy
+  issue link nor Open in Forgejo, a row or palette item that only opened Forgejo links or lists
+  nothing, and a row link that opens a preview links the page itself, so a click with a modifier
+  key or the middle button opens Tabulo.
 - **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
   while that sprint is planned or active, whichever board it belongs to, and in the backlog
   otherwise.
@@ -1532,6 +1533,11 @@ copied summary say which numbers are too low.
   its assignees. Forgejo does not say who closed an issue. With `user`, contributors come from
   the issues and pull requests that involve the person, so the people they worked with show
   too.
+- **Milestones.** Each repository's open milestones, nearest due date first, then by title, those
+  without one last. Each names its repository's Forgejo id (`repoId`) and `owner/name` as the read
+  its address was built from answered it (`fullName`), by which the page decides the link of the
+  milestone's title to its Forgejo page, and shows the title unlinked without one
+  (**Forgejo links**).
 - **Needs attention.** Workflows whose latest finished run on the default branch failed, open
   milestones past their due date with open issues, non-draft pull requests without an update
   for 7 days, and assigned issues without an update for 21 days. In that order, then oldest

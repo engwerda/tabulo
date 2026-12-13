@@ -1016,6 +1016,23 @@ export const RepoInsight = Schema.Struct({
 })
 export type RepoInsight = typeof RepoInsight.Type
 
+export const MilestoneInsight = Schema.Struct({
+  repo: Schema.String,
+  /**
+   * The repository's `owner/name` as the read that built `url` answered it, which names the
+   * repository in that address: a transfer to another organization changes its owner.
+   */
+  fullName: Schema.String,
+  /** The repository's Forgejo id, which tells apart two that answered under one name. */
+  repoId: Schema.Number,
+  title: Schema.String,
+  url: Schema.String,
+  openIssues: Schema.Number,
+  closedIssues: Schema.Number,
+  dueOn: Schema.NullOr(Schema.String),
+})
+export type MilestoneInsight = typeof MilestoneInsight.Type
+
 export const Person = Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })
 export type Person = typeof Person.Type
 
@@ -1083,16 +1100,7 @@ export const Insights = Schema.Struct({
   punchcard: Schema.Array(Schema.Array(Schema.Number)),
   languages: Schema.Array(Language),
   ci: Schema.NullOr(CiSummary),
-  milestones: Schema.Array(
-    Schema.Struct({
-      repo: Schema.String,
-      title: Schema.String,
-      url: Schema.String,
-      openIssues: Schema.Number,
-      closedIssues: Schema.Number,
-      dueOn: Schema.NullOr(Schema.String),
-    }),
-  ),
+  milestones: Schema.Array(MilestoneInsight),
   attention: Schema.Array(AttentionItem),
   repoStats: Schema.Array(RepoInsight),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),

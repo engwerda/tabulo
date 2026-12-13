@@ -166,6 +166,8 @@ describe("GET /api/insights", () => {
     expect(insights.milestones).toEqual([
       {
         repo: "api",
+        fullName: "acme/api",
+        repoId: forgejo.repoId("acme", "api"),
         title: "1.0",
         url: "https://forgejo.example/acme/api/milestone/31",
         openIssues: 1,
@@ -312,6 +314,9 @@ describe("GET /api/insights", () => {
     expect(insights.repoStats.map((repo) => `${repo.fullName} ${repo.url}`)).toEqual([
       "globex/api https://forgejo.example/globex/api",
     ])
+    expect(
+      insights.milestones.map((milestone) => `${milestone.fullName} ${milestone.url}`),
+    ).toEqual(["globex/api https://forgejo.example/globex/api/milestone/31"])
   })
 
   it("links the pages of a repository renamed twice while Tabulo read it by its last name", async () => {
@@ -363,6 +368,9 @@ describe("GET /api/insights", () => {
     expect(insights.repoStats.map((repo) => `${repo.fullName} ${repo.url}`)).toEqual([
       "acme/service https://forgejo.example/acme/service",
     ])
+    expect(
+      insights.milestones.map((milestone) => `${milestone.fullName} ${milestone.url}`),
+    ).toEqual(["acme/service https://forgejo.example/acme/service/milestone/31"])
     expect(insights.attention.map((item) => `${item.kind} ${item.url}`)).toEqual(
       expect.arrayContaining([
         "failing_ci https://forgejo.example/acme/service/actions/runs/5",
