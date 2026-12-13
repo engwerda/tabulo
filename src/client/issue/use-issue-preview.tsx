@@ -1,4 +1,3 @@
-import { useQueryClient } from "@tanstack/react-query"
 import { type MouseEvent, type ReactNode, Suspense, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "wouter"
 import { useHistoryState } from "wouter/use-browser-location"
@@ -6,12 +5,11 @@ import { isMac } from "../palette/keys.tsx"
 import { type ShortcutSection, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { isTypingTarget } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
-import { type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import type { PanelIssue } from "./panel-issue.ts"
 import {
   closeMove,
   focusAfterPreview,
   type HeldPreview,
-  issueNameTaken,
   issueRef,
   type MissNotice,
   type NameTaken,
@@ -27,6 +25,7 @@ import {
   rowPreviews,
   withPreviewParam,
 } from "./preview.ts"
+import { useForgejoLinks } from "./use-forgejo-links.ts"
 
 /** Opens the preview of `ref` from the link that was clicked. */
 export type OpenPreview = (ref: string, link: HTMLAnchorElement) => void
@@ -70,7 +69,7 @@ export const opensPreview = (event: MouseEvent<HTMLAnchorElement>) =>
 /**
  * A row link's props. A plain primary click, or Enter, opens the preview of `ref`. The link keeps
  * Forgejo's address, so a click with a modifier key or the middle button still opens Forgejo in a
- * new tab. A row whose link opens only Forgejo passes null, so it keeps its place among the rows.
+ * new tab; a row whose issue has none (`forgejoUrl`) links the page itself, `""`, instead. A row whose link opens only Forgejo passes null, so it keeps its place among the rows.
  * `repoId`, the Forgejo id of the row's repository, goes with the preview it opens.
  */
 export const previewLink = (ref: string | null, onPreview: OpenPreview, repoId?: number) =>
@@ -167,7 +166,6 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   shortcuts: pageKeys = NO_SHORTCUTS,
 }: PreviewSource<P>) => {
   const toast = useToast()
-  const queryClient = useQueryClient()
   const [params, setParams] = useSearchParams()
   const ref = params.get(PREVIEW_PARAM)
   const setRef = (value: string | null, options: { replace: boolean; state?: unknown }) =>
@@ -181,6 +179,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   held.current = hold.held
   const shown = hold.shown
   const taken = nameTaken(listed)
+  const forgejoLink = useForgejoLinks(taken)
 
   const opener = useRef<PreviewOrigin | null>(null)
   // A preview restored by a reload or reached through history takes its issue's row as its opener
@@ -260,8 +259,9 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
     )
     if (action === null) return
     if (action === "close") close()
-    else if (!issueNameTaken(shown.issue, taken) && !readAsReplaced(queryClient, shown.issue)) {
-      window.open(shown.issue.url, "_blank", "noreferrer")
+    else {
+      const url = forgejoLink(shown.issue)
+      if (url !== null) window.open(url, "_blank", "noreferrer")
     }
     event.preventDefault()
   }
@@ -276,6 +276,9 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
       {render(shown, { open, close, restoreFocus, nameTaken: taken })}
     </Suspense>
   )
-  /** `shown` is the preview open now, of the issue it resolved. */
-  return { open, panel, shown }
+  /**
+   * `shown` is the preview open now, of the issue it resolved; `forgejoLink` the address of a Forgejo
+   * page the page lists, as its rows link it (`forgejoUrl`).
+   */
+  return { open, panel, shown, forgejoLink }
 }

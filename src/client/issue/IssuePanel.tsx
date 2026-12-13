@@ -29,7 +29,8 @@ import {
   type Replaced,
   storeDetailComment,
 } from "./panel-issue.ts"
-import { issueNameTaken, type NameTaken } from "./preview.ts"
+import { type ForgejoPage, forgejoPage, type NameTaken } from "./preview.ts"
+import { useForgejoLinks } from "./use-forgejo-links.ts"
 
 /**
  * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
@@ -374,9 +375,6 @@ const PULL_STATES: Record<
   },
 }
 
-/** A page that tells no repository's name taken, as the board's. */
-const NOTHING_TAKEN: NameTaken = () => false
-
 /**
  * `#12` in the issue's repository, by its id, whatever its name now; `repo#12` elsewhere under its
  * owner; or `owner/repo#12`.
@@ -396,18 +394,18 @@ const pullRepo = (
  * the read failed, or when Forgejo may list more. Nothing shows while loading, so an issue without
  * pull requests never flashes an empty section. `url` is the issue's Forgejo address, null when
  * another repository took its name, and then no pull request links to Forgejo either; nor does one
- * whose own repository's name another took (`nameTaken`).
+ * without its own address (`linkOf`).
  */
 const PullRequestList = ({
   issue,
   pulls,
   url,
-  nameTaken,
+  linkOf,
 }: {
   issue: PanelIssue
   pulls: UseQueryResult<CardPullRequests | Replaced>
   url: string | null
-  nameTaken: NameTaken
+  linkOf: (page: ForgejoPage) => string | null
 }) => {
   // A `Replaced` answer lists nothing; the panel says why it links nothing to Forgejo.
   if (isReplaced(pulls.data)) return null
@@ -465,16 +463,17 @@ const PullRequestList = ({
                   )}
                 </>
               )
+              // Its address is by its repository's name, which another may have taken.
+              const pullUrl = url === null ? null : linkOf(forgejoPage(pull.repo, pull))
               return (
                 <li key={`${pull.repoId}:${pull.key}`}>
-                  {/* Its address is by its repository's name, which another may have taken. */}
-                  {url === null || nameTaken(pull.repo, pull.repoId) ? (
+                  {pullUrl === null ? (
                     <div className="-mx-1.5 flex items-center gap-2 px-1.5 py-1 pointer-coarse:min-h-11">
                       {row}
                     </div>
                   ) : (
                     <a
-                      href={pull.url}
+                      href={pullUrl}
                       target="_blank"
                       rel="noreferrer"
                       className="group -mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-zinc-100 pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
@@ -563,7 +562,7 @@ export const IssuePanel = ({
   onCommented,
   restoreFocus,
   onClose,
-  nameTaken = NOTHING_TAKEN,
+  nameTaken,
 }: IssuePanelProps) => {
   const toast = useToast()
   const queryClient = useQueryClient()
@@ -578,7 +577,9 @@ export const IssuePanel = ({
   // The read that answered that another repository's issue has the name, which Retry reads again.
   const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
   const replaced = replacedBy?.data
-  const url = issueNameTaken(issue, nameTaken) || replacedBy !== undefined ? null : issue.url
+  // Null once either read answered `Replaced` or the page lists another repository under the name.
+  const linkOf = useForgejoLinks(nameTaken)
+  const url = linkOf(issue)
   // The text's links into the repository by that name open the other repository's pages.
   const unlinked = url === null ? (href: string) => linksIntoRepo(href, issue) : undefined
   // The description and comments as the last read answered them, while it answered the issue.
@@ -701,7 +702,7 @@ export const IssuePanel = ({
                 </a>
               )
             ) : (
-              <PullRequestList issue={issue} pulls={pulls} url={url} nameTaken={nameTaken} />
+              <PullRequestList issue={issue} pulls={pulls} url={url} linkOf={linkOf} />
             )}
 
             {replacedBy !== undefined && isReplaced(replaced) ? (
