@@ -137,13 +137,18 @@ export type PreviewOrigin = { readonly section: string; readonly index: number }
 export type PreviewRow = { readonly ref: string; readonly repoId?: number | undefined }
 
 /**
- * Whether `row` previews `issue`: the same reference, without regard to case, and the same
- * repository when both name one, since another repository may have taken the name.
+ * Whether `row` previews `issue`: the same repository and number when both name a repository,
+ * whatever name each has it under, since a repository may have been renamed and another taken its
+ * name; else the same reference, without regard to case.
  */
-export const rowPreviews = (row: PreviewRow | null, issue: PreviewRow) =>
-  row !== null &&
-  row.ref.toLowerCase() === issue.ref.toLowerCase() &&
-  (row.repoId === undefined || issue.repoId === undefined || row.repoId === issue.repoId)
+export const rowPreviews = (row: PreviewRow | null, issue: PreviewRow) => {
+  if (row === null) return false
+  if (row.repoId === undefined || issue.repoId === undefined) {
+    return row.ref.toLowerCase() === issue.ref.toLowerCase()
+  }
+  const numberOf = (ref: string) => ref.slice(ref.lastIndexOf("#"))
+  return row.repoId === issue.repoId && numberOf(row.ref) === numberOf(issue.ref)
+}
 
 /** A section of the page as focus sees it: the issue each row link previews, in order. */
 export type SectionRows = {

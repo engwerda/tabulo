@@ -235,6 +235,24 @@ describe("focusAfterPreview", () => {
     ).toEqual({ section: "mentioned", row: 0 })
   })
 
+  it("goes back to the issue's row under its repository's new name, not to another repository's issue in the opener's place", () => {
+    // web was renamed api, which a section read since lists the issue under; another repository
+    // took web's name, and its #9 is in the opener's place.
+    const sections = page({
+      assigned: [{ ref: "acme/web#9", repoId: 2 }],
+      mentioned: ["acme/api#3", { ref: "acme/api#9", repoId: 1 }],
+    })
+
+    expect(
+      focusAfterPreview(
+        sections,
+        { ref: "acme/web#9", repoId: 1 },
+        { section: "assigned", index: 0 },
+        "notifications",
+      ),
+    ).toEqual({ section: "mentioned", row: 1 })
+  })
+
   it("finds the issue's row elsewhere when the opener's section no longer lists it", () => {
     const sections = page({ assigned: ["acme/web#1", "ACME/Web#2"], notifications: ["acme/api#3"] })
 
