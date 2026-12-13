@@ -77,6 +77,18 @@ browser; a tab whose session changes to another user reloads.
   issue on its way has no repository id until the server answers it, so it is no issue a plan
   names. A transfer to another organization leaves the plan with the old
   organization, and the receiving organization plans the issue afresh. Pull requests have no plan.
+- **Forgejo links.** A Forgejo address names its repository by name, which another repository may
+  take once the first is renamed. A page knows another repository took an issue's name once an
+  issue panel's read of the issue answered 409 `issue_replaced`, which holds for the session until
+  a read answers the issue, or while it lists another repository's issue, of any number, under the
+  name: the board as read now, the dashboard's sections, the plan with other boards' sprints, the
+  Epics page's issues, or the command palette's cards, work, and search results. It then neither
+  links, copies, nor opens the issue's address, nor another page of its repository by that name.
+  The board, the dashboard, the Plan and Epics pages, insights' attention list and copied summary,
+  every issue panel, and the palette follow it, an open menu or palette too, as soon as a panel
+  answers. A menu or palette item then offers neither Copy issue link nor Open in Forgejo, a row or
+  palette item that only opened Forgejo links or lists nothing, and a row link that opens a preview
+  links the page itself, so a click with a modifier key or the middle button opens Tabulo.
 - **Backlog.** An open issue without a plan is New. An open issue with a plan is in its sprint
   while that sprint is planned or active, whichever board it belongs to, and in the backlog
   otherwise.
@@ -497,9 +509,8 @@ the board.
   `card=<repo>#<number>` opens that card's details, and `cardRepo=<id>`, the Forgejo id of its
   repository, which every link to a card names, keeps them on that issue, in a new tab and after
   Back and Forward too, and once a read lists it under its repository's new name. While the board
-  holds still and a read lists another repository's issue under the name a card shows, its
-  details link nothing to Forgejo, its menu, an open one included, offers neither Copy issue link
-  nor Open in Forgejo, and `O` does nothing, as in a dashboard preview. An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
+  holds still and a read lists another repository's issue under the name a card shows, the card
+  and its details link nothing to Forgejo (**Forgejo links**). An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
   address named the card lists the name only as another repository's issue, as after a rename,
   and no write of the member's is on its way, the details close with a notice ("web#9 is now
   another issue"); a cached board that does not list the issue reads itself again before it says

@@ -370,8 +370,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   adds the status menu, the pickers, `PlanProperties` as the plan now lists the issue, under any
   name by its identity (`cardPlan`: another board's sprint by `otherSprints`, else unavailable),
   previous and next, and the board as read now's `nameTaken` (`boardRepoIds`), for a held board
-  that shows the card under a name another repository's issue has now, which the card menu's
-  links and `O` follow too (`SortableCardProps.linked`, a prop, so an open menu follows it); the
+  that shows the card under a name another repository's issue has now, which the card's Forgejo
+  links follow too (`forgejoUrl`, `SortableCardProps.linked`); the
   dashboard's `DashboardPanel` read-only properties and Mark read; the Epics page's `EpicPanel`
   read-only properties, Epic, Describes, and Open on board; the Plan page's `PlanPanel` the issue's
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
@@ -385,6 +385,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
   read under, a read of one on its way going again after it (`storeDetailComment`), and empties every box of the issue that still shows its text
   (`clearSentDraft`, `onDraftSent`).
+- `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
+  issue's, a pull request's, or another page's repository by name: the address, or null once a
+  panel's read of the issue answered `Replaced` (`readAsReplaced`) or the page's `NameTaken` lists
+  another repository's issue under the name. Components ask through `useForgejoLinks(taken)` in
+  `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf`, so the page
+  renders again when a panel answers and the function is a new one, which a memo follows. Every
+  Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board
+  (`boardRepoIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
+  `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, no
+  `taken`), and the palette (`takenAmong` its cards, work, and search results). A memoized row takes
+  the address as a `string | null` prop, never the function. Without one, a menu or palette item
+  offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
+  and a row link that opens a preview links the page itself (`href=""`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds with the
@@ -392,7 +405,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository id through renames and shows it when a refresh no longer lists the issue, and whether
   the page lists another repository's issue, of any number, under the shown issue's repository
   name (`nameTaken`, a `NameTaken` of a repository name and id, by the page's `listed`:
-  `listedRepoIds`, `planRepoIds` of every issue the plan answered, `epicRepoIds`), which `PreviewControls` passes to `IssuePanel`,
+  `listedRepoIds`, `planRepoIds` of every issue the plan answered, `epicRepoIds`), which `PreviewControls` passes to `IssuePanel`
+  and the page's rows take their Forgejo address by (`forgejoLink`, `forgejoUrl`),
   which then links nothing to Forgejo, nor a referencing pull request of a taken name, the notice for an address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever
   name it lists the issue under (`rowPreviews`). Its pure

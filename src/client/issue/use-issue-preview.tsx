@@ -69,8 +69,9 @@ export const opensPreview = (event: MouseEvent<HTMLAnchorElement>) =>
 /**
  * A row link's props. A plain primary click, or Enter, opens the preview of `ref`. The link keeps
  * Forgejo's address, so a click with a modifier key or the middle button still opens Forgejo in a
- * new tab; a row whose issue has none (`forgejoUrl`) links the page itself, `""`, instead. A row whose link opens only Forgejo passes null, so it keeps its place among the rows.
- * `repoId`, the Forgejo id of the row's repository, goes with the preview it opens.
+ * new tab; a row whose issue has none (`forgejoUrl`) links the page itself, `""`, instead. A row
+ * whose link opens only Forgejo passes null, so it keeps its place among the rows. `repoId`, the
+ * Forgejo id of the row's repository, goes with the preview it opens.
  */
 export const previewLink = (ref: string | null, onPreview: OpenPreview, repoId?: number) =>
   ref === null
