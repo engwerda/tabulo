@@ -2985,6 +2985,47 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await planRows()).toEqual([])
   })
 
+  it("keeps a column-named label someone renamed between a move's label and its read back", async () => {
+    let added = false
+    const own = repoLabel("web", 41, "Status/In Progress", "aa00ff", false)
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { labels: [own], issues: [boardIssue("web", 9, { labels: [own] })] }),
+        ]),
+      ],
+      // Someone renames the repository's label once Tabulo added Review, before its read back.
+      intercept: (method, path) => {
+        if (method === "POST" && path === "/api/v1/repos/acme/web/issues/9/labels") added = true
+        else if (added && method === "GET" && path === "/api/v1/repos/acme/web/issues/9") {
+          added = false
+          const issue = forgejo.issue("acme", "web", 9)
+          Object.assign(issue ?? {}, {
+            labels: issue?.labels.map((label) =>
+              label.id === own.id ? { ...label, name: "Kind/Needs QA" } : label,
+            ),
+          })
+        }
+        return undefined
+      },
+    })
+
+    const response = await move({
+      repo: "web",
+      repoId: actedOn("web"),
+      number: 9,
+      toColumn: "Status/Review",
+    })
+
+    expect(response.status).toBe(200)
+    expect(
+      forgejo
+        .issue("acme", "web", 9)
+        ?.labels.map((label) => label.name)
+        .sort(),
+    ).toEqual(["Kind/Needs QA", review.name])
+  })
+
   it("refuses a move within its column when its repository is renamed while the server reads the column", async () => {
     let rename: (() => void) | undefined
     let webReads = 0
