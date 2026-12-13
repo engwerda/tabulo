@@ -1439,7 +1439,8 @@ repository whose id answers under a new name was renamed meanwhile, during its o
 between those of two chosen names: it shows by the name of the last of its reads to answer, a read
 of a chosen name that then failed included, and its issues' and runs' pages link by that one
 whatever name Tabulo listed them under, also one it had only between those reads, since another
-repository may take an earlier name. One whose name a later read answered as another repository
+repository may take an earlier name. An issue's page is that address's, by its kind and number,
+and a run's by the number its address names, or the repository's runs when it names none. One whose name a later read answered as another repository
 was renamed after Tabulo read it, to a name Tabulo did not read: it is listed in `failedRepos` as
 renamed or replaced while read, rather than link to the other repository's pages. Insights count each repository once, by its id, as two chosen names may
 answer as one repository once one was renamed to the other, and each issue and pull request once,

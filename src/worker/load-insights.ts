@@ -90,9 +90,8 @@ type RepoResult =
     }
   | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
 
-/** An issue's or pull request's page, and a run's, past its repository's address. */
-const ISSUE_PAGE = /\/(?:issues|pulls)\/[^/?#]+$/
-const RUN_PAGE = /\/actions\/runs\/[^/?#]+$/
+/** A run's number in its page's address, whatever follows it. */
+const RUN_PAGE = /\/actions\/runs\/(\d+)\/?(?:[?#].*)?$/
 
 /**
  * Each loaded repository as the last read of it to answer, in any chosen name, a failed one's
@@ -117,15 +116,17 @@ const asLastRead = (
     const repo = last.get(id)
     return repo !== undefined && holder.get(repo.html_url.toLowerCase()) === id ? repo : undefined
   }
-  const moved = (id: number, page: RegExp, url: string) => {
-    const to = named(id)
-    const at = page.exec(url)?.[0]
-    return to === undefined || at === undefined ? url : `${to.html_url}${at}`
+  // An issue's page is its repository's, by its kind and number; a run's, by the number its
+  // address names, or the repository's runs when it names none.
+  const issue = (each: ForgejoInsightIssue) => {
+    const to = named(each.repository.id)
+    const page = each.pull_request == null ? "issues" : "pulls"
+    return to === undefined ? each : { ...each, html_url: `${to.html_url}/${page}/${each.number}` }
   }
-  const issue = (each: ForgejoInsightIssue) => ({
-    ...each,
-    html_url: moved(each.repository.id, ISSUE_PAGE, each.html_url),
-  })
+  const runPage = (to: ForgejoInsightRepo, url: string) => {
+    const number = RUN_PAGE.exec(url)?.[1]
+    return `${to.html_url}/actions${number === undefined ? "" : `/runs/${number}`}`
+  }
   return results.map((result): RepoResult => {
     if (result._tag === "Failed") return result
     const { activity } = result
@@ -142,7 +143,7 @@ const asLastRead = (
             runs:
               activity.runs?.map((run) => ({
                 ...run,
-                html_url: moved(repo.id, RUN_PAGE, run.html_url),
+                html_url: runPage(repo, run.html_url),
               })) ?? null,
           },
         }
