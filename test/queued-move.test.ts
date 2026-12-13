@@ -1392,6 +1392,45 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     ])
   })
 
+  it.each(["estimate", "epic"] as const)(
+    "is sent beside an issue at an end once a clear of an issue's %s made before that end failed",
+    async (field) => {
+      const client = await backlogBetweenSprint()
+      // The New api#4 gets an estimate, and then the page clears its estimate or its epic; the
+      // estimate fails, so api#4 stays New and the clear gives it no plan.
+      client.estimate("default", "acme/api#4", 3)
+      if (field === "estimate") client.estimate("default", "acme/api#4", null)
+      else client.chooseEpic("default", "acme/api#4", null)
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      // On the Plan page, api#3, the backlog's only issue, goes to its bottom, and then, on the
+      // board, api#6 directly below it.
+      client.place("default", {
+        key: "acme/api#3",
+        toSprint: null,
+        target: { _tag: "End", end: "bottom" },
+      })
+      client.drop("default", {
+        key: "acme/api#6",
+        toColumn: "todo",
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#2",
+      })
+      const seen = ["api#1", "api#3", "api#6", "api#2", "api#4", "api#5"]
+      expect(column(client.views().boards.get("default"))).toEqual(seen)
+
+      // The clear would have moved no issue had it been saved, so it decided no end of a list.
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(client.failedRequests.map(({ path }) => path)).toEqual([
+        "/api/plan/points",
+        field === "estimate" ? "/api/plan/points" : "/api/plan/epic",
+      ])
+      expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place", "/api/board/move"])
+      expect(column(await client.fetchBoard("default"))).toEqual(seen)
+    },
+  )
+
   it("is sent beside an issue at an end once an estimate failed of a planned issue no read lists since", async () => {
     const { client, ok, order } = await session([
       repo(
