@@ -42,6 +42,7 @@ import {
   ForgejoForbidden,
   IssueReplaced,
   PageBudgetExhausted,
+  RepoReplaced,
 } from "./errors.ts"
 import {
   type AccessToken,
@@ -413,7 +414,6 @@ export const parseRepoQuery = (org: string | undefined, repo: string | undefined
     return { owner: yield* parseName("org", org), name: yield* parseName("repository", repo) }
   })
 
-/** The issue a card detail request names. */
 /**
  * An issue a panel reads: by its repository's name and its number, and the Forgejo id of the
  * repository the member saw it in, `repoId`, since another repository may have taken the name.
@@ -435,10 +435,32 @@ export const parseCardQuery = (
     if (number === undefined || !ISSUE_NUMBER.test(number)) {
       return yield* new BoardRequestInvalid({ message: "number is not an issue number" })
     }
-    if (repoId === undefined || !REPO_ID.test(repoId)) {
-      return yield* new BoardRequestInvalid({ message: "repoId is not a repository id" })
-    }
-    return { repo: ref, repoId: Number(repoId), number: Number(number) } satisfies CardQuery
+    return {
+      repo: ref,
+      repoId: yield* parseRepoId(repoId),
+      number: Number(number),
+    } satisfies CardQuery
+  })
+
+const parseRepoId = (repoId: string | undefined) =>
+  repoId !== undefined && REPO_ID.test(repoId)
+    ? Effect.succeed(Number(repoId))
+    : Effect.fail(new BoardRequestInvalid({ message: "repoId is not a repository id" }))
+
+/**
+ * A repository a panel reads: by its name, and the Forgejo id of the repository the member saw,
+ * `repoId`, since another repository may have taken the name.
+ */
+export type RepoQuery = { readonly repo: RepoRef; readonly repoId: number }
+
+export const parseRepoIdQuery = (
+  org: string | undefined,
+  repo: string | undefined,
+  repoId: string | undefined,
+) =>
+  Effect.gen(function* () {
+    const ref = yield* parseRepoQuery(org, repo)
+    return { repo: ref, repoId: yield* parseRepoId(repoId) } satisfies RepoQuery
   })
 
 export const parseBoardQuery = (org: string | undefined, board: string | undefined) =>
@@ -1046,10 +1068,13 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, budget: P
 /**
  * What a card's labels, milestone, and assignees can be set to in the repository: its labels
  * and the organization's except status column labels and archived labels, its open
- * milestones, and the users Forgejo lets be assigned.
+ * milestones, and the users Forgejo lets be assigned. Forgejo reads them by the repository's name,
+ * so the repository is read after them, and its id tells that they are of `repoId`, unless the
+ * name moved away and back meanwhile.
  */
-export const issueOptions = (token: AccessToken, repo: RepoRef) =>
+export const issueOptions = (token: AccessToken, query: RepoQuery) =>
   Effect.gen(function* () {
+    const { repo } = query
     const settings = yield* BoardConfig
     const forgejo = yield* ForgejoClient
     const [orgLabels, repoLabels, milestones, assignees] = yield* Effect.all(
@@ -1061,6 +1086,10 @@ export const issueOptions = (token: AccessToken, repo: RepoRef) =>
       ],
       { concurrency: "unbounded" },
     )
+    const now = yield* forgejo.repo(token, repo)
+    if (now.id !== query.repoId) {
+      return yield* new RepoReplaced({ repo: `${repo.owner}/${repo.name}` })
+    }
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     return {
       labels: [...orgLabels, ...repoLabels]

@@ -2450,9 +2450,10 @@ describe("GET /api/board/issue-options", () => {
     const call = tabulo(forgejo.fetch)
     const outsiderCookie = await signIn(call, forgejo, "linus")
 
-    const response = await call("/api/board/issue-options?org=acme&repo=api", {
-      headers: { cookie: outsiderCookie },
-    })
+    const response = await call(
+      `/api/board/issue-options?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}`,
+      { headers: { cookie: outsiderCookie } },
+    )
 
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
@@ -2479,10 +2480,54 @@ describe("GET /api/board/issue-options", () => {
     ).toEqual(["open", "open"])
   })
 
+  it("refuses the options of a repository that took the name of the one the member saw", async () => {
+    // Before the request, or while the server reads the repository's labels, web is renamed away
+    // and next takes its name.
+    for (const swapAt of ["before", "labels"] as const) {
+      let swap: (() => void) | undefined
+      const { forgejo, call, cookie } = await boardSession({
+        orgs: [
+          acme([
+            boardRepo("web", { milestones: [milestone(5, "Web 1.0")] }),
+            boardRepo("next", { milestones: [milestone(6, "Next 1.0")] }),
+          ]),
+        ],
+        intercept: (method, path) => {
+          if (method === "GET" && path === "/api/v1/repos/acme/web/labels") swap?.()
+          return undefined
+        },
+      })
+      const web = forgejo.repoId("acme", "web")
+      swap = () => {
+        forgejo.renameRepo("acme", "web", "legacy")
+        forgejo.renameRepo("acme", "next", "web")
+        swap = undefined
+      }
+      if (swapAt === "before") swap()
+
+      const response = await call(`/api/board/issue-options?org=acme&repo=web&repoId=${web}`, {
+        headers: { cookie },
+      })
+
+      expect(swap, swapAt).toBeUndefined()
+      expect(response.status, swapAt).toBe(409)
+      expect(await response.json()).toEqual({
+        code: "repo_replaced",
+        error: "acme/web is now another repository: it was renamed or replaced meanwhile",
+      })
+    }
+  })
+
   it.each([
-    ["no repository", "/api/board/issue-options?org=acme", 400],
-    ["a path for a repository", "/api/board/issue-options?org=acme&repo=..", 400],
-    ["a repository Forgejo does not have", "/api/board/issue-options?org=acme&repo=nope", 404],
+    ["no repository", "/api/board/issue-options?org=acme&repoId=1", 400],
+    ["a path for a repository", "/api/board/issue-options?org=acme&repo=..&repoId=1", 400],
+    ["no repository id", "/api/board/issue-options?org=acme&repo=api", 400],
+    ["repository id zero", "/api/board/issue-options?org=acme&repo=api&repoId=0", 400],
+    [
+      "a repository Forgejo does not have",
+      "/api/board/issue-options?org=acme&repo=nope&repoId=1",
+      404,
+    ],
   ])("answers %s with HTTP %i", async (_, path, status) => {
     const { call, cookie } = await boardSession()
 

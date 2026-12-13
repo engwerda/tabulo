@@ -41,7 +41,7 @@ import {
   parseBoardQuery,
   parseCardQuery,
   parseName,
-  parseRepoQuery,
+  parseRepoIdQuery,
   setAssignee,
   setLabel,
   setMilestone,
@@ -79,6 +79,7 @@ import {
   type PlanNotFound,
   type RankTie,
   type RepoRenamed,
+  type RepoReplaced,
   type SessionNotFound,
   type SprintClosed,
   type SprintFull,
@@ -134,6 +135,7 @@ type AppError =
   | ForgejoMovePartlyApplied
   | IssueClosed
   | IssueReplaced
+  | RepoReplaced
   | NeighbourMoved
   | OAuthCallbackInvalid
   | OAuthGrantRejected
@@ -210,6 +212,14 @@ const errorResponse = (c: AppContext, error: AppError): Response => {
     case "RankTie":
       return c.json(
         { error: "Two issues where it was dropped share a place in the order", code: "rank_tie" },
+        409,
+      )
+    case "RepoReplaced":
+      return c.json(
+        {
+          error: `${error.repo} is now another repository: it was renamed or replaced meanwhile`,
+          code: "repo_replaced",
+        },
         409,
       )
     case "IssueReplaced":
@@ -586,10 +596,12 @@ export const createApp = (dependencies: Dependencies) => {
   app.get("/api/board/issue-options", (c) =>
     run(
       c,
-      Effect.flatMap(parseRepoQuery(c.req.query("org"), c.req.query("repo")), (repo) =>
-        withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
-          issueOptions(token, repo).pipe(Effect.map((options) => c.json(options))),
-        ),
+      Effect.flatMap(
+        parseRepoIdQuery(c.req.query("org"), c.req.query("repo"), c.req.query("repoId")),
+        (query) =>
+          withAccessToken(getCookie(c, SESSION_COOKIE), (token) =>
+            issueOptions(token, query).pipe(Effect.map((options) => c.json(options))),
+          ),
       ),
     ),
   )

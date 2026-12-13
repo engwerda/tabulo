@@ -233,9 +233,16 @@ export const markNotificationRead = async (id: number): Promise<void> => {
   await postJson("/api/notifications/read", { id } satisfies MarkNotificationReadRequest)
 }
 
-export const fetchIssueOptions = async (org: string, repo: string): Promise<IssueOptions> =>
+/** The options of the repository `repo`, which the server refuses unless it has the id `repoId`. */
+export const fetchIssueOptions = async (
+  org: string,
+  repo: string,
+  repoId: number,
+): Promise<IssueOptions> =>
   decodeIssueOptions(
-    await requestJson(`/api/board/issue-options?${new URLSearchParams({ org, repo })}`),
+    await requestJson(
+      `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
+    ),
   )
 
 /**

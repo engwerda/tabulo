@@ -456,7 +456,7 @@ the board.
 | `POST /api/board/comment` | Comments on the issue and answers with `{ comment }`. |
 | `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
-| `GET /api/board/issue-options?org=&repo=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. |
+| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read after them, has another id than `repoId`. |
 
 A board in an answer is `{ id, name, repos, unreadableRepos, columns, hidden, version }`.
 `repos` holds only the repositories the user can read, and `unreadableRepos` counts the others

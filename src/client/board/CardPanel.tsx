@@ -212,8 +212,9 @@ export const CardPanel = ({
 }: CardPanelProps) => {
   const editable = card.readOnlyReason === null
   const options = useQuery({
-    queryKey: ["issue-options", org, card.repo],
-    queryFn: () => fetchIssueOptions(org, card.repo),
+    // By the repository's id too: another repository may have taken the name since.
+    queryKey: ["issue-options", card.repoId, org.toLowerCase(), card.repo.toLowerCase()],
+    queryFn: () => fetchIssueOptions(org, card.repo, card.repoId),
     staleTime: 5 * 60_000,
     enabled: editable,
   })
