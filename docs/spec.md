@@ -1012,7 +1012,8 @@ newest copy the page had, the drop shows beside it as the page knew it, and the 
 as those reads have it, or nowhere when none lists it. Each drop's copies place that drop alone,
 so one drop's copy never moves another, a close on its way rolls a copy over or not by whether that
 copy has the issue open, an estimate or epic choice leaves a copy in its list or gives a copy
-without a plan the issue's first one, in the backlog, though no read lists the issue, and the server's
+without a plan the issue's first one, in the backlog, whatever another drop's copy says, though no
+read lists the issue, and the server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. A read of the drop's board newer than the drop's own sight of the issue, under the settings the page showed then, that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another

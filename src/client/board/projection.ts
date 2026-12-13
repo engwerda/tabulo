@@ -473,13 +473,14 @@ const projectedRank = (
   plans: ReadonlyMap<string, CardPlan | null>,
   key: string,
   place: MovePlacement,
+  current: string | null = plans.get(key)?.rank ?? null,
 ) => {
   const others = rankOrder(
     [...plans].flatMap(([other, plan]) =>
       plan === null || other === key ? [] : [{ key: other, rank: plan.rank }],
     ),
   )
-  return optimisticRank(others, { ...place, current: plans.get(key)?.rank ?? null })
+  return optimisticRank(others, { ...place, current })
 }
 
 type Projecting = {
@@ -776,16 +777,22 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const known = cards.get(write.key) ?? identities.get(write.key)
   if (known === undefined || !sameIssue(known, write)) return
   const plan = plans.get(write.key) ?? null
-  if (plan === null && (write._tag === "Points" ? write.points : write.epic) === null) return
+  const value = write._tag === "Points" ? write.points : write.epic
+  if (plan === null && value === null) return
   const rank = projectedRank(plans, write.key, NOWHERE)
   if (rank === undefined) return
-  const fields = {
-    rank,
-    ...planList(plan),
-    points: write._tag === "Points" ? write.points : (plan?.points ?? null),
-    epic: write._tag === "Epic" ? write.epic : (plan?.epic ?? null),
-    revision: (plan?.revision ?? 0) + 1,
-  }
+  const withField = (on: CardPlan | null, at: string): CardPlan => ({
+    rank: at,
+    ...planList(on),
+    points: write._tag === "Points" ? write.points : (on?.points ?? null),
+    epic: write._tag === "Epic" ? write.epic : (on?.epic ?? null),
+    revision: (on?.revision ?? 0) + 1,
+  })
+  const fields = withField(plan, rank)
+  // A copy without a plan gets the issue's first one, whatever another copy says: in the backlog,
+  // after every plan the client knows.
+  const firstRank = plan === null ? rank : projectedRank(plans, write.key, NOWHERE, null)
+  const first = value === null || firstRank === undefined ? undefined : withField(null, firstRank)
   const card = cards.get(write.key)
   if (card !== undefined) {
     placePlan(projecting, card, fields, givesRank(plans, write.key, NOWHERE) ? { rank: write } : {})
@@ -793,12 +800,12 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
     // It shows nowhere still; later writes rank among its plan.
     plans.set(write.key, fields)
   }
-  // A copy without a plan gets the issue's first one, in the backlog; one with a plan stays in its
-  // list at its rank.
+  if (first === undefined) return
+  // A copy with a plan stays in its list at its rank.
   for (const each of projecting.kept.values()) {
     const keptCard = each.get(write.key)
     if (keptCard?.plan === null && sameIssue(keptCard, write)) {
-      each.set(write.key, { ...keptCard, plan: fields })
+      each.set(write.key, { ...keptCard, plan: first })
     }
   }
 }
