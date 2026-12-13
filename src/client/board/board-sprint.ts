@@ -27,11 +27,12 @@ export const sprintBar = (shown: ShownBoard, read: ShownBoard | undefined, sprin
   const byPoints = points.total > 0
   const note = unestimatedNote(counts)
   const counted = byPoints
-    ? `${points.done} of ${pointsLabel(points.total)} done${note === null ? "" : ` and ${note}`}`
+    ? `${points.done} of ${pointsLabel(points.total)} done`
     : `${issues.done} of ${issues.total} ${issues.total === 1 ? "issue" : "issues"} done`
+  const where = complete ? "on this board" : "among the cards that loaded"
   return {
     share: byPoints ? points.done / points.total : issues.done / Math.max(issues.total, 1),
-    progress: `${counted} ${complete ? "on this board" : "among the cards that loaded"}`,
+    progress: `${counted} ${where}${note === null ? "" : `, ${note}`}`,
     complete,
     empty: complete && cards.length === 0,
   }

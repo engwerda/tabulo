@@ -808,6 +808,16 @@ export const unestimatedNote = ({ points, unestimated }: ReturnType<typeof sprin
     ? `${unestimated} ${unestimated === 1 ? "issue" : "issues"} not estimated`
     : null
 
+/**
+ * What the Plan page says of a sprint's points, such as "3 of 18 points, 2 issues not estimated",
+ * or null while no issue has points, when progress counts issues alone.
+ */
+export const pointsProgress = (counts: ReturnType<typeof sprintProgress>) => {
+  if (counts.points.total === 0) return null
+  const note = unestimatedNote(counts)
+  return `${counts.points.done} of ${pointsLabel(counts.points.total)}${note === null ? "" : `, ${note}`}`
+}
+
 const DAY_MS = 86_400_000
 
 /** A calendar day as `YYYY-MM-DD`, or undefined for text that is not one, such as 2026-02-30. */

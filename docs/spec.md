@@ -347,7 +347,7 @@ the board.
 - **Sprint.** While the board has an active sprint, it shows only that sprint's issues, unless
   the address has `sprint=all`. Above the columns, the board names the sprint, its days, and its
   days left, with a bar of its issues on the board done, by points when they have estimates, with
-  how many have none, such as "3 of 8 points done and 2 issues not estimated on this board", and by
+  how many have none, such as "3 of 8 points done on this board, 2 issues not estimated", and by
   count otherwise, and a switch between "Sprint" and "All issues", which adds an address entry, so
   Back goes back to the other; Clear keeps the choice. While a repository's read failed or was cut
   short, in the board's read or a newer read of its plan, a column the board shows has not

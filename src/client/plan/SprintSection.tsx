@@ -9,11 +9,11 @@ import {
   daysLeftLabel,
   isNewSprint,
   pointsLabel,
+  pointsProgress,
   type SprintList,
   sprintFullNote,
   sprintListId,
   sprintProgress,
-  unestimatedNote,
 } from "./plan-view.ts"
 
 /** What a member does with the board's sprints from the Plan page. */
@@ -89,7 +89,7 @@ const Progress = ({ list }: { list: SprintList }) => {
   const counts = sprintProgress(list.items)
   const { issues, points } = counts
   const byPoints = points.total > 0
-  const note = unestimatedNote(counts)
+  const pointsSaid = pointsProgress(counts)
   const share = byPoints ? points.done / points.total : issues.done / Math.max(issues.total, 1)
   return (
     <div className="border-b border-zinc-100 px-4 py-2.5 dark:border-zinc-800">
@@ -101,12 +101,7 @@ const Progress = ({ list }: { list: SprintList }) => {
           of <span className="tabular-nums">{issues.total}</span>{" "}
           {issues.total === 1 ? "issue" : "issues"} done
         </span>
-        {byPoints && (
-          <span className="tabular-nums">
-            {points.done} of {pointsLabel(points.total)}
-            {note !== null && `, ${note}`}
-          </span>
-        )}
+        {pointsSaid !== null && <span className="tabular-nums">{pointsSaid}</span>}
       </div>
       <div
         aria-hidden="true"

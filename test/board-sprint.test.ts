@@ -926,7 +926,7 @@ describe("the board's sprint bar", () => {
     await client.readBoard("default")
     expect(barOf(client)).toEqual({
       share: 3 / 8,
-      progress: "3 of 8 points done and 1 issue not estimated on this board",
+      progress: "3 of 8 points done on this board, 1 issue not estimated",
       complete: true,
       empty: false,
     })
@@ -935,7 +935,7 @@ describe("the board's sprint bar", () => {
     await client.readBoard("default")
     expect(barOf(client)).toMatchObject({
       share: 1,
-      progress: "3 of 3 points done and 1 issue not estimated among the cards that loaded",
+      progress: "3 of 3 points done among the cards that loaded, 1 issue not estimated",
     })
 
     forgejo.repo("acme", "web").failIssueListing = false
