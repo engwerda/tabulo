@@ -43,9 +43,13 @@ export const homeSections = (data: Dashboard) => {
   return (item: DashboardItem): ItemSection | undefined => homes.get(identity(item))
 }
 
-/** A notification names no number, but an issue's or pull request's address ends in one. */
+/**
+ * A notification names no number, but an issue's or pull request's address ends in one: the last
+ * segments of its path, whatever path Forgejo is served under.
+ */
 export const numberIn = (url: string) => {
-  const match = /\/(?:issues|pulls)\/(\d+)(?:[/?#]|$)/.exec(url)
+  const path = URL.canParse(url) ? new URL(url).pathname : ""
+  const match = /\/(?:issues|pulls)\/(\d+)\/?$/.exec(path)
   return match?.[1] === undefined ? null : Number(match[1])
 }
 

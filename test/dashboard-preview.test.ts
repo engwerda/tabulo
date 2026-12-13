@@ -74,9 +74,14 @@ describe("notificationRef", () => {
   it.each([
     ["Issue", "https://forgejo.example/acme/web/issues/12", "acme/web#12"],
     ["Pull", "https://forgejo.example/acme/web/pulls/3#issuecomment-9", "acme/web#3"],
-  ])("names the issue or pull request of a %s notification", (subjectType, url, ref) => {
-    expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBe(ref)
-  })
+    ["Issue", "https://forgejo.example/issues/41/acme/web/issues/9#issuecomment-2", "acme/web#9"],
+    ["Issue", "https://forgejo.example/acme/web/issues/9?page=41", "acme/web#9"],
+  ])(
+    "names the issue or pull request of a %s notification, as %s ends",
+    (subjectType, url, ref) => {
+      expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBe(ref)
+    },
+  )
 
   it.each([
     ["a commit", "Commit", "https://forgejo.example/acme/web/issues/12"],

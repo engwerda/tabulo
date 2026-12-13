@@ -139,8 +139,8 @@ browser; a tab whose session changes to another user reloads.
 A plain click on an item of the review requests, assigned, mentions, or created sections, or on a
 notification about an issue or pull request, opens a preview over the dashboard. A click with a
 modifier key or the middle button still opens Forgejo in a new tab. A notification about a
-commit or a repository, or whose address has no issue or pull request number, links to Forgejo
-only. The address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back
+commit or a repository, or whose address's path does not end in `/issues/` or `/pulls/` and a
+number, links to Forgejo only. The address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back
 closes it and a reload keeps it. The sections are read apart, so after another repository took a
 repository's name they may list issues of both under one name. The history entry a click adds keeps
 the Forgejo id of the row's repository, so the preview shows that row's issue. Its item and Mark
