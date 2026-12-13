@@ -432,11 +432,13 @@ export const buildInsights = (input: InsightsInput): Insights => {
     [item.author, ...item.assignees].some((person) => person.login.toLowerCase() === user)
 
   const repos = input.loaded.map((activity) => {
-    const byNumber = new Map<number, Item>()
+    // Each issue once, by its repository's id and number: the two listings may answer from two
+    // repositories, once another took the name between them.
+    const byIssue = new Map<string, Item>()
     for (const item of [...activity.closed, ...activity.open].map(toItem(activity.repo.name))) {
-      byNumber.set(item.number, item)
+      byIssue.set(`${item.repoId}#${item.number}`, item)
     }
-    const all = [...byNumber.values()]
+    const all = [...byIssue.values()]
     const runs = activity.runs?.map(toRun(activity.repo.name)) ?? null
     return {
       activity,

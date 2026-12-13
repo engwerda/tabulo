@@ -318,6 +318,22 @@ describe("buildInsights", () => {
     expect(attention.map(({ kind, repoId }) => [kind, repoId])).toEqual([["stale_issue", 99]])
   })
 
+  it("counts an issue of each repository its listings answered from, under one number", () => {
+    // The closed listing answered api's #9; the open listing, read after another repository took
+    // api's name, that repository's #9.
+    const closed = issue(9, {
+      created_at: "2026-10-20T08:00:00Z",
+      closed_at: "2026-11-02T08:00:00Z",
+    })
+    const open = issue(9, { repository: { id: 99 }, created_at: "2026-10-21T08:00:00Z" })
+
+    const { tiles } = insights([activity({ closed: [closed], open: [open] })])
+
+    expect(tiles.openIssues.value).toBe(1)
+    expect(tiles.issuesClosed.value).toBe(1)
+    expect(tiles.issuesOpened.value).toBe(2)
+  })
+
   it("reads failing CI from the latest finished run of each workflow on the default branch", () => {
     const failing = (runs: ReadonlyArray<ForgejoActionRun>) => {
       const result = insights([activity({ runs })])
