@@ -433,9 +433,10 @@ the board.
   later, and the page does not show all issues, its notice says "It is in the backlog; the board
   now shows Sprint 4", with Open. The card panel shows and
   sets the issue's sprint and estimate as the board's plan, which the page reads while a panel is
-  open, lists the issue now, whatever a held board shows; until then it shows them as the board read
-  them, and a sprint the plan does not name, as one a newer read of the board put the issue in, as
-  unavailable, never none or another board's. An issue in another board's sprint shows that sprint,
+  open, lists the issue now, whatever a held board shows, under its repository's new name too,
+  by its repository's id and number, never another repository's issue under the card's; until
+  then it shows them as the board read them, and a sprint the plan does not name, as one a newer
+  read of the board put the issue in, as unavailable, never none or another board's. An issue in another board's sprint shows that sprint,
   by name and board as the board's plan names them, which every read of the plan renews, and only
   that board's Plan page, which the panel links to, moves it; its estimate stays the panel's to set.
   A card the member moves out of the sprint leaves the sprint's view at once, as the member's own
