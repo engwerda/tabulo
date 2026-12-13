@@ -1,4 +1,4 @@
-import { DEFAULT_BOARD_ID } from "../../shared/api.ts"
+import { DEFAULT_BOARD_ID, type Org } from "../../shared/api.ts"
 
 /** The views that show one organization's repositories, in navigation order. */
 export const ORG_VIEWS = [
@@ -99,7 +99,12 @@ export const orgViewHref = (view: OrgViewId, scope?: OrgScope): string => {
   if (view === "board" || view === "plan") {
     return boardViewHref(view, scope.org, scope.board ?? DEFAULT_BOARD_ID)
   }
-  const repos = scope.repos ?? []
+  // Epics read the whole organization, so they take no repositories.
+  const repos = view === "epics" ? [] : (scope.repos ?? [])
   const query = repos.length === 0 ? "" : `?${new URLSearchParams({ repos: repos.join(",") })}`
   return `${path}/${encodeURIComponent(scope.org)}${query}`
 }
+
+/** The organization's name as the pages show it: its full name, else the name in its address. */
+export const orgDisplayName = (orgs: ReadonlyArray<Org> | undefined, org: string) =>
+  orgs?.find((candidate) => candidate.name.toLowerCase() === org.toLowerCase())?.fullName || org

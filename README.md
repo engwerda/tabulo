@@ -12,8 +12,9 @@ repository health of chosen repositories.
 Forgejo stays the source of truth. Tabulo signs you in with Forgejo, acts with your own OAuth
 token, and links back to Forgejo for every issue and pull request. It needs no Forgejo plugin,
 no admin rights, and no shared service account. Besides sessions it stores only the plan, which
-orders the board's cards, and the boards, which are saved views; it never creates labels. The epics
-view tracks larger pieces of work through their child issues and pull requests.
+orders the board's cards and holds the backlog, sprints, estimates, and epics, and the boards,
+which are saved views; it never creates labels. Epics track larger pieces of work through their
+issues.
 [docs/spec.md](docs/spec.md) describes the contract.
 
 Tabulo is one Cloudflare Worker that serves both the API and the React app, with sessions in D1.
@@ -175,6 +176,12 @@ keep their order and show first in their columns; every other card follows, newe
 members drag it into place. Board tabs left open across the deploy cannot read the board until
 they are reloaded.
 
+Epics are Tabulo records from this version on, and the Epics page shows only those. Before you
+update past the version that still offers **Import from labels**, have a member of each
+organization import its labeled epics (see [Import epics from labels](#import-epics-from-labels)):
+later versions no longer read epics from labels, and the labels and issues in Forgejo stay as they
+are.
+
 After you change `wrangler.deploy.jsonc`, run `npm run deploy` to apply it. Always deploy with
 `npm run deploy`, which builds first. `npx wrangler deploy` on its own deploys the last build.
 
@@ -330,8 +337,63 @@ longest streaks and your busiest day. Its **Table** button lists the days with c
 
 ## Use the epics view
 
-Add `Type/Epic` (or the full name in `EPIC_LABEL`) to an issue in Forgejo. In its description,
-list its children, one per list item, with or without a checkbox:
+An epic groups the issues of a larger piece of work. Tabulo keeps epics itself, as part of the
+plan: an epic has a title, is open or closed, and holds at most 200 issues, and an issue belongs
+to at most one epic. Everyone who can see the organization reads an epic's title, so keep
+private details out of it.
+
+Open **Epics** and choose an organization. A member adds an epic with **New epic**, and renames,
+closes, reopens, or deletes it from its menu. Deleting an epic keeps its issues and their sprints
+and estimates; they only leave the epic. A closed epic takes no new issues. An organization has
+at most 100 open epics.
+
+To add an issue to an epic, open its preview on the board or the Plan page and choose the epic
+under **Epic**, or choose **None** to take it out. An issue moves out of any other epic when it
+joins one. Choosing an epic for a New issue also adds it to the bottom of the backlog. Board cards
+and plan rows show an issue's epic as a small chip.
+
+Each epic card shows its progress across the default board's columns, how many points of its
+estimates are done, and its issues in the plan's order. Expand a card to see them. Search by
+title, filter by state, and sort by recent updates, completion, or issue count; the address
+keeps them, so you can bookmark or share it. The summary counts open epics that have issues but
+none done as at risk.
+
+Click an issue to preview it in a panel over the page: its description, the latest 20 comments,
+its column, epic, estimate, assignees, and labels. You can comment there. When the last board
+you opened in this tab shows an open issue, **Open on board** opens its card there. The address
+names the preview, so a reload keeps it open and Back closes it. Press `O` to open the issue in
+Forgejo and `Esc` to close the preview. Cmd-click or Ctrl-click, or a middle click, opens Forgejo
+in a new tab instead.
+
+Progress comes from each issue's Forgejo state and the board's column rules. Closed issues count
+as Done, even when closed before the board's Done window. Epics appear while open or closed within
+`BOARD_DONE_DAYS`. An issue in a repository you cannot read counts in the total and shows as
+unavailable, with no name or number. Like the insights, one page load reads at most 800 pages from
+Forgejo. It looks up at most 200 issues on their own per attempt; a load whose token Tabulo
+refreshes midway tries once more, from the pages left. The page says when it did not read every
+issue. The page refreshes every minute.
+
+### Import epics from labels
+
+Earlier versions of Tabulo found epics in Forgejo: an issue with the `Type/Epic` label (or the
+full name in `EPIC_LABEL`) was an epic, and its description and the descriptions that named it
+listed its children. **Import from labels**, on the Epics page, turns those into Tabulo epics.
+Choose up to 20 repositories. Tabulo first shows the epics it would add, marks those from private
+repositories, whose titles everyone who can see the organization will then read, and says how many
+children it could not read. Import adds them and says what it added and skipped. Archived
+repositories can be imported too.
+
+- Each labeled issue, open or closed within `BOARD_DONE_DAYS`, becomes an epic with its title.
+  Importing again keeps the epics it added before and adds new ones, so you can import other
+  repositories later.
+- Pull request children leave their epics: an epic holds only issues.
+- A child that already has an epic keeps it. A child a member removed from an imported epic joins
+  it again when you import again, so Import stays offered when Tabulo finds no new epic.
+- When Forgejo answers in part, the import adds nothing. When Tabulo cannot tell whether an import
+  was saved, it says so and asks you to check the repositories again before you import.
+
+The import reads epics as earlier versions did. In an epic's description, it takes the children
+one per list item, with or without a checkbox:
 
 ```md
 - #12
@@ -342,48 +404,21 @@ list its children, one per list item, with or without a checkbox:
 1. [ ] **#90**: Login page
 ```
 
-Or name the epic in each child's own description: write `Part of #12`, a line `Parent: #12`, or
-a `## Parent` heading followed by `#12`. Tabulo finds these children through the epic's
-timeline in Forgejo, so they show even when the epic's description does not list them. A child
-in another repository writes `Part of owner/repo#12` or the epic's URL: Forgejo records no
-reference for `repo#12`, so Tabulo cannot find that form. Only the child's current description
-counts, outside quotes and code, and `not part of #12`, `Related to #12`, and pull requests do
-not make a child.
+It also takes the issues that name the epic in their own description: `Part of #12`, a line
+`Parent: #12`, or a `## Parent` heading followed by `#12`. Tabulo finds these through the epic's
+timeline in Forgejo. A child in another repository writes `Part of owner/repo#12` or the epic's
+URL: Forgejo records no reference for `repo#12`, so Tabulo cannot find that form. Only the child's
+current description counts, outside quotes and code, and `not part of #12` and `Related to #12`
+do not make a child.
 
 A bare number belongs to the repository of the issue that writes it; `web#34` belongs to the
-same organization. In the epic's description, only the first reference of a list item counts,
-and pull request references count too. Every list counts, so write related or blocking issues as
-sentences, not as items that start with the reference. The one exception is a sub-epic's own
-parent: the issue a `## Parent` heading or a `Parent:` line names is not its child. Write a
-checkbox plainly, as Forgejo shows a checkbox only then: `\[ ]` and `**[ ]**` are text, so their
-items list nothing. Tabulo reads descriptions as CommonMark, as Forgejo renders them, so code,
-HTML comments, and Forgejo dependencies do not create links. An HTML comment that starts a line
-and is never closed hides the rest of the body. Tabulo keeps 200 unique children: the listed
-ones in body order first, then the others oldest first.
-
-Open **Epics**, choose an organization and repositories, then expand a card to see its children.
-The address `/epics/<org>?repos=<repo>,<repo>` keeps your selection, filters, and sort order,
-so you can bookmark or share it. Search by title or reference, filter by state or epic assignee,
-and sort by recent updates, completion, or child count.
-
-Click an epic's title or a child to preview it in a panel over the page: its description, the
-latest 20 comments, its column and assignees, and for an epic its progress, labels, milestone,
-and last update. You can comment there. **Part of** lists the other epics that list the item;
-click one to preview it. When the last board you opened in this tab shows an open issue,
-**Open on board** opens its card there, where you can change its column, assignees, and labels.
-The address names the preview, so a reload keeps it open and Back closes it. Press `O` to open
-the item in Forgejo and `Esc` to close the preview. Cmd-click or Ctrl-click, or a middle click,
-opens Forgejo in a new tab instead.
-
-Progress comes from each child's actual Forgejo state and the board's column rules, regardless
-of its checkbox. Closed children count as Done, even when closed before the board's Done window.
-Epics themselves appear while open or closed within `BOARD_DONE_DAYS`. Unavailable children
-stay in the total and show as unavailable, including references beyond the request's limit of
-200 individual child lookups. Like the insights, one page load reads at most 800 pages from
-Forgejo, and the page says what it did not read when a busy organization needs more, including
-the epics whose linking issues it did not read, as their children may be missing. The
-summary counts open epics that have children but none done as at risk.
-The page refreshes every minute.
+same organization. In the epic's description, only the first reference of a list item counts.
+Every list counts, so related or blocking issues written as items that start with the reference
+become children. The one exception is a sub-epic's own parent: the issue a `## Parent` heading or
+a `Parent:` line names is not its child. `\[ ]` and `**[ ]**` are text, so their items list
+nothing. Tabulo reads descriptions as CommonMark, as Forgejo renders them, so code, HTML comments,
+and Forgejo dependencies do not create links. An HTML comment that starts a line and is never
+closed hides the rest of the body.
 
 ## Search and shortcuts
 

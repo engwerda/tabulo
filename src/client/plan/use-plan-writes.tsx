@@ -1,8 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useSyncExternalStore } from "react"
 import { type IdentityKey, identityKey, type PlanItem } from "../../shared/api.ts"
-import { fetchBoard, fetchPlan, placeIssue, setPoints } from "../api.ts"
+import { fetchBoard, fetchPlan, placeIssue, setEpic, setPoints } from "../api.ts"
 import {
+  epicWrites,
   orgQueue,
   orgReads,
   orgViews,
@@ -17,8 +18,11 @@ import { moveToast } from "../board/card-notices.tsx"
 import { placementOutcome, retryWithheld } from "../board/placement-outcome.ts"
 import { identityOf } from "../board/projection.ts"
 import {
+  type ChosenEpic,
   type IssuePlacement,
+  itemEpic,
   itemEstimate,
+  madeEpic,
   madeEstimate,
   madePlacement,
   type PlaceOrigin,
@@ -30,12 +34,14 @@ import {
 import { sentence } from "../format.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { type ToastInput, useToast } from "../ui/toast.tsx"
+import { epicFailedNotice, epicNotices, epicSavedNotice } from "./epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "./estimate-notices.ts"
 import {
   didNotMoveNotice,
   type FailedPlacement,
   missedAs,
   type NotSent,
+  notChosenNotice,
   notEstimatedNotice,
   placedIssue,
   placementFailedNotice,
@@ -67,14 +73,20 @@ const failedNotices = placementNotices<{ dismiss: () => void }>((notice) => noti
  */
 const estimates = estimateNotices<() => void>((dismiss) => dismiss())
 
+/**
+ * What dismisses the notice of each epic choice that failed, by the issue's identity
+ * (`epicNotices`), which outlives the page that made the choice as an estimate's does.
+ */
+const epicChoices = epicNotices<() => void>((dismiss) => dismiss())
+
 /** The toast key of an issue: a newer toast about it replaces an older one. */
 const aboutIssue = (issue: IdentityKey) => `plan:${issue}`
 
 /**
- * The placements and estimates a page makes of the issues of `board`'s plan, as the Plan page and
- * the board's card panel make them: on the plan as it shows now, with every write of the
- * organization on its way (`shownPlan`), queued behind those writes, and told by the notices both
- * pages share. `landed` learns of an issue an estimate takes out of New.
+ * The placements, estimates, and epic choices a page makes of the issues of `board`'s plan, as the
+ * Plan page and the board's card panel make them: on the plan as it shows now, with every write of
+ * the organization on its way (`shownPlan`), queued behind those writes, and told by the notices
+ * both pages share. `landed` learns of an issue an estimate or epic choice takes out of New.
  */
 export const usePlanWrites = (
   org: string,
@@ -95,7 +107,11 @@ export const usePlanWrites = (
   // issue where the member put it. An estimate that could not be confirmed is said saved, and its
   // notice closes, once a read shows its points, and a saved one someone else changed since is not
   // said again if it comes back.
-  useEffect(() => readPlansInto(queryClient, org, failedNotices, estimates), [queryClient, org])
+  // An epic choice that could not be confirmed says nothing more once a read shows its issue in it.
+  useEffect(
+    () => readPlansInto(queryClient, org, failedNotices, estimates, epicChoices),
+    [queryClient, org],
+  )
 
   /** The plan as the page shows it now, with every write of the organization on its way. */
   const shownPlan = () => orgViews(queryClient, org).plans.get(board)
@@ -247,6 +263,63 @@ export const usePlanWrites = (
     estimate.mutate(madeEstimate(made))
   }
 
+  const chooseEpic = useMutation({
+    // In the one queue with the other writes, as an estimate: a choice for a New issue puts it in
+    // the backlog, and a placement beside it may follow.
+    ...epicWrites(queryClient, org, setEpic, { board: fetchBoard, plan: fetchPlan }, epicChoices),
+    onSuccess: (result, write) => {
+      storePlan(queryClient, org, result)
+      epicChoices.saved(write)
+      const saved = epicSavedNotice(write, result.plan)
+      if (saved === undefined) return
+      toast(moveToast({ ...saved, key: `${aboutIssue(identityKey(write.org, write))}:epic` }))
+    },
+    // The issue shows its epic as the plan has it, as the write leaves the queue. None offers
+    // Retry, as no estimate's does (`epicFailedNotice`).
+    onError: (error, write) => {
+      const newest = orgReads(queryClient, org).known.get(identityOf(write))
+      const outcome = epicChoices.failed(write, error, pendingWrites(queryClient, org), newest)
+      if (outcome === undefined) return
+      const shown = { dismiss: () => {} }
+      shown.dismiss = toast({
+        ...moveToast({
+          ...epicFailedNotice(write, error, outcome),
+          key: `${aboutIssue(identityKey(write.org, write))}:epic`,
+        }),
+        onDismiss: () => epicChoices.gone(write, shown.dismiss),
+      })
+      epicChoices.shown(write, shown.dismiss, outcome)
+    },
+  })
+
+  /**
+   * Puts `picked`, the issue whose preview's epic picker the member opened, in `epic`, or takes it
+   * out of its epic for null, queued behind the organization's other writes; every board and plan
+   * shows it at once, and a New issue moves to the bottom of the backlog (`landed`). Nothing goes,
+   * and a notice says so, when the plan no longer lists that issue under its key (`pickedAs`).
+   */
+  const chooseEpicOf = (picked: PlanItem, epic: ChosenEpic | null) => {
+    const shown = shownPlan()
+    if (shown === undefined) return
+    const item = pickedAs(shown, picked)
+    const issue = identityKey(shown.org, picked)
+    if (item === undefined) {
+      toast(
+        moveToast({
+          ...notChosenNotice(picked, missedAs(shown, picked)),
+          key: `${aboutIssue(issue)}:epic`,
+        }),
+      )
+      return
+    }
+    if (item.plan === null && epic !== null) landed(item.key)
+    const made = itemEpic(shown.org, item, epic)
+    if (!navigator.onLine) {
+      offlineNotice(`The epic of ${made.repo}#${made.number} is saved once you are back online.`)
+    }
+    chooseEpic.mutate(madeEpic(made))
+  }
+
   /**
    * A placement of `picked`, an issue the plan shows, from a drop, its row's menu, or a preview.
    * False when it did not start, as when the plan no longer lists the issue under the key it had
@@ -302,5 +375,5 @@ export const usePlanWrites = (
     sendPlacement(retry, "retry")
   }
 
-  return { news, shownPlan, startPlace, estimateItem }
+  return { news, shownPlan, startPlace, estimateItem, chooseEpic: chooseEpicOf }
 }

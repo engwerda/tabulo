@@ -12,6 +12,7 @@ import {
 } from "react"
 import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
+import { EpicChip } from "../epics/EpicChip.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
 import { pointsLabel } from "../plan/plan-view.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
@@ -283,7 +284,8 @@ const focusNeighbour = (link: HTMLElement, key: string) => {
 
 /**
  * The card's face, shared by the sortable card and the drag overlay: the issue's reference and
- * assignees, its title, then one quiet line of labels, milestone, comments, estimate, and age.
+ * assignees, its title, then one quiet line of its epic, labels, milestone, comments, estimate,
+ * and age.
  */
 const CardFace = ({
   card,
@@ -315,6 +317,7 @@ const CardFace = ({
       </p>
       {/* On a narrow card the details wrap under the labels as one group, with the age. */}
       <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-xs text-zinc-500 dark:text-zinc-400">
+        {card.plan?.epic != null && <EpicChip epic={card.plan.epic} className="max-w-40" />}
         <LabelList labels={card.labels} max={2} compact />
         <span className="ml-auto flex shrink-0 items-center gap-2.5">
           {card.milestone !== null && (

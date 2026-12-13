@@ -20,6 +20,7 @@ import {
   RequestFailed,
   setAssignee,
 } from "../api.ts"
+import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
@@ -318,6 +319,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   )
   const shownBoard = useRef(data)
   shownBoard.current = data
+  const cardEpics = useMemo(() => data?.cards.map((card) => card.plan?.epic) ?? [], [data])
   // While a write is pending its end reads the boards again; an answer read now predates the
   // write and would put a moved card back. With no board loaded there is nothing to put back.
   const refresh = () => {
@@ -699,7 +701,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         : "filters"
 
   /**
-   * The open card's sprint and estimate, which a member sets once the board's plan lists the card;
+   * The open card's sprint, estimate, and epic, which a member sets once the board's plan lists the
+   * card;
    * the panel shows and writes them from the issue as the plan lists it now, whatever a held board
    * shows (`cardPlan`). Until then they show as the board knows them, and a sprint the plan does
    * not list as the page's reads name it.
@@ -716,6 +719,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
         // A picker belongs to one issue, by its identity, so nothing it holds or says reaches
         // another's panel.
         key={identityKey(org, card)}
+        org={data?.org ?? org}
         issue={issue}
         points={points}
         fresh={fresh}
@@ -733,6 +737,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           const target = { _tag: "End", end: pickerEnd(plan, picked, sprint) } as const
           planWrites.startPlace({ key: picked.key, toSprint: sprint, target }, picked)
         }}
+        choosingEpic={queued.some((write) => write._tag === "Epic" && sameIssue(write, issue))}
+        onEpic={planWrites.chooseEpic}
       />
     )
   }
@@ -1324,33 +1330,35 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
             <NoMatches query={boardFilters.text.trim()} onClear={clearFilters} />
           ) : (
             <div ref={columnsArea.ref} {...columnsArea.handlers} className="min-h-0 flex-1">
-              <BoardColumns
-                board={data}
-                unloaded={unloaded}
-                saving={saving}
-                panelOpen={selectedCard !== undefined}
-                visible={visible}
-                hidden={filtered ? "filters" : sprint !== null ? "sprint" : null}
-                viewer={viewer.login}
-                selectedKey={selectedCard?.key ?? null}
-                collapsed={collapsed}
-                onToggleCollapsed={toggleCollapsed}
-                composing={canCreate ? composing : null}
-                onCompose={openComposer}
-                canCreate={canCreate}
-                composer={composerView}
-                actions={actions}
-                hrefBase={hrefBase}
-                onMove={(cardMove) => startMove(cardMove)}
-                onArrange={(key, overKey) =>
-                  arrangeColumns(key, (draft) => dropColumn(draft, key, overKey), "move", "Retry")
-                }
-                columnsLocked={savingSettings}
-                onDragChange={(isDragging) => {
-                  setDragging(isDragging)
-                  if (isDragging) void queryClient.cancelQueries({ queryKey: boardKey })
-                }}
-              />
+              <EpicTwinsProvider org={org} epics={cardEpics} readAt={board.dataUpdatedAt}>
+                <BoardColumns
+                  board={data}
+                  unloaded={unloaded}
+                  saving={saving}
+                  panelOpen={selectedCard !== undefined}
+                  visible={visible}
+                  hidden={filtered ? "filters" : sprint !== null ? "sprint" : null}
+                  viewer={viewer.login}
+                  selectedKey={selectedCard?.key ?? null}
+                  collapsed={collapsed}
+                  onToggleCollapsed={toggleCollapsed}
+                  composing={canCreate ? composing : null}
+                  onCompose={openComposer}
+                  canCreate={canCreate}
+                  composer={composerView}
+                  actions={actions}
+                  hrefBase={hrefBase}
+                  onMove={(cardMove) => startMove(cardMove)}
+                  onArrange={(key, overKey) =>
+                    arrangeColumns(key, (draft) => dropColumn(draft, key, overKey), "move", "Retry")
+                  }
+                  columnsLocked={savingSettings}
+                  onDragChange={(isDragging) => {
+                    setDragging(isDragging)
+                    if (isDragging) void queryClient.cancelQueries({ queryKey: boardKey })
+                  }}
+                />
+              </EpicTwinsProvider>
             </div>
           )}
 

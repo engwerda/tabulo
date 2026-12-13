@@ -1,14 +1,14 @@
 import { Effect, Schema } from "effect"
 import { generateNKeysBetween } from "fractional-indexing"
 import {
-  type Epic,
-  type EpicChild,
-  type Epics,
   EpicTitle,
   type ImportEpicsPreview,
   type ImportEpicsRequest,
   type ImportEpicsResult,
   MAX_EPIC_TITLE,
+  type ParsedEpic,
+  type ParsedEpicChild,
+  type ParsedEpics,
 } from "../shared/api.ts"
 import { rankSuffix } from "../shared/card-order.ts"
 import { cardIssue, cardKey, parseName, requireVisibleMember } from "./board.ts"
@@ -197,7 +197,7 @@ const keepingAnswers = (forgejo: ForgejoClient["Service"]) => {
 const readChildren = (
   token: AccessToken,
   reads: ReturnType<typeof keepingAnswers>,
-  epics: ReadonlyArray<Epic>,
+  epics: ReadonlyArray<ParsedEpic>,
   pool: PageBudget,
 ) =>
   Effect.gen(function* () {
@@ -242,7 +242,7 @@ const readChildren = (
       )),
     ])
     // A child the import did not look up is unavailable when the detector did, and else unread.
-    return (child: EpicChild): ChildRead =>
+    return (child: ParsedEpicChild): ChildRead =>
       child._tag === "Issue"
         ? { _tag: "Read", url: child.url, kind: child.kind }
         : (lookedUp.get(child.ref) ?? (reads.looked(child.ref) ? UNAVAILABLE : UNREAD))
@@ -252,11 +252,11 @@ const readChildren = (
  * Whether the detector read every repository, listing, and timeline it needed. The children it
  * had no lookup left for, the import looks up itself.
  */
-const readWhole = ({ failedRepos, incomplete }: Epics) =>
+const readWhole = ({ failedRepos, incomplete }: ParsedEpics) =>
   failedRepos.length === 0 && incomplete.listings.length === 0 && incomplete.backlinks.length === 0
 
 /** The order in which epics take the children they list: open first, then updated last. */
-const byImportOrder = (a: Epic, b: Epic) =>
+const byImportOrder = (a: ParsedEpic, b: ParsedEpic) =>
   Number(a.state !== "open") - Number(b.state !== "open") ||
   Date.parse(b.updatedAt) - Date.parse(a.updatedAt) ||
   (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)

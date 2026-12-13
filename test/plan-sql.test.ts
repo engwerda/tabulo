@@ -22,6 +22,8 @@ import planPoints from "../docs/planning/sql/statements/plan-points.sql?raw"
 import planPointsClear from "../docs/planning/sql/statements/plan-points-clear.sql?raw"
 import readActiveSprint from "../docs/planning/sql/statements/read-active-sprint.sql?raw"
 import readClosedSprints from "../docs/planning/sql/statements/read-closed-sprints.sql?raw"
+import readEpicIssues from "../docs/planning/sql/statements/read-epic-issues.sql?raw"
+import readEpics from "../docs/planning/sql/statements/read-epics.sql?raw"
 import readLastRank from "../docs/planning/sql/statements/read-last-rank.sql?raw"
 import readOpenEpics from "../docs/planning/sql/statements/read-open-epics.sql?raw"
 import readOpenSprints from "../docs/planning/sql/statements/read-open-sprints.sql?raw"
@@ -69,6 +71,8 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "plan-points-clear": planPointsClear,
   "read-active-sprint": readActiveSprint,
   "read-closed-sprints": readClosedSprints,
+  "read-epic-issues": readEpicIssues,
+  "read-epics": readEpics,
   "read-last-rank": readLastRank,
   "read-open-epics": readOpenEpics,
   "read-open-sprints": readOpenSprints,

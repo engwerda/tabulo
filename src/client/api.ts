@@ -14,11 +14,17 @@ import {
   type CreateBoardRequest,
   type CreateCardRequest,
   CreateCardResult,
+  type CreateEpicRequest,
   type CreateSprintRequest,
   Dashboard,
   DEFAULT_BOARD_ID,
   type DeleteBoardRequest,
+  type DeleteEpicRequest,
+  EpicResult,
   Epics,
+  ImportEpicsPreview,
+  type ImportEpicsRequest,
+  ImportEpicsResult,
   type InsightDays,
   Insights,
   Instance,
@@ -26,6 +32,7 @@ import {
   type MarkNotificationReadRequest,
   type MoveCardRequest,
   MoveCardResult,
+  OpenEpics,
   Org,
   OrgRepo,
   type PlaceIssueRequest,
@@ -35,6 +42,7 @@ import {
   SavedBoardResult,
   SearchResults,
   type SetAssigneeRequest,
+  type SetEpicRequest,
   type SetLabelRequest,
   type SetMilestoneRequest,
   type SetPointsRequest,
@@ -43,6 +51,7 @@ import {
   SprintResult,
   type SprintVersionRequest,
   type UpdateBoardRequest,
+  type UpdateEpicRequest,
   type UpdateSprintRequest,
   User,
 } from "../shared/api.ts"
@@ -85,6 +94,10 @@ const decodeBoard = Schema.decodeUnknownPromise(Board)
 const decodeBoardList = Schema.decodeUnknownPromise(BoardList)
 const decodeSavedBoardResult = Schema.decodeUnknownPromise(SavedBoardResult)
 const decodeEpics = Schema.decodeUnknownPromise(Epics)
+const decodeOpenEpics = Schema.decodeUnknownPromise(OpenEpics)
+const decodeEpicResult = Schema.decodeUnknownPromise(EpicResult)
+const decodeImportPreview = Schema.decodeUnknownPromise(ImportEpicsPreview)
+const decodeImportResult = Schema.decodeUnknownPromise(ImportEpicsResult)
 const decodeMoveCardResult = Schema.decodeUnknownPromise(MoveCardResult)
 const decodeCreateCardResult = Schema.decodeUnknownPromise(CreateCardResult)
 const decodeCardUpdateResult = Schema.decodeUnknownPromise(CardUpdateResult)
@@ -285,10 +298,40 @@ export const fetchSprints = (org: string, board: string): Promise<BoardSprintLis
     decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`)),
   )
 
-export const fetchEpics = async (org: string, repos: ReadonlyArray<string>): Promise<Epics> =>
-  decodeEpics(
-    await requestJson(`/api/epics?${new URLSearchParams({ org, repos: repos.join(",") })}`),
-  )
+/** The organization's open epics and those closed within the Done window, with their issues. */
+export const fetchEpics = async (org: string): Promise<Epics> =>
+  decodeEpics(await requestJson(`/api/epics?${new URLSearchParams({ org })}`))
+
+/** The organization's open epics by title, which an epic picker offers. */
+export const fetchOpenEpics = async (org: string): Promise<OpenEpics> =>
+  decodeOpenEpics(await requestJson(`/api/epics/open?${new URLSearchParams({ org })}`))
+
+export const createEpic = async (request: CreateEpicRequest): Promise<EpicResult["epic"]> =>
+  (await decodeEpicResult(await postJson("/api/epics", request))).epic
+
+export const updateEpic = async (request: UpdateEpicRequest): Promise<EpicResult["epic"]> =>
+  (await decodeEpicResult(await postJson("/api/epics/update", request))).epic
+
+export const deleteEpic = async (request: DeleteEpicRequest): Promise<void> => {
+  await postJson("/api/epics/delete", request)
+}
+
+/** Adds an issue to an epic, or takes it out of its epic with `epic: null`. */
+export const setEpic = async (request: SetEpicRequest): Promise<PlanResult> =>
+  decodePlanResult(await postJson("/api/plan/epic", request))
+
+/** What a dry run of an import would add, without writing. */
+export const previewEpicImport = async (
+  request: Omit<ImportEpicsRequest, "dryRun">,
+): Promise<ImportEpicsPreview> =>
+  decodeImportPreview(await postJson("/api/epics/import", { ...request, dryRun: true }))
+
+/** Imports the parsed epics of the repositories the request names. */
+export const importEpics = async (
+  request: Omit<ImportEpicsRequest, "dryRun">,
+): Promise<ImportEpicsResult> =>
+  decodeImportResult(await postJson("/api/epics/import", { ...request, dryRun: false }))
+
 const decodeSearchResults = Schema.decodeUnknownPromise(SearchResults)
 const decodeInstance = Schema.decodeUnknownPromise(Instance)
 

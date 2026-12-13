@@ -1,13 +1,23 @@
+import { useIsMutating, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type KeyboardEvent, useId, useRef, useState } from "react"
 import { Link } from "wouter"
 import { MAX_POINTS, type PlanItem, type Sprint } from "../../shared/api.ts"
+import { fetchOpenEpics } from "../api.ts"
+import { enterOpenEpics } from "../board/board-sync.ts"
+import { boardWriteKey } from "../board/board-view.ts"
 import type { IssueSprint } from "../board/card-plan.ts"
+import type { ChosenEpic } from "../board/writes.ts"
+import { epicChoices } from "../epics/epics-view.ts"
 import { Property } from "../issue/IssuePanel.tsx"
+import { orgViewHref } from "../scope/views.ts"
+import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { BacklogAddIcon, ChevronDownIcon, EnterIcon, RefreshIcon, XIcon } from "../ui/icons.tsx"
 import { inputClass, MenuOption, Popover, propertyTrigger } from "../ui/primitives.tsx"
+import { SearchField } from "../ui/SearchField.tsx"
 import {
   COMMON_POINTS,
   isNewSprint,
+  openEpicsRead,
   type PointsChoice,
   parsePoints,
   pointsChoice,
@@ -389,6 +399,223 @@ const SprintPicker = ({
   )
 }
 
+/** An epic as the trigger and the read-only row show it: its title, which a long one truncates. */
+const EpicValue = ({ epic }: { epic: ChosenEpic | null }) =>
+  epic === null ? (
+    <span className={muted}>None</span>
+  ) : (
+    <span title={epic.title} className="truncate font-medium text-zinc-900 dark:text-zinc-50">
+      {epic.title}
+    </span>
+  )
+
+/** The open epics a picker offers (`openEpicsRead`), settled while no write is pending. */
+const openEpicsQuery = (org: string, settled: boolean) =>
+  openEpicsRead(org, settled, () => fetchOpenEpics(org))
+
+/**
+ * The epic the issue is in, as a picker that reads as its value: none, or one of the
+ * organization's open epics (`GET /api/epics/open`), read when it opens and as its page refreshes
+ * while it is open, or once the organization's write on its way ends (`enterOpenEpics`), which the
+ * search narrows by title. Choosing one puts the issue in it, which
+ * takes it out of any other; None takes it out.
+ */
+const EpicPicker = ({
+  org,
+  issue,
+  epic,
+  fresh,
+  choosing,
+  onEpic,
+}: {
+  org: string
+  /** The issue the preview shows. */
+  issue: PlanItem
+  epic: ChosenEpic | null
+  /** The issue is New, so an epic puts it in the backlog, and None changes nothing. */
+  fresh: boolean
+  /** Whether an epic choice for the issue is on its way. */
+  choosing: boolean
+  /** Puts `picked`, the issue the picker was opened on, in `epic`, or in none for null. */
+  onEpic: (picked: PlanItem, epic: ChosenEpic | null) => void
+}) => {
+  const queryClient = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [search, setSearch] = useState("")
+  const openedOn = useOpenedOn(issue, open)
+  const choose = (choice: ChosenEpic | null, close: () => void) => {
+    close()
+    if ((choice?.id ?? null) !== (epic?.id ?? null)) onEpic(openedOn.current, choice)
+  }
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) enterOpenEpics(queryClient, org, () => fetchOpenEpics(org))
+          setOpen(next)
+          if (!next) setSearch("")
+        }}
+        chevron={false}
+        accessibleLabel={`Epic: ${epic?.title ?? "none"}. Change`}
+        triggerClass={propertyTrigger}
+        containerClass="relative min-w-0"
+        panelClass="w-72 p-1.5"
+        label={
+          <>
+            <EpicValue epic={epic} />
+            <ChevronDownIcon className={`size-3.5 shrink-0 ${muted}`} />
+          </>
+        }
+      >
+        {(close) => (
+          <EpicChoices
+            org={org}
+            epic={epic}
+            fresh={fresh}
+            search={search}
+            onSearch={setSearch}
+            onChoose={(choice) => choose(choice, close)}
+            close={close}
+          />
+        )}
+      </Popover>
+      {choosing && (
+        <span aria-hidden="true" className={`flex items-center gap-1 text-2xs ${muted}`}>
+          <RefreshIcon className="size-3 animate-spin" />
+          Saving
+        </span>
+      )}
+      <span className="sr-only" aria-live="polite">
+        {choosing ? "Saving the epic" : ""}
+      </span>
+    </span>
+  )
+}
+
+/**
+ * The open epics an epic picker offers, read while it is open, and again as its page refreshes
+ * while no write of the organization is pending (`openEpicsRead`), with None and the search.
+ */
+const EpicChoices = ({
+  org,
+  epic,
+  fresh,
+  search,
+  onSearch,
+  onChoose,
+  close,
+}: {
+  org: string
+  epic: ChosenEpic | null
+  fresh: boolean
+  search: string
+  onSearch: (search: string) => void
+  onChoose: (choice: ChosenEpic | null) => void
+  close: () => void
+}) => {
+  const settled = useIsMutating({ mutationKey: boardWriteKey(org) }) === 0
+  const epics = useQuery(openEpicsQuery(org, settled))
+  const text = search.trim()
+  const listed = epics.data?.epics ?? []
+  const { unlisted, shown } = epicChoices(listed, epic, search)
+  if (epics.isError && epics.data === undefined) {
+    return (
+      <ErrorNotice
+        bare
+        title="Could not load the epics"
+        onRetry={settled ? () => void epics.refetch() : undefined}
+        retrying={epics.isFetching}
+        className="p-1.5 [&>button]:ml-11"
+      >
+        {epics.error.message}
+      </ErrorNotice>
+    )
+  }
+  return (
+    <>
+      <SearchField
+        label="Search epics"
+        value={search}
+        onChange={onSearch}
+        inMenu
+        className="mb-1"
+      />
+      <div role="menu" aria-label="Epic" className="scroll-thin max-h-72 overflow-y-auto">
+        {text === "" && (
+          <MenuOption
+            selected={!fresh && epic === null}
+            onSelect={() => (fresh ? close() : onChoose(null))}
+          >
+            <span className={muted}>None</span>
+          </MenuOption>
+        )}
+        {epics.isPending && (
+          <div role="status" className="space-y-1 p-1">
+            <span className="sr-only">Loading epics</span>
+            {["w-3/5", "w-4/5", "w-2/5"].map((width) => (
+              <div key={width} className="flex h-8 items-center px-1 pointer-coarse:h-11">
+                <span
+                  className={`h-3 animate-shimmer rounded bg-zinc-200 dark:bg-zinc-800 ${width}`}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+        {unlisted !== null && epics.data !== undefined && text === "" && (
+          <MenuOption selected disabled onSelect={close}>
+            <span className="flex min-w-0 flex-col">
+              <span className="truncate">{unlisted.title}</span>
+              <span className={`text-xs ${muted}`}>{unlisted.said}</span>
+            </span>
+          </MenuOption>
+        )}
+        {shown.map((choice) => (
+          <MenuOption
+            key={choice.id}
+            selected={choice.id === epic?.id}
+            onSelect={() => onChoose(choice)}
+          >
+            <span title={choice.title} className="min-w-0 flex-1 truncate">
+              {choice.title}
+            </span>
+            {choice.twin && (
+              <span className={`shrink-0 text-xs tabular-nums ${muted}`}>
+                <span className="sr-only">, epic </span>
+                <span aria-hidden="true">#</span>
+                {choice.id}
+              </span>
+            )}
+          </MenuOption>
+        ))}
+      </div>
+      {epics.data !== undefined && listed.length === 0 ? (
+        <p className={`px-2 py-1.5 text-xs ${muted}`}>
+          {org} has no open epics.{" "}
+          <Link
+            href={orgViewHref("epics", { org })}
+            className="rounded-sm font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+          >
+            Add one on the Epics page
+          </Link>
+          .
+        </p>
+      ) : (
+        epics.data !== undefined &&
+        shown.length === 0 && (
+          <p className={`px-2 py-1.5 text-sm ${muted}`}>No open epic matches.</p>
+        )
+      )}
+      {fresh && (
+        <p className="mt-1.5 flex items-start gap-2 rounded-lg bg-indigo-50/70 px-2 py-1.5 text-xs text-indigo-900 dark:bg-indigo-500/10 dark:text-indigo-200">
+          <BacklogAddIcon className="mt-px size-3.5 shrink-0" />
+          An epic adds it to the bottom of the backlog.
+        </p>
+      )}
+    </>
+  )
+}
+
 const SprintValue = ({ sprint }: { sprint: Sprint | undefined }) =>
   sprint === undefined ? (
     <span className={muted}>None</span>
@@ -435,6 +662,7 @@ const OutsideSprint = ({
   )
 
 type PlanPropertiesProps = {
+  readonly org: string
   /** The issue the preview shows, which a picker keeps from its opening. */
   readonly issue: PlanItem
   /** The issue's estimate, or null without one. */
@@ -464,14 +692,19 @@ type PlanPropertiesProps = {
    * Moves `picked`, the issue the picker was opened on, to `sprint`, or to the backlog for null.
    */
   readonly onSprint: (picked: PlanItem, sprint: number | null) => void
+  /** Whether an epic choice for the issue is on its way. */
+  readonly choosingEpic: boolean
+  /** Puts `picked`, the issue the picker was opened on, in `epic`, or in none for null. */
+  readonly onEpic: (picked: PlanItem, epic: ChosenEpic | null) => void
 }
 
 /**
  * The issue's plan as its preview shows it beside the description, besides its place: its
- * estimate and its sprint, which a member changes here unless the board's plan does not list the
- * sprint. A board without sprints shows no sprint for an issue in none.
+ * sprint, its estimate, and its epic, which a member changes here unless the board's plan does not
+ * list the sprint. A board without sprints shows no sprint for an issue in none.
  */
 export const PlanProperties = ({
+  org,
   issue,
   points,
   fresh,
@@ -484,6 +717,8 @@ export const PlanProperties = ({
   sprintHints,
   movable,
   onSprint,
+  choosingEpic,
+  onEpic,
 }: PlanPropertiesProps) => (
   <>
     {(sprint._tag !== "Board" || sprint.id !== null || sprints.length > 0) && (
@@ -515,6 +750,22 @@ export const PlanProperties = ({
       said={said}
       onEstimate={onEstimate}
     />
+    <Property name="Epic">
+      {editable ? (
+        <EpicPicker
+          org={org}
+          issue={issue}
+          epic={issue.plan?.epic ?? null}
+          fresh={fresh}
+          choosing={choosingEpic}
+          onEpic={onEpic}
+        />
+      ) : (
+        <span className="block min-w-0 px-1.5 py-1">
+          <EpicValue epic={issue.plan?.epic ?? null} />
+        </span>
+      )}
+    </Property>
   </>
 )
 

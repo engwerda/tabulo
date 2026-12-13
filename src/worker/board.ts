@@ -241,6 +241,14 @@ export const toSprint = (
   done: SprintTotals | null = null,
 ): Sprint => ({ id, board, name, startsOn, endsOn, state, version, done })
 
+/** The issue's labels as a card shows them: every one but the status labels. */
+export const cardLabels = (layout: BoardLayout, issue: ForgejoRepoIssue) =>
+  issue.labels.filter((label) => !layout.isColumnLabel(label)).map(toBoardLabel)
+
+/** The issue's assignees as a card shows them. */
+export const cardAssignees = (issue: ForgejoRepoIssue) =>
+  (issue.assignees ?? []).map(({ login, avatar_url }) => ({ login, avatarUrl: avatar_url }))
+
 /** A card's fields from Forgejo, without its plan. */
 export const toBoardCard = (
   layout: BoardLayout,
@@ -255,11 +263,8 @@ export const toBoardCard = (
   title: issue.title,
   url: issue.html_url,
   state: issue.state,
-  labels: issue.labels.filter((label) => !layout.isColumnLabel(label)).map(toBoardLabel),
-  assignees: (issue.assignees ?? []).map(({ login, avatar_url }) => ({
-    login,
-    avatarUrl: avatar_url,
-  })),
+  labels: cardLabels(layout, issue),
+  assignees: cardAssignees(issue),
   milestone: issue.milestone?.title ?? null,
   author: { login: issue.user.login, avatarUrl: issue.user.avatar_url },
   comments: issue.comments,

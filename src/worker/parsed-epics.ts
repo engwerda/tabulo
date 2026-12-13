@@ -1,5 +1,10 @@
 import { Clock, Context, Effect } from "effect"
-import type { Epic, EpicChild, Epics, IncompleteEpicListing } from "../shared/api.ts"
+import type {
+  IncompleteEpicListing,
+  ParsedEpic,
+  ParsedEpicChild,
+  ParsedEpics,
+} from "../shared/api.ts"
 import {
   BoardConfig,
   boardLayout,
@@ -208,7 +213,7 @@ export const loadEpics = Effect.fn("loadEpics")(function* (
       .filter(({ ref }) => !known.has(ref))
       .map((ref) => [ref.ref, ref]),
   )
-  const toChild = (ref: EpicReference, issue: ForgejoRepoIssue): EpicChild => ({
+  const toChild = (ref: EpicReference, issue: ForgejoRepoIssue): ParsedEpicChild => ({
     _tag: "Issue",
     key: ref.ref,
     repo: issue.repository.full_name,
@@ -236,7 +241,7 @@ export const loadEpics = Effect.fn("loadEpics")(function* (
           Effect.catchTag(["ForgejoForbidden", "ForgejoNotFound"], () =>
             Effect.succeed([
               ref.ref,
-              { _tag: "Unavailable", ref: ref.ref } satisfies EpicChild,
+              { _tag: "Unavailable", ref: ref.ref } satisfies ParsedEpicChild,
             ] as const),
           ),
         ),
@@ -247,13 +252,13 @@ export const loadEpics = Effect.fn("loadEpics")(function* (
     org: query.org,
     repos: query.repos,
     columns: layout.columns,
-    epics: epics.map(({ repo, issue, refs }): Epic => {
+    epics: epics.map(({ repo, issue, refs }): ParsedEpic => {
       const {
         closedAt: _closedAt,
         readOnlyReason: _readOnlyReason,
         ...card
       } = toBoardCard(layout, query.org, repo, issue)
-      const children = refs.map((ref): EpicChild => {
+      const children = refs.map((ref): ParsedEpicChild => {
         const local = known.get(ref.ref)
         return local === undefined
           ? (resolved.get(ref.ref) ?? { _tag: "Unavailable", ref: ref.ref })
@@ -282,5 +287,5 @@ export const loadEpics = Effect.fn("loadEpics")(function* (
         timeline.complete ? [] : [{ repo: repo.name, number: issue.number }],
       ),
     },
-  } satisfies Epics
+  } satisfies ParsedEpics
 })

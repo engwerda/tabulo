@@ -13,6 +13,7 @@ import {
   type PlanItem,
   planList,
   type SavedBoard,
+  type SetEpicRequest,
   type SetPointsRequest,
   type Sprint,
   type SprintDeleted,
@@ -38,14 +39,25 @@ import {
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 
 // A write on its way, from when the member makes it to what it sends when its turn comes: card
-// moves, new issues, Plan page placements, and estimates, which share one queue per organization.
+// moves, new issues, Plan page placements, estimates, and epic choices, which share one queue per
+// organization.
 
 /**
  * A write on its way that changes the organization's plans: a card move, a new issue, a Plan page
- * placement, or an estimate. They go in one queue per organization, in the order the member made
- * them.
+ * placement, an estimate, or an issue's epic. They go in one queue per organization, in the order
+ * the member made them.
  */
-export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite | PointsWrite
+export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite | PointsWrite | EpicWrite
+
+/**
+ * A write of one field of an issue's plan, set in its preview: its estimate or its epic. It names
+ * no board and no neighbour, and gives an issue without a plan one after every other plan.
+ */
+export type FieldWrite = PointsWrite | EpicWrite
+
+/** Whether `write` sets one field of its issue's plan, and so names no board (`FieldWrite`). */
+export const isFieldWrite = (write: OrgWrite): write is FieldWrite =>
+  write._tag === "Points" || write._tag === "Epic"
 
 /**
  * A change of a board on its way, which the member made after the first `after` writes: a save of
@@ -890,6 +902,69 @@ export const sentEstimate = ({
 export const estimatedAgain = (write: PointsWrite, pending: ReadonlyArray<OrgWrite>) =>
   pending.some((other) => other !== write && other._tag === "Points" && sameIssue(other, write))
 
+/** An epic as an issue's plan names it, and as the picker lists it: its id and its title. */
+export type ChosenEpic = { readonly id: number; readonly title: string }
+
+/**
+ * An issue's epic on its way to the server, as the member chose it in the issue's preview. Like an
+ * estimate it names no board and no neighbour: the server stores it on the issue's plan, and gives
+ * an issue without a plan one after every other plan of the organization.
+ */
+export type EpicWrite = {
+  readonly _tag: "Epic"
+  readonly org: string
+  /** The issue's card key. */
+  readonly key: string
+  readonly repo: string
+  readonly number: number
+  /** Its repository's Forgejo id as the member saw it, which the server compares. */
+  readonly repoId: number
+  /**
+   * The epic as the picker listed it, whose title the issue shows until the server answers, or
+   * null to take the issue out of its epic.
+   */
+  readonly epic: ChosenEpic | null
+  /** Whether the member saw the issue without a plan, so the epic puts it in the backlog. */
+  readonly fromNew: boolean
+}
+
+/** What an epic choice names: the issue as the member saw it, and the epic. */
+export type IssueEpic = Omit<EpicWrite, "_tag">
+
+/** The epic a member chooses for `item`, an issue a plan of `org` shows. */
+export const itemEpic = (
+  org: string,
+  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
+  epic: ChosenEpic | null,
+): IssueEpic => ({
+  org,
+  key: item.key,
+  repo: item.repo,
+  number: item.number,
+  repoId: item.repoId,
+  epic,
+  fromNew: item.plan === null,
+})
+
+/** The epic choice a member makes, which goes in the organization's queue. */
+export const madeEpic = (choice: IssueEpic): EpicWrite => ({ _tag: "Epic", ...choice })
+
+/** What an epic choice sends when its turn comes: the issue and the epic's id. */
+export const sentEpic = ({ org, repo, number, repoId, epic }: EpicWrite): SetEpicRequest => ({
+  org,
+  repo,
+  number,
+  repoId,
+  epic: epic?.id ?? null,
+})
+
+/**
+ * Whether a later epic choice for the same issue (`sameIssue`) is on its way, so that one decides
+ * its epic and a failure of `write` needs no notice.
+ */
+export const epicChosenAgain = (write: EpicWrite, pending: ReadonlyArray<OrgWrite>) =>
+  pending.some((other) => other !== write && other._tag === "Epic" && sameIssue(other, write))
+
 /**
  * `write` as it shows once the new issues it was dropped beside have their keys: the projection
  * places it among the cards the server answered with those keys.
@@ -902,8 +977,8 @@ export const withSavedKeys = (write: OrgWrite, created: ReadonlyMap<string, stri
       : write
 
 /**
- * The issue a write moves, places, creates, or estimates, under the key it shows with until it is
- * saved.
+ * The issue a write moves, places, creates, estimates, or adds to an epic, under the key it shows
+ * with until it is saved.
  */
 export const writtenKey = (write: OrgWrite) =>
   write._tag === "Move"
@@ -923,6 +998,9 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
   if (neighbour._tag === "Points") {
     return `It was placed next to ${issue}, whose estimate could not be saved.`
   }
+  if (neighbour._tag === "Epic") {
+    return `It was placed next to ${issue}, whose epic could not be saved.`
+  }
   return outcome === "failed"
     ? `It was placed next to ${issue}, which could not be saved.`
     : `It was placed next to ${issue}, whose place in the column was not saved.`
@@ -938,11 +1016,11 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
  * or new issue that put it in its column, and the last write that ranked it there, on a board and a
  * plan alike. When an earlier write of the issue failed before the drop, the page
  * showed the issue where the writes after it put it, so the drop rests on those. A write to an end,
- * a new issue, and an estimate name no neighbour, so they always go. The projection leaves out what
+ * a new issue, an estimate, and an epic choice name no neighbour, so they always go. The projection leaves out what
  * this refuses, so a refused write shows where it stays as soon as the write it rests on ends.
  */
 export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
-  if (write._tag === "Create" || write._tag === "Points") return undefined
+  if (write._tag === "Create" || isFieldWrite(write)) return undefined
   if (write._tag === "Move") {
     const after = earlierMoves(write).find((earlier) => failed.has(earlier))
     const reason = after === undefined ? undefined : failed.get(after)

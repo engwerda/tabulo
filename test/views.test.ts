@@ -4,6 +4,7 @@ import {
   boardViewHref,
   canonicalBoardHref,
   ORG_VIEWS,
+  orgDisplayName,
   orgViewHref,
 } from "../src/client/scope/views.ts"
 
@@ -82,19 +83,31 @@ describe("orgViewHref", () => {
     expect(ORG_VIEWS.map((view) => view.id)).toEqual(["board", "plan", "insights", "epics"])
   })
 
-  it("opens an organization's board or plan, or its insights and epics with the chosen repositories", () => {
+  it("opens an organization's board or plan, its insights with the chosen repositories, or its epics", () => {
     const scope = { org: "acme", repos: ["api", "web"], board: "k3x9q2m7" }
     expect(orgViewHref("board", scope)).toBe("/board/acme/k3x9q2m7")
     expect(orgViewHref("board", { org: "acme" })).toBe("/board/acme")
     expect(orgViewHref("plan", { org: "acme", board: "team0001" })).toBe("/plan/acme/team0001")
     expect(orgViewHref("plan", { org: "acme" })).toBe("/plan/acme")
     expect(orgViewHref("insights", scope)).toBe("/insights/acme?repos=api%2Cweb")
-    expect(orgViewHref("epics", { org: "acme", repos: [] })).toBe("/epics/acme")
+    expect(orgViewHref("epics", scope)).toBe("/epics/acme")
   })
 
   it("opens a view's organization picker without a scope", () => {
     expect(orgViewHref("board")).toBe("/board")
     expect(orgViewHref("plan")).toBe("/plan")
     expect(orgViewHref("insights")).toBe("/insights")
+  })
+})
+
+describe("an organization's name", () => {
+  it("shows its full name, and the name in its address while the full name is unknown or empty", () => {
+    const orgs = [
+      { name: "acme", fullName: "Acme Corporation", avatarUrl: "" },
+      { name: "globex", fullName: "", avatarUrl: "" },
+    ]
+    expect(orgDisplayName(orgs, "ACME")).toBe("Acme Corporation")
+    expect(orgDisplayName(orgs, "globex")).toBe("globex")
+    expect(orgDisplayName(undefined, "acme")).toBe("acme")
   })
 })

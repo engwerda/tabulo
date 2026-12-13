@@ -103,6 +103,26 @@ export const notEstimatedNotice = (
 })
 
 /**
+ * What the page says when it sends no epic choice for `picked`, the issue whose preview's picker
+ * the member opened, as the plan no longer lists it under its key (`NotSent`).
+ */
+export const notChosenNotice = (
+  picked: PickedIssue,
+  why: Exclude<NotSent, "around">,
+): PlacementNotice => ({
+  tone: "warning",
+  title: {
+    before: "The epic of ",
+    issue: { repo: picked.repo, number: picked.number },
+    after: " was not saved",
+  },
+  detail:
+    why === "changed"
+      ? "It changed while you chose its epic, so nothing was saved. Choose it again."
+      : NO_LONGER_LISTED,
+})
+
+/**
  * What a placement's Retry says when the sprint it would go into or out of is gone, whoever deleted
  * or closed it, or is being deleted or closed by the member's write on its way.
  */

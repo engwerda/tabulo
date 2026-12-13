@@ -13,8 +13,9 @@ import type { BoardColumn } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import type { ShownCard } from "../board/board-view.ts"
+import { type ChipLink, EpicChip } from "../epics/EpicChip.tsx"
 import { absoluteTime, shortAge } from "../format.ts"
-import { type OpenPreview, previewLink } from "../issue/use-issue-preview.tsx"
+import { type OpenPreview, opensPreview, previewLink } from "../issue/use-issue-preview.tsx"
 import {
   ArchiveIcon,
   ArrowDownIcon,
@@ -305,8 +306,8 @@ const pointsWords = (plan: ShownCard["plan"]) =>
 
 /**
  * The row's face, shared by the sortable row and the drag overlay: a glyph, the title, then the
- * quiet line of the reference, the status unless it is Todo, the age, the comments, and the
- * labels, with the assignees, the estimate, and the tools at the end.
+ * quiet line of the reference, the status unless it is Todo, the age, the comments, the epic, and
+ * the labels, with the assignees, the estimate, and the tools at the end.
  */
 const RowFace = ({
   item,
@@ -315,6 +316,7 @@ const RowFace = ({
   glyph,
   title,
   tools,
+  chipLink,
 }: {
   item: ShownCard
   column: BoardColumn | undefined
@@ -323,6 +325,8 @@ const RowFace = ({
   title: ReactNode
   /** Controls after the assignees, such as the row's menu. */
   tools?: ReactNode
+  /** Where the epic chip, above the row's link, goes: where the row's link goes. */
+  chipLink?: ChipLink | undefined
 }) => (
   <>
     {glyph}
@@ -365,6 +369,11 @@ const RowFace = ({
             <CommentIcon className="size-3.5" />
             {item.comments}
             <span className="sr-only">{item.comments === 1 ? " comment" : " comments"}</span>
+          </MetaPart>
+        )}
+        {item.plan?.epic != null && (
+          <MetaPart>
+            <EpicChip epic={item.plan.epic} link={chipLink} className="max-w-48" />
           </MetaPart>
         )}
         {item.labels.length > 0 && (
@@ -503,6 +512,18 @@ const RowContents = memo(function RowContents({
       item={item}
       column={column}
       showRepo={showRepo}
+      chipLink={{
+        href: item.url,
+        // A plain click opens the row's preview, from the row's link, as a click on the link does.
+        onClick:
+          ref === null
+            ? undefined
+            : (event) => {
+                if (!opensPreview(event) || link.current === null) return
+                event.preventDefault()
+                actions.preview(ref, link.current)
+              },
+      }}
       glyph={<RowGlyph item={item} arrangeable={arrangeable} movable={movable} />}
       title={
         <a

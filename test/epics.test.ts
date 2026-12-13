@@ -1,14 +1,11 @@
 import { env } from "cloudflare:workers"
 import { Schema } from "effect"
+import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
-import { Epics } from "../src/shared/api.ts"
+import { epicPreviewMiss, findEpicPreview } from "../src/client/epics/epics-view.ts"
+import { type EpicResult, Epics } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import {
-  createFakeForgejo,
-  type FakeForgejoFixtures,
-  type FakeIssue,
-  type FakeTimelineEvent,
-} from "./fake-forgejo.ts"
+import { createFakeForgejo, type FakeForgejoFixtures, type FakeOrg } from "./fake-forgejo.ts"
 import {
   acme,
   boardIssue,
@@ -16,222 +13,166 @@ import {
   epicLabel,
   grace,
   inProgress,
-  label,
-  referencedBy,
-  repoLabel,
+  outsider,
   review,
 } from "./fixtures.ts"
 import { postJson, signIn, tabulo } from "./harness.ts"
+import { clearPlanTables, PLAN_REPO_IDS, planOrg } from "./plan-session.ts"
 
-beforeEach(async () => {
-  await env.DB.batch([
-    env.DB.prepare("DELETE FROM sessions"),
-    env.DB.prepare("DELETE FROM oauth_states"),
-    env.DB.prepare("DELETE FROM issue_plans"),
-    env.DB.prepare("DELETE FROM boards"),
-  ])
-})
+beforeEach(clearPlanTables)
 
-const epicOrg = () =>
-  acme([
-    boardRepo("api", {
-      issues: [
-        boardIssue("api", 1, {
-          title: "Ship the platform",
-          labels: [epicLabel, inProgress],
-          body: "- [x] #2\n- [ ] #3\n- [ ] web#4\n- [ ] partners/sdk#5\n- [ ] #6\n- [ ] hidden#7\n- [ ] forbidden#8\n- [x] #2",
-          assignees: [grace],
-          milestone: { id: 1, title: "v1", state: "open" },
-        }),
-        boardIssue("api", 2, { labels: [repoLabel("api", 101, inProgress.name, "aaaaaa", false)] }),
-        boardIssue("api", 3, {
-          state: "closed",
-          closed_at: "2026-09-01T00:00:00Z",
-          updated_at: "2026-09-01T00:00:00Z",
-        }),
-        boardIssue("api", 6, {
-          title: "Release PR",
-          pull_request: { merged: false, draft: false, html_url: "" },
-        }),
-        boardIssue("api", 10, {
-          labels: [epicLabel],
-          state: "closed",
-          closed_at: "2026-11-05T00:00:00Z",
-          updated_at: "2026-11-05T00:00:00Z",
-        }),
-        boardIssue("api", 11, {
-          labels: [epicLabel],
-          state: "closed",
-          closed_at: "2026-09-01T00:00:00Z",
-          updated_at: "2026-11-06T00:00:00Z",
-        }),
-        boardIssue("api", 12, { labels: [epicLabel], body: null }),
-        boardIssue("api", 13, {
-          labels: [epicLabel],
-          pull_request: { merged: false, draft: false, html_url: "" },
-        }),
-      ],
-    }),
-    boardRepo("web", { issues: [boardIssue("web", 4, { labels: [review] })] }),
-    boardRepo("broken", { failIssueListing: true }),
-  ])
+const DAY = 24 * 60 * 60 * 1000
 
-const fixtures = (): Partial<FakeForgejoFixtures> => ({
-  orgs: [
-    epicOrg(),
-    {
-      ...acme([
-        boardRepo("sdk", {
-          issues: [
-            boardIssue("sdk", 5, {
-              repository: { id: 100, name: "sdk", owner: "partners", full_name: "partners/sdk" },
-            }),
-          ],
-        }),
-      ]),
-      name: "partners",
+/** Globex, a second organization of which ada and grace are members. */
+const globex = (): FakeOrg => ({ ...acme([]), name: "globex", full_name: "Globex" })
+
+const setup = async (fixtures: Partial<FakeForgejoFixtures> = {}) => {
+  const forgejo = createFakeForgejo({
+    orgs: [planOrg(), globex()],
+    otherUsers: [grace, outsider],
+    ...fixtures,
+  })
+  const time = createFakeClock()
+  const hooks: { afterResponse?: ((path: string) => void) | undefined } = {}
+  const call = tabulo(
+    async (request) => {
+      const response = await forgejo.fetch(request)
+      hooks.afterResponse?.(new URL(request.url).pathname)
+      return response
     },
-  ],
-  intercept: (_, path) =>
-    path.includes("/forbidden/") ? new Response(null, { status: 403 }) : undefined,
-})
-
-// Requests that take a page from the budget: organization labels, listings, epic timelines, and
-// child lookups.
-const PAGE_READ = /\/labels$|\/issues(\/\d+)?$|\/timeline$/
-
-const TOO_MANY_PAGES = {
-  error: "Too many Forgejo pages for one request; choose fewer repositories",
-  code: "page_budget_exhausted",
-}
-
-/** Plain labels that fill an organization's label list up to `count`. */
-const filler = (count: number) =>
-  Array.from({ length: count }, (_, i) => label(1000 + i, `Area/${i}`, "ededed", false))
-
-/** Twenty repositories of `open` and `closed` issues; r0#1 is an epic with 200 external children. */
-const crowdedOrg = (open: number, closed: number, listed = 200) => {
-  const names = Array.from({ length: 20 }, (_, i) => `r${i}`)
-  const repos = names.map((name) =>
-    boardRepo(name, {
-      issues: Array.from({ length: open + closed }, (_, i) =>
-        boardIssue(
-          name,
-          i + 1,
-          i < open
-            ? {}
-            : {
-                state: "closed",
-                closed_at: "2026-11-01T00:00:00Z",
-                updated_at: "2026-11-01T00:00:00Z",
-              },
-        ),
-      ),
-    }),
+    { clock: time.clock },
   )
-  const epic = repos[0]?.issues[0]
-  if (epic !== undefined) {
-    epic.labels = [epicLabel]
-    epic.body = Array.from({ length: listed }, (_, i) => `- [ ] external#${i + 1}`).join("\n")
+  const cookies = {
+    ada: await signIn(call, forgejo),
+    grace: await signIn(call, forgejo, "grace"),
   }
-  return { names, org: acme(repos) }
+  const get = (path: string, cookie = cookies.ada) => call(path, { headers: { cookie } })
+  const post = (path: string, body: unknown, cookie = cookies.ada) =>
+    postJson(call, cookie, path, body)
+  const addEpic = async (title: string) => {
+    const response = await post("/api/epics", { org: "acme", title })
+    expect(response.status).toBe(200)
+    return ((await response.json()) as EpicResult).epic
+  }
+  const repoId = (repo: string) => PLAN_REPO_IDS[repo] ?? forgejo.repo("acme", repo).id
+  const addTo = async (epic: number, repo: string, number: number) => {
+    const response = await post("/api/plan/epic", {
+      org: "acme",
+      repo,
+      number,
+      repoId: repoId(repo),
+      epic,
+    })
+    expect(response.status, `${repo}#${number} joins epic ${epic}`).toBe(200)
+  }
+  const estimate = async (repo: string, number: number, points: number) => {
+    const response = await post("/api/plan/points", {
+      org: "acme",
+      repo,
+      number,
+      repoId: repoId(repo),
+      points,
+    })
+    expect(response.status).toBe(200)
+  }
+  const readEpics = async (cookie = cookies.ada) => {
+    const response = await get("/api/epics?org=acme", cookie)
+    expect(response.status, "the epics read succeeds").toBe(200)
+    const text = await response.text()
+    return { data: Schema.decodeUnknownSync(Epics)(JSON.parse(text)), text }
+  }
+  return { forgejo, time, hooks, cookies, get, post, addEpic, addTo, estimate, readEpics }
 }
 
-describe("GET /api/epics", () => {
-  it("decodes epic bodies separately and resolves children from real state and board columns", async () => {
-    const forgejo = createFakeForgejo({ ...fixtures(), maxPageSize: 2 })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=ACME&repos=api,api,broken", { headers: { cookie } })
-    expect(response.status).toBe(200)
-    expect(response.headers.get("cache-control")).toBe("no-store")
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    expect(data.org).toBe("acme")
-    expect(data.repos).toEqual(["api", "broken"])
-    expect(data.epics.map(({ number }) => number)).toEqual([1, 12, 10])
-    const epic = data.epics[0]
-    expect(epic).toMatchObject({
-      key: "acme/api#1",
-      repo: "api",
-      column: inProgress.name,
-      milestone: "v1",
-      assignees: [{ login: "grace", avatarUrl: grace.avatar_url }],
-      labels: [{ name: "Type/Epic" }],
-      progress: {
-        total: 7,
-        done: 1,
-        byColumn: {
-          todo: 2,
-          "Status/Backlog": 0,
-          "Status/In Progress": 1,
-          "Status/Review": 1,
-          done: 1,
-        },
-      },
-    })
-    expect(epic?.children).toEqual([
-      expect.objectContaining({
-        _tag: "Issue",
-        key: "acme/api#2",
-        column: inProgress.name,
-        state: "open",
-        kind: "issue",
-      }),
-      expect.objectContaining({
-        _tag: "Issue",
-        key: "acme/api#3",
-        column: "done",
-        state: "closed",
-      }),
-      expect.objectContaining({
-        _tag: "Issue",
-        key: "acme/web#4",
-        repo: "acme/web",
-        column: review.name,
-      }),
-      expect.objectContaining({
-        _tag: "Issue",
-        key: "partners/sdk#5",
-        repo: "partners/sdk",
-        column: "todo",
-      }),
-      expect.objectContaining({ _tag: "Issue", key: "acme/api#6", kind: "pull", column: "todo" }),
-      { _tag: "Unavailable", ref: "acme/hidden#7" },
-      { _tag: "Unavailable", ref: "acme/forbidden#8" },
-    ])
-    expect(data.epics.find(({ number }) => number === 12)?.progress.total).toBe(0)
-    expect(data.failedRepos).toEqual([
-      { repo: "broken", message: "Forgejo had a problem (HTTP 500); try again in a moment" },
-    ])
-    expect(data.incomplete).toEqual({ listings: [], children: 0, backlinks: [] })
-    expect(forgejo.requests.filter(({ path }) => path.endsWith("/issues/2"))).toHaveLength(0)
-    expect(forgejo.requests.filter(({ path }) => path.endsWith("/issues/3"))).toHaveLength(1)
-    expect(
-      forgejo.requests.filter(({ method, path }) => path.startsWith("/api/") && method !== "GET"),
-    ).toHaveLength(0)
-    const rows = await env.DB.prepare("SELECT * FROM issue_plans").all()
-    expect(rows.results).toHaveLength(0)
+type Answer = typeof Epics.Type
+
+const firstEpic = (data: Answer) => {
+  const epic = data.epics[0]
+  if (epic === undefined) throw new Error("no epic")
+  return epic
+}
+
+const epicTitled = (data: Answer, title: string) => {
+  const epic = data.epics.find((candidate) => candidate.title === title)
+  if (epic === undefined) throw new Error(`no epic ${title}`)
+  return epic
+}
+
+const issueKeys = (epic: Answer["epics"][number]) =>
+  epic.issues.map((issue) => (issue._tag === "Issue" ? issue.key : issue._tag))
+
+const issueReads = (forgejo: ReturnType<typeof createFakeForgejo>) =>
+  forgejo.requests.filter(
+    ({ method, path }) =>
+      method === "GET" && /^\/api\/v1\/repos\/[^/]+\/[^/]+\/issues\/\d+$/.test(path),
+  )
+
+/**
+ * Puts acme's issues `numbers` of the repository `repoId` into `epic` straight in D1: more issues
+ * than the tests add over HTTP.
+ */
+const fillEpic = (repoId: number, epic: number, numbers: ReadonlyArray<number>) =>
+  env.DB.batch(
+    generateNKeysBetween(null, null, numbers.length).map((rank, index) =>
+      env.DB.prepare(
+        `INSERT INTO issue_plans (org, repo_id, number, rank, epic_id, updated_at, updated_by)
+         VALUES ('acme', ?1, ?2, ?3, ?4, 0, 'ada')`,
+      ).bind(repoId, numbers[index], rank, epic),
+    ),
+  )
+
+/** An issue of `repo` closed 60 days before the fake clock's start, outside every listing. */
+const closedLongAgo = (repo: string, number: number) =>
+  boardIssue(repo, number, {
+    title: `Closed long ago ${number}`,
+    state: "closed",
+    closed_at: "2026-09-08T00:00:00Z",
+    updated_at: "2026-09-08T00:00:00Z",
   })
 
-  it("orders columns as the stored default board does and counts its hidden columns", async () => {
-    const forgejo = createFakeForgejo({ ...fixtures(), maxPageSize: 2 })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const stored = await postJson(call, cookie, "/api/boards/update", {
+describe("GET /api/epics?org=", () => {
+  it("lists open epics and those closed within the Done window, with their issues in plan order, columns, and points", async () => {
+    const { time, post, addEpic, addTo, estimate, readEpics } = await setup()
+    const stored = await post("/api/boards/update", {
       org: "acme",
       board: "default",
       version: 0,
       name: "Board",
-      repos: ["api"],
+      repos: ["api", "web"],
       columns: ["done", review.name, "todo"],
       hidden: [inProgress.name, "todo"],
       dropUnreadable: false,
     })
     expect(stored.status).toBe(200)
+    const old = await addEpic("Old")
+    const close = async (epic: EpicResult["epic"]) => {
+      const response = await post("/api/epics/update", {
+        org: "acme",
+        epic: epic.id,
+        version: epic.version,
+        title: epic.title,
+        state: "closed",
+      })
+      expect(response.status).toBe(200)
+    }
+    await close(old)
+    time.advance(15 * DAY)
+    const checkout = await addEpic("Checkout")
+    const billing = await addEpic("Billing")
+    await close(billing)
+    await addTo(checkout.id, "web", 9)
+    await addTo(checkout.id, "api", 2)
+    await addTo(checkout.id, "api", 1)
+    await addTo(checkout.id, "api", 3)
+    await estimate("web", 9, 3)
+    await estimate("api", 2, 2)
+    await estimate("api", 3, 5)
 
-    const response = await call("/api/epics?org=acme&repos=api,web", { headers: { cookie } })
+    const { data } = await readEpics()
 
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
+    // The Done window, 14 days back from 15 days after the clock's start.
+    expect(data.closedSince).toBe("2026-11-08T09:00:00.000Z")
+    expect(data.closedDays).toBe(14)
     expect(data.columns.map(({ key }) => key)).toEqual([
       "Status/Backlog",
       inProgress.name,
@@ -239,670 +180,400 @@ describe("GET /api/epics", () => {
       review.name,
       "todo",
     ])
-    expect(data.epics[0]?.progress).toEqual({
-      total: 7,
+    expect(data.epics.map(({ title, state }) => [title, state])).toEqual([
+      ["Billing", "closed"],
+      ["Checkout", "open"],
+    ])
+    const epic = epicTitled(data, "Checkout")
+    expect(issueKeys(epic)).toEqual(["acme/web#9", "acme/api#2", "acme/api#1", "acme/api#3"])
+    expect(epic.progress).toEqual({
+      total: 4,
       done: 1,
       byColumn: {
         "Status/Backlog": 0,
-        "Status/In Progress": 1,
+        [inProgress.name]: 1,
         done: 1,
-        "Status/Review": 1,
-        todo: 2,
+        [review.name]: 1,
+        todo: 1,
       },
+      points: { total: 10, done: 5 },
     })
+    expect(epic.issues[0]).toMatchObject({
+      _tag: "Issue",
+      repo: "acme/web",
+      repoId: PLAN_REPO_IDS.web,
+      number: 9,
+      title: "Dark mode toggle",
+      state: "open",
+      column: review.name,
+      points: 3,
+    })
+    expect(epic.issue).toBeNull()
+    expect(epicTitled(data, "Billing").progress).toMatchObject({ total: 0, done: 0 })
   })
 
-  it("reuses children already listed in another chosen repository and across epics", async () => {
-    const org = epicOrg()
-    org.repos[0]?.issues.push(
-      boardIssue("api", 20, { labels: [epicLabel], body: "- [ ] web#4\n- [ ] partners/sdk#5" }),
-    )
-    const forgejo = createFakeForgejo({
-      ...fixtures(),
-      orgs: [org, ...(fixtures().orgs ?? []).slice(1)],
-    })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api,web", { headers: { cookie } })
-    expect(response.status).toBe(200)
-    expect(forgejo.requests.filter(({ path }) => path.endsWith("/web/issues/4"))).toHaveLength(0)
-    expect(forgejo.requests.filter(({ path }) => path.endsWith("/sdk/issues/5"))).toHaveLength(1)
-  })
+  it("reads an issue closed 60 days ago on its own, and counts it Done", async () => {
+    const org = planOrg()
+    org.repos[0]?.issues.push(closedLongAgo("api", 7))
+    const { forgejo, addEpic, addTo, readEpics } = await setup({ orgs: [org, globex()] })
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "api", 7)
+    forgejo.requests.length = 0
 
-  it("names child repositories as Forgejo spells them", async () => {
-    const repository = (name: string) => ({
-      id: 100,
-      name,
-      owner: "acme",
-      full_name: `acme/${name}`,
-    })
-    const forgejo = createFakeForgejo({
-      orgs: [
-        acme([
-          boardRepo("api", {
-            issues: [
-              boardIssue("api", 1, { labels: [epicLabel], body: "- [ ] web#4\n- [ ] docs#5" }),
-            ],
-          }),
-          boardRepo("Web", { issues: [boardIssue("Web", 4, { repository: repository("Web") })] }),
-          boardRepo("Docs", {
-            issues: [boardIssue("Docs", 5, { repository: repository("Docs") })],
-          }),
-        ]),
-      ],
-    })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api,Docs", { headers: { cookie } })
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    expect(data.epics[0]?.children).toEqual([
-      expect.objectContaining({ key: "acme/web#4", repo: "acme/Web" }),
-      expect.objectContaining({ key: "acme/docs#5", repo: "acme/Docs" }),
-    ])
-  })
+    const { data } = await readEpics()
 
-  it("honors a custom epic label and Done window", async () => {
-    const forgejo = createFakeForgejo({ orgs: [epicOrg()] })
-    const call = tabulo(forgejo.fetch, {
-      clock: createFakeClock().clock,
-      vars: { EPIC_LABEL: inProgress.name, BOARD_DONE_DAYS: "1" },
-    })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api", { headers: { cookie } })
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    expect(data.epics.map(({ number }) => number)).toEqual([1, 2])
-  })
-
-  it("returns an empty successful payload when there are no epics", async () => {
-    const forgejo = createFakeForgejo({ orgs: [acme([boardRepo("api")])] })
-    const call = tabulo(forgejo.fetch)
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api", { headers: { cookie } })
-    expect(Schema.decodeUnknownSync(Epics)(await response.json()).epics).toEqual([])
-  })
-
-  it.each([
-    "org=acme",
-    "org=../acme&repos=api",
-    "org=acme&repos=../api",
-    `org=acme&repos=${Array.from({ length: 21 }, (_, i) => `repo${i}`).join(",")}`,
-  ])("rejects invalid scope %s", async (query) => {
-    const response = await tabulo(createFakeForgejo().fetch)(`/api/epics?${query}`)
-    expect(response.status).toBe(400)
-  })
-
-  it("requires a session", async () => {
-    expect((await tabulo(createFakeForgejo().fetch)("/api/epics?org=acme&repos=api")).status).toBe(
-      401,
-    )
-  })
-
-  it.each([401, 500])("propagates child HTTP %s rather than hiding the failure", async (status) => {
-    const forgejo = createFakeForgejo({
-      ...fixtures(),
-      intercept: (_, path) =>
-        path.endsWith("/api/issues/3") ? new Response(null, { status }) : undefined,
-    })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api", { headers: { cookie } })
-    expect(response.status).toBe(status === 401 ? 401 : 502)
-  })
-
-  it("caps unique individual lookups across all epics and keeps overflow references", async () => {
-    const org = acme([
-      boardRepo("api", {
-        issues: [1, 2].map((number) =>
-          boardIssue("api", number, {
-            labels: [epicLabel],
-            body: Array.from(
-              { length: 200 },
-              (_, i) => `- [ ] external#${i + 1 + (number - 1) * 200}`,
-            ).join("\n"),
-          }),
-        ),
-      }),
-    ])
-    const forgejo = createFakeForgejo({ orgs: [org] })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api", { headers: { cookie } })
-    expect(response.status).toBe(200)
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    expect(data.epics.map(({ children }) => children.length)).toEqual([200, 200])
-    expect(data.epics[1]?.children.at(-1)).toEqual({
-      _tag: "Unavailable",
-      ref: "acme/external#400",
-    })
-    expect(data.incomplete).toEqual({ listings: [], children: 200, backlinks: [] })
-    expect(forgejo.requests.filter(({ path }) => path.includes("/external/issues/"))).toHaveLength(
-      200,
-    )
-  })
-
-  it("reads a repository past 100 pages", async () => {
-    const issues = Array.from({ length: 300 }, (_, i) =>
-      boardIssue("api", i + 1, i === 250 ? { labels: [epicLabel] } : {}),
-    )
-    const forgejo = createFakeForgejo({
-      orgs: [acme([boardRepo("api", { issues })])],
-      maxPageSize: 2,
-    })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const response = await call("/api/epics?org=acme&repos=api", { headers: { cookie } })
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    expect(data.epics.map(({ number }) => number)).toEqual([251])
-    expect(data.incomplete).toEqual({ listings: [], children: 0, backlinks: [] })
-  })
-
-  it("stays within the Worker's subrequest limit and says what it did not read", async () => {
-    const { names, org } = crowdedOrg(60, 60)
-    const forgejo = createFakeForgejo({ orgs: [org], maxPageSize: 2 })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const before = forgejo.requests.length
-
-    const response = await call(`/api/epics?org=acme&repos=${names.join(",")}`, {
-      headers: { cookie },
-    })
-
-    expect(response.status).toBe(200)
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    const reads = forgejo.requests.slice(before)
-    expect(reads.length).toBeLessThan(1000)
-    // Labels, listings, timelines, and child lookups share 800 pages; each repository also
-    // reads itself.
-    expect(reads.filter(({ path }) => PAGE_READ.test(path))).toHaveLength(800)
-    // Each repository needs 60 listing pages, more than its share of 800.
-    expect(data.incomplete.listings).toHaveLength(40)
-    expect(data.incomplete.listings).toContainEqual({ repo: "r0", listing: "closed" })
-    expect(data.incomplete.children).toBe(200)
-    expect(data.incomplete.backlinks, "the listings leave no page for r0#1's timeline").toEqual([
-      { repo: "r0", number: 1 },
-    ])
-    expect(data.epics.map(({ key }) => key)).toEqual(["acme/r0#1"])
-    expect(data.epics[0]?.children).toHaveLength(200)
-    expect(data.epics[0]?.children.every(({ _tag }) => _tag === "Unavailable")).toBe(true)
-  })
-
-  it.each([
-    // 600 of the 800 pages go to listings before Forgejo rejects the token.
-    { read: "listing", closed: 60, rejects: /^\/api\/v1\/repos\/acme\/r\d+\/issues$/, at: 600 },
-    // Labels and listings take 623 pages, and the 177 left are kept for child lookups; the 150th
-    // lookup is rejected.
-    { read: "child lookup", closed: 0, listed: 200, rejects: /\/external\/issues\//, at: 150 },
-    // With 100 lookups kept back, r0#1's timeline reads from the other 77 pages and is rejected.
-    { read: "timeline", closed: 0, listed: 100, rejects: /\/timeline$/, at: 1 },
-  ])("keeps one page budget when a late $read 401 refreshes the token", async (scenario) => {
-    const { names, org } = crowdedOrg(60, scenario.closed, scenario.listed)
-    let matched = 0
-    const forgejo = createFakeForgejo({
-      orgs: [org],
-      maxPageSize: 2,
-      intercept: (_, path) =>
-        scenario.rejects.test(path) && ++matched === scenario.at
-          ? new Response(null, { status: 401 })
-          : undefined,
-    })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const before = forgejo.requests.length
-
-    const response = await call(`/api/epics?org=acme&repos=${names.join(",")}`, {
-      headers: { cookie },
-    })
-
-    expect(response.status).toBe(200)
-    const reads = forgejo.requests.slice(before)
-    expect(reads.filter(({ path }) => path === "/login/oauth/access_token")).toHaveLength(1)
-    expect(reads.filter(({ path }) => PAGE_READ.test(path)).length).toBeLessThanOrEqual(800)
-    expect(reads.length).toBeLessThan(1000)
-  })
-
-  it("gives back the pages kept for lookups when a timeline 401 refreshes the token", async () => {
-    // Labels take 3 pages and listings 320, so two attempts fit in 800 only if the 100 pages kept
-    // for r0#1's listed children come back after the first attempt's timeline is rejected.
-    const { names, org } = crowdedOrg(30, 0, 100)
-    let rejected = false
-    const forgejo = createFakeForgejo({
-      orgs: [org],
-      maxPageSize: 2,
-      intercept: (_, path) => {
-        if (rejected || !path.endsWith("/timeline")) return undefined
-        rejected = true
-        return new Response(null, { status: 401 })
-      },
-    })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-    const before = forgejo.requests.length
-
-    const response = await call(`/api/epics?org=acme&repos=${names.join(",")}`, {
-      headers: { cookie },
-    })
-
-    expect(response.status).toBe(200)
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    const reads = forgejo.requests.slice(before)
-    expect(reads.filter(({ path }) => path === "/login/oauth/access_token")).toHaveLength(1)
-    expect(data.incomplete).toEqual({ listings: [], children: 0, backlinks: [] })
-  })
-
-  it.each([
-    // Labels take 100 of the 800 pages, so listings stop at 700 and the 780th never runs.
-    { at: 780, status: 200, refreshes: 0 },
-    // The retry reads the 100 label pages again from the 400 the first attempt left.
-    { at: 300, status: 200, refreshes: 1 },
-    // About 50 pages are left after the 650th listing read, too few to read the labels again.
-    { at: 650, status: 503, refreshes: 1 },
-  ])(
-    "reads 200 labels from the same pages on each attempt (401 at listing $at)",
-    async (scenario) => {
-      const { names, org } = crowdedOrg(60, 60)
-      org.labels = [...org.labels, ...filler(200 - org.labels.length)]
-      let matched = 0
-      const forgejo = createFakeForgejo({
-        orgs: [org],
-        maxPageSize: 2,
-        intercept: (_, path) =>
-          /^\/api\/v1\/repos\/acme\/r\d+\/issues$/.test(path) && ++matched === scenario.at
-            ? new Response(null, { status: 401 })
-            : undefined,
-      })
-      const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-      const cookie = await signIn(call, forgejo)
-      const before = forgejo.requests.length
-
-      const response = await call(`/api/epics?org=acme&repos=${names.join(",")}`, {
-        headers: { cookie },
-      })
-
-      expect(response.status).toBe(scenario.status)
-      if (scenario.status === 503) expect(await response.json()).toEqual(TOO_MANY_PAGES)
-      const reads = forgejo.requests.slice(before)
-      expect(reads.filter(({ path }) => path === "/login/oauth/access_token")).toHaveLength(
-        scenario.refreshes,
-      )
-      expect(reads.filter(({ path }) => PAGE_READ.test(path)).length).toBeLessThanOrEqual(800)
-      expect(reads.length).toBeLessThan(1000)
-    },
-  )
-
-  it("places an epic by a status label past the hundredth page of labels", async () => {
-    const late = label(999, "Status/Late", "e99695", true)
-    const org = acme([
-      boardRepo("api", { issues: [boardIssue("api", 1, { labels: [epicLabel, late] })] }),
-    ])
-    org.labels = [...org.labels, ...filler(200 - org.labels.length), late]
-    const forgejo = createFakeForgejo({ orgs: [org], maxPageSize: 2 })
-    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-    const cookie = await signIn(call, forgejo)
-
-    const response = await call("/api/epics?org=acme&repos=api", { headers: { cookie } })
-
-    expect(response.status).toBe(200)
-    const data = Schema.decodeUnknownSync(Epics)(await response.json())
-    expect(data.epics.map(({ column }) => column)).toEqual(["Status/Late"])
-  })
-
-  it("bounds concurrent child reads to four", async () => {
-    const forgejo = createFakeForgejo({
-      orgs: [
-        acme([
-          boardRepo("api", {
-            issues: [
-              boardIssue("api", 1, {
-                labels: [epicLabel],
-                body: Array.from({ length: 6 }, (_, i) => `- [ ] external#${i + 1}`).join("\n"),
-              }),
-            ],
-          }),
-        ]),
-      ],
-    })
-    let active = 0
-    let peak = 0
-    let release = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const call = tabulo(
-      async (request) => {
-        if (!request.url.includes("/external/issues/")) return forgejo.fetch(request)
-        active++
-        peak = Math.max(peak, active)
-        if (active === 4) release()
-        await gate
-        const response = await forgejo.fetch(request)
-        active--
-        return response
-      },
-      { clock: createFakeClock().clock },
-    )
-    const cookie = await signIn(call, forgejo)
-    expect((await call("/api/epics?org=acme&repos=api", { headers: { cookie } })).status).toBe(200)
-    expect(peak).toBe(4)
-  })
-})
-
-const LABELLED: FakeTimelineEvent = { type: "label" }
-
-/** An organization whose api repository holds `issues`, beside more repositories. */
-const linkedOrg = (issues: Array<FakeIssue>, ...repos: Array<ReturnType<typeof boardRepo>>) =>
-  acme([boardRepo("api", { issues }), ...repos])
-
-const loadEpicsOf = async (
-  overrides: Partial<FakeForgejoFixtures>,
-  repos = "api",
-): Promise<{ data: typeof Epics.Type; forgejo: ReturnType<typeof createFakeForgejo> }> => {
-  const forgejo = createFakeForgejo(overrides)
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
-  const cookie = await signIn(call, forgejo)
-  const response = await call(`/api/epics?org=acme&repos=${repos}`, { headers: { cookie } })
-  expect(response.status, "the epics request succeeds").toBe(200)
-  return { data: Schema.decodeUnknownSync(Epics)(await response.json()), forgejo }
-}
-
-const childKeys = (epic: (typeof Epics.Type)["epics"][number] | undefined) =>
-  epic?.children.map((child) => (child._tag === "Issue" ? child.key : child.ref))
-
-const timelineReads = (forgejo: ReturnType<typeof createFakeForgejo>, epic: string) =>
-  forgejo.requests.filter(({ path }) => path === `/api/v1/repos/acme/${epic}/timeline`)
-
-describe("GET /api/epics, children that name their epic", () => {
-  it("finds them through the epic's timeline, judged by each one's current description", async () => {
-    const inProgressChild = boardIssue("api", 20, {
-      body: "Part of #1",
-      labels: [inProgress],
-      created_at: "2026-04-01T00:00:00Z",
-    })
-    const closedLongAgo = boardIssue("api", 21, {
-      body: "## Parent\n\n#1",
+    expect(data.epics[0]?.issues[0]).toMatchObject({
+      _tag: "Issue",
+      key: "acme/api#7",
       state: "closed",
-      created_at: "2026-04-02T00:00:00Z",
-      closed_at: "2026-05-01T00:00:00Z",
-      updated_at: "2026-05-01T00:00:00Z",
+      column: "done",
     })
-    const unchosenRepo = boardIssue("web", 22, {
-      body: "Part of acme/api#1",
-      created_at: "2026-04-03T00:00:00Z",
+    expect(data.epics[0]?.progress).toMatchObject({ total: 1, done: 1 })
+    expect(issueReads(forgejo).map(({ path }) => path)).toEqual(["/api/v1/repos/acme/api/issues/7"])
+    expect(data.incomplete).toEqual({ children: 0 })
+  })
+
+  it("counts an issue the user cannot read without naming it anywhere", async () => {
+    const { cookies, addEpic, addTo, estimate, readEpics } = await setup()
+    const epic = await addEpic("Acquisition")
+    await addTo(epic.id, "secret", 4)
+    await addTo(epic.id, "api", 1)
+    await estimate("secret", 4, 8)
+
+    const { data, text } = await readEpics(cookies.grace)
+
+    expect(data.epics[0]?.issues).toEqual([
+      { _tag: "Unavailable" },
+      expect.objectContaining({ _tag: "Issue", key: "acme/api#1" }),
+    ])
+    expect(data.epics[0]?.progress).toMatchObject({ total: 2, done: 0 })
+    expect(text).not.toMatch(/secret/i)
+    expect(text).not.toContain("Acquisition plans")
+    expect(text).not.toContain(`"repoId":${PLAN_REPO_IDS.secret}`)
+    expect(text).not.toContain('"number":4')
+    expect(data.incomplete).toEqual({ children: 0 })
+    expect(issueKeys(firstEpic((await readEpics()).data))).toEqual(["acme/secret#4", "acme/api#1"])
+  })
+
+  it("shows an issue of a renamed repository under its new name, never one that took the old", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 1, { title: "Impostor" })] }))
+    const { forgejo, addEpic, addTo, readEpics } = await setup({ orgs: [org, globex()] })
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "api", 1)
+    forgejo.renameRepo("acme", "api", "core")
+    forgejo.renameRepo("acme", "next", "api")
+
+    const { data, text } = await readEpics()
+
+    expect(data.epics[0]?.issues[0]).toMatchObject({
+      _tag: "Issue",
+      key: "acme/core#1",
+      repo: "acme/core",
+      repoId: PLAN_REPO_IDS.api,
+      title: "Plain open issue",
     })
-    const ownParent = boardIssue("web", 25, {
-      body: "Part of #1. See acme/api#1 for the data.",
-      created_at: "2026-04-04T00:00:00Z",
+    expect(text).not.toContain("Impostor")
+  })
+
+  it("shows an issue of a repository transferred to another organization under its new owner", async () => {
+    const { forgejo, addEpic, addTo, readEpics } = await setup()
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "web", 9)
+    forgejo.transferRepo("acme", "web", "globex")
+    forgejo.requests.length = 0
+
+    const { data } = await readEpics()
+
+    expect(data.epics[0]?.issues[0]).toMatchObject({
+      _tag: "Issue",
+      key: "globex/web#9",
+      repo: "globex/web",
+      repoId: PLAN_REPO_IDS.web,
+      url: "https://forgejo.example/globex/web/issues/9",
     })
-    const otherOwner: FakeIssue = {
-      ...boardIssue("tools", 7, { body: "Part of acme/api#1", created_at: "2026-04-05T00:00:00Z" }),
-      html_url: "https://forgejo.example/umbrella/tools/issues/7",
-      repository: { id: 300, name: "tools", owner: "umbrella", full_name: "umbrella/tools" },
+    expect(forgejo.requests.map(({ path }) => path)).toContain(
+      `/api/v1/repositories/${PLAN_REPO_IDS.web}`,
+    )
+  })
+
+  it("reads an issue under a name that changes hands between the reads by its repository's id", async () => {
+    const { forgejo, hooks, addEpic, addTo, readEpics } = await setup()
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "api", 1)
+    await addTo(epic.id, "web", 9)
+    hooks.afterResponse = (path) => {
+      if (path !== "/api/v1/orgs/acme/repos") return
+      hooks.afterResponse = undefined
+      forgejo.renameRepo("acme", "api", "legacy")
+      forgejo.renameRepo("acme", "web", "api")
     }
-    const editedAway = boardIssue("api", 23, {
-      body: "Related to #1",
-      created_at: "2026-03-01T00:00:00Z",
-    })
-    const pull = boardIssue("api", 24, {
-      body: "Part of #1",
-      created_at: "2026-03-01T00:00:00Z",
-      pull_request: { merged: false, draft: false, html_url: "" },
-    })
-    const epic = boardIssue("api", 1, {
-      labels: [epicLabel],
-      timeline: referencedBy(
-        unchosenRepo,
-        editedAway,
-        pull,
-        closedLongAgo,
-        inProgressChild,
-        ownParent,
-        otherOwner,
-      ),
-    })
 
-    const { data, forgejo } = await loadEpicsOf({
-      orgs: [
-        linkedOrg(
-          [epic, inProgressChild, closedLongAgo, editedAway, pull],
-          boardRepo("web", { issues: [unchosenRepo, ownParent] }),
-        ),
-        {
-          ...acme([boardRepo("tools", { issues: [otherOwner] })]),
-          name: "umbrella",
-          full_name: "Umbrella",
-        },
-      ],
-    })
+    const { data } = await readEpics()
 
-    expect(data.epics[0]?.children).toEqual([
-      expect.objectContaining({ key: "acme/api#20", column: inProgress.name, kind: "issue" }),
-      expect.objectContaining({ key: "acme/api#21", column: "done", state: "closed" }),
-      expect.objectContaining({ key: "acme/web#22", repo: "acme/web", column: "todo" }),
-      expect.objectContaining({ key: "umbrella/tools#7", repo: "umbrella/tools" }),
-    ])
-    expect(data.epics[0]?.progress).toMatchObject({ total: 4, done: 1 })
-    expect(
-      forgejo.requests.filter(({ path }) => /\/issues\/2\d$/.test(path)),
-      "linked children come with the timeline, so none is looked up",
-    ).toHaveLength(0)
-  })
-
-  it("lists body children first, then linked children oldest first with the key breaking ties", async () => {
-    const naming = (number: number, created: string) =>
-      boardIssue("api", number, { body: "Part of #1", created_at: created })
-    const both = naming(31, "2026-10-05T00:00:00Z")
-    const second = naming(33, "2026-10-03T00:00:00Z")
-    const first = naming(32, "2026-10-02T00:00:00Z")
-    const tieLater = naming(35, "2026-10-04T00:00:00Z")
-    const tieEarlier = naming(34, "2026-10-04T00:00:00Z")
-    const epic = boardIssue("api", 1, {
-      labels: [epicLabel],
-      body: "- #30\n- #31",
-      timeline: referencedBy(both, second, tieLater, first, tieEarlier, both),
-    })
-
-    const { data } = await loadEpicsOf({
-      orgs: [linkedOrg([epic, boardIssue("api", 30), both, second, first, tieLater, tieEarlier])],
-    })
-
-    expect(childKeys(data.epics[0])).toEqual([
-      "acme/api#30",
-      "acme/api#31",
-      "acme/api#32",
-      "acme/api#33",
-      "acme/api#34",
-      "acme/api#35",
+    expect(firstEpic(data).issues).toEqual([
+      expect.objectContaining({ key: "acme/legacy#1", repoId: PLAN_REPO_IDS.api, number: 1 }),
+      expect.objectContaining({ key: "acme/api#9", repoId: PLAN_REPO_IDS.web, number: 9 }),
     ])
   })
 
-  it("reads past a timeline page that Forgejo shortened by dropping an unreadable reference", async () => {
-    const hidden = boardIssue("secret", 9, { body: "Part of acme/api#1" })
-    const late = boardIssue("api", 50, { body: "Part of #1" })
-    const epic = boardIssue("api", 1, {
-      labels: [epicLabel],
-      timeline: [LABELLED, LABELLED, LABELLED, ...referencedBy(hidden, late)],
-    })
+  it("never shows an issue under a name that changes hands before the issue's read", async () => {
+    const org = planOrg()
+    org.repos[0]?.issues.push(closedLongAgo("api", 7))
+    const elsewhere: FakeOrg = {
+      ...globex(),
+      repos: [boardRepo("next", { issues: [boardIssue("next", 7, { title: "Impostor" })] })],
+    }
+    const { forgejo, hooks, addEpic, addTo, readEpics } = await setup({ orgs: [org, elsewhere] })
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "api", 7)
+    forgejo.transferRepo("acme", "api", "globex")
+    hooks.afterResponse = (path) => {
+      if (path !== `/api/v1/repositories/${PLAN_REPO_IDS.api}`) return
+      hooks.afterResponse = undefined
+      forgejo.renameRepo("globex", "api", "old")
+      forgejo.renameRepo("globex", "next", "api")
+    }
 
-    const { data, forgejo } = await loadEpicsOf({
-      orgs: [
-        linkedOrg([epic, late], boardRepo("secret", { hiddenFrom: ["ada"], issues: [hidden] })),
-      ],
-      maxPageSize: 2,
-    })
+    const { data, text } = await readEpics()
 
-    expect(childKeys(data.epics[0])).toEqual(["acme/api#50"])
+    expect(firstEpic(data).issues).toEqual([{ _tag: "Unavailable" }])
+    expect(data.incomplete).toEqual({ children: 1 })
+    expect(text).not.toContain("Impostor")
+  })
+
+  it("counts the issues past 200 reads of their own as incomplete", async () => {
+    const org = planOrg()
+    const numbers = Array.from({ length: 201 }, (_, i) => 100 + i)
+    org.repos[0]?.issues.push(...numbers.map((number) => closedLongAgo("api", number)))
+    const { forgejo, addEpic, readEpics } = await setup({ orgs: [org, globex()] })
+    const first = await addEpic("First")
+    const second = await addEpic("Second")
+    await fillEpic(PLAN_REPO_IDS.api ?? 0, first.id, numbers.slice(0, 200))
+    await fillEpic(PLAN_REPO_IDS.api ?? 0, second.id, numbers.slice(200))
+    forgejo.requests.length = 0
+
+    const { data } = await readEpics()
+
+    expect(data.incomplete).toEqual({ children: 1 })
+    expect(issueReads(forgejo)).toHaveLength(200)
     expect(
-      timelineReads(forgejo, "api/issues/1"),
-      "pages 1 to 3, where page 2 is short, and the empty page 4",
-    ).toHaveLength(4)
+      data.epics.flatMap((epic) => epic.issues).filter(({ _tag }) => _tag === "Unavailable"),
+    ).toHaveLength(1)
+    // The unread issue is Unavailable too, though the member can read it: the notice says only
+    // that Tabulo could not read every issue, never that one is not available to the member.
+    expect(epicPreviewMiss(data, "acme/api#299")).toEqual({
+      title: "This page cannot show acme/api#299",
+      detail:
+        "Tabulo could not read every issue of these epics, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
+    })
+    expect(data.epics.flatMap((epic) => epic.progress.total)).toEqual([1, 200])
   })
 
-  it("reads a timeline whose X-Total-Count is the length of each page", async () => {
-    const child = boardIssue("api", 60, { body: "Part of #1" })
-    const epic = boardIssue("api", 1, {
-      labels: [epicLabel],
-      timeline: [
-        ...Array.from({ length: 59 }, () => LABELLED),
-        ...referencedBy(child),
-        ...Array.from({ length: 13 }, () => LABELLED),
+  it("reads 200 issues of a repository it finds by its id, which takes a page of the pool, not a read of an issue", async () => {
+    const numbers = Array.from({ length: 201 }, (_, i) => 100 + i)
+    const elsewhere: FakeOrg = {
+      ...globex(),
+      repos: [
+        boardRepo("remote", {
+          id: 72,
+          issues: numbers.map((number) => boardIssue("remote", number)),
+        }),
       ],
-    })
+    }
+    const { forgejo, addEpic, readEpics } = await setup({ orgs: [planOrg(), elsewhere] })
+    await fillEpic(72, (await addEpic("First")).id, numbers.slice(0, 200))
+    await fillEpic(72, (await addEpic("Second")).id, numbers.slice(200))
+    forgejo.requests.length = 0
 
-    const { data, forgejo } = await loadEpicsOf({ orgs: [linkedOrg([epic, child])] })
+    const { data } = await readEpics()
 
-    expect(childKeys(data.epics[0])).toEqual(["acme/api#60"])
-    expect(
-      timelineReads(forgejo, "api/issues/1"),
-      "50 and 23 events, then the empty page",
-    ).toHaveLength(3)
+    expect(forgejo.requests.filter(({ path }) => path === "/api/v1/repositories/72")).toHaveLength(
+      1,
+    )
+    expect(issueReads(forgejo)).toHaveLength(200)
+    expect(data.incomplete).toEqual({ children: 1 })
   })
 
-  it("resolves a listed child from another epic's timeline without looking it up", async () => {
-    const external = boardIssue("other", 5, { body: "Uses acme/api#2 for its data." })
-    const lister = boardIssue("api", 1, { labels: [epicLabel], body: "- [ ] other#5" })
-    const referenced = boardIssue("api", 2, {
-      labels: [epicLabel],
-      timeline: referencedBy(external),
-    })
+  it.each([199, 200])(
+    "reads a readable issue before %i issues of a repository the user cannot read, on every read",
+    async (hidden) => {
+      const org = planOrg()
+      org.repos[0]?.issues.push(closedLongAgo("api", 7))
+      const numbers = Array.from({ length: hidden }, (_, i) => 100 + i)
+      org.repos[2]?.issues.push(...numbers.map((number) => boardIssue("secret", number)))
+      const { forgejo, addEpic, readEpics, cookies } = await setup({ orgs: [org, globex()] })
+      await fillEpic(PLAN_REPO_IDS.api ?? 0, (await addEpic("Visible")).id, [7])
+      await fillEpic(PLAN_REPO_IDS.secret ?? 0, (await addEpic("Restricted")).id, numbers)
 
-    const { data, forgejo } = await loadEpicsOf({
-      orgs: [linkedOrg([lister, referenced], boardRepo("other", { issues: [external] }))],
-    })
+      for (const _ of [1, 2]) {
+        forgejo.requests.length = 0
+        const { data, text } = await readEpics(cookies.grace)
 
-    expect(data.epics.find(({ number }) => number === 1)?.children).toEqual([
-      expect.objectContaining({ _tag: "Issue", key: "acme/other#5", repo: "acme/other" }),
-    ])
-    expect(childKeys(data.epics.find(({ number }) => number === 2))).toEqual([])
-    expect(forgejo.requests.filter(({ path }) => path.endsWith("/other/issues/5"))).toHaveLength(0)
-  })
-
-  it.each([
-    // Labels take 3 pages, and each of 20 repositories 30 open pages and one empty closed page.
-    // That leaves 177 of 800, all kept for the 200 listed children, so the timeline reads none.
-    { listed: 200, timeline: 0, lookups: 177, unread: [{ repo: "r0", number: 1 }] },
-    // 100 lookups are kept back, and the timeline reads its empty page from the 77 others.
-    { listed: 100, timeline: 1, lookups: 100, unread: [] },
-  ])(
-    "keeps pages for the lookups of $listed listed children before reading timelines",
-    async ({ listed, timeline, lookups, unread }) => {
-      const { names, org } = crowdedOrg(60, 0, listed)
-
-      const { data, forgejo } = await loadEpicsOf({ orgs: [org], maxPageSize: 2 }, names.join(","))
-
-      expect(timelineReads(forgejo, "r0/issues/1")).toHaveLength(timeline)
-      expect(
-        forgejo.requests.filter(({ path }) => path.includes("/external/issues/")),
-      ).toHaveLength(lookups)
-      expect(data.incomplete.children).toBe(listed - lookups)
-      expect(data.incomplete.backlinks).toEqual(unread)
+        expect(issueKeys(epicTitled(data, "Visible"))).toEqual(["acme/api#7"])
+        expect(epicTitled(data, "Visible").progress.done).toBe(1)
+        expect(issueKeys(epicTitled(data, "Restricted"))).toEqual(numbers.map(() => "Unavailable"))
+        expect(data.incomplete).toEqual({ children: 0 })
+        expect(issueReads(forgejo).map(({ path }) => path)).toEqual([
+          "/api/v1/repos/acme/api/issues/7",
+        ])
+        expect(text).not.toMatch(/secret|"number":1\d\d/i)
+      }
     },
   )
 
-  it("keeps at most 200 children, listed first, then the oldest linked ones", async () => {
-    const listed = Array.from({ length: 199 }, (_, i) => boardIssue("api", i + 2))
-    const older = boardIssue("api", 300, { body: "Part of #1", created_at: "2026-09-01T00:00:00Z" })
-    const newer = boardIssue("api", 301, { body: "Part of #1", created_at: "2026-09-02T00:00:00Z" })
-    const epic = boardIssue("api", 1, {
-      labels: [epicLabel],
-      body: listed.map(({ number }) => `- #${number}`).join("\n"),
-      timeline: referencedBy(newer, older),
-    })
+  it("reads no issue alone of a repository whose issue listing Forgejo denies, as for a hidden one, on every read", async () => {
+    const org = planOrg()
+    org.repos[0]?.issues.push(closedLongAgo("api", 7))
+    const numbers = Array.from({ length: 200 }, (_, i) => 100 + i)
+    const secret = org.repos[2]
+    if (secret === undefined) throw new Error("no secret")
+    // Grace sees the repository, but not its issues, as a team with only the code unit.
+    secret.hiddenFrom = []
+    secret.issuesHiddenFrom = ["grace"]
+    secret.issues.push(...numbers.map((number) => boardIssue("secret", number)))
+    const { forgejo, addEpic, readEpics, cookies } = await setup({ orgs: [org, globex()] })
+    await fillEpic(PLAN_REPO_IDS.api ?? 0, (await addEpic("Visible")).id, [7])
+    await fillEpic(PLAN_REPO_IDS.secret ?? 0, (await addEpic("Restricted")).id, numbers)
 
-    const { data } = await loadEpicsOf({ orgs: [linkedOrg([epic, ...listed, older, newer])] })
+    for (const _ of [1, 2]) {
+      forgejo.requests.length = 0
+      const { data, text } = await readEpics(cookies.grace)
 
-    const keys = childKeys(data.epics[0]) ?? []
-    expect(keys).toHaveLength(200)
-    expect(keys.at(-2)).toBe("acme/api#200")
-    expect(keys.at(-1)).toBe("acme/api#300")
+      expect(issueKeys(epicTitled(data, "Visible"))).toEqual(["acme/api#7"])
+      expect(epicTitled(data, "Visible").progress.done).toBe(1)
+      expect(issueKeys(epicTitled(data, "Restricted"))).toEqual(numbers.map(() => "Unavailable"))
+      expect(data.incomplete).toEqual({ children: 0 })
+      // The denial is the user's access, not a failure to read again.
+      expect(data.failedRepos).toEqual([])
+      expect(issueReads(forgejo).map(({ path }) => path)).toEqual([
+        "/api/v1/repos/acme/api/issues/7",
+      ])
+      expect(text).not.toMatch(/secret|"number":1\d\d|Acquisition/i)
+    }
   })
 
-  it.each([403, 404])(
-    "names an epic whose timeline answers HTTP %s and keeps its listed children",
-    async (status) => {
-      const unread = boardIssue("api", 1, { labels: [epicLabel], body: "- #2" })
-      const read = boardIssue("api", 3, { labels: [epicLabel] })
+  it.each([
+    ["Forgejo denies its issue listing", { hiddenFrom: [], issuesHiddenFrom: ["grace"] }],
+    ["the user cannot see the repository", { hiddenFrom: ["grace"] }],
+  ] as const)(
+    "closes a preview of an issue a listed epic holds as unavailable saying it may be one of them, as when %s",
+    async (_, access) => {
+      const org = planOrg()
+      const secret = org.repos[2]
+      if (secret === undefined) throw new Error("no secret")
+      Object.assign(secret, access)
+      secret.issues.push(boardIssue("secret", 5))
+      const { addEpic, readEpics, cookies } = await setup({ orgs: [org, globex()] })
+      await fillEpic(PLAN_REPO_IDS.secret ?? 0, (await addEpic("Restricted")).id, [5])
 
-      const { data } = await loadEpicsOf({
-        orgs: [linkedOrg([unread, boardIssue("api", 2), read])],
-        intercept: (_, path) =>
-          path.endsWith("/acme/api/issues/1/timeline") ? new Response(null, { status }) : undefined,
+      const { data } = await readEpics(cookies.grace)
+
+      expect(issueKeys(epicTitled(data, "Restricted"))).toEqual(["Unavailable"])
+      expect(data.failedRepos).toEqual([])
+      expect(data.incomplete).toEqual({ children: 0 })
+      expect(findEpicPreview(data, "acme/secret#5")).toBeUndefined()
+      // The answer cannot say whether the issue is that unavailable one, so the notice says neither.
+      expect(epicPreviewMiss(data, "acme/secret#5")).toEqual({
+        title: "This page cannot show acme/secret#5",
+        detail:
+          "Some issues of these epics are not available to you, so it may be one of them. The page lists open epics and those closed in the last 14 days.",
       })
-
-      expect(childKeys(data.epics.find(({ number }) => number === 1))).toEqual(["acme/api#2"])
-      expect(data.incomplete.backlinks).toEqual([{ repo: "api", number: 1 }])
     },
   )
 
-  it.each([
-    ["answers HTTP 500", () => new Response(null, { status: 500 })],
-    ["sends an event Tabulo cannot decode", () => Response.json([{ type: 7 }])],
-  ])("names an epic whose timeline %s and keeps the other epics", async (_, failure) => {
-    const failing = boardIssue("api", 1, { labels: [epicLabel], body: "- #2" })
-    const child = boardIssue("api", 4, { body: "Part of #3" })
-    const read = boardIssue("api", 3, { labels: [epicLabel], timeline: referencedBy(child) })
+  it("names a repository whose listing fails, and reads its issues on their own", async () => {
+    const org = planOrg()
+    const web = org.repos.find(({ name }) => name === "web")
+    if (web !== undefined) web.failIssueListing = true
+    const { addEpic, addTo, readEpics } = await setup({ orgs: [org, globex()] })
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "web", 9)
 
-    const { data } = await loadEpicsOf({
-      orgs: [linkedOrg([failing, boardIssue("api", 2), read, child])],
-      intercept: (_, path) =>
-        path.endsWith("/acme/api/issues/1/timeline") ? failure() : undefined,
-    })
+    const { data } = await readEpics()
 
-    expect(childKeys(data.epics.find(({ number }) => number === 1))).toEqual(["acme/api#2"])
-    expect(childKeys(data.epics.find(({ number }) => number === 3))).toEqual(["acme/api#4"])
-    expect(data.incomplete.backlinks).toEqual([{ repo: "api", number: 1 }])
+    expect(data.failedRepos).toEqual([{ repo: "web", message: expect.any(String) }])
+    expect(data.epics[0]?.issues[0]).toMatchObject({ _tag: "Issue", key: "acme/web#9" })
   })
 
-  it("stops a timeline at 20 pages and names its epic, leaving pages for the rest", async () => {
-    const late = boardIssue("api", 60, { body: "Part of #1" })
-    const huge = boardIssue("api", 1, {
-      labels: [epicLabel],
-      timeline: [...Array.from({ length: 48 }, () => LABELLED), ...referencedBy(late)],
+  it("counts an issue whose read fails as incomplete, and refreshes a refused token", async () => {
+    const org = planOrg()
+    org.repos[0]?.issues.push(closedLongAgo("api", 7), closedLongAgo("api", 8))
+    const armed = { failing: false, refusing: false }
+    const { forgejo, addEpic, addTo, readEpics } = await setup({
+      orgs: [org, globex()],
+      intercept: (_, path) => {
+        if (armed.failing && path === "/api/v1/repos/acme/api/issues/7") {
+          return new Response(null, { status: 500 })
+        }
+        if (armed.refusing && path === "/api/v1/repos/acme/api/issues/8") {
+          armed.refusing = false
+          forgejo.revokeAccessTokens()
+        }
+        return undefined
+      },
     })
-    const child = boardIssue("api", 4, { body: "Part of #3" })
-    const small = boardIssue("api", 3, { labels: [epicLabel], timeline: referencedBy(child) })
+    const epic = await addEpic("Checkout")
+    await addTo(epic.id, "api", 8)
+    await addTo(epic.id, "api", 7)
+    armed.failing = true
+    armed.refusing = true
 
-    const { data, forgejo } = await loadEpicsOf({
-      orgs: [linkedOrg([huge, late, small, child])],
-      maxPageSize: 2,
-    })
+    const { data } = await readEpics()
 
-    expect(timelineReads(forgejo, "api/issues/1")).toHaveLength(20)
-    expect(childKeys(data.epics.find(({ number }) => number === 1))).toEqual([])
-    expect(childKeys(data.epics.find(({ number }) => number === 3))).toEqual(["acme/api#4"])
-    expect(data.incomplete.backlinks).toEqual([{ repo: "api", number: 1 }])
+    expect(armed.refusing).toBe(false)
+    expect(firstEpic(data).issues).toEqual([
+      expect.objectContaining({ _tag: "Issue", key: "acme/api#8" }),
+      { _tag: "Unavailable" },
+    ])
+    expect(data.incomplete).toEqual({ children: 1 })
   })
 
-  it("does not count the parent a sub-epic names in its own description", async () => {
-    const sub = boardIssue("api", 110, {
-      labels: [epicLabel],
-      body: "## Parent\n\n- #100\n\n## Tasks\n\n- [ ] #111",
-    })
-    const parent = boardIssue("api", 100, { labels: [epicLabel], timeline: referencedBy(sub) })
+  it("lists the 20 repositories that hold the most issues and reads the others' issues on their own", async () => {
+    const names = Array.from({ length: 21 }, (_, i) => `r${i}`)
+    const org = acme(
+      names.map((name, index) =>
+        boardRepo(name, { id: 50 + index, issues: [boardIssue(name, 1), boardIssue(name, 2)] }),
+      ),
+    )
+    const { forgejo, addEpic, readEpics } = await setup({ orgs: [org, globex()] })
+    const epic = await addEpic("Everywhere")
+    await fillEpic(50, epic.id, [1, 2])
+    for (const [index] of names.entries()) if (index > 0) await fillEpic(50 + index, epic.id, [1])
+    forgejo.requests.length = 0
 
-    const { data } = await loadEpicsOf({
-      orgs: [linkedOrg([parent, sub, boardIssue("api", 111)])],
-    })
+    const { data } = await readEpics()
 
-    expect(childKeys(data.epics.find(({ number }) => number === 110))).toEqual(["acme/api#111"])
-    expect(childKeys(data.epics.find(({ number }) => number === 100))).toEqual(["acme/api#110"])
+    expect(data.epics[0]?.progress.total).toBe(22)
+    expect(data.epics[0]?.issues.every(({ _tag }) => _tag === "Issue")).toBe(true)
+    const listed = new Set(
+      forgejo.requests.flatMap(
+        ({ path }) => /^\/api\/v1\/repos\/acme\/(r\d+)\/issues$/.exec(path)?.[1] ?? [],
+      ),
+    )
+    expect(listed.size).toBe(20)
+    expect(listed.has("r0")).toBe(true)
+    expect(listed.has("r20")).toBe(false)
+    expect(issueReads(forgejo).map(({ path }) => path)).toEqual(["/api/v1/repos/acme/r20/issues/1"])
   })
 
-  it("bounds concurrent timeline reads to four", async () => {
-    const forgejo = createFakeForgejo({
-      orgs: [
-        linkedOrg(
-          Array.from({ length: 6 }, (_, i) => boardIssue("api", i + 1, { labels: [epicLabel] })),
-        ),
-      ],
-    })
+  it("reads at most four issues on their own at once", async () => {
+    const org = planOrg()
+    const numbers = [11, 12, 13, 14, 15, 16]
+    org.repos[0]?.issues.push(...numbers.map((number) => closedLongAgo("api", number)))
+    const forgejo = createFakeForgejo({ orgs: [org], otherUsers: [grace] })
     let active = 0
     let peak = 0
     let release = () => {}
     const gate = new Promise<void>((resolve) => {
       release = resolve
     })
+    let gated = false
     const call = tabulo(
       async (request) => {
-        if (!request.url.includes("/timeline")) return forgejo.fetch(request)
+        if (!gated || !/\/issues\/1\d$/.test(new URL(request.url).pathname)) {
+          return forgejo.fetch(request)
+        }
         active++
         peak = Math.max(peak, active)
         if (active === 4) release()
@@ -914,7 +585,106 @@ describe("GET /api/epics, children that name their epic", () => {
       { clock: createFakeClock().clock },
     )
     const cookie = await signIn(call, forgejo)
-    expect((await call("/api/epics?org=acme&repos=api", { headers: { cookie } })).status).toBe(200)
+    const added = await postJson(call, cookie, "/api/epics", { org: "acme", title: "Checkout" })
+    const epic = ((await added.json()) as EpicResult).epic
+    await fillEpic(PLAN_REPO_IDS.api ?? 0, epic.id, numbers)
+    gated = true
+
+    expect((await call("/api/epics?org=acme", { headers: { cookie } })).status).toBe(200)
     expect(peak).toBe(4)
+  })
+
+  it("shows an imported epic's title, and its issue as unavailable to a user who cannot read it", async () => {
+    const org = planOrg()
+    const secret = org.repos.find(({ name }) => name === "secret")
+    const epicIssue = secret?.issues[0]
+    if (epicIssue !== undefined) {
+      epicIssue.labels = [epicLabel]
+      epicIssue.body = "- acme/api#1"
+    }
+    const { post, cookies, estimate, readEpics } = await setup({ orgs: [org, globex()] })
+    await estimate("secret", 4, 13)
+    const imported = await post("/api/epics/import", {
+      org: "acme",
+      repos: ["secret"],
+      dryRun: false,
+    })
+    expect(imported.status).toBe(200)
+
+    const { data, text } = await readEpics(cookies.grace)
+
+    expect(data.epics).toHaveLength(1)
+    expect(data.epics[0]).toMatchObject({
+      title: "Acquisition plans",
+      issue: { _tag: "Unavailable" },
+    })
+    expect(data.epics[0]?.issue).toEqual({ _tag: "Unavailable" })
+    expect(issueKeys(firstEpic(data))).toEqual(["acme/api#1"])
+    expect(text).not.toMatch(/secret/i)
+    expect(text).not.toMatch(/"points":13/)
+    expect((await readEpics()).data.epics[0]?.issue).toMatchObject({
+      _tag: "Issue",
+      key: "acme/secret#4",
+      points: 13,
+    })
+  })
+
+  it("answers the estimate and epic of the issue that describes an epic, after its epic leaves the list", async () => {
+    const org = planOrg()
+    const web = org.repos.find(({ name }) => name === "web")
+    const describing = web?.issues[0]
+    if (describing !== undefined) {
+      describing.labels = [epicLabel]
+      describing.body = "- acme/api#1"
+    }
+    const { time, post, addEpic, addTo, estimate, readEpics } = await setup({
+      orgs: [org, globex()],
+    })
+    const old = await addEpic("Old")
+    await addTo(old.id, "web", 9)
+    await estimate("web", 9, 8)
+    const closed = await post("/api/epics/update", {
+      org: "acme",
+      epic: old.id,
+      version: 1,
+      title: "Old",
+      state: "closed",
+    })
+    expect(closed.status).toBe(200)
+    time.advance(16 * DAY)
+    const imported = await post("/api/epics/import", { org: "acme", repos: ["web"], dryRun: false })
+    expect(imported.status).toBe(200)
+
+    const { data } = await readEpics()
+
+    expect(data.epics.map(({ title }) => title)).toEqual(["Dark mode toggle"])
+    expect(firstEpic(data).issue).toMatchObject({
+      _tag: "Issue",
+      key: "acme/web#9",
+      points: 8,
+      epic: { id: old.id, title: "Old" },
+    })
+  })
+
+  it("answers an organization without epics with none", async () => {
+    const { forgejo, readEpics } = await setup()
+    forgejo.requests.length = 0
+
+    const { data } = await readEpics()
+
+    expect(data).toMatchObject({
+      org: "acme",
+      epics: [],
+      failedRepos: [],
+      incomplete: { children: 0 },
+    })
+    expect(forgejo.requests.some(({ path }) => path.includes("/issues"))).toBe(false)
+  })
+
+  it("answers 404 for an organization the user cannot see, 400 without one, and 401 without a session", async () => {
+    const { get, cookies } = await setup()
+    expect((await get("/api/epics?org=initech", cookies.ada)).status).toBe(404)
+    expect((await get("/api/epics", cookies.ada)).status).toBe(400)
+    expect((await tabulo(createFakeForgejo().fetch)("/api/epics?org=acme")).status).toBe(401)
   })
 })
