@@ -248,7 +248,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read
   leaves an issue out only when it was sent after the listing read's answer came; two reads on their
   way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`, installed
-  in `main.tsx`, reads both views again, once, one after the other. No settings save edits a cache
+  in `main.tsx`, reads both views again, once, one after the other, and once a view whose answer
+  says otherwise than the one before it, whose read was on its way with its own (`overlapped`, by
+  `sharedAsSent`). No settings save edits a cache
   on its way; `project` shows it.
 - `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
   keeps for the session each issue's plan of the highest revision the server answered, by identity

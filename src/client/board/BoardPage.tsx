@@ -61,6 +61,8 @@ import {
 } from "./board-settings.ts"
 import { sprintBar } from "./board-sprint.ts"
 import {
+  dragHolds,
+  holdForDrag,
   moveWrites,
   orgQueue,
   orgViews,
@@ -236,6 +238,18 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const boardFilters = { ...filters, text: searchText }
   const selectedRef = params.get(CARD_PARAM)
   const [dragging, setDragging] = useState(false)
+  // What the end of the member's drag does (`holdForDrag`).
+  const dragEnd = useRef<(() => void) | null>(null)
+  // A drag the page does not see end, as a keyboard drag the member leaves with the mouse, ends
+  // with the page or its board.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the board the drag held
+  useEffect(
+    () => () => {
+      dragEnd.current?.()
+      dragEnd.current = null
+    },
+    [org, boardId],
+  )
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [settings, setSettings] = useState<SettingsMode | null>(null)
@@ -323,6 +337,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // While a write is pending its end reads the boards again; an answer read now predates the
   // write and would put a moved card back. With no board loaded there is nothing to put back.
   const refresh = () => {
+    // A drag holds the board still, and reads it as it ends.
+    if (dragHolds(queryClient, boardKey)) return
     if (board.data === undefined || !writingBoards(queryClient, org)) {
       land()
       void board.refetch()
@@ -1355,7 +1371,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   columnsLocked={savingSettings}
                   onDragChange={(isDragging) => {
                     setDragging(isDragging)
-                    if (isDragging) void queryClient.cancelQueries({ queryKey: boardKey })
+                    dragEnd.current?.()
+                    dragEnd.current = isDragging ? holdForDrag(queryClient, org, boardKey) : null
                   }}
                 />
               </EpicTwinsProvider>

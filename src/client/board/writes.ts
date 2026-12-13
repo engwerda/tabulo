@@ -122,6 +122,11 @@ export type PlacedBy = {
  */
 export type Ahead = {
   readonly writes: ReadonlyArray<OrgWrite>
+  /**
+   * How many of `writes`, the first, ended and may have been saved, while a view a drag held may
+   * not show them (`writesAhead`); the rest are on their way.
+   */
+  readonly unconfirmed: number
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   readonly read: ReadonlyMap<string, SeenCard>
   /** Each board's settings as the pages show them, by board id. */
@@ -140,6 +145,7 @@ export type SeenSettings = Pick<SavedBoard, "version" | "repos">
 /** No write on its way, as when Undo and the Retries that wait make theirs. */
 export const NOTHING_AHEAD: Ahead = {
   writes: [],
+  unconfirmed: 0,
   placedBy: new Map(),
   read: new Map(),
   settings: new Map(),
@@ -604,9 +610,11 @@ export const madePlacement = (
   origin: PlaceOrigin = "plan",
 ): PlaceWrite => {
   const { shown } = placement
-  const last = ahead.writes.findLast(
-    (write): write is PlaceWrite => write._tag === "Place" && sameIssue(write.shown, shown),
-  )
+  const last = ahead.writes
+    .slice(ahead.unconfirmed)
+    .findLast(
+      (write): write is PlaceWrite => write._tag === "Place" && sameIssue(write.shown, shown),
+    )
   // The newest read of the key, when it is the issue the member placed.
   const newest = ahead.read.get(placement.placement.key)
   const read = newest !== undefined && sameIssue(newest.data, shown) ? newest : undefined

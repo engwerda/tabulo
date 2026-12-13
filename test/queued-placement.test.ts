@@ -1,7 +1,10 @@
 import { env } from "cloudflare:workers"
+import { onlineManager } from "@tanstack/react-query"
 import { beforeEach, describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed, Unauthenticated } from "../src/client/api.ts"
+import { dragHolds, holdForDrag, refreshPlanPage } from "../src/client/board/board-sync.ts"
 import {
+  boardQueryKey,
   columnCards,
   isAnswered,
   type ShownBoard,
@@ -2950,5 +2953,703 @@ describe("reads that land in another order than they were sent", () => {
     const stored = (await client.fetchPlan("default")).items.find((item) => item.number === 2)
     expect(shown?.plan).toEqual(stored?.plan)
     expect(shown?.plan?.points).toBe(5)
+  })
+})
+
+describe("two reads of one view on their way together", () => {
+  const plan = { kind: "plan", board: "default" } as const
+  const titleOf = (client: OrgClient, number: number) =>
+    client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === number)?.title
+
+  for (const renamed of [true, false]) {
+    it(
+      renamed
+        ? "reads the view again once the earlier read, which disagrees, lands last"
+        : "reads nothing more when the earlier read, landing last, says the same",
+      async () => {
+        const { forgejo, cookies } = await session()
+        const client = orgClient(
+          tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+          cookies.ada,
+        )
+        // The page's read of the plan takes the worker's answer and waits on its way back.
+        await client.open(plan)
+        // Someone renames api#1, or does not, and a read of the plan sent since, as after a write
+        // whose outcome is unknown, lands first.
+        if (renamed) Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+        await client.readPlan("default")
+
+        await client.land(plan)
+
+        expect(client.reading()).toEqual(renamed ? [plan] : [])
+        await client.landAll()
+        expect(titleOf(client, 1)).toBe(
+          renamed ? "Renamed" : forgejo.issue("acme", "api", 1)?.title,
+        )
+        client.close(plan)
+      },
+    )
+  }
+
+  for (const writes of [false, true]) {
+    it(`reads the view again when a drag stopped its settling read, ${writes ? "at the end of the write the drop makes" : "as it ends with no write"}`, async () => {
+      const { forgejo, cookies } = await session()
+      const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+      let planReads = 0
+      const client = orgClient((path, init) => {
+        if (path.startsWith("/api/plan?")) planReads += 1
+        return worker(path, init)
+      }, cookies.ada)
+      await client.open(plan)
+      Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+      await client.readPlan("default")
+      await client.land(plan)
+      expect(client.reading()).toEqual([plan])
+
+      const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+      expect(client.reading()).toEqual([])
+      const before = planReads
+      // The page ends the drag before it sends the drop's write.
+      end()
+      if (writes) client.estimate("default", "acme/api#1", 3)
+      await Promise.resolve()
+      if (writes) {
+        expect(client.reading()).toEqual([])
+        await client.step()
+      }
+
+      expect(client.reading()).toEqual([plan])
+      expect(planReads).toBe(before + 1)
+      await client.landAll()
+      expect(titleOf(client, 1)).toBe("Renamed")
+      client.close(plan)
+    })
+  }
+
+  it("reads a view a drag holds as the drag ends, though settling another view queued it", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    await client.open(board)
+    await client.open(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    await client.land(board)
+    // Settling reads the board again; the plan, whose earlier read lands now, waits behind it.
+    await client.land(plan)
+    expect(client.reading()).toEqual([board])
+
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    await client.land(board)
+    expect(client.reading()).toEqual([])
+    end()
+    await Promise.resolve()
+
+    expect(client.reading()).toEqual([plan])
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(board)
+    client.close(plan)
+  })
+
+  it("reads a view a drag holds as the drag ends, not as a write ends meanwhile", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+
+    await client.step()
+    expect(client.reading()).toEqual([])
+    end()
+    await Promise.resolve()
+
+    expect(client.reading()).toEqual([plan])
+    await client.landAll()
+    client.close(plan)
+  })
+
+  it("reads a view a drag holds as the drag ends, not after a write that may have been saved", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let planReads = 0
+    const client = orgClient((path, init) => {
+      if (path.startsWith("/api/plan?")) planReads += 1
+      return worker(path, init)
+    }, cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    const before = planReads
+
+    await client.failAtGateway()
+    expect(planReads).toBe(before)
+    expect(client.reading()).toEqual([])
+    end()
+    await Promise.resolve()
+
+    expect(client.reading()).toEqual([plan])
+    expect(planReads).toBe(before + 1)
+    await client.landAll()
+    client.close(plan)
+  })
+
+  it("settles a view whose settling read a drag stopped at the end of the drop's write, though no page shows it by then", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    await client.land(plan)
+    expect(client.reading()).toEqual([plan])
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    // The drag goes on while the read it stopped ends; the page then sends the drop's write, and
+    // the member leaves it.
+    await client.landAll()
+    end()
+    client.estimate("default", "acme/api#1", 3)
+    client.close(plan)
+
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    await client.land(plan)
+    expect(titleOf(client, 1)).toBe("Renamed")
+  })
+
+  it("reads a view whose settling read failed once, though a drag holds the view its read overlapped", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const planAnswered = deferred()
+    const release = deferred()
+    let holding = true
+    let boardReads = 0
+    let failing = false
+    let failures = 0
+    const client = orgClient(async (path, init) => {
+      if (path.startsWith("/api/plan?")) {
+        const response = await worker(path, init)
+        if (!holding) return response
+        holding = false
+        planAnswered.resolve()
+        await release.promise
+        return response
+      }
+      if (!path.startsWith("/api/board?")) return worker(path, init)
+      boardReads += 1
+      if (!failing || failures >= 4) return worker(path, init)
+      failures += 1
+      return Response.json({ error: "Forgejo did not answer" }, { status: 503 })
+    }, cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    // The plan's read, answered before someone renamed api#1, and the board's, answered after, are
+    // on their way together.
+    const planOpened = client.open(plan)
+    await planAnswered.promise
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    const boardOpened = client.open(board)
+    release.resolve()
+    await Promise.all([planOpened, boardOpened])
+    await client.land(plan)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    failing = true
+    await client.land(board)
+    await client.landAll()
+
+    // Settling read the board once, which failed, and leaves the plan to the drag's end.
+    expect(boardReads).toBe(2)
+    end()
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(board)
+    client.close(plan)
+  })
+
+  it("reads a view a read after a write that may have been saved passed by during a drag at the end of the drop's write, though no page shows it by then", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    // The estimate is saved, but its answer is lost, while the member drags; the drop's write
+    // follows, and the member leaves the page.
+    await client.lose()
+    end()
+    client.estimate("default", "acme/api#2", 5)
+    await Promise.resolve()
+    client.close(plan)
+
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    await client.landAll()
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === 1)
+    expect(shown?.plan?.points).toBe(3)
+  })
+
+  it("reads a view a drag holds as the drag ends, though a read after a write that may have been saved finds its board gone", async () => {
+    const { post, forgejo, cookies } = await session()
+    const created = await post("/api/boards", { org: "acme", name: "X", repos: ["api"] })
+    const { board } = (await created.json()) as { board: SavedBoard }
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const called = deferred()
+    const release = deferred()
+    let holding = false
+    let planReads = 0
+    const client = orgClient(async (path, init) => {
+      if (!path.startsWith("/api/plan?")) return worker(path, init)
+      planReads += 1
+      if (!holding) return worker(path, init)
+      holding = false
+      called.resolve()
+      await release.promise
+      return worker(path, init)
+    }, cookies.ada)
+    const onX = { kind: "plan", board: board.id } as const
+    const planKey = planQueryKey("acme", board.id)
+    await client.open(onX)
+    await client.land(onX)
+    client.estimate(board.id, "acme/api#1", 3)
+    holding = true
+    const lost = client.lose()
+    await called.promise
+    // The member starts a drag while the read after the lost estimate is on its way, and someone
+    // deletes the board before it reaches the server.
+    const end = holdForDrag(client.queryClient, "acme", planKey)
+    const deleted = await post("/api/boards/delete", {
+      org: "acme",
+      board: board.id,
+      version: board.version,
+    })
+    expect(deleted.status).toBe(200)
+    release.resolve()
+    await lost
+    await client.landAll()
+
+    // The page reads the plan no more until the drag ends: only the read after the estimate.
+    expect(planReads).toBe(2)
+    end()
+    await client.landAll()
+    expect(planReads).toBe(3)
+    expect(client.queryClient.getQueryState(planKey)?.error).toMatchObject({
+      code: "board_not_found",
+    })
+    client.close(onX)
+  })
+
+  it("reads the plan a drag holds as the drag ends, though the member refreshed the page meanwhile", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+
+    refreshPlanPage(client.queryClient, "acme", "default")
+
+    expect(client.reading()).not.toContainEqual(plan)
+    end()
+    await Promise.resolve()
+    expect(client.reading()).toContainEqual(plan)
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(plan)
+  })
+
+  it("tells the board's refresh that a drag holds the board, whose end reads it", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    const boardKey = boardQueryKey("acme", "default")
+    await client.open(board)
+    await client.land(board)
+    expect(dragHolds(client.queryClient, boardKey)).toBe(false)
+    const end = holdForDrag(client.queryClient, "acme", boardKey)
+
+    expect(dragHolds(client.queryClient, boardKey)).toBe(true)
+
+    end()
+    await Promise.resolve()
+    expect(client.reading()).toEqual([board])
+    await client.land(board)
+    client.close(board)
+  })
+
+  for (const org of ["acme", "Acme"]) {
+    it(`sends a drop of a drag from the lists a placement whose answer was lost may have left the issue in, though the drag held the plan from its read, in ${org}`, async () => {
+      const { post, cookies, forgejo } = await session()
+      const a = await addSprint(post, { name: "Sprint A" })
+      const b = await addSprint(post, { name: "Sprint B" })
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+        org,
+      )
+      await client.open(plan)
+      await client.landAll()
+      const key = "acme/api#1"
+      client.place("default", { key, toSprint: a.id, target: { _tag: "End", end: "bottom" } })
+      // The member starts another drag while the placement is on its way, whose answer a gateway
+      // loses; the drag holds the plan from the read after it.
+      const end = holdForDrag(client.queryClient, org, planQueryKey(org, "default"))
+      expect(await client.lose()).toMatchObject({ status: "rejected" })
+      await client.landAll()
+
+      // The drag ends, and the page makes its drop, which puts the issue in Sprint B.
+      end()
+      client.place("default", { key, toSprint: b.id, target: { _tag: "End", end: "bottom" } })
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+      expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+      await client.landAll()
+      // Once the plan's read landed, the page lets go of the writes that ended.
+      expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+      client.close(plan)
+    })
+  }
+
+  it("tells no failure of a placement that ended before the member placed the issue again, though a drag held the plan from the read after it", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const key = "acme/api#1"
+    client.place("default", { key, toSprint: a.id, target: BOTTOM })
+    // A drag holds the plan from the read after the placement, whose answer a gateway loses.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+    end()
+    client.place("default", { key, toSprint: b.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    // Before the plan's read lands, the member puts the issue back, which a gateway refuses.
+    const back = client.place("default", { key, toSprint: null, target: BOTTOM }) as PlaceWrite
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+
+    expect(client.notice(back)).toMatchObject({ detail: "Gateway refused the request." })
+    await client.landAll()
+    client.close(plan)
+  })
+
+  it("sends a drop of a drag from the lists a sprint deletion whose answer was lost may have left the issue in, though the drag held the plan from its read", async () => {
+    const { post, cookies, forgejo } = await session()
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    await post("/api/plan/place", sprintPlacement("api", 1, a.id))
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const key = "acme/api#1"
+    expect(listOf(client.views().plans.get("default"), key)).toBe(a.id)
+    client.changeSprint("default", a.id, "SprintDelete")
+    // The member starts a drag while the deletion is on its way, whose answer a gateway loses; the
+    // drag holds the plan from the read after it.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    await client.landAll()
+
+    // The drag ends, and the page makes its drop, which puts the issue in Sprint B.
+    end()
+    client.place("default", { key, toSprint: b.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+    await client.landAll()
+    expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+    client.close(plan)
+  })
+
+  it("sends a drop of a drag from the lists a saved sprint deletion whose answer leaves the issue out may have left it in, though the drag held the plan from its read", async () => {
+    let unreadable = false
+    const { post, cookies, forgejo } = await session({
+      intercept: (method, path) =>
+        unreadable && method === "GET" && path === "/api/v1/repos/acme/api/issues/1"
+          ? new Response(JSON.stringify({ message: "Not found" }), { status: 404 })
+          : undefined,
+    })
+    const a = await addSprint(post, { name: "Sprint A" })
+    const b = await addSprint(post, { name: "Sprint B" })
+    await post("/api/plan/place", sprintPlacement("api", 1, a.id))
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.landAll()
+    const key = "acme/api#1"
+    client.changeSprint("default", a.id, "SprintDelete")
+    // The member starts a drag while the deletion is on its way, which Forgejo saves without
+    // answering the issue, so its answer leaves the issue out; the drag holds the plan from the read
+    // after it.
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    unreadable = true
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    unreadable = false
+    await client.landAll()
+
+    // The drag ends, and the page makes its drop, which puts the issue in Sprint B.
+    end()
+    client.place("default", { key, toSprint: b.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(listOf(await client.fetchPlan("default"), key)).toBe(b.id)
+    await client.landAll()
+    expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+    client.close(plan)
+  })
+
+  it("reads a view a drag owed a read at the end of a later write that stopped that read, though no page shows it by then", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+    await client.lose()
+    end()
+    client.estimate("default", "acme/api#2", 5)
+    await Promise.resolve()
+    client.close(plan)
+    await client.step()
+    expect(client.reading()).toEqual([plan])
+
+    // Another estimate stops that read before it lands.
+    client.estimate("default", "acme/api#2", 8)
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    await client.landAll()
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.number === 1)
+    expect(shown?.plan?.points).toBe(3)
+  })
+
+  for (const offline of [false, true]) {
+    it(`lets go of the writes that ended once the member's refresh lands, which replaced the read a drag's end owed its view${offline ? " while offline" : ""}`, async () => {
+      const { forgejo, cookies } = await session()
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      // Mounted as the page's is, so a read that waits offline goes once the connection is back.
+      client.queryClient.mount()
+      await client.open(plan)
+      await client.land(plan)
+      client.estimate("default", "acme/api#1", 3)
+      const end = holdForDrag(client.queryClient, "acme", planQueryKey("acme", "default"))
+      await client.lose()
+      // Another estimate waits its turn as the drag ends, so the plan is read at its end.
+      client.estimate("default", "acme/api#2", 5)
+      end()
+      await Promise.resolve()
+      expect(client.reading()).toEqual([])
+      await client.step()
+      expect(client.reading()).toEqual([plan])
+
+      // The member refreshes the page, whose read replaces the one on its way, and which waits for
+      // the connection when it is gone.
+      onlineManager.setOnline(!offline)
+      try {
+        refreshPlanPage(client.queryClient, "acme", "default")
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      } finally {
+        onlineManager.setOnline(true)
+      }
+      await client.landAll()
+
+      expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+      client.close(plan)
+    })
+  }
+
+  for (const how of ["stopped", "removed"] as const) {
+    it(`${how === "stopped" ? "reads again the view a drag's end owed a read, once that read is stopped with none in its place" : "owes no read to a view the cache no longer holds"}`, async () => {
+      const { forgejo, cookies } = await session()
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const planKey = planQueryKey("acme", "default")
+      await client.open(plan)
+      await client.land(plan)
+      client.estimate("default", "acme/api#1", 3)
+      const end = holdForDrag(client.queryClient, "acme", planKey)
+      await client.lose()
+      end()
+      await Promise.resolve()
+      expect(client.reading()).toEqual([plan])
+
+      // A store stops the read, as one of a view no page shows, or the page leaves and the cache
+      // lets the view go.
+      if (how === "stopped") await client.queryClient.cancelQueries({ queryKey: planKey })
+      else {
+        client.close(plan)
+        client.queryClient.removeQueries({ queryKey: planKey, exact: true })
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(client.reading()).toEqual(how === "stopped" ? [plan] : [])
+      await client.landAll()
+      expect(client.queryClient.getMutationCache().getAll()).toEqual([])
+      if (how === "stopped") client.close(plan)
+    })
+  }
+
+  it("reads the view again once, though that read says the same as the earlier read", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const title = forgejo.issue("acme", "api", 1)?.title
+    await client.open(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    // Someone renames it back before the view is read again, whose read answers as the earlier one.
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title })
+    await client.land(plan)
+    expect(client.reading()).toEqual([plan])
+
+    await client.land(plan)
+
+    expect(client.reading()).toEqual([])
+    expect(titleOf(client, 1)).toBe(title)
+    client.close(plan)
+  })
+  for (const kept of [false, true]) {
+    it(`reads the view again once the write on its way ends, though ${kept ? "the page that keeps it reads it no more" : "no page shows it by then"}`, async () => {
+      const { forgejo, cookies } = await session()
+      const client = orgClient(
+        tabulo(forgejo.fetch, { clock: createFakeClock().clock }),
+        cookies.ada,
+      )
+      const observer = await client.open(plan)
+      await client.land(plan)
+      // An estimate waits its turn while the page reads the plan again.
+      client.estimate("default", "acme/api#1", 3)
+      await client.refresh(plan)
+      Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+      await client.readPlan("default")
+      await client.land(plan)
+      expect(client.reading()).toEqual([])
+      // A board keeps its plan's query, disabled, once its card panel closes.
+      if (kept) observer.setOptions({ ...observer.options, enabled: false })
+      else client.close(plan)
+
+      await client.step()
+
+      expect(client.reading()).toEqual([plan])
+      // Another estimate stops that read; its end reads the view again.
+      client.estimate("default", "acme/api#1", 5)
+      expect(client.reading()).toEqual([])
+      await client.step()
+
+      expect(client.reading()).toEqual([plan])
+      await client.land(plan)
+      expect(titleOf(client, 1)).toBe("Renamed")
+      client.close(plan)
+    })
+  }
+
+  it("reads the view again when a write stops its settling read, which waited offline", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    await client.refresh(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    await client.land(plan)
+    client.close(plan)
+    try {
+      // The estimate was sent before the connection went; settling's read waits for it.
+      onlineManager.setOnline(false)
+      await client.step()
+      expect(client.reading()).toEqual([])
+      // Another estimate stops that read before the connection is back.
+      client.estimate("default", "acme/api#1", 5)
+    } finally {
+      onlineManager.setOnline(true)
+    }
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    await client.land(plan)
+    expect(titleOf(client, 1)).toBe("Renamed")
+  })
+
+  it("reads a view a page shows once when the write on its way ends", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let planReads = 0
+    const client = orgClient((path, init) => {
+      if (path.startsWith("/api/plan?")) planReads += 1
+      return worker(path, init)
+    }, cookies.ada)
+    await client.open(plan)
+    await client.land(plan)
+    client.estimate("default", "acme/api#1", 3)
+    await client.refresh(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    await client.land(plan)
+    const before = planReads
+
+    await client.step()
+
+    expect(client.reading()).toEqual([plan])
+    expect(planReads).toBe(before + 1)
+    await client.landAll()
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(plan)
+  })
+  it("reads each view once when the write on its way ends, though a page shows only one", async () => {
+    const { forgejo, cookies } = await session()
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    let planReads = 0
+    const client = orgClient((path, init) => {
+      if (path.startsWith("/api/plan?")) planReads += 1
+      return worker(path, init)
+    }, cookies.ada)
+    const board = { kind: "board", board: "default" } as const
+    for (const view of [board, plan]) {
+      await client.open(view)
+      await client.land(view)
+    }
+    client.estimate("default", "acme/api#1", 3)
+    await client.refresh(board)
+    await client.refresh(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    await client.land(board)
+    await client.land(plan)
+    client.close(board)
+    const before = planReads
+
+    // The write's end reads the plan, which the page shows, and settling the board, which it does
+    // not; the plan's read lands first.
+    await client.step()
+    expect([...client.reading()].sort((a, b) => a.kind.localeCompare(b.kind))).toEqual([
+      board,
+      plan,
+    ])
+    await client.land(plan)
+    await client.land(board)
+
+    expect(client.reading()).toEqual([])
+    expect(planReads).toBe(before + 1)
+    expect(titleOf(client, 1)).toBe("Renamed")
+    client.close(plan)
   })
 })
