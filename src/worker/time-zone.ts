@@ -20,7 +20,10 @@ export const isTimeZone = (name: string) => {
   }
 }
 
-/** Reads `timeZone`'s UTC offset, in milliseconds, at an instant (epoch milliseconds). */
+/**
+ * Reads `timeZone`'s UTC offset, in milliseconds, at an instant (epoch milliseconds), to the
+ * second: offsets before 1972 can have seconds.
+ */
 const offsetReader = (timeZone: string) => {
   const format = new Intl.DateTimeFormat("en-US", {
     timeZone,
@@ -29,6 +32,7 @@ const offsetReader = (timeZone: string) => {
     day: "numeric",
     hour: "numeric",
     minute: "numeric",
+    second: "numeric",
     hourCycle: "h23",
   })
   return (millis: number) => {
@@ -41,8 +45,9 @@ const offsetReader = (timeZone: string) => {
       parts.day ?? 1,
       parts.hour ?? 0,
       parts.minute ?? 0,
+      parts.second ?? 0,
     )
-    return local - Math.floor(millis / 60_000) * 60_000
+    return local - Math.floor(millis / 1000) * 1000
   }
 }
 
