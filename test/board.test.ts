@@ -3,7 +3,7 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo } from "./fake-forgejo.ts"
+import { createFakeForgejo, type FakeRepo } from "./fake-forgejo.ts"
 import {
   acme,
   ada,
@@ -237,8 +237,9 @@ describe("GET /api/board", () => {
       query.get("page") === "2"
 
     /**
-     * `count` issues, of which `closed` are closed, on pages of `pageSize`. Each read of the second
-     * page of the `state` listing first runs the next of `changes`.
+     * `count` issues of `api`, of which `closed` are closed, and the repositories `others`, on
+     * pages of `pageSize`. Each read of the second page of api's `state` listing first runs the next
+     * of `changes`.
      */
     const shiftingBoard = async ({
       closed = [],
@@ -246,12 +247,14 @@ describe("GET /api/board", () => {
       count = 5,
       pageSize = 2,
       omitTotalCount = false,
+      others = [],
     }: {
       readonly closed?: ReadonlyArray<number>
       readonly state?: "open" | "closed"
       readonly count?: number
       readonly pageSize?: number
       readonly omitTotalCount?: boolean
+      readonly others?: ReadonlyArray<FakeRepo>
     }) => {
       const issues = Array.from({ length: count }, (_, index) => index + 1).map((number) =>
         boardIssue(
@@ -268,7 +271,7 @@ describe("GET /api/board", () => {
       )
       const changes: Array<() => void> = []
       const forgejo = createFakeForgejo({
-        orgs: [acme([boardRepo("api", { issues })])],
+        orgs: [acme([boardRepo("api", { issues }), ...others])],
         maxPageSize: pageSize,
         omitTotalCount,
         intercept: (method, path, query) => {
@@ -388,6 +391,31 @@ describe("GET /api/board", () => {
         expect.objectContaining({ repo: "api", message: expect.stringContaining("changed") }),
       ])
       expect(board.cards).toEqual([])
+    })
+
+    it("reads a repository whose issues changed again only after the board's others", async () => {
+      // The second read cannot then take the Forgejo requests another repository's read needs.
+      const web = boardRepo("web", {
+        issues: [1, 2, 3, 4, 5, 6, 7, 8, 9].map((number) => boardIssue("web", number)),
+      })
+      const { forgejo, changes, read } = await shiftingBoard({ others: [web] })
+      const first = forgejo.issue("acme", "api", 1)
+      if (first === undefined) throw new Error("no api#1")
+      changes.push(() => setState(first)("closed"))
+      const asked = forgejo.requests.length
+
+      const board = await read()
+
+      expect(board.failedRepos).toEqual([])
+      expect(board.cards.filter((card) => card.key.startsWith("acme/web#"))).toHaveLength(9)
+      const paths = forgejo.requests.slice(asked).map(({ path }) => path)
+      const apiReads = paths.flatMap((path, index) =>
+        path === "/api/v1/repos/acme/api" ? [index] : [],
+      )
+      expect(apiReads).toHaveLength(2)
+      expect(paths.findLastIndex((path) => path.startsWith("/api/v1/repos/acme/web"))).toBeLessThan(
+        apiReads[1] ?? -1,
+      )
     })
   })
 

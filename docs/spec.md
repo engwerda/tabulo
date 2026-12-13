@@ -498,10 +498,11 @@ to read in one request" or "Too many recently closed issues for Tabulo to read i
 and none of its issues is a card, because part of them would show the others as moved or
 closed. Forgejo pages a listing by position, so an issue that closes or reopens while Tabulo reads
 the pages moves the issues after it: one is then missed or read twice. When a page counts a
-different total than another or repeats an issue, Tabulo reads both listings again once; when they
-change again, the repository is listed with the message "The repository's issues changed while
-Tabulo read them", and none of its issues is a card. When the repository's own read fails, the user can read it only if the organization's
-repository listing shows it. If that listing fails too, the board answers with
+different total than another or repeats an issue, Tabulo reads the repository and both listings
+again once, after the board's other repositories, so the second read cannot take the requests
+theirs need; when they change again, the repository is listed with the message "The repository's
+issues changed while Tabulo read them", and none of its issues is a card. When the repository's
+own read fails, the user can read it only if the organization's repository listing shows it. If that listing fails too, the board answers with
 the listing's error instead of guessing. The columns depend on every label, so when the labels
 need more than 100 pages, the board and `POST /api/board/move` answer HTTP 503 with
 `{ error: "Too many Forgejo pages for one request; choose fewer repositories", code:

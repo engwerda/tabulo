@@ -49,6 +49,8 @@ type RepoRead =
       readonly denied: boolean
     }
   | { readonly _tag: "AccessUnknown"; readonly name: string; readonly message: string }
+  /** A repository whose issues changed while its listings were read. */
+  | { readonly _tag: "Changed"; readonly repo: ForgejoRepo }
 
 const NO_ISSUES: IssueListingRead = { items: [], complete: true, changed: false }
 
@@ -121,123 +123,129 @@ export const readBoardRepos = (
 
     const readRepo = (name: string): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
       const ref = { owner: org, name }
-      const listings = Effect.all(
+      return Effect.all(
         [
+          forgejo.repo(token, ref),
           forgejo.repoIssues(token, ref, { state: "open" }, pool),
           closedSince === null
             ? Effect.succeed(NO_ISSUES)
             : forgejo.repoIssues(token, ref, { state: "closed", updatedSince: closedSince }, pool),
         ],
         { concurrency: "unbounded", mode: "result" },
-      )
-      const settle = (
-        repo: Result.Result<ForgejoRepo, ForgejoError>,
-        [open, closed]: readonly [
-          Result.Result<IssueListingRead, ForgejoError>,
-          Result.Result<IssueListingRead, ForgejoError>,
-        ],
-        again: boolean,
-      ): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
-        // A refused token refreshes, whichever read failed first.
-        const outcomes: ReadonlyArray<Result.Result<unknown, ForgejoError>> = [repo, open, closed]
-        for (const read of outcomes) {
-          if (Result.isFailure(read) && read.failure._tag === "ForgejoUnauthorized") {
-            return Effect.fail(read.failure)
+      ).pipe(
+        Effect.flatMap(([repo, open, closed]): Effect.Effect<RepoRead, ForgejoUnauthorized> => {
+          // A refused token refreshes, whichever read failed first.
+          const outcomes: ReadonlyArray<Result.Result<unknown, ForgejoError>> = [repo, open, closed]
+          for (const read of outcomes) {
+            if (Result.isFailure(read) && read.failure._tag === "ForgejoUnauthorized") {
+              return Effect.fail(read.failure)
+            }
           }
-        }
-        // Forgejo answers a renamed or transferred repository's old path with the repository it
-        // is now, which the stored name no longer names.
-        if (Result.isSuccess(repo) && repo.success.full_name.toLowerCase() !== `${org}/${name}`) {
-          return Effect.succeed({ _tag: "Unreadable" })
-        }
-        const reads = Result.all([repo, open, closed])
-        if (Result.isSuccess(reads)) {
-          const [forgejoRepo, openIssues, closedIssues] = reads.success
-          const issues = [...openIssues.items, ...closedIssues.items]
-          // A listing read after a rename lists the issues of whichever repository holds the
-          // name by then, which the repository's own read does not describe.
-          if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
+          // Forgejo answers a renamed or transferred repository's old path with the repository it
+          // is now, which the stored name no longer names.
+          if (Result.isSuccess(repo) && repo.success.full_name.toLowerCase() !== `${org}/${name}`) {
             return Effect.succeed({ _tag: "Unreadable" })
           }
-          // Part of a repository's issues would show its others as moved or closed on every
-          // page, so a repository whose listing needs more than 100 pages fails on its own.
-          if (!openIssues.complete || !closedIssues.complete) {
-            return Effect.succeed({
-              _tag: "ListingFailed",
-              repo: forgejoRepo,
-              message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
-              cutShort: true,
-              denied: false,
-            })
-          }
-          // An issue that closed or reopened while a listing's pages were read moved another
-          // past a page's edge, and may itself be in neither listing: both are read again once,
-          // and a repository whose issues change again meanwhile fails.
-          if (openIssues.changed || closedIssues.changed) {
-            return again
-              ? Effect.succeed({
-                  _tag: "ListingFailed",
-                  repo: forgejoRepo,
-                  message: KEPT_CHANGING,
-                  cutShort: false,
-                  denied: false,
-                })
-              : listings.pipe(Effect.flatMap((reads) => settle(repo, reads, true)))
-          }
-          // A read of an issue that fails fails the listing, as a listing that fails does.
-          return eachOnce(issues, (number) => forgejo.issue(token, ref, number), pool).pipe(
-            Effect.map((each): RepoRead => {
-              if (each === undefined) {
-                return {
-                  _tag: "ListingFailed",
-                  repo: forgejoRepo,
-                  message: NO_PAGES_LEFT,
-                  cutShort: true,
-                  denied: false,
+          const reads = Result.all([repo, open, closed])
+          if (Result.isSuccess(reads)) {
+            const [forgejoRepo, openIssues, closedIssues] = reads.success
+            const issues = [...openIssues.items, ...closedIssues.items]
+            // A listing read after a rename lists the issues of whichever repository holds the
+            // name by then, which the repository's own read does not describe.
+            if (issues.some((issue) => !isIssueOf(forgejoRepo, issue))) {
+              return Effect.succeed({ _tag: "Unreadable" })
+            }
+            // Part of a repository's issues would show its others as moved or closed on every
+            // page, so a repository whose listing needs more than 100 pages fails on its own.
+            if (!openIssues.complete || !closedIssues.complete) {
+              return Effect.succeed({
+                _tag: "ListingFailed",
+                repo: forgejoRepo,
+                message: openIssues.complete ? TOO_MANY_CLOSED : TOO_MANY_OPEN,
+                cutShort: true,
+                denied: false,
+              })
+            }
+            // An issue that closed or reopened while a listing's pages were read moved another
+            // past a page's edge, and may itself be in neither listing.
+            if (openIssues.changed || closedIssues.changed) {
+              return Effect.succeed({ _tag: "Changed", repo: forgejoRepo })
+            }
+            // A read of an issue that fails fails the listing, as a listing that fails does.
+            return eachOnce(issues, (number) => forgejo.issue(token, ref, number), pool).pipe(
+              Effect.map((each): RepoRead => {
+                if (each === undefined) {
+                  return {
+                    _tag: "ListingFailed",
+                    repo: forgejoRepo,
+                    message: NO_PAGES_LEFT,
+                    cutShort: true,
+                    denied: false,
+                  }
                 }
-              }
-              return each.some((issue) => !isIssueOf(forgejoRepo, issue))
-                ? { _tag: "Unreadable" }
-                : { _tag: "Loaded", repo: forgejoRepo, issues: each }
-            }),
-            Effect.catchTag(FORGEJO_READ_ERRORS, (failure) =>
-              Effect.sync((): RepoRead => {
-                console.warn(`Board repository ${org}/${name} failed`, failure)
-                return {
-                  _tag: "ListingFailed",
-                  repo: forgejoRepo,
-                  message: describeForgejoError(failure),
-                  cutShort: false,
-                  denied: false,
-                }
+                return each.some((issue) => !isIssueOf(forgejoRepo, issue))
+                  ? { _tag: "Unreadable" }
+                  : { _tag: "Loaded", repo: forgejoRepo, issues: each }
               }),
-            ),
+              Effect.catchTag(FORGEJO_READ_ERRORS, (failure) =>
+                Effect.sync((): RepoRead => {
+                  console.warn(`Board repository ${org}/${name} failed`, failure)
+                  return {
+                    _tag: "ListingFailed",
+                    repo: forgejoRepo,
+                    message: describeForgejoError(failure),
+                    cutShort: false,
+                    denied: false,
+                  }
+                }),
+              ),
+            )
+          }
+          const failure = reads.failure
+          // A 404 or 403 on the repository's own read means the user cannot read it. A listing
+          // refused after that read succeeded, as for a team without the issues unit, is a named
+          // failure, which says that Forgejo denied it.
+          if (Result.isFailure(repo) && isDenial(repo.failure)) {
+            return Effect.succeed({ _tag: "Unreadable" })
+          }
+          const denied = [open, closed].some(
+            (read) => Result.isFailure(read) && isDenial(read.failure),
           )
-        }
-        const failure = reads.failure
-        // A 404 or 403 on the repository's own read means the user cannot read it. A listing
-        // refused after that read succeeded, as for a team without the issues unit, is a named
-        // failure, which says that Forgejo denied it.
-        if (Result.isFailure(repo) && isDenial(repo.failure)) {
-          return Effect.succeed({ _tag: "Unreadable" })
-        }
-        const denied = [open, closed].some(
-          (read) => Result.isFailure(read) && isDenial(read.failure),
-        )
-        return Effect.sync((): RepoRead => {
-          console.warn(`Board repository ${org}/${name} failed`, failure)
-          const message = describeForgejoError(failure)
-          return Result.isSuccess(repo)
-            ? { _tag: "ListingFailed", repo: repo.success, message, cutShort: false, denied }
-            : { _tag: "AccessUnknown", name, message }
-        })
-      }
-      return Effect.all([Effect.result(forgejo.repo(token, ref)), listings], {
-        concurrency: "unbounded",
-      }).pipe(Effect.flatMap(([repo, reads]) => settle(repo, reads, false)))
+          return Effect.sync((): RepoRead => {
+            console.warn(`Board repository ${org}/${name} failed`, failure)
+            const message = describeForgejoError(failure)
+            return Result.isSuccess(repo)
+              ? { _tag: "ListingFailed", repo: repo.success, message, cutShort: false, denied }
+              : { _tag: "AccessUnknown", name, message }
+          })
+        }),
+      )
     }
 
-    const reads = yield* Effect.forEach(repos, readRepo, { concurrency: REPO_CONCURRENCY })
+    // A repository whose issues changed while it was read is read again once, after the others,
+    // so its second read cannot take the requests theirs need; it fails if they change again.
+    const firstReads = yield* Effect.forEach(repos, readRepo, { concurrency: REPO_CONCURRENCY })
+    const reads = yield* Effect.forEach(
+      firstReads,
+      (read, index) =>
+        read._tag !== "Changed"
+          ? Effect.succeed(read)
+          : readRepo(repos[index] ?? read.repo.name).pipe(
+              Effect.map(
+                (again): Exclude<RepoRead, { readonly _tag: "Changed" }> =>
+                  again._tag === "Changed"
+                    ? {
+                        _tag: "ListingFailed",
+                        repo: again.repo,
+                        message: KEPT_CHANGING,
+                        cutShort: false,
+                        denied: false,
+                      }
+                    : again,
+              ),
+            ),
+      { concurrency: REPO_CONCURRENCY },
+    )
     // The organization's listing shows only repositories the user can read. One listing serves
     // every unknown repository. When it fails, the read fails: counting them unreadable would let
     // a save drop a repository the user can read.
