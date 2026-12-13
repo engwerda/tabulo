@@ -265,9 +265,14 @@ describe("what a queued move or new issue sends", () => {
     })
   })
 
-  it("names the issue a drag picked up at the press, once a read put another under its key", () => {
+  it("names the issue a drag picked up at the press, and its column, once a read put another under its key", () => {
     const other = testRepoId("api") + 1
-    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({ ...each, repoId: other }))
+    // The issue the read put under the key is in Todo; the one the member pressed was in Review.
+    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({
+      ...each,
+      repoId: other,
+      column: "todo",
+    }))
     const move = boardMove(replaced, toTop(3, "todo"))
     if (move === undefined) throw new Error("the board does not show api#3")
     // The member presses api#3; a read replaces it before the pointer moves far enough to start
@@ -276,7 +281,7 @@ describe("what a queued move or new issue sends", () => {
     const started = pickCard(pressed, "acme/api#3", replaced.cards)
     const dropped = pickCard(started, "acme/api#3", replaced.cards)
 
-    expect(seenFrom(move, replaced, dropped.card?.repoId)).toMatchObject({
+    expect(seenFrom(move, replaced, dropped.card)).toMatchObject({
       repoId: testRepoId("api"),
       fromColumn: "Status/Review",
     })

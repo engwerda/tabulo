@@ -297,8 +297,8 @@ type BoardColumnsProps = {
   readonly saving: ReadonlySet<string>
   /** The details panel covers the right of the board, so the board leaves room for it. */
   readonly panelOpen: boolean
-  /** A drop's move, and the repository id of the card the drag picked up at its start. */
-  readonly onMove: (move: CardMove, picked: number | undefined) => void
+  /** A drop's move, and the card the drag picked up at its start, as the board showed it then. */
+  readonly onMove: (move: CardMove, picked: BoardCard | undefined) => void
   /**
    * A drop that moves nothing, with the card the drag picked up as the board showed it at the
    * press, which may since be gone from the board or replaced under its key.
@@ -565,7 +565,7 @@ export const BoardColumns = ({
       return
     }
     const toColumn = landing.move.toColumn
-    onMove(landing.move, pickedCard?.repoId)
+    onMove(landing.move, pickedCard)
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.

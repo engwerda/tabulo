@@ -535,7 +535,8 @@ issue's column on every board.
 the member saw it (`repoId` of the card), for a drag as the board showed the card when the member
 pressed it. `fromColumn` is the column the client showed the card in, or, for a move made on the
 board while the member's earlier moves of the issue were on their way, the column the last of them
-moves it to. An issue of another repository that a read shows under the same key since is another
+moves it to; for a drag whose board shows another repository's issue under the key by the drop,
+the column the board showed the pressed card in. An issue of another repository that a read shows under the same key since is another
 issue: a move rests on none of its moves, and the boards show no move of the first issue on it. Undo and Retry send the column their notice names. `place` is one of:
 
 - `{ _tag: "Between", afterKey, beforeKey }`: the planned cards shown directly above and below the

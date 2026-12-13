@@ -443,7 +443,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     })
   }
 
-  const startMove = (cardMove: CardMove, picked?: number) => {
+  const startMove = (cardMove: CardMove, picked?: BoardCard) => {
     const current = boardNow()
     const made = current === undefined ? undefined : boardMove(current, cardMove)
     if (made === undefined) {

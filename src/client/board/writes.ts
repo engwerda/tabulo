@@ -295,27 +295,28 @@ export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | un
 
 /**
  * A move the member makes on the board, of the issue `shown`, the board as the member sees it,
- * shows, from the column it has the card in, or of the repository `picked` when the member picked
- * the card up there at a drag's start. A hold may keep that board from before someone else moved
- * the card, and a read may put another repository's issue under its key, during the drag or after
- * someone renamed the repository and another took its name, so the server refuses a move made on a
- * layout that is out of date, or of an issue that is now another. Undo and Retry never go through
- * it: they go from the column their notice names (`undoMove`, `retryMove`), so the server refuses
- * them when someone moved or closed the card since.
+ * shows, from the column it has the card in, or of the card `picked` when the member picked it up
+ * at a drag's start: of its repository, and from its column when `shown` has another repository's
+ * issue under its key, or none. A hold may keep that board from before someone else moved the card,
+ * and a read may put another repository's issue under its key, during the drag or after someone
+ * renamed the repository and another took its name, so the server refuses a move made on a layout
+ * that is out of date, or of an issue that is now another. Undo and Retry never go through it: they
+ * go from the column their notice names (`undoMove`, `retryMove`), so the server refuses them when
+ * someone moved or closed the card since.
  */
 export const seenFrom = (
   move: IssueMove,
   shown: ShownBoard | undefined,
-  picked?: number,
+  picked?: Pick<BoardCard, "repoId" | "column">,
 ): IssueMove => {
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
-  const seen =
-    card === undefined
-      ? move
-      : isAnswered(card)
-        ? { ...move, repoId: card.repoId, fromColumn: card.column }
-        : { ...move, fromColumn: card.column }
-  return picked === undefined ? seen : { ...seen, repoId: picked }
+  if (picked !== undefined && (card === undefined || card.repoId !== picked.repoId)) {
+    return { ...move, repoId: picked.repoId, fromColumn: picked.column }
+  }
+  if (card === undefined) return move
+  return isAnswered(card)
+    ? { ...move, repoId: card.repoId, fromColumn: card.column }
+    : { ...move, fromColumn: card.column }
 }
 
 /** The move a member makes while the organization's writes `ahead` are on their way. */

@@ -226,13 +226,10 @@ export const cardMountKey = (card: Pick<ShownCard, "key" | "repoId">) =>
   card.repoId === null ? card.key : `${card.repoId}:${card.key}`
 
 /**
- * The card a drag picked up: its key, and its repository's id as the board showed the card at the
- * press, which the drop sends (`seenFrom`), since a read before the drag starts or during it may
- * put another repository's issue under the same key.
- */
-/**
  * The card a drag picked up: its key, and the card as the board showed it then, which the drag
- * shows and names, and whose repository its move names; none for a new issue on its way.
+ * shows and names, and whose repository and column its move names (`seenFrom`), since a read
+ * before the drag starts or during it may put another repository's issue under the same key; none
+ * for a new issue on its way.
  */
 export type DragPick = { readonly key: string; readonly card: BoardCard | undefined }
 
