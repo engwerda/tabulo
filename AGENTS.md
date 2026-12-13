@@ -311,7 +311,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts, `goneIssues`, and
   lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read
   leaves an issue out only when it was sent after the listing read's answer came; two reads on their
-  way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`, installed
+  way together that disagree overlap (`overlappingReads`), about an issue or about which repository
+  has a name or which name a repository has, whatever issues they list (`readRepos`,
+  `nameOverlaps`), and `settleOverlappingReads`, installed
   in `main.tsx`, reads both views again, once, one after the other, and once a view whose answer
   says otherwise than the one before it, whose read was on its way with its own (`overlapped`, by
   `sharedAsSent`). No settings save edits a cache

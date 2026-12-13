@@ -75,17 +75,19 @@ export type Read<A> = { readonly data: A; readonly readAt: number; readonly land
 export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string }
 
 /**
- * Two reads on their way together that disagree about the issue `key` (`goneIssues`): the newest
- * read that lists it, by when it was sent, whose facts the views show (`newest`), and another that
- * leaves it out although it would show it as that one has it, or lists it with other facts of
- * Forgejo's, under another name among them, or lists another repository's issue under `key`
- * (`other`). Either may have reached the server last.
+ * Two reads on their way together that disagree, either of which may have reached the server last:
+ * about the issue `key` (`goneIssues`), the newest read that lists it, by when it was sent, whose
+ * facts the views show (`newest`), and another that leaves it out although it would show it as that
+ * one has it, or lists it with other facts of Forgejo's, under another name among them, or lists
+ * another repository's issue under `key` (`other`); or about which repository has the name `name`,
+ * or which name the repository `repoId` has, as each read it (`readRepos`, `nameOverlaps`), the read
+ * sent later, whose claim the views take (`newest`), and the other.
  */
-export type Overlap = {
-  readonly key: string
-  readonly other: ReadRef
-  readonly newest: ReadRef
-}
+export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
+  | { readonly key: string }
+  | { readonly name: string }
+  | { readonly repoId: number }
+)
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
@@ -522,15 +524,57 @@ const goneIssues = <L extends SeenCard & { readonly landedAt?: number; readonly 
 }
 
 /**
+ * Of the reads of `reads` that were on their way together, neither sent after the other's answer
+ * came, the pairs that read one name as two repositories, or one repository under two names
+ * (`readRepos`), whatever issues either lists or columns either shows: which read reached the server
+ * last decides which repository has the name, and so which issues show under it, but the views take
+ * the claim of the one sent later (`withNameClaims`) until reads of both views that overlap neither
+ * land. Each disagreement of a pair once, the read sent later as the newest; of two sent at once,
+ * the one met last.
+ */
+const nameOverlaps = (reads: OrgReads): ReadonlyArray<Overlap> => {
+  const all: Array<{
+    readonly ref: ReadRef
+    readonly read: Read<{ readRepos: Board["readRepos"] }>
+  }> = [
+    ...[...reads.boards].map(([board, read]) => ({ ref: { kind: "board", board } as const, read })),
+    ...[...reads.plans].map(([board, read]) => ({ ref: { kind: "plan", board } as const, read })),
+  ]
+  const overlaps: Array<Overlap> = []
+  for (const [index, one] of all.entries()) {
+    for (const two of all.slice(index + 1)) {
+      const [older, newer] = two.read.readAt < one.read.readAt ? [two, one] : [one, two]
+      const { readAt: sentAt, landedAt = sentAt, data } = older.read
+      if (newer.read.readAt > landedAt) continue
+      const ids = new Map(data.readRepos.map(({ repo, repoId }) => [repo.toLowerCase(), repoId]))
+      const names = new Map(data.readRepos.map(({ repo, repoId }) => [repoId, repo.toLowerCase()]))
+      const pair = { other: older.ref, newest: newer.ref }
+      for (const { repo, repoId } of newer.read.data.readRepos) {
+        const name = repo.toLowerCase()
+        const id = ids.get(name)
+        const named = names.get(repoId)
+        if (id !== undefined && id !== repoId) overlaps.push({ name, ...pair })
+        if (named !== undefined && named !== name) overlaps.push({ repoId, ...pair })
+      }
+    }
+  }
+  return overlaps
+}
+
+/**
  * The reads of `reads` that were on their way together and disagree about an issue, one leaving it
  * out or saying otherwise of it than the newest read that lists it (`Overlap`), by each issue's
  * newest listing (`Listings.byIssue`): the views show it as that read has it until reads of both
  * views that overlap neither land. The issues the views show come first, so an overlap that two
- * issues under one key both find names the read the views show the key from as the newest.
+ * issues under one key both find names the read the views show the key from as the newest. Then
+ * those that read a name or a repository otherwise (`nameOverlaps`), whatever issues they list.
  */
 export const overlappingReads = (reads: OrgReads): ReadonlyArray<Overlap> => {
   const { shown, byIssue } = resolveListings(reads)
-  return goneIssues(reads, new Set([...shown.values(), ...byIssue.values()])).overlaps
+  return [
+    ...goneIssues(reads, new Set([...shown.values(), ...byIssue.values()])).overlaps,
+    ...nameOverlaps(reads),
+  ]
 }
 
 /** A board's settings as a read of the board or its plan, or a save of them, has them. */

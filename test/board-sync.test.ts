@@ -1201,3 +1201,45 @@ describe("two reads on their way together that both list an issue", () => {
     ).toEqual([])
   })
 })
+
+describe("two reads on their way together that read a repository's name otherwise", () => {
+  const api = testRepoId("api")
+  /** The board's read of `default`, sent at 1, and its plan's, sent at `planSent`, each landing 2 later. */
+  const overlapping = (planRepos: Plan["readRepos"], planSent = 2) =>
+    overlappingReads({
+      boards: new Map([["default", { data: boardOf([]), readAt: 1, landedAt: 3 }]]),
+      plans: new Map([
+        [
+          "default",
+          {
+            data: { ...planOf([]), readRepos: planRepos },
+            readAt: planSent,
+            landedAt: planSent + 2,
+          },
+        ],
+      ]),
+      saved: new Map(),
+      known: new Map(),
+      owners: NO_NAME_CLAIMS,
+    })
+  const pair = {
+    other: { kind: "board", board: "default" },
+    newest: { kind: "plan", board: "default" },
+  }
+
+  it("overlap when they read one name as two repositories, though neither lists an issue", () => {
+    expect(overlapping([{ repo: "API", repoId: api + 100 }])).toEqual([{ name: "api", ...pair }])
+  })
+
+  it("overlap when they read one repository under two names, though neither lists an issue", () => {
+    expect(overlapping([{ repo: "service", repoId: api }])).toEqual([{ repoId: api, ...pair }])
+  })
+
+  it("do not overlap when one was sent after the other's answer came", () => {
+    expect(overlapping([{ repo: "api", repoId: api + 100 }], 4)).toEqual([])
+  })
+
+  it("do not overlap when they read each name as one repository", () => {
+    expect(overlapping([{ repo: "API", repoId: api }])).toEqual([])
+  })
+})

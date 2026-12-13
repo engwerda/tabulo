@@ -489,3 +489,56 @@ describe("a sprint deletion whose answer names two repositories under one name",
     ])
   })
 })
+
+describe("two reads on their way together that read one name as two repositories", () => {
+  it("overlap, though the one sent later lists no issue under the name", async () => {
+    const { forgejo, call, cookie, board } = await setUp({
+      apiIssues: [boardIssue("api", 7)],
+      serviceIssues: [boardIssue("service", 7, { id: 2007 })],
+    })
+    // Every shows every column; Doing hides Todo, where both repositories' issues are.
+    const every = await board("Every", ["api"])
+    const doing = await board("Doing", ["api"], ["todo"])
+    const reached = deferred()
+    const release = deferred()
+    const doingAnswered = deferred()
+    let holding = true
+    const client = orgClient(async (path, init) => {
+      if (holding && path === `/api/board?org=acme&board=${every}`) {
+        holding = false
+        reached.resolve()
+        await release.promise
+      }
+      const response = await call(path, init)
+      if (path === `/api/board?org=acme&board=${doing}`) doingAnswered.resolve()
+      return response
+    }, cookie)
+    const everyBoard = { kind: "board", board: every } as const
+    const doingBoard = { kind: "board", board: doing } as const
+    // Every's read is sent first and reaches the worker last.
+    const everyOpened = client.open(everyBoard)
+    await reached.promise
+    // Doing's read, sent after it, reads api as api's.
+    const doingOpened = client.open(doingBoard)
+    await doingAnswered.promise
+    // Then service takes the name api, and Every's read lists service's #7 under it.
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    release.resolve()
+    await Promise.all([everyOpened, doingOpened])
+    await client.land(doingBoard)
+    await client.land(everyBoard)
+
+    // Either may have reached the worker last: the page reads both again, one after the other.
+    expect(client.reading()).toEqual([everyBoard])
+    await client.land(everyBoard)
+    expect(client.reading()).toEqual([doingBoard])
+    await client.landAll()
+    expect(client.reading()).toEqual([])
+    expect(issuesNumbered(7, client.views().boards.get(every)?.cards)).toEqual([
+      ["acme/api#7", SERVICE],
+    ])
+    client.close(everyBoard)
+    client.close(doingBoard)
+  })
+})

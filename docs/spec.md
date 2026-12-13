@@ -344,7 +344,11 @@ the board.
     whatever name each lists it under, so two on either side of a rename of its repository differ
     in its name, though neither reads the other's, also once a newer read gave the issue's newer
     name to another repository's issue; and one that lists another repository's issue under the
-    issue's name differs in which issue has it. Two reads of one view on their way
+    issue's name differs in which issue has it. It reads both again the same way when they read
+    one name as two repositories, or one repository under two names (`readRepos`), whatever issues
+    either lists or columns either shows: either may have reached the server last, so the pages
+    take the word of the one sent later until reads of both that overlap neither land. Two
+    reads of one view on their way
     together keep only the one that lands last, which may be the one that reached the server
     first: when it says otherwise than the one before it of anything but the window it was read
     for, the page reads that view again, once. It reads none while a write of the member's waits,
