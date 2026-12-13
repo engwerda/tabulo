@@ -218,7 +218,7 @@ export type ShownBoard = Omit<Board, "cards"> & { readonly cards: ReadonlyArray<
 export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !== null
 
 /**
- * The React key of a card or its panel: its repository's id with its key, so another repository's
+ * The React key of a card: its repository's id with its key, so another repository's
  * issue that a read puts under the same key mounts afresh, closing a menu or picker opened on the
  * first, whose choices would otherwise act on the second.
  */
@@ -294,20 +294,24 @@ export const cardRepoId = (params: URLSearchParams): number | undefined => {
 
 /**
  * The card the panel of `ref` (`cardRef`) shows: the board's card of the repository `repoId` when
- * the panel knows it, else the first under the reference. `replaced` when the board has the
- * reference only as another repository's issue, as after a rename, so the panel closes rather than
- * show and write that issue.
+ * the panel knows it, under the reference or, once its repository was renamed, under any name by
+ * that id and the reference's number; else the first under the reference. `replaced` when the
+ * board has the reference only as another repository's issue, as after a rename, so the panel
+ * closes rather than show and write that issue.
  */
 export const panelCard = (
   cards: ReadonlyArray<ShownCard>,
   ref: string,
   repoId: number | undefined,
 ) => {
-  const named = cards.filter(
-    (card): card is BoardCard =>
-      isAnswered(card) && cardRef(card).toLowerCase() === ref.toLowerCase(),
-  )
-  const card = named.find((each) => repoId === undefined || each.repoId === repoId)
+  const answered = cards.filter(isAnswered)
+  const named = answered.filter((card) => cardRef(card).toLowerCase() === ref.toLowerCase())
+  const number = Number(ref.slice(ref.lastIndexOf("#") + 1))
+  const card =
+    named.find((each) => repoId === undefined || each.repoId === repoId) ??
+    (repoId === undefined
+      ? undefined
+      : answered.find((each) => each.repoId === repoId && each.number === number))
   return { card, replaced: card === undefined && named.length > 0 }
 }
 

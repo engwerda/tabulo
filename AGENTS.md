@@ -393,7 +393,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   rules, `focusAfterPreview` among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements
   marked with `previewSection`. The board's `?card=` address names the card's repository too
   (`cardRepo=`, `withCardParams`, `cardRepoId`), as every link to a card does (`boardCardHref`);
-  `panelCard` in `board-view.ts` keeps the panel on that issue. Saving marks, focus, and notices
+  `panelCard` in `board-view.ts` keeps the panel on that issue, under any name by that id and the
+  address's number. Saving marks, focus, and notices
   follow a card by `cardMountKey` (`writtenCard`, `aboutCard`).
 - `src/client/dashboard-preview.ts` owns the dashboard's side of the preview: `findPreview` finds
   what `?item=` names in the loaded sections, in page order (`SECTION_ORDER`, which the page's

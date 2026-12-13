@@ -700,13 +700,18 @@ describe("the card the board's panel shows", () => {
   })
 
   it("keeps the panel of a card whose repository was renamed, and mounts a replacement's afresh", () => {
+    // The address names api#2 of api's id; a read lists the issue as core#2, and another
+    // repository's #2 under api's name.
     const first = panelCard(held.cards, "api#2", testRepoId("api")).card
     const renamed = { ...card(2, "todo", "a1"), key: "acme/core#2", repo: "core" }
-    const shown = panelCard([renamed], "core#2", testRepoId("api")).card
-    if (first === undefined || shown === undefined) throw new Error("no card to show")
+    const shown = panelCard([replacement, renamed], "api#2", testRepoId("api"))
+    if (first === undefined || shown.card === undefined) throw new Error("no card to show")
 
-    expect(panelMountKey(shown)).toBe(panelMountKey(first))
+    expect(shown).toEqual({ card: renamed, replaced: false })
+    expect(panelMountKey(shown.card)).toBe(panelMountKey(first))
     expect(panelMountKey(replacement)).not.toBe(panelMountKey(first))
+    // An address without the repository's id knows no issue by it.
+    expect(panelCard([renamed], "api#2", undefined)).toEqual({ card: undefined, replaced: false })
   })
 
   it("names the card's repository in the address, which a new tab, Back, and Forward keep", () => {

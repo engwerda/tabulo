@@ -494,7 +494,7 @@ the board.
   their values. `sprint=all` shows every issue of a board with an active sprint (**Sprint**).
   `card=<repo>#<number>` opens that card's details, and `cardRepo=<id>`, the Forgejo id of its
   repository, which every link to a card names, keeps them on that issue, in a new tab and after
-  Back and Forward too. An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
+  Back and Forward too, and once a read lists it under its repository's new name. An address without `cardRepo` gets the id of the card it first shows. When a board read sent since the
   address named the card lists the name only as another repository's issue, as after a rename,
   and no write of the member's is on its way, the details close with a notice ("web#9 is now
   another issue"); a cached board that does not list the issue reads itself again before it says
