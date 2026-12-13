@@ -973,6 +973,8 @@ export type UnscoredRule = typeof UnscoredRule.Type
 
 export const RepoInsight = Schema.Struct({
   name: Schema.String,
+  /** The repository's Forgejo id, which tells apart two that answered under one name. */
+  repoId: Schema.Number,
   url: Schema.String,
   archived: Schema.Boolean,
   openIssues: Schema.Number,

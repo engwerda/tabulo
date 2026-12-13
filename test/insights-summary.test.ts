@@ -8,6 +8,7 @@ import {
 } from "../src/client/charts/scale.ts"
 import { formatWindowStart, insightsSummary, priorLabel } from "../src/client/insights/summary.ts"
 import type { Insights } from "../src/shared/api.ts"
+import { testRepoId } from "./fixtures.ts"
 
 const insights: Insights = {
   org: "acme",
@@ -51,6 +52,7 @@ const insights: Insights = {
   repoStats: [
     {
       name: "web",
+      repoId: testRepoId("web"),
       url: "https://forgejo.example/acme/web",
       archived: false,
       openIssues: 4,
@@ -65,6 +67,7 @@ const insights: Insights = {
     },
     {
       name: "api",
+      repoId: testRepoId("api"),
       url: "https://forgejo.example/acme/api",
       archived: false,
       openIssues: 8,

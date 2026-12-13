@@ -112,12 +112,13 @@ export const RepoHealthTable = ({
   readonly grain: InsightGrain
   readonly languageColor: (language: Language) => string
 }) => {
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
-  const toggle = (name: string) =>
+  // By repository id: a rename may have two repositories answer under one name.
+  const [expanded, setExpanded] = useState<ReadonlySet<number>>(new Set())
+  const toggle = (repoId: number) =>
     setExpanded((current) => {
       const next = new Set(current)
-      if (next.has(name)) next.delete(name)
-      else next.add(name)
+      if (next.has(repoId)) next.delete(repoId)
+      else next.add(repoId)
       return next
     })
   const sorted = [...repos].sort(
@@ -246,11 +247,11 @@ export const RepoHealthTable = ({
         </thead>
         <tbody>
           {sorted.map((repo) => {
-            const open = expanded.has(repo.name)
-            const detailsId = `repo-health-${repo.name}`
+            const open = expanded.has(repo.repoId)
+            const detailsId = `repo-health-${repo.repoId}`
             const missing = repo.health.unscored.map((rule) => UNSCORED[rule])
             return (
-              <Fragment key={repo.name}>
+              <Fragment key={repo.repoId}>
                 <tr className="border-b border-zinc-100 hover:bg-zinc-50/70 dark:border-zinc-800/70 dark:hover:bg-zinc-800/30">
                   {/* On touch the name's link fills the cell, beside the details button. */}
                   <th scope="row" className="relative py-2.5 pr-3 pl-2 font-medium sm:pl-3">
@@ -259,7 +260,7 @@ export const RepoHealthTable = ({
                         type="button"
                         aria-expanded={open}
                         aria-controls={detailsId}
-                        onClick={() => toggle(repo.name)}
+                        onClick={() => toggle(repo.repoId)}
                         className={`z-10 grid size-6 shrink-0 place-items-center rounded-md text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-indigo-500 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 ${touchTarget}`}
                       >
                         <Chevron open={open} />

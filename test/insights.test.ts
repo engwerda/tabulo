@@ -364,6 +364,19 @@ describe("buildInsights", () => {
     },
   )
 
+  it("names each repository's Forgejo id, which tells apart two that answered under one name", () => {
+    // The first read answered web; the second, after a rename, another repository named web.
+    const { repoStats } = insights([
+      activity({ repo: repo("web") }),
+      activity({ repo: repo("web", { id: 99 }) }),
+    ])
+
+    expect(repoStats.map((each) => [each.name, each.repoId])).toEqual([
+      ["web", testRepoId("web")],
+      ["web", 99],
+    ])
+  })
+
   it("counts a repository once, and every issue its reads listed, when two chosen names answer as it", () => {
     const { tiles, repoStats } = insights([
       activity({ open: [issue(1)] }),

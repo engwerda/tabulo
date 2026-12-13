@@ -1454,7 +1454,9 @@ copied summary say which numbers are too low.
   The score is strong from 80, watch from 60, and risky below. `HEALTH_RULES` in
   `src/worker/insights.ts` is the rule table. The rules read all of a repository's issues,
   pull requests, and runs, whatever `user` is. `unscored` names the CI and merge time rules
-  when they had nothing to read in the window.
+  when they had nothing to read in the window. Each repository's row names its Forgejo id
+  (`repoId`), which tells apart two repositories that answered under one name, as after a rename
+  between their reads; the page keeps each row's details open by it.
 
 | Rule | Penalty |
 |---|---|
