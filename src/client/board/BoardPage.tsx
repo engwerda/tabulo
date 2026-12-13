@@ -834,15 +834,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   // A card in the address that the board does not have, such as a closed issue's old link. The
   // board as it is now decides, also while the page holds it as the member uses it, and only by a
-  // read sent since the address named the card. A write on its way, whose end reads the board
-  // again, may still change what the board shows.
+  // read sent since the address named the card, which waits while a drag holds the board still. A
+  // write on its way, whose end reads the board again, may still change what the board shows.
   useEffect(() => {
     if (selectedRef === null || live === undefined || moving) return
     const now = panelCard(live.cards, selectedRef, panelRepoId)
     if (now.card !== undefined) return
     const read = board.data === undefined ? undefined : readTimesOf(board.data)
     if (read === undefined || read.sentAt < asked.current.at) {
-      if (!asked.current.readAgain && !board.isFetching) {
+      if (!asked.current.readAgain && !board.isFetching && !dragHolds(queryClient, boardKey)) {
         asked.current.readAgain = true
         void board.refetch()
       }
