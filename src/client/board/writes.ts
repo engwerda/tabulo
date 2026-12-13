@@ -137,6 +137,11 @@ export type Ahead = {
    */
   readonly unconfirmed: number
   readonly placedBy: ReadonlyMap<string, PlacedBy>
+  /**
+   * The estimates and epic choices on their way that move no issue (`OrgViews.movesNone`). One
+   * that ended may have moved one.
+   */
+  readonly movesNone: ReadonlySet<OrgWrite>
   readonly read: ReadonlyMap<string, SeenCard>
   /** Each board's settings as the pages show them, by board id. */
   readonly settings: ReadonlyMap<string, SeenSettings>
@@ -156,6 +161,7 @@ export const NOTHING_AHEAD: Ahead = {
   writes: [],
   unconfirmed: 0,
   placedBy: new Map(),
+  movesNone: new Set(),
   read: new Map(),
   settings: new Map(),
   changing: [],
@@ -216,17 +222,23 @@ const toEnd = (write: OrgWrite) =>
  * The writes among `before`, made before `end`, a write to an end of a list, that may have decided
  * where that end was, in the order made. The server finds the end among the other issues of the
  * list when the write comes, so the issue's own writes decide none of it, and neither does an
- * estimate or epic choice of an issue that had a plan, which moves no issue; any other write may
- * have. A write to an end among those had its own end found the same way, by the writes before it,
- * the issue's of `end` among them, as one that put that issue at the end the other went to.
+ * estimate or epic choice that moves no issue as the writes before it leave it (`movesNone`),
+ * however the page showed its issue when the member made it: one made for an issue an earlier
+ * write gave a plan gives it its first once that one failed. Any other write may have. A write to
+ * an end among those had its own end found the same way, by the writes before it, the issue's of
+ * `end` among them, as one that put that issue at the end the other went to.
  */
-const decidedEnd = (before: ReadonlyArray<OrgWrite>, end: OrgWrite): ReadonlyArray<OrgWrite> => {
+const decidedEnd = (
+  before: ReadonlyArray<OrgWrite>,
+  end: OrgWrite,
+  movesNone: ReadonlySet<OrgWrite>,
+): ReadonlyArray<OrgWrite> => {
   // The issues of `end` and of the writes to an end found to decide it so far: a write may have
   // decided the end of every one of them but its own.
   const ends = new Set([writtenKey(end)])
   const decided = before.toReversed().filter((earlier) => {
     const key = writtenKey(earlier)
-    if (isFieldWrite(earlier) && !earlier.fromNew) return false
+    if (movesNone.has(earlier)) return false
     if (![...ends].some((each) => each !== key)) return false
     if (toEnd(earlier)) ends.add(key)
     return true
@@ -254,7 +266,7 @@ const atEndOf = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<
         )
         const write = ahead.writes[at]
         if (write === undefined || !toEnd(write)) return []
-        const after = decidedEnd(ahead.writes.slice(0, at), write)
+        const after = decidedEnd(ahead.writes.slice(0, at), write, ahead.movesNone)
         return after.length === 0 ? [] : [{ write, after }]
       })
 

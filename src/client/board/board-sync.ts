@@ -1028,6 +1028,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     writes: [...ended.writes, ...queue.pending],
     unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
+    movesNone: views.movesNone,
     read: newestCards(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),

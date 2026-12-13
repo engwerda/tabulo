@@ -97,13 +97,19 @@ export type OrgReads = {
 }
 
 /**
- * The organization's cached boards and plans as they show, by board id, and which writes on their
- * way put each issue where they show it, by key.
+ * The organization's cached boards and plans as they show, by board id, which writes on their way
+ * put each issue where they show it, by key, and which of them move no issue.
  */
 export type OrgViews = {
   readonly boards: ReadonlyMap<string, ShownBoard>
   readonly plans: ReadonlyMap<string, ShownPlan>
   readonly placedBy: ReadonlyMap<string, PlacedBy>
+  /**
+   * The estimates and epic choices on their way that move no issue, as the writes before them
+   * leave it (`projectField`): one of an issue with a plan, which keeps its place, and one that
+   * clears a field, which gives no issue a plan. Any other one may give its issue its first plan.
+   */
+  readonly movesNone: ReadonlySet<OrgWrite>
 }
 
 /** The issue `key` as the boards and plans show it, which agree on it; undefined when none does. */
@@ -639,6 +645,8 @@ type Projecting = {
   readonly lists: Map<string, ShownPlan>
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
+  /** The estimates and epic choices so far that move no issue (`OrgViews.movesNone`). */
+  readonly movesNone: Set<OrgWrite>
   /** The placements on their way so far that show, each saved in the list it shows its issue in. */
   readonly showing: Map<PlaceWrite, Ended>
   /**
@@ -933,6 +941,9 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const shows = known !== undefined && sameIssue(known, write)
   const plan = shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
+  // Only a value for an issue without a plan moves it: the server gives it its first, after every
+  // other.
+  if (value === null || plan !== null) projecting.movesNone.add(write)
   if (plan === null && value === null) return
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,
@@ -1177,7 +1188,8 @@ const withUnlistedOff = (
  * sent (`refusal`), or that the server will refuse, leaves its issue where it is until the server
  * answers. Without writes, and with reads that agree, each board and plan is the one read. The
  * views also say which write put each issue where they show it (`placedBy`): a drop the member
- * makes beside the issue rests on it.
+ * makes beside the issue rests on it; and which estimates and epic choices move no issue
+ * (`movesNone`), so decide no end of a list that a later write goes to.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newest = newestCards(reads)
@@ -1246,6 +1258,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     boards,
     lists,
     placedBy: new Map(),
+    movesNone: new Set(),
     showing,
     ending,
     identities: new Map([...keptRead, ...newest].map(([key, { data }]) => [key, data] as const)),
@@ -1291,5 +1304,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       projecting.lists.set(id, withUnlistedOff(view, read.data, plans))
     }
   }
-  return { boards: projecting.boards, plans: projecting.lists, placedBy: projecting.placedBy }
+  return {
+    boards: projecting.boards,
+    plans: projecting.lists,
+    placedBy: projecting.placedBy,
+    movesNone: projecting.movesNone,
+  }
 }

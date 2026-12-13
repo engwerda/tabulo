@@ -175,18 +175,20 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, placements, estimates, and epic choices (`OrgWrite`), and sprint writes. A
   write keeps only the member's intent, its board, and the writes ahead of it (`ahead`, `rests`,
-  which `writesAhead` in `board-sync.ts` reads from the projection's `placedBy`); a placement names
-  its lists (`from`, `InList`), and an estimate or epic choice (`FieldWrite`, `fromNew`) no board or
-  neighbour. `sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`, and `sentEpic` build each
-  request from the write and the numbers new issues got, never from a cache, board, or plan.
-  `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`): a drop rests on
-  its neighbours' writes (`rests`), and, for each neighbour whose last one went to an end of a list,
-  a placement that kept its rank (`kept`) among them, on the writes before it that may have decided
-  that end, and before each of those to an end in turn (`atEnd`, `atEndOf`, `decidedEnd`). A move
-  names where it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice
-  (`undoMove` of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only
-  from its composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as
-  settings saves do (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
+  which `writesAhead` in `board-sync.ts` reads from the projection's `placedBy` and `movesNone`); a
+  placement names its lists (`from`, `InList`), and an estimate or epic choice (`FieldWrite`,
+  `fromNew`) no board or neighbour. `sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`, and
+  `sentEpic` build each request from the write and the numbers new issues got, never from a cache,
+  board, or plan. `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`): a
+  drop rests on its neighbours' writes (`rests`), and, for each neighbour whose last one went to an
+  end of a list, a placement that kept its rank (`kept`) among them, on the writes before it that
+  may have decided that end, and before each of those to an end in turn (`atEnd`, `atEndOf`,
+  `decidedEnd`), but an estimate or epic choice the projection found moves no issue (`movesNone`),
+  which `fromNew` cannot tell once an earlier one failed. A move names where it goes from
+  (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove` of `was`,
+  `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only from its composer
+  (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as settings saves do
+  (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended
@@ -227,7 +229,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `projectField`, `projectSprint` (`ending`), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`
-    (`kept` when a placement keeps the rank).
+    (`kept` when a placement keeps the rank), and `movesNone`: the estimates and epic choices of an
+    issue with a plan as the writes before them leave it, or that clear their field.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

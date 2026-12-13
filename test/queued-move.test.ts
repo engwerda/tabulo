@@ -1265,6 +1265,127 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       "api#6",
     ])
   })
+
+  /**
+   * api#1 and api#2 in a planned sprint, and api#3, the backlog's only issue, between them, on the
+   * board and Plan page the member read; api#4, api#5, and api#6 are New.
+   */
+  const backlogBetweenSprint = async () => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2).map((key) => `acme/${key}`))
+    const sprint = await addSprint(ok)
+    for (const number of [1, 2]) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: sprint.id,
+        place: { _tag: "End", end: "bottom" },
+      })
+    }
+    await ok("/api/board/move", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 3,
+      fromColumn: "todo",
+      toColumn: "todo",
+      place: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    return client
+  }
+
+  /**
+   * Offline, after estimates of api#4, api#3 goes to the bottom of the backlog, below api#4, which
+   * the estimates gave a plan after every other; then, on the board, api#6 goes directly below it.
+   */
+  const placeBelowEstimated = (client: Awaited<ReturnType<typeof backlogBetweenSprint>>) => {
+    const toEnd = client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/api#3",
+      beforeKey: "acme/api#5",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "api#4",
+      "api#3",
+      "api#6",
+      "api#5",
+    ])
+    return toEnd
+  }
+
+  it("is not sent beside an issue whose end a later estimate of a New issue decided once the first failed", async () => {
+    const client = await backlogBetweenSprint()
+    // The page makes the second estimate for an issue the first gave a plan; once the first fails,
+    // the second gives api#4 its plan.
+    client.estimate("default", "acme/api#4", 3)
+    const second = client.estimate("default", "acme/api#4", 5)
+    expect(second).toMatchObject({ fromNew: false })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    const toEnd = placeBelowEstimated(client)
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // api#4 has no plan on the server, so api#3 keeps its rank above api#2, and api#6 would land
+    // there too.
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: second, outcome: "failed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#3, whose place at the end of its list depended on the estimate of api#4, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place"])
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      "api#1",
+      "api#3",
+      "api#2",
+      "api#4",
+      "api#5",
+      "api#6",
+    ])
+  })
+
+  it("is sent beside an issue at an end once an estimate of an issue with a plan failed", async () => {
+    const client = await backlogBetweenSprint()
+    // The first estimate is saved, so the second only changes api#4's points.
+    client.estimate("default", "acme/api#4", 3)
+    client.estimate("default", "acme/api#4", 5)
+    expect(await client.step()).toMatchObject(fulfilled)
+    placeBelowEstimated(client)
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(await client.fetchBoard("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "api#4",
+      "api#3",
+      "api#6",
+      "api#5",
+    ])
+  })
 })
 
 describe("Undo of a move", () => {
