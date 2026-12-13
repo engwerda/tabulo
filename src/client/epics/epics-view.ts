@@ -195,18 +195,10 @@ export type EpicPreview = {
 const named = (ref: string) => (issue: { readonly key: string }) => issue.key === ref.toLowerCase()
 
 /**
- * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
- * the filters show, matching without regard to case: an issue of an epic, or the issue that
- * describes one, whose own plan the answer carries, so the preview names its epic and estimate
- * even when the page does not list that epic. An issue shows under its repository's current name
- * only. A preview a row opened is of that row's repository, `repoId`: a read after another
- * repository took the name lists another issue under `ref`.
+ * The first epic that holds the issue `ref`, of the repository `repoId` when given, and the first
+ * epic that issue describes.
  */
-export const findEpicPreview = (
-  data: Epics,
-  ref: string,
-  repoId?: number,
-): EpicPreview | undefined => {
+const epicRelations = (data: Epics, ref: string, repoId: number | undefined) => {
   const isRef = (issue: ReadEpicIssue | ReadEpicLink) =>
     named(ref)(issue) && (repoId === undefined || issue.repoId === repoId)
   let member: { readonly read: ReadEpicIssue; readonly epic: Epic } | undefined
@@ -220,8 +212,29 @@ export const findEpicPreview = (
       link ??= { read: candidate.issue, describes: candidate }
     }
   }
-  const read = member?.read ?? link?.read
-  if (read === undefined) return undefined
+  return { member, link }
+}
+
+/**
+ * The preview of `ref`, an issue's `owner/repo#number`, among every epic of the answer, whatever
+ * the filters show, matching without regard to case: an issue of an epic, or the issue that
+ * describes one, whose own plan the answer carries, so the preview names its epic and estimate
+ * even when the page does not list that epic. An issue shows under its repository's current name
+ * only. A preview a row opened is of that row's repository, `repoId`: a read after another
+ * repository took the name lists another issue under `ref`.
+ */
+export const findEpicPreview = (
+  data: Epics,
+  ref: string,
+  repoId?: number,
+): EpicPreview | undefined => {
+  const found = epicRelations(data, ref, repoId)
+  const first = found.member?.read ?? found.link?.read
+  if (first === undefined) return undefined
+  // Without the row's repository, the first issue found names it, so the preview never joins one
+  // repository's issue to the epic another's issue under the same name describes.
+  const { member, link } = repoId === undefined ? epicRelations(data, ref, first.repoId) : found
+  const read = member?.read ?? link?.read ?? first
   const ownEpic = member?.epic ?? link?.read.epic ?? null
   return {
     issue: panelIssue(read.repo, read.repoId, read.number, {

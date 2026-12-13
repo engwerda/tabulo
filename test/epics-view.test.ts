@@ -213,6 +213,27 @@ describe("epic preview", () => {
     expect(findEpicPreview(data, "acme/web#9")?.read).toBe(replacement)
   })
 
+  it("joins an issue only to the epic an issue of its own repository describes", () => {
+    // The epic's issue was read before another repository took web's name, its describing issue
+    // after.
+    const member = issue("acme/web", 9, { title: "Checkout form" })
+    const replacement = read("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const checkout = epic(1, 1, 0, { title: "Checkout", issues: [member] })
+    const other = epic(2, 0, 0, { title: "Other", issue: replacement })
+    const data = answer([checkout, other])
+
+    expect(findEpicPreview(data, "acme/web#9")).toMatchObject({
+      read: member,
+      epic: { id: 1 },
+      describes: undefined,
+    })
+    expect(findEpicPreview(data, "acme/web#9", 99)).toMatchObject({
+      read: replacement,
+      epic: null,
+      describes: other,
+    })
+  })
+
   it("finds the issue that describes an epic, and the epic the same issue is in", () => {
     const describing = read("acme/api", 41, { title: "Search epic" })
     const search = epic(1, 0, 0, { title: "Ship search", issue: describing })
