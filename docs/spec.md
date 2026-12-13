@@ -1040,10 +1040,32 @@ keeps what the page knew of the issues it was dropped beside when the member mad
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
-as those reads have it, or nowhere when none lists it. The page keeps one such copy of each issue,
-not one per drop, so for one event a drop can show beside the copy another drop kept. A newer read
-of the drop's board under the settings the page showed then that no longer names the issue's
-repository says the member can no longer read it, so the drop shows nowhere. These rules decide only
+as those reads have it, or nowhere when none lists it. Each drop's copies place that drop alone,
+so one drop's copy never moves another, a close on its way rolls a copy over or not by whether that
+copy has the issue open, an estimate or epic choice leaves a copy in its list or gives a copy
+without a plan the issue's first one, in the backlog, whatever another drop's copy says, though no
+read lists the issue, a board move of the issue gives a copy its column, state, and rank and leaves
+it in its own sprint, and the server's
+answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
+as it was before that write. Each of these finds a copy by the issue's repository id and number, so
+one under the name the drop sent still changes once the repository was renamed, and a copy of
+another repository's issue under the name stays. A read is newer than the drop's sight of an issue
+by the issue's identity too: the drop finds the issue as a newer read lists it under the name its
+repository took since, or under its name when a read newer still lists another repository's issue
+there, and the answer to a write the drop rests on changes what that read says of it only with a
+later plan than that read lists, whatever plan the page has learnt since, and keeps the name that
+read lists it under; the copy then takes the newest plan the page knows. A drop beside a new issue on its way, which no read showed it, finds the saved issue so
+too, and otherwise as the server answered it; a newer read that lists only another repository's issue under the name leaves the
+issue out, whatever columns it shows. So does a newer read that would show the issue, one sent after the answer of the read
+the drop's copy came from came, since one on its way with that read may have reached the server
+first: it leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when
+it lists no issue of that repository id and number, under whatever name. A write's projected rank leaves out
+only its own issue, by repository id and number where both are known, so a copy of another
+repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
+drop's copies' included, each issue once at each rank whatever name a copy has it under. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
+issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
+board's read lists; of a new issue the drop was made beside, which no read showed it, any such read
+says so. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
 reach the server and land in another order than they were made, so the page shows each issue's plan
 as the read of its highest revision has it, and an answer the page stores never replaces a plan with

@@ -97,8 +97,15 @@ export type SavedAnswer =
   | { readonly card: BoardCard }
   | { readonly key: string; readonly plan: BoardCard["plan"] }
 
-/** An issue as a read had it, and when the server answered that read. */
-export type SeenCard = { readonly data: BoardCard; readonly readAt: number }
+/**
+ * An issue as a read had it, when the page sent that read, and when its answer came (`landedAt`, by
+ * default `readAt`), as `Read` dates them.
+ */
+export type SeenCard = {
+  readonly data: BoardCard
+  readonly readAt: number
+  readonly landedAt?: number
+}
 
 /**
  * The writes on their way that put an issue where the pages show it (`project`): the last that set

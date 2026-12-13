@@ -222,8 +222,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
     `projectField`, `projectSprint` (`ending`), a placement by `placedFrom` and `endsAs` (once
-    per run, `known`), `keptNeighbours` (`beside`, `OrgQueue.answers`, `seenOn`, `accessLost`), and
-    `placedBy` with `givesRank`.
+    per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
+    `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation
