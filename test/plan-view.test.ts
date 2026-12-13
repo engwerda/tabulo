@@ -1076,11 +1076,12 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
   })
 
-  for (const otherLists of [true, false]) {
-    it(`shows a drop beside a New issue an estimate on its way ranked, though a settings save took the issue's repository off the drop's board${otherLists ? " and another board's older read lists it" : " and no read lists it"}`, () => {
+  for (const otherLists of ["it", "another repository's issue under its key", null] as const) {
+    it(`shows a drop beside a New issue an estimate on its way ranked, though a settings save took the issue's repository off the drop's board${otherLists === null ? " and no read lists it" : ` and another board's older read lists ${otherLists}`}`, () => {
       // The drop's board listed web#9 in New when the member dropped api#2 out of Sprint 7 between
       // api#1 and web#9, which the estimate put in the backlog.
-      const listed = readOf(["api", "web"], [web(null)], 1)
+      const taken = { ...web(null), repoId: testRepoId("site") }
+      const listed = readOf(["api", "web"], [otherLists === "it" ? web(null) : taken], 1)
       const other = {
         ...listed,
         data: { ...listed.data, board: { ...listed.data.board, id: "other" } },
@@ -1114,7 +1115,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       const views = project(
         {
           boards: new Map(),
-          plans: new Map([...(otherLists ? [["other", other] as const] : []), ["default", read]]),
+          plans: new Map([
+            ...(otherLists === null ? [] : [["other", other] as const]),
+            ["default", read],
+          ]),
           saved: new Map(),
           known: new Map(),
         },
@@ -1129,6 +1133,11 @@ describe("a drop beside an issue that no read lists any more", () => {
       expect(views.placedBy.get("acme/api#2")?.rank).toBe(drop)
       // The estimate shows the issue on no plan.
       expect(views.plans.get("default")?.items.map((each) => each.key)).not.toContain("acme/web#9")
+      if (otherLists === "another repository's issue under its key") {
+        expect(views.plans.get("other")?.items.find((each) => each.key === "acme/web#9")).toEqual(
+          taken,
+        )
+      }
     })
   }
 

@@ -790,14 +790,13 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
  */
 const projectField = (projecting: Projecting, write: FieldWrite) => {
   const { plans, cards, identities } = projecting
-  // The issue as it shows, or as only the drops beside it kept it.
+  // The issue as it shows, or as only the drops beside it kept it. Another repository's issue under
+  // its key keeps its plan, though the drops' copies of the issue take theirs.
   const known = cards.get(write.key) ?? identities.get(write.key)
-  if (known === undefined || !sameIssue(known, write)) return
-  const plan = plans.get(write.key) ?? null
+  const shows = known !== undefined && sameIssue(known, write)
+  const plan = shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
   if (plan === null && value === null) return
-  const rank = projectedRank(projecting, write.key, NOWHERE)
-  if (rank === undefined) return
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,
     ...planList(on),
@@ -805,17 +804,25 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
     epic: write._tag === "Epic" ? write.epic : (on?.epic ?? null),
     revision: (on?.revision ?? 0) + 1,
   })
-  const fields = withField(plan, rank)
   // A copy without a plan gets the issue's first one, whatever another copy says: in the backlog,
   // after every plan the client knows.
-  const firstRank = plan === null ? rank : projectedRank(projecting, write.key, NOWHERE, null)
+  const firstRank = projectedRank(projecting, write.key, NOWHERE, null)
   const first = value === null || firstRank === undefined ? undefined : withField(null, firstRank)
-  const card = cards.get(write.key)
-  if (card !== undefined) {
-    placePlan(projecting, card, fields, givesRank(plans, write.key, NOWHERE) ? { rank: write } : {})
-  } else {
-    // It shows nowhere still; later writes rank among its plan.
-    plans.set(write.key, fields)
+  const rank = plan === null ? firstRank : projectedRank(projecting, write.key, NOWHERE)
+  if (shows && rank !== undefined) {
+    const fields = withField(plan, rank)
+    const card = cards.get(write.key)
+    if (card !== undefined) {
+      placePlan(
+        projecting,
+        card,
+        fields,
+        givesRank(plans, write.key, NOWHERE) ? { rank: write } : {},
+      )
+    } else {
+      // It shows nowhere still; later writes rank among its plan.
+      plans.set(write.key, fields)
+    }
   }
   if (first === undefined) return
   // A copy with a plan stays in its list at its rank.
