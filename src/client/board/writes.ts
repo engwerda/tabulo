@@ -209,9 +209,13 @@ const restsOn = (
 /**
  * A write on its way that put an issue a drop names at an end of a list, which the server finds
  * when that write comes, and the writes on their way before it that may have decided where that
- * end was, in the order made.
+ * end was, in the order made, each with whether it writes that issue too (`own`, `sameWritten`), as
+ * one that decided the end of another issue's write that decided this one's.
  */
-export type AtEnd = { readonly write: OrgWrite; readonly after: ReadonlyArray<OrgWrite> }
+export type AtEnd = {
+  readonly write: OrgWrite
+  readonly after: ReadonlyArray<{ readonly write: OrgWrite; readonly own: boolean }>
+}
 
 /** Whether `write` goes to an end of a list: a move or placement to an end, or a new issue. */
 const toEnd = (write: OrgWrite) =>
@@ -263,15 +267,15 @@ const decidedEnd = (
   before: ReadonlyArray<OrgWrite>,
   end: OrgWrite,
   { movesNone, read }: Pick<Ahead, "movesNone" | "read">,
-): ReadonlyArray<OrgWrite> => {
+): AtEnd["after"] => {
   // `end` and the writes to an end found to decide it so far: a write may have decided the end of
   // every one of their issues but its own.
   const ends = [end]
-  const decided = before.toReversed().filter((earlier) => {
-    if (movesNone.has(earlier)) return false
-    if (ends.every((each) => sameWritten(each, earlier, read))) return false
+  const decided = before.toReversed().flatMap((earlier) => {
+    if (movesNone.has(earlier)) return []
+    if (ends.every((each) => sameWritten(each, earlier, read))) return []
     if (toEnd(earlier)) ends.push(earlier)
-    return true
+    return [{ write: earlier, own: sameWritten(end, earlier, read) }]
   })
   return decided.toReversed()
 }
@@ -1128,7 +1132,7 @@ const noticeIssue = (write: OrgWrite) =>
       : `${write.repo}#${write.number}`
 
 /** What a notice says about a write that was not sent because its neighbour's was not saved. */
-export const notSavedBeside = ({ neighbour, outcome, end }: NeighbourNotSaved) => {
+export const notSavedBeside = ({ neighbour, outcome, end, own }: NeighbourNotSaved) => {
   const issue = noticeIssue(neighbour)
   const what =
     neighbour._tag === "Points"
@@ -1146,8 +1150,7 @@ export const notSavedBeside = ({ neighbour, outcome, end }: NeighbourNotSaved) =
           ? "could not be saved"
           : "was saved without its place in the column"
     const list = end._tag === "Place" ? "list" : "column"
-    const cause =
-      writtenKey(neighbour) === writtenKey(end) ? `its earlier ${what}` : `the ${what} of ${issue}`
+    const cause = own ? `its earlier ${what}` : `the ${what} of ${issue}`
     return `It was placed next to ${noticeIssue(end)}, whose place at the end of its ${list} depended on ${cause}, which ${ended}.`
   }
   if (outcome === "unconfirmed") {
@@ -1208,13 +1211,13 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
   const neighbour = write.rests.findLast(notSaved)
   if (neighbour !== undefined) return new NeighbourNotSaved(neighbour, outcome(neighbour))
   const decided = write.atEnd.flatMap((end) =>
-    end.after.filter(notSaved).map((earlier) => ({ end: end.write, earlier })),
+    end.after.flatMap(({ write: earlier, own }) =>
+      notSaved(earlier) ? [{ end: end.write, earlier, own }] : [],
+    ),
   )
   // A write of another issue than the end's decided that end directly, which its notice says best.
-  const named =
-    decided.findLast(({ end, earlier }) => writtenKey(earlier) !== writtenKey(end)) ??
-    decided.at(-1)
-  return named && new NeighbourNotSaved(named.earlier, outcome(named.earlier), named.end)
+  const named = decided.findLast(({ own }) => !own) ?? decided.at(-1)
+  return named && new NeighbourNotSaved(named.earlier, outcome(named.earlier), named.end, named.own)
 }
 
 /**
@@ -1236,12 +1239,23 @@ export class NeighbourNotSaved extends Error {
   readonly outcome: "failed" | "unconfirmed" | "unplaced"
   /** The neighbour's write to an end of a list, whose end `neighbour` may have decided (`atEnd`). */
   readonly end: OrgWrite | undefined
+  /**
+   * Whether `neighbour` writes the issue `end` writes, by its identity where both have one, as
+   * `atEnd` found it (`AtEnd.after`).
+   */
+  readonly own: boolean
 
-  constructor(neighbour: OrgWrite, outcome: "failed" | "unconfirmed" | "unplaced", end?: OrgWrite) {
+  constructor(
+    neighbour: OrgWrite,
+    outcome: "failed" | "unconfirmed" | "unplaced",
+    end?: OrgWrite,
+    own = false,
+  ) {
     super("It was dropped beside an issue whose write failed or could not be confirmed")
     this.neighbour = neighbour
     this.outcome = outcome
     this.end = end
+    this.own = own
   }
 }
 

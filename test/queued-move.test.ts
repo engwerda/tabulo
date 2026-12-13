@@ -59,6 +59,7 @@ const API = 11
 const MOBILE = 12
 const WEB = 13
 const DOCS = 14
+const NEXT = 15
 const REVIEW = review.name
 
 const issue = (repo: string, number: number, column = "todo"): FakeIssue =>
@@ -181,6 +182,7 @@ const toTop = (key: string, toColumn: string): CardMove => ({
   target: { _tag: "End", end: "top" },
 })
 
+const TOP_END = { _tag: "End", end: "top" } as const
 const BOTTOM_END = { _tag: "End", end: "bottom" } as const
 
 const fulfilled = { status: "fulfilled" }
@@ -1609,6 +1611,68 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     )
     await client.landAll()
     client.close(plan)
+  })
+
+  it("names the move of another repository's issue under the key as the one that decided an end", async () => {
+    const { client, ok, order, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo(
+        "next",
+        NEXT,
+        [1, 2, 3, 4, 5].map((n) => issue("next", n)),
+      ),
+    ])
+    await order(["acme/api#3", "acme/next#1", "acme/next#2", "acme/next#4"])
+    const { board } = await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the Plan page, next#2 goes to the top of the backlog and api#3 to its bottom; then
+    // someone renames api to legacy, next takes its name, and the board shows only api, which the
+    // page reads again.
+    client.place("default", { key: "acme/next#2", toSprint: null, target: TOP_END })
+    const original = client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: BOTTOM_END,
+    })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // The New api#3, next#3 before, goes to the bottom of the backlog, and then, on the board, the
+    // New api#5 directly above it.
+    const toEnd = client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: BOTTOM_END,
+    })
+    client.drop("default", {
+      key: "acme/api#5",
+      toColumn: "todo",
+      afterKey: "acme/api#4",
+      beforeKey: "acme/api#3",
+    })
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: original, outcome: "failed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#3, whose place at the end of its list depended on the move of api#3, which could not be saved.",
+    )
   })
 })
 
