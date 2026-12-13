@@ -1,12 +1,19 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { storeBoardCard } from "../src/client/board/board-sync.ts"
+import { orgReads, storeBoardCard } from "../src/client/board/board-sync.ts"
 import { boardQueryKey, type ShownCard } from "../src/client/board/board-view.ts"
-import { planLists, planQueryKey, sprintIssues } from "../src/client/plan/plan-view.ts"
+import { identityOf } from "../src/client/board/projection.ts"
+import {
+  type CachedPlan,
+  planLists,
+  planQueryKey,
+  sprintIssues,
+} from "../src/client/plan/plan-view.ts"
 import {
   type Board,
   CardUpdateResult,
   type Plan,
+  type PlanResult,
   type SavedBoardResult,
   type Sprint,
 } from "../src/shared/api.ts"
@@ -147,7 +154,22 @@ const setUp = async (change: (forgejo: FakeForgejo) => void = renameApi) => {
     await client.readPlan("default")
     return { active: sprint.id, next: ((await next.json()) as { sprint: Sprint }).sprint.id }
   }
-  return { forgejo, client, both, assign, cached, counted, reading, startWithNext }
+  /** Places api#7, from the sprint `from` after `listChanges` changes of list, in `sprint`. */
+  const placeIn = async (from: number, listChanges: number, sprint: number) => {
+    const placed = await postJson(call, cookie, "/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 7,
+      repoId: API,
+      from: [stay(from, listChanges)],
+      toSprint: sprint,
+      place: { _tag: "End", end: "bottom" },
+    })
+    expect(placed.status).toBe(200)
+    return ((await placed.json()) as PlanResult).plan
+  }
+  return { forgejo, client, both, assign, cached, counted, reading, startWithNext, placeIn }
 }
 
 type SetUp = Awaited<ReturnType<typeof setUp>>
@@ -234,6 +256,33 @@ describe("a card edit answered under the name its repository took as it wrote", 
 
     // The close rolls the open issue over, which the plan lists nowhere.
     expect(counted(next)).toBe(1)
+  })
+
+  it("keeps the later plan of two answers under another organization that come in the other order", async () => {
+    const { forgejo, client, assign, cached, counted, startWithNext, placeIn } =
+      await setUp(transfer)
+    const { active, next } = await startWithNext()
+    // An edit answers while api is globex's, with the plan in the active sprint.
+    const older = await assign()
+    // api comes back, the issue moves to the next sprint, and an edit answers it there, while api
+    // is globex's again.
+    forgejo.transferRepo("globex", "api", "acme")
+    const moved = await placeIn(active, 1, next)
+    const newer = await assign()
+    expect(older).toMatchObject({ key: "globex/api#7", plan: { sprint: active } })
+    expect(newer).toMatchObject({ key: "globex/api#7", plan: moved })
+    expect(moved?.revision).toBeGreaterThan(older.plan?.revision ?? 0)
+
+    storeBoardCard(client.queryClient, "acme", { card: newer })
+    storeBoardCard(client.queryClient, "acme", { card: older })
+
+    expect(sevens(cached("default").plan)).toEqual([])
+    // The plan belongs to acme, whatever organization has the issue now.
+    expect(orgReads(client.queryClient, "acme").known.get(identityOf(newer))).toEqual(moved)
+    const plan = client.queryClient.getQueryData<CachedPlan>(planQueryKey("acme", "default"))
+    expect(plan?.takenOff?.map((issue) => issue.plan)).toEqual([moved])
+    expect(counted(next)).toBe(1)
+    expect(counted(active)).toBe(0)
   })
 
   it("counts the issue once once an answer put it back and a newer read takes it off again", async () => {

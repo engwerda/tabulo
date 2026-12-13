@@ -293,11 +293,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
   `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read
   (`savedBoardQueryKey`), so the read keeps the settings it was listed under. `storeBoardCard`
-  stores no card answered under another organization (`cardOfOrg`), as after a transfer, and takes
+  stores no card answered under another organization (`cardOfOrg`), as after a transfer, but keeps
+  its plan, which the server read in the request's organization (`learnPlans`), and takes
   the answered issue off every read that lists it under another key (`withoutOtherNames`), the name
   its repository had before a rename or transfer, so no read shows it twice. A plan that then
   lists it nowhere keeps it among the issues answers took off it (`CachedPlan.takenOff`,
-  `withTakenOff` in `plan-view.ts`), once, with its own newest plan (`newestOf`), and so another
+  `withTakenOff` in `plan-view.ts`), once, with its own newest plan (`newestOf`), never one older
+  than it kept (`laterPlan`), and so another
   repository's issue the answer takes the key of, and lets go of one it lists again; the plan's
   `unlisted` stays the server's, and only `project` counts them (`withUnlistedOff`,
   `withLeftCounted`), so an issue that leaves, comes back, or changes sprints counts once, where its

@@ -840,7 +840,11 @@ does a plan that listed another repository's issue under the card's name, which 
 each issue counts by its own newest plan, never by the plan of the issue that took its name. It
 counts once however often answers take it off and put it back, none while the plan lists it again
 under any name, as once its repository took its old name back, and in the sprint its plan has now,
-also the one a deletion or close of its sprint on its way moves it to.
+also the one a deletion or close of its sprint on its way moves it to. The card's plan is the
+plan of the organization the request named, where the server read it, also when the card is
+answered under another organization: the page keeps it as the issue's newest plan there
+(**Newest reads**), and a plan that listed the issue keeps counting it by the latest plan it was
+answered, never by an answer that came later with an older one.
 
 - `assignees` takes `{ login, assigned }`. Forgejo has no endpoint that adds a single
   assignee, so Tabulo reads the assignees and writes the whole list with the login added or

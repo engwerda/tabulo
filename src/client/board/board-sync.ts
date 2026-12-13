@@ -684,13 +684,15 @@ const editEveryCached = <A>(
  * lists. A read that has a later plan of the issue than the answer (`laterPlan`) was made after
  * it, and keeps its plan. A move on its way shows on them by the same rules (`project`). A card
  * answered under another organization (`cardOfOrg`), whose repository was transferred there, goes
- * on none of them, as a board read leaves a transferred repository out. Either way the issue
+ * on none of them, as a board read leaves a transferred repository out, but its plan is still
+ * `org`'s, which the server read there, so the session keeps it (`learnPlans`). Either way the issue
  * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
  * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
  * that name shows it no longer, as its next read would. A plan that then lists it nowhere keeps it
  * among the issues answers took off it, and so another repository's issue that it listed under
  * the answer's key, which the answer takes, each with its own plan (`withTakenOff`, `newestOf`),
- * and lets go of one it lists again; the views count each once in its sprint (`project`). The
+ * never one older than it kept, and lets go of one it lists again; the views count each once in its
+ * sprint (`project`). The
  * plan's counts stay the server's, which its next read replaces with the record.
  */
 export const storeBoardCard = (
@@ -700,7 +702,8 @@ export const storeBoardCard = (
 ) => {
   const { card } = answer
   const ours = cardOfOrg(org, card)
-  if (ours) learnPlans(queryClient, org, [card])
+  // The server read the plan in `org`, whatever organization has the issue now.
+  learnPlans(queryClient, org, [card])
   learnAnsweredNames(queryClient, org, answer, [card])
   /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
