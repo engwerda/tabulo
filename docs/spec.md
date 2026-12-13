@@ -95,8 +95,9 @@ browser; a tab whose session changes to another user reloads.
   that was not saved, and any other failure, offline or an answer of 500 and above whatever its
   code, Tabulo's own among them, as no word on whether it was saved, since a gateway may answer
   any status and body after the server saved the write. A request to an `/api/` path that Tabulo
-  does not answer, such as one a page loaded before a deploy still makes, answers 404 with the
-  message "Tabulo does not answer this request; if this page was open across an update, reload it".
+  does not answer, or with a method it does not answer there, such as one a page loaded before a
+  deploy still makes, answers 404 with the message
+  "Tabulo does not answer this request; if this page was open across an update, reload it".
 - D1 (SQLite) stores sessions, boards, and plans, and caches later. D1 is strongly
   consistent, so a refreshed token is never read stale. A Docker build with a SQLite file can
   replace D1 later through the same storage service.
