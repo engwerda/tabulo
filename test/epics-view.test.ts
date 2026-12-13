@@ -378,6 +378,21 @@ describe("import from labels", () => {
       unreadNote:
         "Tabulo has no Forgejo requests left to look up 3 children, so the import skips them unread. Import fewer repositories at a time to read them.",
     })
+    expect(
+      previewText({
+        preview: [
+          { title: "Payroll", private: true },
+          { title: "Billing", private: true },
+        ],
+        unread: 1,
+      }),
+    ).toEqual({
+      title: "2 epics to import",
+      privateNote:
+        "The 2 titles marked private come from private repositories. Once imported, they are readable to everyone who can see the organization.",
+      unreadNote:
+        "Tabulo has no Forgejo requests left to look up 1 child, so the import skips it unread. Import fewer repositories at a time to read it.",
+    })
     expect(previewText({ preview: [], unread: 0 })).toEqual({
       title: "Nothing new to import",
       privateNote: "",

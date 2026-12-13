@@ -53,7 +53,9 @@ export const previewText = (preview: ImportEpicsPreview) => {
     privateNote:
       privateTitles === 0
         ? ""
-        : `${privateTitles === 1 ? "The title marked private comes" : `The ${privateTitles} titles marked private come`} from a private repository. Once imported, ${privateTitles === 1 ? "it is" : "they are"} readable to everyone who can see the organization.`,
+        : privateTitles === 1
+          ? "The title marked private comes from a private repository. Once imported, it is readable to everyone who can see the organization."
+          : `The ${privateTitles} titles marked private come from private repositories. Once imported, they are readable to everyone who can see the organization.`,
     unreadNote:
       preview.unread === 0
         ? ""
