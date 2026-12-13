@@ -379,9 +379,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   charts in `src/client/charts/` are hand-built SVG colored by the `--chart-*` properties in
   `src/client/styles.css`.
 - `src/shared/api.ts` holds the API payload schemas the client decodes responses with.
-  `failedRequestAs` in `src/client/api.ts` takes a plan or sprint write's failure as not saved
-  only for a refusal below 500. Any other failure, Tabulo's own errors of 500 and above among
-  them, may follow a saved write, since a gateway can answer any status and body after a save.
+  `failedRequestAs` in `src/client/api.ts` takes a write's failure as not saved only for a
+  refusal below 500. Any other failure, Tabulo's own errors of 500 and above among them, may
+  follow a saved write, since a gateway can answer any status and body after a save
+  (`mayHaveSaved` in `writes.ts`, which a write not sent never is).
 - Deployment values (hosts, the OAuth client ID, the D1 `database_id`) go in the gitignored
   `wrangler.deploy.jsonc`, never in the public `wrangler.jsonc`.
   `vite.config.ts` merges it into the build.

@@ -672,6 +672,10 @@ describe("a move that Forgejo applied only in part", () => {
 
 describe("a move that failed", () => {
   const cards = [issue(81, "a1"), issue(82, "a2")]
+  /** Runs every promise callback queued so far and those they queue, with no timer. */
+  const settled = async () => {
+    for (let turn = 0; turn < 100; turn += 1) await Promise.resolve()
+  }
   const board = fullBoard(cards)
 
   /**
@@ -684,9 +688,11 @@ describe("a move that failed", () => {
     queryClient.setQueryData(boardQueryKey("acme", "default"), board)
     const happened: Array<string> = []
     const read = deferred<Board>()
+    const reading = deferred<void>()
     const reads: BoardReads = {
       board: (org, id) => {
         happened.push(`read board ${org} ${id}`)
+        reading.resolve()
         return read.promise
       },
       plan: (org, id) => {
@@ -719,7 +725,13 @@ describe("a move that failed", () => {
         "2026-11-09T12:00:00Z",
       ),
     )
-    return { queryClient, happened, read, done: Promise.allSettled([move, create]) }
+    return {
+      queryClient,
+      happened,
+      read,
+      reading: reading.promise,
+      done: Promise.allSettled([move, create]),
+    }
   }
 
   it.each([
@@ -736,9 +748,9 @@ describe("a move that failed", () => {
   ])(
     "reads the board again before the write behind it when %s, since it may have been saved",
     async (_, error) => {
-      const { happened, read, done } = failThenCreate(error)
-      await vi.waitFor(() => expect(happened).toContain("read board acme default"))
-      await new Promise((resolve) => setTimeout(resolve, 0))
+      const { happened, read, reading, done } = failThenCreate(error)
+      await reading
+      await settled()
       expect(happened).toEqual(["read board acme default"])
 
       read.resolve(board)
@@ -754,8 +766,8 @@ describe("a move that failed", () => {
     "%s the board's cached read when reading it again answers %i board_not_found",
     async (_, status, kept) => {
       const lost = new RequestFailed("Upstream response lost", 502, undefined)
-      const { queryClient, happened, read, done } = failThenCreate(lost)
-      await vi.waitFor(() => expect(happened).toContain("read board acme default"))
+      const { queryClient, read, reading, done } = failThenCreate(lost)
+      await reading
 
       read.reject(new RequestFailed("There is no such board", status, "board_not_found"))
       await done

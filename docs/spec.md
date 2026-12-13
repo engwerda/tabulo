@@ -312,7 +312,8 @@ the board.
     failed before the member made the drop counts for nothing, since the board then
     showed the issue where the writes after it put it. The dropped card shows where it stays once
     the write it rests on ends, and a notice says it did not move, naming the issue it was placed
-    next to and whether that issue's write failed or was saved without its place. A drop to an end
+    next to and whether that issue's write failed, could not be confirmed, as when its answer was
+    lost, or was saved without its place. A drop to an end
     of a column still goes. A move saved without its place keeps its new column, and a notice says
     that others may see the card elsewhere in the column. A move the member makes on the board while
     an earlier move of the same card is on its way starts where the earlier move puts the card; when

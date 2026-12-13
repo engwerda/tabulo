@@ -214,6 +214,14 @@ describe("a move that was not sent after an earlier move of its card", () => {
     })
   })
 
+  it("says the move beside it could not be confirmed when that move's answer was lost", () => {
+    const skipped = new MoveSkipped(earlier, new NeighbourNotSaved(earlier, "unconfirmed"))
+
+    expect(moveFailedNotice(skipped, later, columnTitle, retry).detail).toBe(
+      "Its move to Review was not sent, so its move to Done was not sent either. It was placed next to web#68, whose move could not be confirmed.",
+    )
+  })
+
   it("offers nothing when it was dropped beside an issue whose own write failed", () => {
     const beside = new NeighbourNotSaved(earlier, "failed")
 

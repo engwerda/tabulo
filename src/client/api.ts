@@ -75,7 +75,7 @@ export class RequestFailed extends Error {
 export const isNotFound = (error: unknown) => error instanceof RequestFailed && error.status === 404
 
 /**
- * What a plan or sprint write's failed request says of whether the server saved it. Not saved: a
+ * What a write's failed request says of whether the server saved it. Not saved: a
  * refusal below 500. Unknown: anything else, a network error or an answer of 500 and above,
  * Tabulo's own codes among them, since a gateway may answer any status and body after the server
  * saved the write.

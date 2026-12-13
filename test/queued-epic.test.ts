@@ -212,7 +212,7 @@ describe("an epic chosen in a preview, on its way", () => {
     const { reason } = skipped as { reason: NeighbourNotSaved }
     expect(reason.neighbour).toBe(chosen)
     expect(notSavedBeside(reason)).toBe(
-      "It was placed next to api#3, whose epic could not be saved.",
+      "It was placed next to api#3, whose epic could not be confirmed.",
     )
     expect(client.sent).toEqual([])
     expect(client.epicNotice(chosen)).toBe("unknown")

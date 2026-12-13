@@ -995,16 +995,34 @@ export const notSavedBeside = ({ neighbour, outcome }: NeighbourNotSaved) => {
       : neighbour._tag === "Place"
         ? `${neighbour.shown.repo}#${neighbour.shown.number}`
         : `${neighbour.repo}#${neighbour.number}`
-  if (neighbour._tag === "Points") {
-    return `It was placed next to ${issue}, whose estimate could not be saved.`
+  const what =
+    neighbour._tag === "Points"
+      ? "estimate"
+      : neighbour._tag === "Epic"
+        ? "epic"
+        : neighbour._tag === "Create"
+          ? "creation"
+          : "move"
+  if (outcome === "unconfirmed") {
+    return `It was placed next to ${issue}, whose ${what} could not be confirmed.`
   }
-  if (neighbour._tag === "Epic") {
-    return `It was placed next to ${issue}, whose epic could not be saved.`
+  if (neighbour._tag === "Points" || neighbour._tag === "Epic") {
+    return `It was placed next to ${issue}, whose ${what} could not be saved.`
   }
   return outcome === "failed"
     ? `It was placed next to ${issue}, which could not be saved.`
     : `It was placed next to ${issue}, whose place in the column was not saved.`
 }
+
+/**
+ * Whether a write of the member's that failed with `error` may have been saved: it was sent, and
+ * its answer does not say the server refused it (`failedRequestAs`). One not sent, beside a write
+ * not saved or after a move of its card not saved, was not.
+ */
+export const mayHaveSaved = (error: Error) =>
+  !(error instanceof NeighbourNotSaved) &&
+  !(error instanceof MoveSkipped) &&
+  failedRequestAs(error) === "unknown"
 
 /**
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
@@ -1030,20 +1048,28 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
     (earlier) => failed.has(earlier) || unplaced.includes(earlier),
   )
   if (neighbour === undefined) return undefined
-  return new NeighbourNotSaved(neighbour, failed.has(neighbour) ? "failed" : "unplaced")
+  const reason = failed.get(neighbour)
+  return new NeighbourNotSaved(
+    neighbour,
+    reason === undefined ? "unplaced" : mayHaveSaved(reason) ? "unconfirmed" : "failed",
+  )
 }
 
 /**
  * A move or placement that was not sent because it was dropped beside an issue whose own write,
- * made before it, was not saved, so the page showed that issue where it is not.
+ * made before it, was not saved or could not be confirmed, so the page may have shown that issue
+ * where it is not.
  */
 export class NeighbourNotSaved extends Error {
   /** The neighbour's write that was not saved. */
   readonly neighbour: OrgWrite
-  /** Whether the neighbour's write failed, or was saved without its place in the order. */
-  readonly outcome: "failed" | "unplaced"
+  /**
+   * Whether the neighbour's write failed, may have been saved though its answer was lost
+   * (`mayHaveSaved`), or was saved without its place in the order.
+   */
+  readonly outcome: "failed" | "unconfirmed" | "unplaced"
 
-  constructor(neighbour: OrgWrite, outcome: "failed" | "unplaced") {
+  constructor(neighbour: OrgWrite, outcome: "failed" | "unconfirmed" | "unplaced") {
     super("A neighbour's move was not saved")
     this.neighbour = neighbour
     this.outcome = outcome
@@ -1052,7 +1078,8 @@ export class NeighbourNotSaved extends Error {
 
 /**
  * A move that was not sent because an earlier move of the same card, which the board showed it
- * after, was not saved. A move skipped in turn names the move that failed first.
+ * after, was not saved or could not be confirmed. A move skipped in turn names the move that
+ * failed first.
  */
 export class MoveSkipped extends Error {
   /** The earlier move that failed. */

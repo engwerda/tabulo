@@ -2,7 +2,13 @@ import type { MoveCardRequest } from "../../shared/api.ts"
 import { failedRequestAs, RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import type { ShownCard } from "./board-view.ts"
-import { MoveSkipped, type MoveWrite, NeighbourNotSaved, notSavedBeside } from "./writes.ts"
+import {
+  MoveSkipped,
+  type MoveWrite,
+  mayHaveSaved,
+  NeighbourNotSaved,
+  notSavedBeside,
+} from "./writes.ts"
 
 // What the board says about a move once the server answers it, or once it is not sent: whether it
 // was saved, where the card went, and the Undo or Retry it offers.
@@ -83,11 +89,11 @@ const refusedWith = (error: Error, code: string) =>
   error instanceof RequestFailed && error.code === code
 
 /**
- * What the board says about a move that ended without being saved, with `retry` to make it again
- * where that can work: only after the server refused it below 500 (`failedRequestAs`). One that
- * failed any other way may have been saved, and someone may have moved the card back since, which
- * a Retry would undo, so its notice says it could not be confirmed. A failed move leaves the queue,
- * so the board shows the card where the server has it once it reads the board again.
+ * What the board says about a move that failed, with `retry` to make it again where that can
+ * work: only after the server refused it below 500 (`failedRequestAs`), or did not send it. One
+ * that failed any other way may have been saved, and someone may have moved the card back since,
+ * which a Retry would undo, so its notice says it could not be confirmed. A failed move leaves the
+ * queue, so the board shows the card where the server has it once it reads the board again.
  */
 export const moveFailedNotice = (
   error: Error,
@@ -118,7 +124,7 @@ export const moveFailedNotice = (
       }
     }
     const partly = refusedWith(reason, "move_partly_applied")
-    const unconfirmed = !partly && failedRequestAs(reason) === "unknown"
+    const unconfirmed = !partly && mayHaveSaved(reason)
     return {
       tone: "error",
       title: couldNotMove,
