@@ -557,8 +557,9 @@ The server makes every check before it writes anything:
    `issue_replaced` before its first write, and when the repository was renamed or transferred,
    `off_board`; once Forgejo applied a write, either answers 502 `move_partly_applied`. Only the moment between such a read and the write stays open. Each such read is one
    Forgejo request a move makes beyond its reads of the board, the issue, and its neighbours. The
-   server checks the repository's name and id before whether the issue is a pull request or the
-   repository is archived, as a placement does.
+   server checks the repository's name and id, and the name and repository id the issue read
+   answers (`board_changed` for an issue of another repository than the one read, as in 3), before
+   whether the issue is a pull request or the repository is archived, as a placement does.
 3. Checks that the user's board is current. If the issue read names another repository id than
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or

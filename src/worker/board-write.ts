@@ -425,12 +425,14 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     // when the rename came between the two.
     if (!answersAs(repo.full_name, repoRef)) return yield* new OffBoard({ repo: request.repo })
     // A repository that took the name of the one the member acted on since holds another issue.
-    // The issue read answering another repository than this read is a stale board (below).
     if (repo.id !== request.repoId) return yield* new IssueReplaced({ issue: movedKey })
     const [issue, after, before] = [yield* issueRead, yield* afterRead, yield* beforeRead]
     if (!answersAs(issue.repository.full_name, repoRef)) {
       return yield* new OffBoard({ repo: request.repo })
     }
+    // An issue of another repository than the one read means another repository was renamed into
+    // the name between the two reads: the board the member saw is stale, whatever that issue is.
+    if (issue.repository.id !== repo.id) return yield* new BoardChanged()
     if (issue.pull_request != null) {
       return yield* new BoardRequestInvalid({ message: "Pull requests are not on the board" })
     }
@@ -445,11 +447,8 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     }
     yield* boardTakes(opened, repoRef.name, target)
     // A card that left the column the client saw was moved by someone else; acting on the
-    // stale view would undo their status change in Forgejo. An issue of another repository than
-    // the one read means another repository was renamed into the name between the two reads.
-    if (issue.repository.id !== repo.id || layout.columnOf(issue) !== request.fromColumn) {
-      return yield* new BoardChanged()
-    }
+    // stale view would undo their status change in Forgejo.
+    if (layout.columnOf(issue) !== request.fromColumn) return yield* new BoardChanged()
     // A neighbour the user cannot read answers as one in another column, so the answer does not
     // tell which issues of a repository they cannot read exist.
     if (after === undefined || before === undefined) return yield* new BoardChanged()

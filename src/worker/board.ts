@@ -817,10 +817,12 @@ const editCard = <E>(
     const repoRef = yield* parseRepoQuery(request.org, request.repo)
     const org = repoRef.owner
     const settings = yield* BoardConfig
-    const [{ repo, issue }, orgLabels] = yield* Effect.all(
-      [editableIssue(token, repoRef, request), readOrgLabels(token, org)],
+    // The organization's labels' failure waits for the issue's identity, which decides first.
+    const [{ repo, issue }, labelsRead] = yield* Effect.all(
+      [editableIssue(token, repoRef, request), Effect.exit(readOrgLabels(token, org))],
       { concurrency: "unbounded" },
     )
+    const orgLabels = yield* labelsRead
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     const edit = yield* plan({ repoRef, issue, layout, orgLabels })
     // Forgejo writes an issue by its repository's name, and another repository may have taken the

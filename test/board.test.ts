@@ -2961,6 +2961,76 @@ describe("a write to an issue whose repository's name another repository took si
     expect(forgejo.issue("acme", "legacy", 9)?.state).toBe("closed")
   })
 
+  it("refuses a move whose issue read answers another repository's pull request, as a stale board", async () => {
+    // The repository read answers web; the issue read, after another repository took the name,
+    // answers that repository's pull request #9.
+    let forged: (() => Response) | undefined
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", {
+            issues: [
+              boardIssue("next", 9, {
+                title: "A pull request",
+                pull_request: { merged: false, merged_at: null, draft: false, html_url: "" },
+              }),
+            ],
+          }),
+        ]),
+      ],
+      intercept: (method, path) =>
+        method === "GET" && path === "/api/v1/repos/acme/web/issues/9" ? forged?.() : undefined,
+    })
+    const id = actedOn("web")
+    const pull = forgejo.issue("acme", "next", 9)
+    if (pull === undefined) throw new Error("next has no #9")
+    forged = () =>
+      Response.json({
+        ...pull,
+        repository: { ...pull.repository, name: "web", full_name: "acme/web" },
+      })
+
+    const response = await move({ repo: "web", repoId: id, number: 9, toColumn: "done" })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "board_changed" })
+    expect(writes(forgejo)).toEqual([])
+  })
+
+  it("refuses a card edit of another repository's issue though the organization's labels fail to load", async () => {
+    let swapped = false
+    const { forgejo, post, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }),
+        ]),
+      ],
+      intercept: (method, path) =>
+        swapped && method === "GET" && path === "/api/v1/orgs/acme/labels"
+          ? Response.json({ message: "Not Found" }, { status: 404 })
+          : undefined,
+    })
+    const id = actedOn("web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    swapped = true
+
+    const response = await post("/api/board/labels", {
+      org: "acme",
+      repo: "web",
+      repoId: id,
+      number: 9,
+      labelId: bug.id,
+      present: true,
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(writes(forgejo)).toEqual([])
+  })
+
   it("refuses to answer a label removal with the issue of the repository that took the name", async () => {
     let swap: (() => void) | undefined
     let issueReads = 0
