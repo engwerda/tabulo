@@ -348,8 +348,10 @@ the board.
     it stays once the write it rests on ends, and a notice says it did not move, naming the issue
     it was placed next to and whether that issue's write failed, could not be confirmed, as when
     its answer was lost, or was saved without its place, or that its place at the end of its list
-    depended on an earlier write that did, of another issue, though under the same name, or its own,
-    under any name. A drop to an end of a column still goes. A move saved without its place keeps its new column, and a notice says
+    depended on an earlier write that did, its own, under any name, or another issue's, which it
+    names as another issue previously named so when that issue had the same name, and as another
+    new issue of that title when both are new issues of the same title. A drop to an end of a column
+    still goes. A move saved without its place keeps its new column, and a notice says
     that others may see the card elsewhere in the column. A move the member makes on the board while
     an earlier move of the same card is on its way starts where the earlier move puts the card; when
     the earlier move is not saved, the later one is not sent, and one notice says why and offers

@@ -1671,8 +1671,39 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       reason: { neighbour: original, outcome: "failed", end: toEnd },
     })
     expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
-      "It was placed next to api#3, whose place at the end of its list depended on the move of api#3, which could not be saved.",
+      "It was placed next to api#3, whose place at the end of its list depended on the move of another issue previously named api#3, which could not be saved.",
     )
+  })
+
+  it("names another new issue of the same title as the one whose creation decided an end", async () => {
+    const { client, order } = await session([
+      repo("api", API, [1, 2, 3, 7].map((n) => issue("api", n)).concat(issue("api", 6, REVIEW))),
+    ])
+    await order(backlog(1, 2, 3, 6).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the board, a new issue goes to the top of Review, directly above api#6, then
+    // another of the same title above it; then, on the Plan page, the New api#7 goes between api#3
+    // and the second.
+    const first = client.create("default", { repo: "api", title: "Fresh", column: REVIEW })
+    const second = client.create("default", { repo: "api", title: "Fresh", column: REVIEW })
+    client.place("default", {
+      key: "acme/api#7",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: second.key },
+    })
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: second, own: false },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to the new issue “Fresh”, whose place at the end of its column depended on the creation of another new issue “Fresh”, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/issues"])
   })
 })
 

@@ -1150,8 +1150,17 @@ export const notSavedBeside = ({ neighbour, outcome, end, own }: NeighbourNotSav
           ? "could not be saved"
           : "was saved without its place in the column"
     const list = end._tag === "Place" ? "list" : "column"
-    const cause = own ? `its earlier ${what}` : `the ${what} of ${issue}`
-    return `It was placed next to ${noticeIssue(end)}, whose place at the end of its ${list} depended on ${cause}, which ${ended}.`
+    const endIssue = noticeIssue(end)
+    // Another issue named as the end's is one whose name its issue's repository took since, or
+    // another new issue of the same title, which the notice says so it is not read as the same.
+    const other =
+      issue !== endIssue
+        ? issue
+        : neighbour._tag === "Create"
+          ? `another new issue “${neighbour.title}”`
+          : `another issue previously named ${issue}`
+    const cause = own ? `its earlier ${what}` : `the ${what} of ${other}`
+    return `It was placed next to ${endIssue}, whose place at the end of its ${list} depended on ${cause}, which ${ended}.`
   }
   if (outcome === "unconfirmed") {
     return `It was placed next to ${issue}, whose ${what} could not be confirmed.`
