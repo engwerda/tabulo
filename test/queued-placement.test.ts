@@ -3196,6 +3196,56 @@ describe("two reads of one view on their way together", () => {
     expect(shown?.plan?.points).toBe(3)
   })
 
+  it("reads a view a drag holds as the drag ends, though a read after a write that may have been saved finds its board gone", async () => {
+    const { post, forgejo, cookies } = await session()
+    const created = await post("/api/boards", { org: "acme", name: "X", repos: ["api"] })
+    const { board } = (await created.json()) as { board: SavedBoard }
+    const worker = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const called = deferred()
+    const release = deferred()
+    let holding = false
+    let planReads = 0
+    const client = orgClient(async (path, init) => {
+      if (!path.startsWith("/api/plan?")) return worker(path, init)
+      planReads += 1
+      if (!holding) return worker(path, init)
+      holding = false
+      called.resolve()
+      await release.promise
+      return worker(path, init)
+    }, cookies.ada)
+    const onX = { kind: "plan", board: board.id } as const
+    const planKey = planQueryKey("acme", board.id)
+    await client.open(onX)
+    await client.land(onX)
+    client.estimate(board.id, "acme/api#1", 3)
+    holding = true
+    const lost = client.lose()
+    await called.promise
+    // The member starts a drag while the read after the lost estimate is on its way, and someone
+    // deletes the board before it reaches the server.
+    const end = holdForDrag(client.queryClient, "acme", planKey)
+    const deleted = await post("/api/boards/delete", {
+      org: "acme",
+      board: board.id,
+      version: board.version,
+    })
+    expect(deleted.status).toBe(200)
+    release.resolve()
+    await lost
+    await client.landAll()
+
+    // The page reads the plan no more until the drag ends: only the read after the estimate.
+    expect(planReads).toBe(2)
+    end()
+    await client.landAll()
+    expect(planReads).toBe(3)
+    expect(client.queryClient.getQueryState(planKey)?.error).toMatchObject({
+      code: "board_not_found",
+    })
+    client.close(onX)
+  })
+
   it("reads a view a drag owed a read at the end of a later write that stopped that read, though no page shows it by then", async () => {
     const { forgejo, cookies } = await session()
     const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)

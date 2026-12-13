@@ -885,7 +885,7 @@ export const pendingWrites = (queryClient: QueryClient, org: string): ReadonlyAr
  * Lets go of the cached reads of a board that is gone, deleted or answered 404 to a write, so no
  * page offers a write on it from a read that predates the deletion. A read that a page shows is
  * read again, and its 404 shows the missing board there and leaves it out of every view
- * (`orgReads`).
+ * (`orgReads`); one a drag holds still, as the drag ends (`holdForDrag`).
  */
 export const dropBoardReads = (queryClient: QueryClient, org: string, board: string) => {
   for (const queryKey of [
@@ -895,7 +895,11 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
     historyQueryKey(org, board),
   ]) {
     queryClient.removeQueries({ queryKey, exact: true, type: "inactive" })
-    void queryClient.invalidateQueries({ queryKey, exact: true })
+    void queryClient.invalidateQueries({
+      queryKey,
+      exact: true,
+      predicate: (query) => !heldByDrag(queryClient, query.queryHash),
+    })
   }
 }
 
