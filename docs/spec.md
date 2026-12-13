@@ -1022,7 +1022,8 @@ another repository's issue under the name stays. A read is newer than the drop's
 by the issue's identity too: the drop finds the issue as a newer read lists it under the name its
 repository took since, or under its name when a read newer still lists another repository's issue
 there, and the answer to a write the drop rests on changes what that read says of it only with a
-later plan; a newer read that lists only another repository's issue under the name leaves the
+later plan. A drop beside a new issue on its way, which no read showed it, finds the saved issue so
+too, and otherwise as the server answered it; a newer read that lists only another repository's issue under the name leaves the
 issue out, whatever columns it shows. So does a newer read that would show the issue, one sent after the answer of the read
 the drop's copy came from came, since one on its way with that read may have reached the server
 first: it leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when

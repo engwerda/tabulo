@@ -185,7 +185,8 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  * by the issue's identity too: one that lists it under the name its repository took since, or under
  * the name a read newer still lists another repository's issue under, gives the copy as it has it,
  * which an answer to a write the drop rests on changes only when its plan is later (`sighted`), and
- * one that lists only another repository's issue under the name does not.
+ * one that lists only another repository's issue under the name does not. A drop beside a new issue
+ * on its way finds the saved issue so too, under the key the server answered.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
@@ -232,8 +233,25 @@ const keptNeighbours = (
         if (takes) kept.set(at, { ...known, data: answered(known, answer) })
       }
       const key = "card" in answer ? answer.card.key : answer.key
-      if (copies.length === 0 && "card" in answer && !kept.has(key) && !newest.has(key)) {
-        kept.set(key, { data: answer.card, readAt: 0, by })
+      const listed = newest.get(key)
+      if (
+        copies.length === 0 &&
+        "card" in answer &&
+        !kept.has(key) &&
+        (listed === undefined || !sameIssue(listed.data, answer.card))
+      ) {
+        const sighting = sighted.get(identityOf(answer.card))
+        kept.set(
+          key,
+          sighting === undefined
+            ? { data: answer.card, readAt: 0, by }
+            : {
+                ...sighting,
+                by,
+                sighted: true,
+                ...(laterPlan(answer.card.plan, sighting.data.plan) ? { data: answer.card } : {}),
+              },
+        )
       }
     }
     for (const [write, answer] of answers) {

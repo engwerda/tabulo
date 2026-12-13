@@ -4,6 +4,7 @@ import { columnCards } from "../src/client/board/board-view.ts"
 import { project } from "../src/client/board/projection.ts"
 import {
   itemEstimate,
+  madeCreate,
   madeEstimate,
   madeMove,
   madePlacement,
@@ -1064,6 +1065,65 @@ describe("a drop beside an issue that no read lists any more", () => {
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
     )
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("takes a new issue the drop rests on as a read since lists it under its repository's new name", () => {
+    // The member dropped api#2 beside a new issue on its way, which the server saved as web#9 in
+    // Sprint 7; web was renamed site since, and a newer read lists the issue in the backlog.
+    const create = madeCreate(
+      { org: "acme", board: "default" },
+      { repo: "web", title: "New", column: "todo", sprint: 7 },
+      "2026-11-09T12:00:00Z",
+    )
+    const resting = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: { _tag: "Between", afterKey: create.key, beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        writes: [create],
+        placedBy: new Map([[create.key, { column: create, rank: create }]]),
+      },
+    )
+    const answer = { card: web(planned("a1", { sprint: 7 })) }
+    const viewsWith = (items: ReadonlyArray<PlanItem>) =>
+      project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", readOf(["api", "site", "web"], items, 2)]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        {
+          ...NO_WRITES,
+          pending: [resting],
+          answers: new Map([[create, answer]]),
+          created: new Map([[create.key, "acme/web#9"]]),
+        },
+      )
+    const issues = [
+      siteOf(planned("a1", { revision: 2 })),
+      item(1, inSprint),
+      item(2, planned("a3")),
+    ]
+
+    const renamed = viewsWith(issues)
+    expect(sprintOf(renamed)).toEqual(["acme/api#1"])
+    expect(renamed.placedBy.get("acme/api#2")).toBeUndefined()
+    // A repository that took the name web since has an issue 9 in the sprint, which is not the one.
+    const taken = { ...web(planned("a0", { sprint: 7 })), repoId: testRepoId("next") }
+    const replaced = viewsWith([taken, ...issues])
+    expect(sprintOf(replaced)).toEqual(["acme/web#9", "acme/api#1"])
+    expect(replaced.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
   it("takes the issue as a newer read lists it under its repository's new name, though a later read lists another repository's issue under that name", () => {
