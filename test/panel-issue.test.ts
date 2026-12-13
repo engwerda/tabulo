@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/react-query"
-import { describe, expect, it } from "vitest"
+import { QueryClient, QueryObserver } from "@tanstack/react-query"
+import { describe, expect, it, vi } from "vitest"
 import { issueQueryKey, panelIssue, storeDetailComment } from "../src/client/issue/panel-issue.ts"
 import type { CardComment, CardDetail } from "../src/shared/api.ts"
 
@@ -26,7 +26,7 @@ const comment = (id: number): CardComment => ({
 })
 
 describe("a comment the member made, in the cached details", () => {
-  it("shows on every panel read of the issue, whatever name it was read under, once", () => {
+  it("shows on every panel read of the issue, whatever name it was read under, once", async () => {
     const queryClient = new QueryClient()
     // The member commented on web#9; web was renamed frontend, and a panel read the issue so while
     // the comment was on its way. Another repository took web's name and has an issue 9 too.
@@ -38,9 +38,9 @@ describe("a comment the member made, in the cached details", () => {
       queryClient.setQueryData(issueQueryKey("issue-detail", each), detail(each.key, [comment(1)]))
     }
 
-    storeDetailComment(queryClient, before, comment(2))
+    await storeDetailComment(queryClient, before, comment(2))
     // The comment also came in a read of the issue since.
-    storeDetailComment(queryClient, after, comment(2))
+    await storeDetailComment(queryClient, after, comment(2))
 
     const ids = (each: typeof before) =>
       queryClient
@@ -51,4 +51,42 @@ describe("a comment the member made, in the cached details", () => {
       queryClient.getQueryData<CardDetail>(issueQueryKey("issue-detail", after))?.commentCount,
     ).toBe(2)
   })
+
+  it.each([
+    ["one it had read before", true],
+    ["none yet", false],
+  ])(
+    "shows on a panel whose read, sent before the comment was saved, lands after it, with %s",
+    async (_, loaded) => {
+      const queryClient = new QueryClient()
+      // The member commented on web#9; a panel of frontend#9, the same issue after a rename, read
+      // it before the comment was saved, and that read lands after.
+      const panel = issue("acme/frontend", 12, 9)
+      const key = issueQueryKey("issue-detail", panel)
+      if (loaded) queryClient.setQueryData(key, detail(panel.key, []))
+      let land: (detail: CardDetail) => void = () => {}
+      let reads = 0
+      const queryFn = () => {
+        reads += 1
+        return reads === 1
+          ? new Promise<CardDetail>((resolve) => {
+              land = resolve
+            })
+          : Promise.resolve(detail(panel.key, [comment(1), comment(2)]))
+      }
+      // The open panel's read.
+      new QueryObserver(queryClient, { queryKey: key, queryFn }).subscribe(() => {})
+      await vi.waitFor(() => expect(reads).toBe(1))
+
+      await storeDetailComment(queryClient, issue("acme/web", 12, 9), comment(2))
+      land(detail(panel.key, [comment(1)]))
+
+      await vi.waitFor(() =>
+        expect(queryClient.getQueryData<CardDetail>(key)?.comments.map(({ id }) => id)).toEqual([
+          1, 2,
+        ]),
+      )
+      expect(reads).toBe(2)
+    },
+  )
 })

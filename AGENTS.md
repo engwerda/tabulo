@@ -365,7 +365,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
   under the name, and the comment draft, kept by the issue's repository id and number
   (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
-  read under (`storeDetailComment`), and empties every box of the issue that still shows its text
+  read under, a read of one on its way going again after it (`storeDetailComment`), and empties every box of the issue that still shows its text
   (`clearSentDraft`, `onDraftSent`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps

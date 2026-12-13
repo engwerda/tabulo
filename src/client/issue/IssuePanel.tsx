@@ -211,8 +211,8 @@ const CommentBox = ({
         })
       }
     },
-    onSuccess: ({ comment: added }) => {
-      storeDetailComment(queryClient, issue, added)
+    onSuccess: async ({ comment: added }) => {
+      await storeDetailComment(queryClient, issue, added)
       onCommented(issue)
     },
     onError: (error) =>

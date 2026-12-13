@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query"
+import type { Query, QueryClient } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
@@ -44,24 +44,35 @@ export const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: Panel
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its
- * repository's id and number, whatever name a panel read it under, once.
+ * repository's id and number, whatever name a panel read it under, once. A read of one on its way
+ * may have read the comments before the comment was saved, and would put them back as they were,
+ * or bring none at all to a panel that had none yet: each such read stops, and goes again once the
+ * comment shows.
  */
-export const storeDetailComment = (
+export const storeDetailComment = async (
   queryClient: QueryClient,
   issue: IssueIdentity,
   added: CardComment,
-) =>
-  queryClient.setQueriesData<CardDetail>(
-    {
-      queryKey: ["issue-detail", issue.repoId],
-      predicate: (query) => query.queryKey[4] === issue.number,
-    },
-    (current) =>
-      current === undefined || current.comments.some((each) => each.id === added.id)
-        ? current
-        : {
-            ...current,
-            comments: [...current.comments, added],
-            commentCount: current.commentCount + 1,
-          },
+) => {
+  const details = {
+    queryKey: ["issue-detail", issue.repoId],
+    predicate: (query: Query) => query.queryKey[4] === issue.number,
+  }
+  const onTheirWay = queryClient
+    .getQueryCache()
+    .findAll(details)
+    .filter((query) => query.state.fetchStatus !== "idle")
+  await queryClient.cancelQueries(details)
+  queryClient.setQueriesData<CardDetail>(details, (current) =>
+    current === undefined || current.comments.some((each) => each.id === added.id)
+      ? current
+      : {
+          ...current,
+          comments: [...current.comments, added],
+          commentCount: current.commentCount + 1,
+        },
   )
+  for (const { queryKey } of onTheirWay) {
+    void queryClient.refetchQueries({ queryKey, exact: true })
+  }
+}
