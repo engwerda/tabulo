@@ -22,9 +22,12 @@ import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
 import type { PanelIssue } from "./panel-issue.ts"
 
-/** The board and the dashboard read the same issue under the same key; Forgejo ignores case. */
+/**
+ * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
+ * repository's id keeps an issue of another repository that took the name apart.
+ */
 const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: PanelIssue) =>
-  [what, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
+  [what, issue.repoId, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
 
 const FORM_TAGS = ["button", "dialog", "form", "option", "select", "textarea"]
 const FORM_ATTRIBUTES = ["action", "formaction", "popover", "popovertarget"]
@@ -227,7 +230,7 @@ const CommentBox = ({
       toast({ tone: "error", title: "Could not add the comment", detail: error.message }),
   })
   // Where the unsent text is kept, so closing the panel or stepping to another card keeps it.
-  const draftKey = commentDraftKey(issue.key)
+  const draftKey = commentDraftKey(issue.repoId, issue.key)
   const [body, setBodyState] = useState(() => drafts.read(draftKey))
   const setBody = (next: string) => {
     setBodyState(next)

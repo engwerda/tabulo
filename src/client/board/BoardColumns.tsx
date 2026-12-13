@@ -348,9 +348,17 @@ export const BoardColumns = ({
   const showRepo = board.board.repos.length > 1
 
   const cardsByKey = new Map(board.cards.map((card) => [card.key, card] as const))
-  // The repository of the card a drag picked up, which a read during the drag may replace under
-  // the same key.
-  const picked = useRef<number | undefined>(undefined)
+  // The repository of the card a drag picked up, from the press on, since a read before the drag
+  // starts or during it may put another repository's issue under the same key.
+  const picked = useRef<{ readonly key: string; readonly repoId: number | undefined } | null>(null)
+  const pickUp = (key: string) => {
+    if (picked.current?.key === key) return
+    const card = cardsByKey.get(key)
+    picked.current = {
+      key,
+      repoId: card !== undefined && isAnswered(card) ? card.repoId : undefined,
+    }
+  }
   const shownKeys = (column: string) =>
     columnCards(board.cards, column)
       .filter(visible)
@@ -508,6 +516,7 @@ export const BoardColumns = ({
   const cardKeyboard = cardKeyboardCoordinates(keyboardLanding, cannotGo)
 
   const finish = () => {
+    picked.current = null
     setActiveId(null)
     setOverColumn(null)
     setPreview(null)
@@ -535,10 +544,11 @@ export const BoardColumns = ({
   const cardDropped = ({ active, over }: DragEndEvent) => {
     const key = String(active.id)
     const landing = landingOver(active, over)
+    const pickedRepo = picked.current?.repoId
     finish()
     if (landing?.move == null) return
     const toColumn = landing.move.toColumn
-    onMove(landing.move, picked.current)
+    onMove(landing.move, pickedRepo)
     requestAnimationFrame(() => {
       if (collapsed.has(toColumn)) {
         // The card is hidden in the collapsed column, so the keyboard lands on its rail.
@@ -731,9 +741,14 @@ export const BoardColumns = ({
       accessibility={{ announcements, screenReaderInstructions }}
       // Near an edge the board scrolls gently, so a held card does not race past columns.
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
+      // A pointer drag waits to move a few pixels or for a long press; the card is picked up at the
+      // press, and a press that never starts a drag lets it go.
+      onDragPending={({ id }) => pickUp(String(id))}
+      onDragAbort={() => {
+        picked.current = null
+      }}
       onDragStart={({ active }) => {
-        const card = cardsByKey.get(String(active.id))
-        picked.current = card !== undefined && isAnswered(card) ? card.repoId : undefined
+        pickUp(String(active.id))
         setActiveId(String(active.id))
         onDragChange(true)
       }}

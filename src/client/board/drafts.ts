@@ -22,4 +22,6 @@ export const titleDraftKey = (org: string, board: string, column: string) =>
 export const columnDraftKey = (org: string, column: string) =>
   `tabulo.board.draft.${org.toLowerCase()}.${column}`
 
-export const commentDraftKey = (cardKey: string) => `tabulo.board.comment.${cardKey.toLowerCase()}`
+/** By the repository's id as well, so an issue of another repository that took the name starts empty. */
+export const commentDraftKey = (repoId: number, cardKey: string) =>
+  `tabulo.board.comment.${repoId}.${cardKey.toLowerCase()}`
