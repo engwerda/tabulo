@@ -16,7 +16,13 @@ import {
   type ShownCard,
 } from "../src/client/board/board-view.ts"
 import { namedLists, placedFrom } from "../src/client/board/placed-from.ts"
-import { newestCards, type OrgViews, project, shownIssue } from "../src/client/board/projection.ts"
+import {
+  NO_NAME_CLAIMS,
+  newestCards,
+  type OrgViews,
+  project,
+  shownIssue,
+} from "../src/client/board/projection.ts"
 import {
   endedAs,
   endsSprint,
@@ -2309,7 +2315,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
-            owners: new Map(),
+            owners: NO_NAME_CLAIMS,
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
@@ -2317,7 +2323,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
-            owners: new Map(),
+            owners: NO_NAME_CLAIMS,
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),

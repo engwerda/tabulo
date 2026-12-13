@@ -1757,7 +1757,32 @@ describe("an onward placement on a plan whose read predates the issue's newest p
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
       await client.landAll()
       client.close(xView)
-      if (renamed) forgejo.renameRepo("acme", "legacy", "api")
+      if (renamed) {
+        forgejo.renameRepo("acme", "legacy", "api")
+        // Ada reads a board that reads api and hides Todo: its read says the repository has the
+        // name api again, newer than its placement's answer said legacy, and lists no api#1, so Y's
+        // read still lists the issue under the name and in New.
+        const z = (
+          (await (
+            await post("/api/boards", { org: "acme", name: "Z", repos: ["api"] })
+          ).json()) as {
+            board: SavedBoard
+          }
+        ).board
+        const hidden = {
+          org: "acme",
+          board: z.id,
+          name: "Z",
+          version: z.version,
+          repos: ["api"],
+          columns: [],
+          hidden: ["todo"],
+          dropUnreadable: false,
+        }
+        expect((await post("/api/boards/update", hidden)).status).toBe(200)
+        const read = await client.readBoard(z.id)
+        expect(read.cards.map((card) => card.key)).not.toContain(key)
+      }
       await takeApiOffX(version)
       const { onward, ended } = await moveOnInY()
 

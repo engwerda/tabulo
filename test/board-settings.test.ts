@@ -17,7 +17,7 @@ import {
   toUpdateRequest,
   withColumnOrder,
 } from "../src/client/board/board-settings.ts"
-import { project } from "../src/client/board/projection.ts"
+import { NO_NAME_CLAIMS, project } from "../src/client/board/projection.ts"
 import type { Board, BoardCard, BoardColumn, SavedBoard } from "../src/shared/api.ts"
 import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
@@ -457,6 +457,7 @@ describe("a board once the server answers a save of its settings", () => {
         plans: new Map(),
         saved: new Map([[answer.id, { data: answer, readAt: 2 }]]),
         known: new Map(),
+        owners: NO_NAME_CLAIMS,
       },
       NO_WRITES,
     ).boards.get(read.board.id)

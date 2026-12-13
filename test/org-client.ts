@@ -26,6 +26,7 @@ import {
   epicRecordWrites,
   epicWrites,
   keepBoardReads,
+  keepNameOwners,
   keepNewestPlans,
   moveWrites,
   orgQueue,
@@ -253,6 +254,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   })
   keepBoardReads(queryClient)
   keepNewestPlans(queryClient)
+  keepNameOwners(queryClient)
   syncBoardsWithWrites(queryClient)
   settleOverlappingReads(queryClient)
   let clock = 1

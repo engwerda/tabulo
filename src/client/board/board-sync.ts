@@ -26,6 +26,7 @@ import type {
   PlaceIssueRequest,
   Plan,
   PlanResult,
+  ReadRepo,
   SavedBoard,
   SetEpicRequest,
   SetPointsRequest,
@@ -88,6 +89,8 @@ import type { SprintNow } from "./placement-outcome.ts"
 import {
   fieldMovesNone,
   identityOf,
+  type NameOwners,
+  NO_NAME_CLAIMS,
   newestBoardSettings,
   newestCards,
   type OrgReads,
@@ -96,6 +99,7 @@ import {
   project,
   type Read,
   type ReadRef,
+  withNameClaims,
 } from "./projection.ts"
 import {
   type Ahead,
@@ -406,6 +410,94 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 }
 
 /**
+ * By query client and organization, which repository has each name and which name each repository
+ * has, by the newest claims the server answered this session (`keepNameOwners`). Each
+ * organization's claims are replaced, never changed, so a view can tell whether they are the ones it
+ * projected from.
+ */
+const nameOwners = new WeakMap<QueryClient, Map<string, NameOwners>>()
+
+/**
+ * Keeps each of `named`, said `at`, newer than the claim kept of its name or of its repository
+ * (`withNameClaims`).
+ */
+const learnNames = (
+  queryClient: QueryClient,
+  org: string,
+  named: Iterable<ReadRepo>,
+  at: number,
+) => {
+  const orgs = nameOwners.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const kept = orgs.get(name) ?? NO_NAME_CLAIMS
+  const learnt = withNameClaims(kept, named, at)
+  if (learnt !== kept) orgs.set(name, learnt)
+}
+
+/**
+ * Keeps the name of the repository of each issue a write's answer names (`answered`, each by its
+ * `owner/name#number` and its repository's id), said now, as the answer came (`keepNameOwners`);
+ * none of another organization (`cardOfOrg`), as after a transfer.
+ */
+const learnAnsweredNames = (
+  queryClient: QueryClient,
+  org: string,
+  answered: Iterable<{ readonly key: string; readonly repoId: number }>,
+) => {
+  const named = [...answered].flatMap(({ key, repoId }) =>
+    cardOfOrg(org, { key })
+      ? [{ repo: key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")), repoId }]
+      : [],
+  )
+  if (named.length > 0) learnNames(queryClient, org, named, readClock())
+}
+
+/**
+ * Which repository has each name of `org`, and which name each repository has, by the newest
+ * claims this session (`keepNameOwners`).
+ */
+const knownOwners = (queryClient: QueryClient, org: string): NameOwners =>
+  nameOwners.get(queryClient)?.get(orgKey(org)) ?? NO_NAME_CLAIMS
+
+/**
+ * Keeps, for the session, which repository has each name of every organization and which name each
+ * repository has: the newest claim of the name, and of the repository, the server answered
+ * (`withNameClaims`), by which every view shows issues and links them to Forgejo (`OrgReads.owners`,
+ * `hasName`). A board or plan read claims each repository whose issues it
+ * listed by the name it read it under (`readRepos`), whatever columns it shows, said when the read
+ * was sent (`readTimesOf`). A write's answer claims the name of the repository of each issue it
+ * names, a card's (`storeBoardCard`), a plan's (`storePlan`), or a sprint's issue's
+ * (`storeSprintEnded`), said when the answer came, whichever read the answer goes on: the server
+ * read the name while it answered, so a board read sent before the answer came, which the write
+ * stops if it is still on its way (`syncBoardsWithWrites`), says nothing newer, and only one sent
+ * after it does. A claim keeps its name and its repository until a newer one: neither a read that
+ * replaces the one that claimed it, nor one that no longer reads the name, nor a board that is
+ * gone, gives the name back to a repository an older read listed under it, or a repository back a
+ * name an older read listed it under, nor does a read sent before the claim, however late it
+ * lands. Only the server's answers feed it. It lives as long as `queryClient`,
+ * whose cache nothing clears; answers what stops it.
+ */
+export const keepNameOwners = (queryClient: QueryClient) => {
+  if (!nameOwners.has(queryClient)) nameOwners.set(queryClient, new Map())
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const { queryKey, queryHash, state } = event.query
+    const [scope, org] = queryKey
+    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    const id = String(queryKey.at(-1))
+    if (
+      queryHash !== hashKey(boardQueryKey(org, id)) &&
+      queryHash !== hashKey(planQueryKey(org, id))
+    ) {
+      return
+    }
+    const read = state.data as Board | Plan
+    learnNames(queryClient, org, read.readRepos, readTimesOf(read)?.sentAt ?? state.dataUpdatedAt)
+  })
+}
+
+/**
  * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
  * the organization's board reads in flight, whose answers predate it. When the organization's last
  * pending write ends, it stops the reads that started meanwhile and reads the boards again, once,
@@ -595,6 +687,7 @@ const editEveryCached = <A>(
 export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
   const ours = cardOfOrg(org, card)
   if (ours) learnPlans(queryClient, org, [card])
+  learnAnsweredNames(queryClient, org, [card])
   /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
     const cached = cards.find((each) => sameIssue(each, card))
@@ -682,6 +775,7 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
   learnPlans(queryClient, org, [result])
+  learnAnsweredNames(queryClient, org, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
   // whose card of the key is another issue, of a repository renamed away since, lists none of it.
   const keeps = (cards: ReadonlyArray<BoardCard>) =>
@@ -776,9 +870,10 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
 /**
  * Takes a sprint the server deleted or closed (`ended`) off every cached plan of the organization,
  * and puts the issues the answer names (`movedBy`) where it moved them on every cached plan and
- * board with the plan it answered, as the server did, one a cache has as New among them, but not
- * on a cached card of the key that is another issue (`sameIssue`); a plan lists the closed ones in
- * the backlog no more. An issue it does not name stays as cached until a read shows where it is
+ * board with the plan it answered, as the server did, one a cache has as New among them: on each
+ * cached card of the issue by its identity (`identityOf`), whatever name a read lists it under,
+ * and on no other repository's issue under its key, which the answer may name another issue under
+ * too; a plan lists the closed ones in the backlog no more. An issue it does not name stays as cached until a read shows where it is
  * (`sprintWrites` reads again when a cache has one in the sprint), and so does one a cache has no
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
@@ -800,15 +895,18 @@ export const storeSprintEnded = (
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
   learnPlans(queryClient, org, answered)
+  learnAnsweredNames(queryClient, org, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null
   const unnamed =
     answer !== undefined && "rolledOver" in answer
       ? answer.rolledOver - answered.filter((each) => each.plan.sprint === rollover).length
       : 0
-  const answers = new Map(answered.map((each) => [each.key, each]))
+  // By identity: the answer may name two repositories' issues under one key, and an issue under
+  // another name than a cached read lists it under.
+  const answers = new Map(answered.map((each) => [identityOf(each), each]))
   const returned = (card: BoardCard): BoardCard => {
-    const answer = answers.get(card.key)
-    return answer === undefined || !sameIssue(card, answer) || !laterPlan(answer.plan, card.plan)
+    const answer = answers.get(identityOf(card))
+    return answer === undefined || !laterPlan(answer.plan, card.plan)
       ? card
       : { ...card, plan: answer.plan }
   }
@@ -892,7 +990,13 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
       saved.set(id, { data: state.data as SavedBoard, ...read })
     }
   }
-  return { boards, plans, saved, known: knownPlans(queryClient, org) }
+  return {
+    boards,
+    plans,
+    saved,
+    known: knownPlans(queryClient, org),
+    owners: knownOwners(queryClient, org),
+  }
 }
 
 /**

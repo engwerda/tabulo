@@ -1,7 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgReads } from "../src/client/board/board-sync.ts"
 import type { ShownCard } from "../src/client/board/board-view.ts"
-import { newestListings, overlappingReads } from "../src/client/board/projection.ts"
+import {
+  type NameOwners,
+  NO_NAME_CLAIMS,
+  newestListings,
+  overlappingReads,
+  withNameClaims,
+} from "../src/client/board/projection.ts"
 import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
 import type { SavedBoardResult, Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -19,6 +25,9 @@ beforeEach(clearPlanTables)
 /** The Forgejo ids of acme/api, whose issues #7 and #8 the boards list, and of acme/service. */
 const API = 11
 const SERVICE = 12
+
+/** The Forgejo id of a repository the boards do not read. */
+const DOCS = 13
 
 /**
  * A member of acme whose default board reads api, with issue #7 in its sprint, whose board Both
@@ -302,6 +311,16 @@ describe("newestListings", () => {
     data: { key, repo: key.slice("acme/".length, key.indexOf("#")), repoId, number: 7 },
     readAt,
   })
+  type Listing = ReturnType<typeof listing>
+  /** `listings` resolved by which repository each names under a name when its read was sent. */
+  const resolved = (listings: ReadonlyArray<Listing>) =>
+    newestListings(
+      listings,
+      listings.reduce<NameOwners>(
+        (owners, { data, readAt }) => withNameClaims(owners, [data], readAt),
+        NO_NAME_CLAIMS,
+      ),
+    )
   // api's #7 under its first name, then under service, the name api took; then the first service's
   // #7, once it took its name back from api, renamed again.
   const first = listing("acme/api#7", API, 1)
@@ -312,11 +331,24 @@ describe("newestListings", () => {
     ["in the order they were sent", [first, renamed, replaced]],
     ["in another order", [replaced, first, renamed]],
   ])("keeps an issue under no key a newer listing of another took, %s", (_, listings) => {
-    expect(newestListings(listings).shown).toEqual(new Map([["acme/service#7", replaced]]))
+    expect(resolved(listings).shown).toEqual(new Map([["acme/service#7", replaced]]))
   })
 
   it("keeps an issue under the key of its newest listing", () => {
-    expect(newestListings([renamed, first]).shown).toEqual(new Map([["acme/service#7", renamed]]))
+    expect(resolved([renamed, first]).shown).toEqual(new Map([["acme/service#7", renamed]]))
+  })
+
+  it("keeps an issue under no older name once no listing has the newer one its repository took", () => {
+    // The listing under service, which the newer listing of the other repository replaced, claimed
+    // service for api once.
+    const owners = [first, renamed, replaced].reduce<NameOwners>(
+      (claimed, { data, readAt }) => withNameClaims(claimed, [data], readAt),
+      NO_NAME_CLAIMS,
+    )
+
+    expect(newestListings([first, replaced], owners).shown).toEqual(
+      new Map([["acme/service#7", replaced]]),
+    )
   })
 
   // api's #7 under its name; then the first service's #7 under api, the name it took once api
@@ -330,7 +362,62 @@ describe("newestListings", () => {
   ])(
     "keeps an issue under no key a newer listing of another took, though that one has another key since, %s",
     (_, listings) => {
-      expect(newestListings(listings).shown).toEqual(new Map([["acme/service#7", back]]))
+      expect(resolved(listings).shown).toEqual(new Map([["acme/service#7", back]]))
     },
   )
+})
+
+describe("withNameClaims", () => {
+  const owners = withNameClaims(
+    NO_NAME_CLAIMS,
+    [
+      { repo: "api", repoId: API },
+      { repo: "service", repoId: SERVICE },
+    ],
+    1,
+  )
+  const shown = (claims: NameOwners) =>
+    newestListings(
+      [
+        { data: { key: "acme/api#7", repo: "api", repoId: API, number: 7 }, readAt: 1 },
+        { data: { key: "acme/service#8", repo: "service", repoId: SERVICE, number: 8 }, readAt: 1 },
+      ],
+      claims,
+    ).shown.keys()
+
+  it.each([
+    [
+      "two repositories under one name",
+      [
+        { repo: "api", repoId: SERVICE },
+        { repo: "api", repoId: API },
+      ],
+    ],
+    [
+      "one repository under two names",
+      [
+        { repo: "service", repoId: API },
+        { repo: "api", repoId: API },
+      ],
+    ],
+  ])("claims nothing of what one answer names as %s", (_, named) => {
+    const claimed = withNameClaims(owners, named, 2)
+
+    expect(claimed).toBe(owners)
+    expect([...shown(claimed)]).toEqual(["acme/api#7", "acme/service#8"])
+  })
+
+  it("still claims what the same answer names of another repository alone", () => {
+    const claimed = withNameClaims(
+      owners,
+      [
+        { repo: "api", repoId: SERVICE },
+        { repo: "api", repoId: API },
+        { repo: "service", repoId: DOCS },
+      ],
+      2,
+    )
+
+    expect([...shown(claimed)]).toEqual(["acme/api#7"])
+  })
 })

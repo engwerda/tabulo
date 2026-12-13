@@ -12,7 +12,7 @@ import {
   type ShownCard,
   withCard,
 } from "../src/client/board/board-view.ts"
-import { project } from "../src/client/board/projection.ts"
+import { NO_NAME_CLAIMS, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type MoveOrigin,
@@ -128,6 +128,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       plans: new Map(),
       saved: new Map(),
       known: new Map(),
+      owners: NO_NAME_CLAIMS,
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -730,6 +731,7 @@ describe("two reads that disagree on a card's plan", () => {
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
       known: new Map(),
+      owners: NO_NAME_CLAIMS,
     })
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
@@ -774,6 +776,7 @@ describe("two reads that disagree on a card's plan", () => {
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
       known: new Map(),
+      owners: NO_NAME_CLAIMS,
     }
     const write = writeOn(loaded, {
       key: "acme/api#1",

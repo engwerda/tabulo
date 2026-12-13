@@ -87,9 +87,11 @@ browser; a tab whose session changes to another user reloads.
   repository as it was then, however late its answer comes. A comment saved on an
   issue whose read answered so is no read: it neither tells the page the name was taken nor that
   it is the repository's again. It knows so too while the
-  newest board or plan read that read the name, of any board, read it as another repository's,
-  whatever issues or columns that read shows (`readRepos`, or an answer stored on it since), which
-  the board and the Plan page follow; while the dashboard's sections or the Epics page's issues
+  newest word of the server this session on which repository has the name, of any board, names
+  another repository: a board or plan read that read the name, whatever issues or columns it
+  shows (`readRepos`), as of when the read was sent, or the answer to a write that names an issue
+  under the name, as of when that answer came, also once no read the page keeps reads the name.
+  The board and the Plan page follow it; while the dashboard's sections or the Epics page's issues
   list another repository's issue, of any number, under the name; or while the command palette's
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
@@ -310,13 +312,25 @@ the board.
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
-    When a newer read read that name as another repository's, which a rename gave it since,
-    whatever issues of it that read lists and whichever columns it shows, the issue shows under no
+    When the server said since that the name is another repository's, which a rename gave it, by
+    a newer read that read it, whatever issues of it that read lists and whichever columns it
+    shows, or by the answer to a write that names an issue under it, the issue shows under no
     name until a read lists it under its repository's name now, never again under a name its
     repository had before, also once that other repository moved on to another name, and a plan
     that listed it still counts it in its sprint by its own newest plan, not by the plan of an issue
     of the repository that took its name. A read says which repository it read under each name
-    (`readRepos`), and an answer stored on a read since says so of its issue's name too.
+    (`readRepos`), and a write's answer says so of the name of each issue it names. One read or
+    answer that names two repositories under one name, or one repository under two names, says
+    nothing of either, since the server read them at different times, as a deletion of a sprint
+    does when another repository took the name of one between its reads of the two: the word
+    before it stands until a read or answer says which. The page keeps
+    the newest word of each name, and of each repository's name, for the session, a read's as of
+    when it was sent and an answer's as of when it came, whichever read the answer goes on, also
+    once no read it keeps says so, as once a board's settings no longer read the name: only a newer
+    word changes it, never a read sent before it, however late it lands. An issue shows under a
+    name only while both words agree: once the server said its repository has a newer name, by a
+    read or an answer, it shows under no older one, also once no read the page keeps lists it
+    under the newer, as once another repository took that one too.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -330,7 +344,11 @@ the board.
     whatever name each lists it under, so two on either side of a rename of its repository differ
     in its name, though neither reads the other's, also once a newer read gave the issue's newer
     name to another repository's issue; and one that lists another repository's issue under the
-    issue's name differs in which issue has it. Two reads of one view on their way
+    issue's name differs in which issue has it. It reads both again the same way when they read
+    one name as two repositories, or one repository under two names (`readRepos`), whatever issues
+    either lists or columns either shows: either may have reached the server last, so the pages
+    take the word of the one sent later until reads of both that overlap neither land. Two
+    reads of one view on their way
     together keep only the one that lands last, which may be the one that reached the server
     first: when it says otherwise than the one before it of anything but the window it was read
     for, the page reads that view again, once. It reads none while a write of the member's waits,
@@ -1241,7 +1259,8 @@ in when its turn comes. It starts from the list and count the newest read had th
 member made the placement, and follows the member's own placements of the issue and deletions and
 closes of sprints that were on their way then, by how each ended. The writes go one at a time, so
 each of them has ended by then. A saved placement put the issue where its answer says, and so did a
-saved deletion or close for each issue it answers as moved, with its count of list changes. Either
+saved deletion or close for each issue it answers as moved, with its count of list changes, by the
+issue's repository id and number, whatever name the answer or a read names it under. Either
 counts unless the read counts more list changes, which it then made after that save. A saved
 deletion or close names only issues of the repositories it read before it wrote, so it may have
 moved one it does not name: one that joined the sprint meanwhile from a repository it did not read,

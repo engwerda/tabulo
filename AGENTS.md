@@ -265,16 +265,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
     another repository's issue under it (`Overlap`). `resolveListings` resolves every cached
-    listing once, and each consumer takes one of its maps (`newestListings`): which repository has
-    each name (`owners`, `nameOwners`), by the newest read that read the name, whatever issues or
-    columns it shows: each read's `readRepos`, and each card an answer stored on it under a name of
-    another repository than its `readRepos` say (`readClaims`); each issue's newest listing across
+    listing once, by which repository has each name and which name each repository has
+    (`OrgReads.owners`, `keepNameOwners`, `hasName`), and each
+    consumer takes one of its maps (`newestListings`): each issue's newest listing across
     all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a displaced issue's
     reads on either side of its rename still overlap; each key's newest listing, whichever issue
     (`byKey`), which `keptNeighbours` compares a kept neighbour with; and each issue's newest listing
     under a name its repository has (`shown`, which `newestCards` answers), the only map the views
     show from (`renamedIn`, `identities`, the projection's plans by key). An issue whose newest
-    listing is under a name another repository has is under no key, and `project`
+    listing is under a name another repository has, or under a name its repository had before a
+    newer one, is under no key, and `project`
     drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
     under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
@@ -351,7 +351,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `src/client/api.ts`, read back by `orgReads`), which order only Forgejo's facts, `goneIssues`, and
   lost sprint ends (`sprintEndNow`); `keepBoardReads` and `editCached` keep those dates. A read
   leaves an issue out only when it was sent after the listing read's answer came; two reads on their
-  way together that disagree overlap (`overlappingReads`), and `settleOverlappingReads`, installed
+  way together that disagree overlap (`overlappingReads`), about an issue or about which repository
+  has a name or which name a repository has, whatever issues they list (`readRepos`,
+  `nameOverlaps`), and `settleOverlappingReads`, installed
   in `main.tsx`, reads both views again, once, one after the other, and once a view whose answer
   says otherwise than the one before it, whose read was on its way with its own (`overlapped`, by
   `sharedAsSent`). No settings save edits a cache
@@ -361,6 +363,24 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`identityOf`), the first of one revision; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
   it.
+- `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
+  which repository has each name of an organization and which name each repository has: the
+  newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, and
+  `NameOwners` in `projection.ts`). A listing shows under its name only while both agree
+  (`hasName`), so a repository's newer name takes the older one from it, also once no read the
+  cache holds lists it under the newer. Each board and plan read claims its
+  `readRepos`, dated by when it was sent (`readTimesOf`); each write answer claims the name of each
+  issue it names, by its key and `repoId` (`storeBoardCard`, `storePlan`, `storeSprintEnded`,
+  through `learnAnsweredNames`), dated by when the answer came (`readClock`), whichever read the
+  answer goes on. A read or answer that names two repositories under one name, or one repository
+  under two names, claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
+  a name before and after another repository took it leaves the claims kept. `storeSprintEnded`
+  finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
+  a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
+  and lands late, gives no name back, to a repository or a repository's older name.
+  `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`). A panel's
+  `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links, by full
+  name and id of any owner, and says only which repository does not have a name.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `epicWrites`, `settingsWrites`,
   `sprintWrites`, `epicRecordWrites`, and `boardDeletes` in `board-sync.ts` share one mutation scope
   per organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
@@ -498,8 +518,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
   the address as a `string | null` prop, never the function. The board and the Plan page take a
   name as taken when the projection's owner of it is another repository (`ownerIds` of
-  `OrgViews.owners`, `nameOwners`), whatever issues or columns the reads show. The dashboard's and
-  the Epics page's `NameTaken`, each of one answer, look a name up in an index of the listing's
+  `OrgViews.owners`, `keepNameOwners`), whatever issues or columns the reads show. The dashboard's
+  and the Epics page's `NameTaken`, each of one answer, look a name up in an index of the listing's
   repository ids by name, each id once (`repoIdsByName` in `src/client/issue/repo-ids.ts`), which
   `listedRepoIds` and `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the
   listing per row. Without one, a menu or palette item

@@ -81,36 +81,41 @@ export type Read<A> = { readonly data: A; readonly readAt: number; readonly land
 export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string }
 
 /**
- * Two reads on their way together that disagree about the issue `key` (`goneIssues`): the newest
- * read that lists it, by when it was sent, whose facts the views show (`newest`), and another that
- * leaves it out although it would show it as that one has it, or lists it with other facts of
- * Forgejo's, under another name among them, or lists another repository's issue under `key`
- * (`other`). Either may have reached the server last.
+ * Two reads on their way together that disagree, either of which may have reached the server last:
+ * about the issue `key` (`goneIssues`), the newest read that lists it, by when it was sent, whose
+ * facts the views show (`newest`), and another that leaves it out although it would show it as that
+ * one has it, or lists it with other facts of Forgejo's, under another name among them, or lists
+ * another repository's issue under `key` (`other`); or about which repository has the name `name`,
+ * or which name the repository `repoId` has, as each read it (`readRepos`, `nameOverlaps`), the read
+ * sent later, whose claim the views take (`newest`), and the other.
  */
-export type Overlap = {
-  readonly key: string
-  readonly other: ReadRef
-  readonly newest: ReadRef
-}
+export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
+  | { readonly key: string }
+  | { readonly name: string }
+  | { readonly repoId: number }
+)
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
- * under the settings it holds, and the settings the server answered the member's saves with; and
- * the newest plan the server answered of each issue this session, by its identity (`identityOf`),
- * also once no cached read lists it so (`keepNewestPlans`).
+ * under the settings it holds, and the settings the server answered the member's saves with; the
+ * newest plan the server answered of each issue this session, by its identity (`identityOf`),
+ * also once no cached read lists it so (`keepNewestPlans`); and which repository has each name, by
+ * the newest word of it the server answered this session, also once no cached read says so
+ * (`keepNameOwners`).
  */
 export type OrgReads = {
   readonly boards: ReadonlyMap<string, Read<Board>>
   readonly plans: ReadonlyMap<string, Read<CachedPlan>>
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
+  readonly owners: NameOwners
 }
 
 /**
  * The organization's cached boards and plans as they show, by board id, which writes on their way
  * put each issue where they show it, by the key it shows under, its rank by the issue's identity
  * (`Projecting.rankedBy`), which of them move no issue, and which repository has each name
- * (`nameOwners`).
+ * (`OrgReads.owners`).
  */
 export type OrgViews = {
   readonly boards: ReadonlyMap<string, ShownBoard>
@@ -155,60 +160,114 @@ export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined 
 export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
 
 /**
- * Which repository has each name of the organization, lowercased, by its Forgejo id: the one the
- * newest read that read the name says (`nameOwners`).
+ * The server's word that the repository `repoId` had the name `name`, lowercased (`NameOwners`),
+ * and when it said so (`at`), on the clock that dates reads (`ReadTimes`): when the read that said
+ * it was sent, or when the answer to the write that said it came.
  */
-export type NameOwners = ReadonlyMap<string, number>
+export type NameClaim = { readonly name: string; readonly repoId: number; readonly at: number }
+
+/**
+ * Which repository has each name of the organization, lowercased, and which name each repository
+ * has: the newest claim of each name (`byName`) and of each repository (`byRepo`)
+ * (`withNameClaims`). A repository has a name only while both say so (`hasName`): a claim of a
+ * newer name of the repository takes the older one from it, whatever repository the server said
+ * nothing of since has the older one now.
+ */
+export type NameOwners = {
+  readonly byName: ReadonlyMap<string, NameClaim>
+  readonly byRepo: ReadonlyMap<number, NameClaim>
+}
+
+/** No claim of any name. */
+export const NO_NAME_CLAIMS: NameOwners = { byName: new Map(), byRepo: new Map() }
 
 /**
  * The id of the repository that has the name `repo`, an `owner/name` of the organization `org`
- * in any case (`NameOwners`); none for a name no cached read read. With `nameTaken`, whether
- * another repository took the name an issue shows under, whose Forgejo address by that name would
- * open that repository's page, as on a board held still that shows a card a newer read displaced.
+ * in any case, by the newest claim of the name (`NameOwners.byName`); none for a name the server
+ * said nothing of this session. With `nameTaken`, whether another repository took the name an issue
+ * shows under, whose Forgejo address by that name would open that repository's page, as on a board
+ * held still that shows a card a newer read or answer displaced.
  */
 export const ownerIds = (org: string, owners: NameOwners, repo: string): ReadonlyArray<number> => {
   const owner = `${orgKey(org)}/`
   const name = repo.toLowerCase()
-  const id = name.startsWith(owner) ? owners.get(name.slice(owner.length)) : undefined
-  return id === undefined ? [] : [id]
+  const claim = name.startsWith(owner) ? owners.byName.get(name.slice(owner.length)) : undefined
+  return claim === undefined ? [] : [claim.repoId]
 }
 
-/** A read's word that the repository `repoId` had the name `repo` when the read was sent. */
-type NameClaim = { readonly repo: string; readonly repoId: number; readonly readAt: number }
+/**
+ * Whether the repository `repoId` has the name `repo` by the newest claims (`NameOwners`): no
+ * claim since the one that gave it the name gave the name to another repository, nor the
+ * repository another name. A name or repository the server said nothing of this session agrees;
+ * a new issue on its way, of no repository id yet, has a name no repository has.
+ */
+export const hasName = (owners: NameOwners, repo: string, repoId: number | null) => {
+  const name = repo.toLowerCase()
+  const owner = owners.byName.get(name)
+  const named = repoId === null ? undefined : owners.byRepo.get(repoId)
+  return (
+    (owner === undefined || owner.repoId === repoId) && (named === undefined || named.name === name)
+  )
+}
+
+/** Whether `claim` replaces `known`, the claim kept of its name or of its repository. */
+const replaces = (known: NameClaim | undefined, claim: NameClaim) =>
+  known === undefined ||
+  known.at < claim.at ||
+  (known.at === claim.at && (known.repoId !== claim.repoId || known.name !== claim.name))
 
 /**
- * Which repository has each name (`NameOwners`): the one the newest of `claims` names, by when its
- * read was sent, whatever issues or columns that read shows; of one read's claims, the last. A
- * read sent later may still reach the server first, so this is the page's best guess, as it is of
- * Forgejo's facts (`goneIssues`).
+ * Of `named`, the repositories' names and ids one answer or read said at once, those it says
+ * something of: none that it names under a name it names another repository under too, nor of a
+ * repository it names under two names. The server read those at different times, as a rename
+ * between its reads of two repositories or of one gave a name to another repository, so the answer
+ * does not tell which of them is the newer.
  */
-export const nameOwners = (claims: Iterable<NameClaim>): NameOwners => {
-  const newest = new Map<string, NameClaim>()
-  for (const claim of claims) {
-    const name = claim.repo.toLowerCase()
-    const known = newest.get(name)
-    if (known === undefined || claim.readAt >= known.readAt) newest.set(name, claim)
+const unambiguousClaims = (named: Iterable<ReadRepo>): ReadonlyArray<ReadRepo> => {
+  const claims = [...named]
+  const ids = new Map<string, Set<number>>()
+  const names = new Map<number, Set<string>>()
+  for (const { repo, repoId } of claims) {
+    const name = repo.toLowerCase()
+    ids.set(name, (ids.get(name) ?? new Set()).add(repoId))
+    names.set(repoId, (names.get(repoId) ?? new Set()).add(name))
   }
-  return new Map([...newest].map(([name, { repoId }]) => [name, repoId]))
+  return claims.filter(
+    ({ repo, repoId }) => ids.get(repo.toLowerCase())?.size === 1 && names.get(repoId)?.size === 1,
+  )
 }
 
 /**
- * What a cached read says of which repository has each name: each repository whose issues it listed
- * by the name it read it under (`readRepos`), then each issue it lists under a name of another
- * repository than that, which an answer stored on the read since put there and is newer than it.
+ * `owners` with each of `named`, a repository's name and id the server answered, said `at`, in
+ * place of the claim of its name and of the claim of its repository that is older (`NameClaim`);
+ * `owners` itself when none is. A claim keeps its name and repository until a newer one, whatever
+ * reads the cache holds since: a read sent later says what the server had later, though a read
+ * sent before another's answer came may still reach the server after it, so this is the page's best
+ * guess, as it is of Forgejo's facts (`goneIssues`). Of `named`, it takes only what it says
+ * unambiguously (`unambiguousClaims`): two repositories under one name, or one repository under two
+ * names, claim nothing, and the claims kept stand until another answer or read says which.
  */
-const readClaims = (
-  { readRepos }: { readonly readRepos: ReadonlyArray<ReadRepo> },
-  cards: ReadonlyArray<BoardCard>,
-  readAt: number,
-): ReadonlyArray<NameClaim> => {
-  const read = new Set(readRepos.map(({ repo, repoId }) => `${repoId}:${repo.toLowerCase()}`))
-  return [
-    ...readRepos.map((each) => ({ ...each, readAt })),
-    ...cards.flatMap(({ repo, repoId }) =>
-      read.has(`${repoId}:${repo.toLowerCase()}`) ? [] : [{ repo, repoId, readAt }],
-    ),
-  ]
+export const withNameClaims = (
+  owners: NameOwners,
+  named: Iterable<ReadRepo>,
+  at: number,
+): NameOwners => {
+  let byName: Map<string, NameClaim> | undefined
+  let byRepo: Map<number, NameClaim> | undefined
+  for (const { repo, repoId } of unambiguousClaims(named)) {
+    const claim = { name: repo.toLowerCase(), repoId, at }
+    if (replaces((byName ?? owners.byName).get(claim.name), claim)) {
+      byName ??= new Map(owners.byName)
+      byName.set(claim.name, claim)
+    }
+    if (replaces((byRepo ?? owners.byRepo).get(repoId), claim)) {
+      byRepo ??= new Map(owners.byRepo)
+      byRepo.set(repoId, claim)
+    }
+  }
+  return byName === undefined && byRepo === undefined
+    ? owners
+    : { byName: byName ?? owners.byName, byRepo: byRepo ?? owners.byRepo }
 }
 
 /**
@@ -217,33 +276,21 @@ const readClaims = (
  * read it is; a tie keeps the read met first. A read sent later may still reach the server first,
  * so that order decides only Forgejo's facts of the issue, the name it is under among them, and
  * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), and only
- * while its repository has the name the key names (`owners`), never the name a read from before a
- * rename or transfer of its repository lists it under (`renamedIn`). Its plan is its newest by its
- * identity (`newestPlans`), whatever order the reads reached the server in. Plans are compared by
- * the issue's identity, never by its key, which names another issue once a repository takes the
- * name of one renamed away.
+ * while its repository has the name the key names (`OrgReads.owners`), never the name a read from
+ * before a rename or transfer of its repository lists it under (`renamedIn`). Its plan is its
+ * newest by its identity (`newestPlans`), whatever order the reads reached the server in. Plans are
+ * compared by the issue's identity, never by its key, which names another issue once a repository
+ * takes the name of one renamed away.
  */
 export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => {
   const listings: Array<NewestCard> = []
-  const claims: Array<NameClaim> = []
-  const take = (
-    data: Board | CachedPlan,
-    cards: ReadonlyArray<BoardCard>,
-    from: ReadRef,
-    read: Read<unknown>,
-  ) => {
+  const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
     const { readAt, landedAt = readAt } = read
-    claims.push(...readClaims(data, cards, readAt))
     for (const card of cards) listings.push({ data: card, readAt, landedAt, from })
   }
-  for (const [board, read] of reads.boards) {
-    take(read.data, read.data.cards, { kind: "board", board }, read)
-  }
-  for (const [board, read] of reads.plans) {
-    take(read.data, read.data.items, { kind: "plan", board }, read)
-  }
-  const owners = nameOwners(claims)
-  const { byIssue: asRead, byKey, shown } = newestListings(listings, owners)
+  for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
+  for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
+  const { byIssue: asRead, byKey, shown } = newestListings(listings, reads.owners)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
   const byIssue = new Map(asRead)
   for (const [id, seen] of asRead) {
@@ -251,7 +298,7 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
     if (plan !== seen.data.plan) byIssue.set(id, { ...seen, data: { ...seen.data, plan } })
   }
   for (const [key, seen] of shown) shown.set(key, byIssue.get(identityOf(seen.data)) ?? seen)
-  return { byIssue, asRead, byKey, shown, owners }
+  return { byIssue, asRead, byKey, shown }
 }
 
 /** Each issue as `resolveListings` shows it, by the one key it shows under. */
@@ -289,12 +336,13 @@ export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | nul
 /**
  * `listings` resolved: each issue's newest listing by its identity, whatever key it has
  * (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and, by key, each
- * issue's newest listing under a name its repository has (`owners`, by default what the listings
- * themselves say), which are the issues the views show (`shown`). An issue whose newest listing is
- * under a name another repository has shows under no key: a newer read read that name as the other
- * repository's, whatever issues it lists of it, since a repository took the name of another renamed
- * away, and no read lists the issue under the name its repository has now. A tie keeps the listing
- * met first.
+ * issue's newest listing under a name its repository has (`hasName`), which are the issues the
+ * views show (`shown`). An issue whose newest listing is under a name another repository has, or
+ * under a name its repository had before a newer one, shows under no key: the server said since
+ * that the name is the other repository's, whatever issues it listed of it, since a repository took
+ * the name of another renamed away, or that its repository has another name, also once no read
+ * the cache holds lists it under that one, and no read lists the issue under the name its
+ * repository has now. A tie keeps the listing met first.
  */
 export const newestListings = <
   L extends {
@@ -303,11 +351,7 @@ export const newestListings = <
   },
 >(
   listings: ReadonlyArray<L>,
-  owners: NameOwners = nameOwners(
-    listings.flatMap(({ data: { repo, repoId }, readAt }) =>
-      repoId === null ? [] : [{ repo, repoId, readAt }],
-    ),
-  ),
+  owners: NameOwners,
 ) => {
   const byIssue = new Map<string, L>()
   const byKey = new Map<string, L>()
@@ -322,8 +366,7 @@ export const newestListings = <
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
     const { repo, repoId, key } = listing.data
-    const owner = owners.get(repo.toLowerCase())
-    if (owner === undefined || owner === repoId) shown.set(key, listing)
+    if (hasName(owners, repo, repoId)) shown.set(key, listing)
   }
   return { byIssue, byKey, shown }
 }
@@ -687,15 +730,57 @@ const keptGone = (reads: OrgReads, { data, readAt, landedAt = readAt }: KeptCard
 }
 
 /**
+ * Of the reads of `reads` that were on their way together, neither sent after the other's answer
+ * came, the pairs that read one name as two repositories, or one repository under two names
+ * (`readRepos`), whatever issues either lists or columns either shows: which read reached the server
+ * last decides which repository has the name, and so which issues show under it, but the views take
+ * the claim of the one sent later (`withNameClaims`) until reads of both views that overlap neither
+ * land. Each disagreement of a pair once, the read sent later as the newest; of two sent at once,
+ * the one met last.
+ */
+const nameOverlaps = (reads: OrgReads): ReadonlyArray<Overlap> => {
+  const all: Array<{
+    readonly ref: ReadRef
+    readonly read: Read<{ readRepos: Board["readRepos"] }>
+  }> = [
+    ...[...reads.boards].map(([board, read]) => ({ ref: { kind: "board", board } as const, read })),
+    ...[...reads.plans].map(([board, read]) => ({ ref: { kind: "plan", board } as const, read })),
+  ]
+  const overlaps: Array<Overlap> = []
+  for (const [index, one] of all.entries()) {
+    for (const two of all.slice(index + 1)) {
+      const [older, newer] = two.read.readAt < one.read.readAt ? [two, one] : [one, two]
+      const { readAt: sentAt, landedAt = sentAt, data } = older.read
+      if (newer.read.readAt > landedAt) continue
+      const ids = new Map(data.readRepos.map(({ repo, repoId }) => [repo.toLowerCase(), repoId]))
+      const names = new Map(data.readRepos.map(({ repo, repoId }) => [repoId, repo.toLowerCase()]))
+      const pair = { other: older.ref, newest: newer.ref }
+      for (const { repo, repoId } of newer.read.data.readRepos) {
+        const name = repo.toLowerCase()
+        const id = ids.get(name)
+        const named = names.get(repoId)
+        if (id !== undefined && id !== repoId) overlaps.push({ name, ...pair })
+        if (named !== undefined && named !== name) overlaps.push({ repoId, ...pair })
+      }
+    }
+  }
+  return overlaps
+}
+
+/**
  * The reads of `reads` that were on their way together and disagree about an issue, one leaving it
  * out or saying otherwise of it than the newest read that lists it (`Overlap`), by each issue's
  * newest listing (`Listings.byIssue`): the views show it as that read has it until reads of both
  * views that overlap neither land. The issues the views show come first, so an overlap that two
- * issues under one key both find names the read the views show the key from as the newest.
+ * issues under one key both find names the read the views show the key from as the newest. Then
+ * those that read a name or a repository otherwise (`nameOverlaps`), whatever issues they list.
  */
 export const overlappingReads = (reads: OrgReads): ReadonlyArray<Overlap> => {
   const { shown, byIssue } = resolveListings(reads)
-  return goneIssues(reads, new Set([...shown.values(), ...byIssue.values()])).overlaps
+  return [
+    ...goneIssues(reads, new Set([...shown.values(), ...byIssue.values()])).overlaps,
+    ...nameOverlaps(reads),
+  ]
 }
 
 /** A board's settings as a read of the board or its plan, or a save of them, has them. */
@@ -1772,6 +1857,6 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     placedBy: projecting.placedBy,
     movesNone: projecting.movesNone,
     listedIn: projecting.listedIn,
-    owners: listings.owners,
+    owners: reads.owners,
   }
 }
