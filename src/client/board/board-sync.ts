@@ -1034,7 +1034,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     movesNone: new Set([
       ...views.movesNone,
       ...ended.writes.filter(
-        (write) => isFieldWrite(write) && fieldMovesNone(write, null, reads.known),
+        (write) => isFieldWrite(write) && fieldMovesNone(write, reads.known.has(identityOf(write))),
       ),
     ]),
     read: newestCards(reads),

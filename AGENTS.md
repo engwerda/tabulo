@@ -237,8 +237,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`
     (`kept` when a placement keeps the rank), and `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
-    them leave it or as the server answered it this session (`OrgReads.known`), or that clear their
-    field (`fieldMovesNone`).
+    them leave it, by its identity where nothing shows it (`planned`), or as the server answered it
+    this session (`OrgReads.known`), or that clear their field (`fieldMovesNone`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

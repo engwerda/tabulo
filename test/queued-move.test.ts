@@ -1480,6 +1480,90 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(column(await client.fetchBoard("default"))).toEqual(seen)
   })
 
+  /**
+   * Offline, on the Plan page, the New web#1 gets an estimate and then another; then someone takes
+   * web off the board, and the page reads it again, so no read lists web#1. On the board, api#3
+   * goes to the bottom of Todo, and then api#6 directly above it.
+   */
+  const estimateTwiceUnlisted = async () => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+    const { board } = await client.readBoard("default")
+    await client.readPlan("default")
+    const first = client.estimate("default", "acme/web#1", 3)
+    expect(first).toMatchObject({ fromNew: true })
+    client.estimate("default", "acme/web#1", 5)
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const toEnd = client.move("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/api#5",
+      beforeKey: "acme/api#3",
+    })
+    const seen = ["api#1", "api#2", "api#4", "api#5", "api#6", "api#3"]
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+    return { client, first, toEnd, seen }
+  }
+
+  it("is sent beside an issue at an end once the later of two estimates failed of a New issue no read lists since", async () => {
+    const { client, seen } = await estimateTwiceUnlisted()
+
+    // The first estimate gives web#1 its plan, so the second, which fails, would have moved no
+    // issue and decided no end of a list.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.map(({ path }) => path)).toEqual([
+      "/api/plan/points",
+      "/api/board/move",
+      "/api/board/move",
+    ])
+    expect(column(await client.fetchBoard("default"))).toEqual(seen)
+  })
+
+  it("is not sent beside an issue at an end once the first of two estimates failed of a New issue no read lists since", async () => {
+    const { client, first, toEnd } = await estimateTwiceUnlisted()
+
+    // The first estimate fails, so the second gives web#1 its first plan after every other, which
+    // the page took the first for.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    const skipped = await client.step()
+    expect(skipped).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: toEnd },
+    })
+    expect(notSavedBeside((skipped as { reason: NeighbourNotSaved }).reason)).toBe(
+      "It was placed next to api#3, whose place at the end of its column depended on the estimate of web#1, which could not be saved.",
+    )
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/board/move"])
+  })
+
   it.each(["the board", "the Plan page"] as const)(
     "is sent beside an issue at an end, moved there on %s under its repository's new name, once the member's placement of it under the old name failed",
     async (on) => {
