@@ -166,8 +166,8 @@ Opening a preview marks nothing read. When the notifications section lists an un
 notification about the issue, the preview offers **Mark read**, which marks it read in Forgejo
 and drops it from the dashboard. A preview a row opened keeps its issue by the row's repository id
 and number, so once a refresh lists the issue only under its repository's new name, the preview
-shows it and its notification under that name, as it was: a comment on its way and Mark read's
-confirmation stay, on every page's issue panel and the board's. A link, which names no row, shows the first issue
+shows it and its notification under that name, as it was: a comment on its way, Mark read's
+confirmation, and focus stay, on every page's issue panel and the board's. A link, which names no row, shows the first issue
 the page lists under its address, in page order, the notifications section in its place among the
 others. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays

@@ -594,11 +594,13 @@ export const IssuePanel = ({
   const modal = !beside || !wide
   useInertOutside(modal, layer, restoreFocus)
 
-  // Focus the heading when the panel opens or shows another issue, so screen readers announce it.
+  // Focus the heading when the panel opens or shows another issue, so screen readers announce it;
+  // not when a read gives the same issue its repository's new name, which would take focus from
+  // the comment box.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again for each issue shown
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
-  }, [issue.key])
+  }, [issue.repoId, issue.number])
 
   return (
     <div ref={layer} data-card-panel="">
