@@ -79,7 +79,6 @@ const L = {
   ux: label("Area/UX", "ec4899"),
   perf: label("Area/Performance", "22c55e"),
   security: label("Area/Security", "7c3aed"),
-  epic: label("Type/Epic", "6366f1"),
 }
 
 // A fixed seed, so every start of the demo tells the same history relative to `now`.
@@ -768,10 +767,9 @@ const seedLists = {
 type RepoName = keyof typeof seedLists
 
 const seedNamed = (name: RepoName, title: string) => {
-  const index = seedLists[name].findIndex((seed) => seed.title === title && seed.pull === undefined)
-  const seed = seedLists[name][index]
+  const seed = seedLists[name].find((seed) => seed.title === title && seed.pull === undefined)
   if (seed === undefined) throw new Error(`acme/${name} has no issue titled "${title}"`)
-  return { number: index + 1, seed }
+  return seed
 }
 
 /** The titles of the `count` most recently opened past issues of a repository that are closed. */
@@ -782,39 +780,26 @@ const closedPast = (history: ReadonlyArray<Seed>, count: number) =>
     .map((seed) => seed.title)
 
 /**
- * An epic in `home` whose body lists `children`, as a task list with closed children ticked or
- * as a numbered list. Children in other repositories alternate between the `web#3` and
- * `acme/web#3` reference forms.
+ * An issue that describes a large piece of work, which a member can gather into an epic: an
+ * introduction, then its `tasks` by title as a task list, closed ones ticked.
  */
-const epic = (
-  home: RepoName,
-  seed: Omit<Seed, "body"> & { readonly intro: string; readonly numbered?: boolean },
-  children: ReadonlyArray<readonly [RepoName, string]>,
+const largeWork = (
+  seed: Omit<Seed, "body"> & { readonly intro: string },
+  tasks: ReadonlyArray<readonly [RepoName, string]>,
 ): Seed => {
-  const items = children.map(([name, title], index) => {
-    const child = seedNamed(name, title)
-    const ref =
-      name === home
-        ? `#${child.number}`
-        : index % 2 === 0
-          ? `${name}#${child.number}`
-          : `acme/${name}#${child.number}`
-    return seed.numbered
-      ? `${index + 1}. ${ref} ${title}`
-      : `- [${child.seed.closed === undefined ? " " : "x"}] ${ref} ${title}`
-  })
-  const { intro, numbered: _numbered, ...rest } = seed
+  const items = tasks.map(
+    ([name, title]) => `- [${seedNamed(name, title).closed === undefined ? " " : "x"}] ${title}`,
+  )
+  const { intro, ...rest } = seed
   return {
     ...rest,
-    labels: [L.epic, ...(seed.labels ?? [])],
-    body: `${intro}\n\n## Tasks\n\n${items.join("\n")}\n\n## Out of scope\n\nAnything that needs a schema change waits for the next epic.`,
+    body: `${intro}\n\n## Tasks\n\n${items.join("\n")}\n\n## Out of scope\n\nAnything that needs a schema change waits for a later release.`,
   }
 }
 
-const epics: Record<RepoName, Array<Seed>> = {
+const largeWorks: Record<RepoName, Array<Seed>> = {
   api: [
-    epic(
-      "api",
+    largeWork(
       {
         title: "Harden the public API before v1.5",
         intro:
@@ -838,12 +823,10 @@ const epics: Record<RepoName, Array<Seed>> = {
     ),
   ],
   web: [
-    epic(
-      "web",
+    largeWork(
       {
         title: "Accessible board",
         intro: "Everything on the board works with a keyboard and a screen reader, in both themes.",
-        numbered: true,
         labels: [L.ux],
         assignees: [katherine],
         milestone: 2,
@@ -861,8 +844,7 @@ const epics: Record<RepoName, Array<Seed>> = {
     ),
   ],
   mobile: [
-    epic(
-      "mobile",
+    largeWork(
       {
         title: "Offline-first mobile app",
         intro: "The app keeps working on a train: reads come from the cache and moves queue up.",
@@ -883,15 +865,15 @@ const epics: Record<RepoName, Array<Seed>> = {
 }
 
 const repos = [
-  repo("api", [...seedLists.api, ...epics.api], {
+  repo("api", [...seedLists.api, ...largeWorks.api], {
     languages: { TypeScript: 412_300, SQL: 18_900, Shell: 4_200, Dockerfile: 1_100 },
     actionRuns: actionRunsOf("api", 0.06, apiPullTitles),
   }),
-  repo("web", [...seedLists.web, ...epics.web], {
+  repo("web", [...seedLists.web, ...largeWorks.web], {
     languages: { TypeScript: 538_700, CSS: 61_400, HTML: 7_900, JavaScript: 12_300 },
     actionRuns: actionRunsOf("web", 0.12, webPullTitles),
   }),
-  repo("mobile", [...seedLists.mobile, ...epics.mobile], {
+  repo("mobile", [...seedLists.mobile, ...largeWorks.mobile], {
     languages: { Kotlin: 221_500, Swift: 189_800, TypeScript: 96_400, Ruby: 6_300 },
     actionRuns: actionRunsOf("mobile", 0.18, mobilePullTitles, true),
   }),
@@ -915,28 +897,6 @@ const findSeeded = (name: RepoName, title: string, kind: "issue" | "pull") => {
   if (found === undefined) throw new Error(`acme/${name} has no ${kind} titled "${title}"`)
   return found
 }
-
-/**
- * Makes `children` name the epic titled `title` in `home` with `Part of` in their own
- * description, as a team does when the epic does not list them, and records the references in
- * the epic's timeline as Forgejo does.
- */
-const linkChildren = (
-  home: RepoName,
-  title: string,
-  children: ReadonlyArray<readonly [RepoName, string]>,
-) => {
-  const parent = findSeeded(home, title, "issue")
-  parent.timeline = children.map(([name, childTitle]) => {
-    const child = findSeeded(name, childTitle, "issue")
-    child.body = `Part of acme/${home}#${parent.number}\n\n${child.body ?? ""}`
-    return { type: "issue_ref", from: { owner: "acme", repo: name, number: child.number } }
-  })
-}
-linkChildren("web", "Accessible board", [
-  ["mobile", "Haptic feedback on drop"],
-  ["mobile", "Push notification opt-in screen"],
-])
 
 /**
  * Makes `pulls` reference the issue titled `title` in `home` from their description, with
