@@ -109,8 +109,11 @@ export type SeenCard = {
  * without one. One to an end of a list where no other issue is planned keeps the issue's rank, so
  * the write before it that gave that rank stays the one that ranked it, and the last placement that
  * kept it so is `kept`: the server keeps the rank only when it finds that end empty as well, which
- * the writes before it decide. A plan lists only open issues, and the move that took the issue out
- * of a closed column, which put it on the plans, set its column too. None when a read put it there.
+ * the writes before it decide. The rank goes by the issue's identity (`Projecting.rankedBy`), so a
+ * write that ranks nothing leaves it to the one that did under another name, or that gave the issue
+ * its first plan where no page could show it. A plan lists only open issues, and the move that took
+ * the issue out of a closed column, which put it on the plans, set its column too. None when a read
+ * put it there.
  */
 export type PlacedBy = {
   readonly column?: OrgWrite

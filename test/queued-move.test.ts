@@ -691,6 +691,79 @@ describe("a write dropped beside an issue whose own write failed", () => {
     expect(sentNumbers(client)).toEqual([4, 3])
     expect(layout(await client.fetchBoard("default"))).toEqual(seen)
   })
+
+  /**
+   * Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy and has
+   * the board read it, and the page reads again, so it lists legacy#1, New; the member estimates it
+   * again, and drops api#3 directly above it in the backlog.
+   */
+  const estimatedUnderBothNames = async () => {
+    const { client, forgejo, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/api#1", "acme/api#2"])
+    const { board } = await client.readBoard("default")
+    await client.readPlan("default")
+    const first = client.estimate("default", "acme/web#1", 3)
+    expect(first).toMatchObject({ fromNew: true })
+    forgejo.renameRepo("acme", "web", "legacy")
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: board.version,
+      name: board.name,
+      repos: ["api", "legacy"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    expect(client.estimate("default", "acme/legacy#1", 5)).toMatchObject({ fromNew: true })
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/legacy#1" },
+    })
+    const seen = ["api#1", "api#2", "api#3", "legacy#1"]
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(seen)
+    return { client, forgejo, first, seen }
+  }
+
+  it("goes beside an issue an estimate under its repository's old name gave its plan, once a later estimate of it under the new name failed", async () => {
+    const { client, forgejo, seen } = await estimatedUnderBothNames()
+    // web has its old name while the first estimate goes, which gives the issue its plan, after
+    // every other, and legacy again after.
+    forgejo.renameRepo("acme", "legacy", "web")
+    expect(await client.step()).toMatchObject(fulfilled)
+    forgejo.renameRepo("acme", "web", "legacy")
+
+    // The second estimate, which fails, would only have changed the points of a planned issue, so
+    // the drop rests on the first.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/plan/place"])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
+  })
+
+  it("is not sent beside an issue an estimate under its repository's old name was to give its plan, once that estimate failed", async () => {
+    const { client, first } = await estimatedUnderBothNames()
+
+    // The drop rests on the first estimate, which put the issue where the page showed it, whatever
+    // name the page shows it under now; the second fails too, so the issue stays New.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: first, outcome: "failed", end: undefined },
+    })
+    expect(client.sent).toEqual([])
+  })
 })
 
 describe("a write dropped beside an issue whose write kept the rank an earlier write gave it", () => {
