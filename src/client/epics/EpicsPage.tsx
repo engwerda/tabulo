@@ -271,7 +271,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
   // Once no write is on its way, the read that every write's end starts has landed or failed.
   const writing = useIsMutating({ mutationKey: boardWriteKey(org) }) > 0
   const readFailed = epics.isError && !epics.isFetching && !writing
-  // After the epic changed since the page read it, a rename's dialog takes the epic as the page's
+  // After the server refused the version a rename named, its dialog takes the epic as the page's
   // next read that lists it shows it, once.
   const { setDialog } = writes
   useEffect(() => {

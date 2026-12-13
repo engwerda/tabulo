@@ -154,8 +154,13 @@ const done = (write: EpicRecordWrite) => {
   }
 }
 
-/** What the page says when a write finds the epic at another version than the member saw. */
-const CHANGED = "The epic changed since the page last read it"
+/**
+ * What the page says of a write that named another version of the epic than the server has: a
+ * 409 proves only that, so it says nothing of who changed the epic, or when. The page may have
+ * read the change before the member sent the write, and the member's own write whose answer was
+ * lost may have made it.
+ */
+const OLDER = "made on an older version of the epic"
 
 /**
  * What the page does once `write` failed with `error`: a notice, and for an add or a rename the
@@ -170,7 +175,7 @@ export const epicFailedOutcome = (write: EpicRecordWrite, error: Error) => {
   const why = unknown
     ? "Tabulo reads the epics again to show whether it was saved."
     : code === "plan_changed"
-      ? `${CHANGED}. Tabulo reads it again; look at it, then try again.`
+      ? `This change was ${OLDER}. Tabulo reads the epic again; look at it, then try again.`
       : code === "epic_not_found"
         ? "The epic was deleted."
         : error.message.replace(/\.?$/, ".")
@@ -180,7 +185,7 @@ export const epicFailedOutcome = (write: EpicRecordWrite, error: Error) => {
     detail: why,
   }
   // The member may make it again: the dialog keeps the title, and says why it failed. After a
-  // change since the page's read, it waits for the page's read to show what the epic is now.
+  // refusal of the version it named, it waits for the page's read to show what the epic is now.
   const again: EpicDialogState | undefined =
     !unknown && code !== "epic_not_found" && write._tag !== "EpicDelete"
       ? write._tag === "EpicCreate"
@@ -200,8 +205,8 @@ export const epicFailedOutcome = (write: EpicRecordWrite, error: Error) => {
 }
 
 /**
- * What a rename's dialog makes of the page's newest read, `epics`, after the epic changed since
- * the page read it: once the read shows the epic at a later version than the member saw, the
+ * What a rename's dialog makes of the page's newest read, `epics`, after the server refused the
+ * version the rename named: once the read shows the epic at a later version than the member saw, the
  * dialog takes it as the member now sees it, once, and names its title, so a rename sent again is
  * the member's choice against that version. A read that lists no such epic tells nothing of why,
  * since it lists closed epics for a while only, so the dialog waits for one that lists it. Any
@@ -224,8 +229,8 @@ export const rebaseRename = (
 
 /**
  * What a rename's dialog says above the title, and whether it sends: why the member's last save
- * failed, or, after the epic changed since the page read it, that the page reads it again, then
- * what it is now. `readFailed` says that the page's read since failed, while no write is on its
+ * failed, or, after the server refused the version it named, that the page reads the epic again,
+ * then what it is now. `readFailed` says that the page's read since failed, while no write is on its
  * way, so no read is coming until the page's next refresh: the dialog says so and offers to read
  * again (`readAgain`), keeping the draft.
  */
@@ -243,28 +248,28 @@ export const renameNotice = (
     case "Reading":
       return readFailed
         ? {
-            message: `${CHANGED}, and Tabulo could not read it again. Read again to see what it is now; your title stays here.`,
+            message: `Your rename was ${OLDER}, and Tabulo could not read the epic again. Read again to see what it is now; your title stays here.`,
             sends: false,
             readAgain: true,
           }
-        : { message: `${CHANGED}. Tabulo reads it again…`, sends: false }
+        : { message: `Your rename was ${OLDER}. Tabulo reads the epic again…`, sends: false }
     case "Unlisted":
       return {
-        message: `${CHANGED}, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.`,
+        message: `Your rename was ${OLDER}, and the page lists the epic no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.`,
         sends: false,
       }
     case "Changed": {
       const { title, state } = dialog.seen
       const now = `“${title}”${state === "closed" ? ", closed" : ""}`
       return {
-        message: `${CHANGED}: it is now ${now}. Rename gives it your title in place of that.`,
+        message: `Your rename was ${OLDER}. The epic is now ${now}; Rename gives it your title in place of that.`,
         sends: true,
       }
     }
   }
 }
 
-/** A change of the epic since the page read it, which the member's rename found, as the page knows it. */
+/** What the page knows of the epic after the server refused the version the member's rename named. */
 export type RenameConflict =
   /** The page reads the epic again. */
   | { readonly _tag: "Reading" }

@@ -645,12 +645,68 @@ describe("the Epics page's writes of an epic", () => {
     const { again } = epicFailedOutcome(write, (refused as PromiseRejectedResult).reason)
     const rebased = rebaseRename(again ?? null, [shown(checkout.id)])
     if (rebased?._tag !== "Rename") throw new Error("the dialog did not open again")
-    expect(renameNotice(rebased).message).toContain("it is now “Other member”")
+    expect(renameNotice(rebased).message).toContain("The epic is now “Other member”")
     client.writeEpic(epicUpdate("acme", rebased.seen, { title: rebased.draft }))
     expect(await client.step()).toMatchObject({
       status: "fulfilled",
       value: { title: "Draft", version: 3 },
     })
+  })
+
+  it("says a refused rename was made on an older version, though the page read the newer one before the member sent it", async () => {
+    const { client, checkout, shown, post } = await onPage()
+    const opened: EpicDialogState = {
+      _tag: "Rename",
+      seen: seenEpic(shown(checkout.id)),
+      draft: "Draft",
+    }
+    // Someone renames it, and the page's refresh shows that behind the open dialog.
+    const other = await post("/api/epics/update", {
+      org: "acme",
+      epic: checkout.id,
+      version: 1,
+      title: "Second",
+      state: "open",
+    })
+    expect(other.status).toBe(200)
+    await client.readEpics()
+    expect(shown(checkout.id)).toMatchObject({ title: "Second", version: 2 })
+
+    const write = epicUpdate("acme", opened.seen, { title: opened.draft })
+    client.writeEpic(write)
+    const refused = await client.step()
+    expect(refused).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+
+    const { notice, again } = epicFailedOutcome(write, (refused as PromiseRejectedResult).reason)
+    if (again?._tag !== "Rename") throw new Error("the dialog did not open again")
+    const reading = renameNotice(again)
+    const rebased = rebaseRename(again, (await client.readEpics()).epics)
+    if (rebased?._tag !== "Rename") throw new Error("the dialog closed")
+    const changed = renameNotice(rebased)
+
+    expect(notice).toEqual({
+      tone: "warning",
+      title: "Could not rename “Checkout”",
+      detail:
+        "This change was made on an older version of the epic. Tabulo reads the epic again; look at it, then try again.",
+    })
+    expect(reading).toEqual({
+      message: "Your rename was made on an older version of the epic. Tabulo reads the epic again…",
+      sends: false,
+    })
+    expect(changed).toEqual({
+      message:
+        "Your rename was made on an older version of the epic. The epic is now “Second”; Rename gives it your title in place of that.",
+      sends: true,
+    })
+    expect(rebased.draft).toBe("Draft")
+    // The page read the change before the member sent, so no notice says when, or by whom.
+    for (const said of [notice.detail, reading.message, changed.message]) {
+      expect(said).not.toMatch(/since|last read|someone|meanwhile/i)
+    }
   })
 
   const DAY = 24 * 60 * 60 * 1000
@@ -706,7 +762,7 @@ describe("the Epics page's writes of an epic", () => {
       expect(dialog.draft).toBe("Draft")
       expect(renameNotice(dialog)).toEqual({
         message:
-          "The epic changed since the page last read it, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.",
+          "Your rename was made on an older version of the epic, and the page lists the epic no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.",
         sends: false,
       })
       const row = await env.DB.prepare("SELECT title, state, version FROM epics WHERE id = ?")
@@ -735,12 +791,14 @@ describe("the Epics page's writes of an epic", () => {
     const refused = await client.step()
 
     expect(refused).toMatchObject({ status: "rejected", reason: { code: "plan_changed" } })
-    expect(epicFailedOutcome(close, (refused as PromiseRejectedResult).reason).notice).toEqual({
+    const notice = epicFailedOutcome(close, (refused as PromiseRejectedResult).reason).notice
+    expect(notice).toEqual({
       tone: "warning",
       title: "Could not close “Checkout”",
       detail:
-        "The epic changed since the page last read it. Tabulo reads it again; look at it, then try again.",
+        "This change was made on an older version of the epic. Tabulo reads the epic again; look at it, then try again.",
     })
+    expect(notice.detail).not.toMatch(/since|last read|someone|meanwhile/i)
   })
 })
 

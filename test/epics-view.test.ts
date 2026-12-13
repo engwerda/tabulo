@@ -391,12 +391,13 @@ describe("epic record writes", () => {
     expect(epicTitleError(" Ship search ")).toBeUndefined()
   })
 
-  it("keeps the draft when the epic changed since the page read it, and reads it again", () => {
+  it("keeps the draft when the write named an older version of the epic, and reads it again", () => {
     const outcome = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
     expect(outcome.notice.title).toBe("Could not rename “Search”")
-    // The member's own write whose answer was lost may have changed it, so it names nobody.
+    // A 409 proves only that the write named an older version: the member's own write whose answer
+    // was lost may have changed it, and the page may have read the change before the member sent.
     expect(outcome.notice.detail).toBe(
-      "The epic changed since the page last read it. Tabulo reads it again; look at it, then try again.",
+      "This change was made on an older version of the epic. Tabulo reads the epic again; look at it, then try again.",
     )
     expect(outcome.again).toEqual({
       _tag: "Rename",
@@ -440,7 +441,7 @@ describe("epic record writes", () => {
     const refused = epicFailedOutcome(rename, new RequestFailed("Conflict", 409, "plan_changed"))
       .again as Extract<EpicDialogState, { _tag: "Rename" }>
     expect(renameNotice(refused)).toEqual({
-      message: "The epic changed since the page last read it. Tabulo reads it again…",
+      message: "Your rename was made on an older version of the epic. Tabulo reads the epic again…",
       sends: false,
     })
 
@@ -456,7 +457,7 @@ describe("epic record writes", () => {
     })
     expect(renameNotice(rebased)).toEqual({
       message:
-        "The epic changed since the page last read it: it is now “Other member”, closed. Rename gives it your title in place of that.",
+        "Your rename was made on an older version of the epic. The epic is now “Other member”, closed; Rename gives it your title in place of that.",
       sends: true,
     })
     // Once taken, a later read changes nothing: the member saves against what the dialog named.
@@ -474,7 +475,7 @@ describe("epic record writes", () => {
 
     expect(renameNotice(refused, true)).toEqual({
       message:
-        "The epic changed since the page last read it, and Tabulo could not read it again. Read again to see what it is now; your title stays here.",
+        "Your rename was made on an older version of the epic, and Tabulo could not read the epic again. Read again to see what it is now; your title stays here.",
       sends: false,
       readAgain: true,
     })
@@ -494,7 +495,7 @@ describe("epic record writes", () => {
     expect(unlisted).toMatchObject({ draft: "Search v2", conflict: { _tag: "Unlisted" } })
     expect(renameNotice(unlisted)).toEqual({
       message:
-        "The epic changed since the page last read it, and the page lists it no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.",
+        "Your rename was made on an older version of the epic, and the page lists the epic no longer: it may be deleted, or closed longer ago than the page lists closed epics. Rename waits until the page lists it again.",
       sends: false,
     })
     // Another read without it changes nothing, so the page renders it once.

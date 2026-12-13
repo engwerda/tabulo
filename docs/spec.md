@@ -1401,11 +1401,12 @@ issue they cannot read.
   from its menu; a deletion asks first and says that the issues stay. A rename or deletion names
   the version of the epic as its dialog opened with it, whatever the page reads meanwhile, and the
   page shows each answer at once, so a write made right after names the version the server has.
-  When the epic changed since the page read it, the rename's dialog keeps the title the member
-  typed and, once the page has read the epic again, says what it is now; Rename then sends against
-  that version. When that read fails, the dialog says so and offers to read again, keeping the
-  title. A notice names nobody, since the member's own write whose answer was lost may have
-  changed the epic. A read that lists the epic no longer cannot tell a deletion from a close older
+  When the server refuses the version a rename named (409), the rename's dialog keeps the title the
+  member typed and, once the page has read the epic again, says what it is now; Rename then sends
+  against that version. When that read fails, the dialog says so and offers to read again, keeping
+  the title. A refusal of the version says only that the change was made on an older version of
+  the epic: not who changed it, since the member's own write whose answer was lost may have, nor
+  when, since the page may have read the change before the member sent it. A read that lists the epic no longer cannot tell a deletion from a close older
   than the days the page lists, so the dialog says it may be either and sends nothing until a read
   lists the epic again; only a refusal `epic_not_found` says the epic was deleted. A write whose
   answer may follow a save says it could not be confirmed and quotes no answer, which a gateway
