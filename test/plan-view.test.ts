@@ -1338,6 +1338,74 @@ describe("a drop beside an issue that no read lists any more", () => {
     })
   }
 
+  for (const renamed of [false, true]) {
+    it(`shows a drop beside an issue that a newer plan lists as the member's saved move of it answered${renamed ? ", under the name its repository took since" : ""}`, () => {
+      // The drop put api#3 between web#9 and api#1 in Sprint 8, keeping web#9 as it was. The
+      // member's move of web#9 on another board is saved since, and a newer plan lists the issue
+      // as the move answered it.
+      const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
+      const keptWeb = web(planned("a1", { sprint: 8 }))
+      const moved = {
+        ...keptWeb,
+        ...(renamed
+          ? { key: "acme/site#9", repo: "site", url: "https://forgejo.example/acme/site/issues/9" }
+          : {}),
+        column: "done",
+        plan: planned("a1", { sprint: 8, revision: 2 }),
+      }
+      const base = planOf([moved, item(1, planned("a2", { sprint: 8 })), item(3, planned("a4"))])
+      const read = {
+        data: {
+          ...base,
+          board: { ...base.board, repos: ["api", moved.repo] },
+          sprints: [SPRINT, next],
+        },
+        readAt: 3,
+      }
+      const move = madeMove(
+        {
+          org: "acme",
+          board: "other",
+          repo: "web",
+          number: 9,
+          fromColumn: "todo",
+          cardMove: { key: "acme/web#9", toColumn: "done", target: { _tag: "End", end: "top" } },
+        },
+        { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
+      )
+      const drop = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(3, planned("a4")),
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: "acme/api#3",
+            toSprint: 8,
+            target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+          },
+        },
+        { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: keptWeb, readAt: 2 }]]) },
+      )
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+        },
+        { ...NO_WRITES, pending: [drop], answers: new Map([[move, { card: moved }]]) },
+      )
+
+      const into = planLists(views.plans.get("default") as Plan).planned.find(
+        (list) => list.sprint.id === 8,
+      )
+      expect(keys(into?.items ?? [])).toEqual([moved.key, "acme/api#3", "acme/api#1"])
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(drop)
+    })
+  }
+
   for (const earlier of [false, true]) {
     it(`ranks a drop beside an issue as one plan, though ${earlier ? "an earlier drop kept it under the name its repository had" : "no other drop kept it"}`, () => {
       // web was renamed site. The first drop kept web#9 as it was, at its rank; the second drop

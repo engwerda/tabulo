@@ -321,10 +321,7 @@ const sameFacts = (a: BoardCard, b: BoardCard, columns: boolean) =>
  * (`sameFacts`), the issue shows as the newest read that lists it has it, and the two overlap
  * (`overlaps`) until the views of both are read again (`settleOverlappingReads`).
  */
-const goneIssues = (
-  reads: OrgReads,
-  newest: ReadonlyMap<string, SeenCard & { readonly landedAt?: number; readonly from?: ReadRef }>,
-) => {
+const goneIssues = (reads: OrgReads, newest: ReadonlyMap<string, NewestCard>) => {
   const gone = new Set<string>()
   const overlaps: Array<Overlap> = []
   const compare = <A>(
@@ -339,15 +336,15 @@ const goneIssues = (
       const { from } = card
       if (own !== undefined) {
         // The newest read that lists it was sent before this one's answer came.
-        if (from === undefined || sameRead(from, other) || card.readAt > landedAt) continue
+        if (sameRead(from, other) || card.readAt > landedAt) continue
         if (!sameFacts(own, card.data, from.board === other.board)) {
           overlaps.push({ key, other, newest: from })
         }
         continue
       }
       if (!shows(data, card.data)) continue
-      if (readAt > (card.landedAt ?? card.readAt)) gone.add(key)
-      else if (card.readAt <= landedAt && from !== undefined) {
+      if (readAt > card.landedAt) gone.add(key)
+      else if (card.readAt <= landedAt) {
         overlaps.push({ key, other, newest: from })
       }
     }
@@ -359,6 +356,24 @@ const goneIssues = (
     compare({ kind: "plan", board }, read, read.data.items, listsCard)
   }
   return { gone, overlaps }
+}
+
+/**
+ * Whether a read sent after the read that `kept` came from leaves out its issue although it would
+ * show it as the copy has it: someone moved or closed it since, and no read has shown where it went
+ * (`goneIssues`). A read lists the issue by its identity, under whatever name the drop kept it.
+ */
+const keptGone = (reads: OrgReads, { data, readAt }: KeptCard) => {
+  const omits = <A>(
+    read: Read<A>,
+    cards: ReadonlyArray<BoardCard>,
+    shows: (data: A, card: BoardCard) => boolean,
+  ) =>
+    read.readAt > readAt && shows(read.data, data) && !cards.some((card) => sameIssue(card, data))
+  return (
+    [...reads.boards.values()].some((read) => omits(read, read.data.cards, showsCard)) ||
+    [...reads.plans.values()].some((read) => omits(read, read.data.items, listsCard))
+  )
 }
 
 /**
@@ -1089,9 +1104,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   )
   const kept = new Map(
     [...keptBy].map(([by, own]) => {
-      const keptGone = goneIssues(reads, own).gone
       const shownBeside = [...own].flatMap(([key, card]) =>
-        keptGone.has(key) || accessLost(reads, card) ? [] : [[key, card.data] as const],
+        keptGone(reads, card) || accessLost(reads, card) ? [] : [[key, card.data] as const],
       )
       return [by, new Map(shownBeside)] as const
     }),
