@@ -731,9 +731,11 @@ see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, s
   timeline was read keep one entry each. Tabulo names each pull request, key and link, as its
   repository is named now, changing only the repository's name before `/pulls/` in the link: the
   issue's own repository as Tabulo read it after the timeline, and each other one read by its id.
-  A pull request whose repository Tabulo did not read, or that read does not answer, or whose link
-  does not end in its repository's name, `/pulls/`, and its number, leaves the list, and so do
-  those of two repositories that answered one name; `complete` is then false.
+  A pull request whose repository Tabulo did not read, or that read does not answer, or whose
+  link's path does not end in its repository's name, `/pulls/`, and its number, or that has a query
+  or fragment, leaves the list, and so do those of two repositories read under one name; `complete`
+  is then false. Forgejo's rejection of the token on any of these reads reads them all again with a
+  refreshed one.
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
   and number.
 

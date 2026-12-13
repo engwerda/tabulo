@@ -38,6 +38,7 @@ import {
   BoardNotFound,
   BoardRequestInvalid,
   BoardWriteForbidden,
+  FORGEJO_READ_ERRORS,
   type ForgejoError,
   ForgejoForbidden,
   IssueReplaced,
@@ -1092,20 +1093,26 @@ const sharingNames = (named: Iterable<readonly [string, number]>) => {
 }
 
 /**
- * `pull` under the name its repository has now, `repo`, or nothing when its link does not end in its
- * repository's name and number, as Forgejo's links do, wherever Forgejo is served.
+ * `pull` under the name its repository has now, `repo`, or nothing when its link's path does not end
+ * in its repository's name and number, as Forgejo's links do, wherever Forgejo is served, or the
+ * link has a query or fragment.
  */
 const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | undefined => {
-  const [owner = "", name = ""] = repo.full_name.split("/")
+  const url = URL.canParse(pull.url) ? new URL(pull.url) : undefined
   const tail = `/${pull.repo}/pulls/${pull.number}`.toLowerCase()
-  const at = pull.url.length - tail.length
-  if (at < 0 || pull.url.slice(at).toLowerCase() !== tail) return undefined
-  return {
-    ...pull,
-    key: cardKey(owner, name, pull.number),
-    repo: repo.full_name,
-    url: `${pull.url.slice(0, at)}/${repo.full_name}/pulls/${pull.number}`,
+  const at = (url?.pathname.length ?? 0) - tail.length
+  if (
+    url === undefined ||
+    at < 0 ||
+    url.pathname.slice(at).toLowerCase() !== tail ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    return undefined
   }
+  url.pathname = `${url.pathname.slice(0, at)}/${repo.full_name}/pulls/${pull.number}`
+  const [owner = "", name = ""] = repo.full_name.split("/")
+  return { ...pull, key: cardKey(owner, name, pull.number), repo: repo.full_name, url: url.href }
 }
 
 /**
@@ -1113,8 +1120,9 @@ const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | un
  * repository's pull request, as when one took another's name while the timeline was read: `repo`,
  * the issue's own, which Tabulo has read, and each other repository read by its id, as far as
  * `reads` reach. One whose repository Tabulo did not read, or that read does not answer, or whose
- * link has another shape, leaves the list, and so do those of two repositories that answered one
- * name; the list then says Forgejo may list more.
+ * link has another shape, leaves the list, and so do those of two repositories read under one name;
+ * the list then says Forgejo may list more. A rejected token fails the whole read, which then
+ * starts again with a new one.
  */
 const withNamesNow = (
   token: AccessToken,
@@ -1132,18 +1140,23 @@ const withNamesNow = (
     const repos = new Map([[repo.id, repo]])
     for (const read of yield* Effect.forEach(
       lookups,
-      (id) => Effect.option(forgejo.repoById(token, id)),
+      (id) =>
+        forgejo.repoById(token, id).pipe(
+          Effect.map(Option.some),
+          Effect.catchTag(FORGEJO_READ_ERRORS, () => Effect.succeed(Option.none<ForgejoRepo>())),
+        ),
       { concurrency: "unbounded" },
     )) {
       if (Option.isSome(read)) repos.set(read.value.id, read.value)
     }
-    const named = answer.pullRequests.flatMap((pull) => {
+    const clashing = sharingNames(
+      [...repos.values()].map((each) => [each.full_name, each.id] as const),
+    )
+    const pullRequests = answer.pullRequests.flatMap((pull) => {
       const now = repos.get(pull.repoId)
-      const each = now === undefined ? undefined : namedAs(pull, now)
+      const each = now === undefined || clashing.has(pull.repoId) ? undefined : namedAs(pull, now)
       return each === undefined ? [] : [each]
     })
-    const clashing = sharingNames(named.map((pull) => [pull.repo, pull.repoId] as const))
-    const pullRequests = named.filter((pull) => !clashing.has(pull.repoId))
     return {
       ...answer,
       pullRequests: inPullOrder(pullRequests),

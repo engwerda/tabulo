@@ -564,18 +564,73 @@ describe("GET /api/board/issue-pulls", () => {
     expect(body.complete).toBe(false)
   })
 
-  it("leaves out a pull request whose link leads to another, and reads only the repositories besides the issue's own", async () => {
-    const elsewhere = { ...pull("web", 9, "open"), html_url: `${FORGEJO_URL}/acme/web/pulls/10` }
-    const own = pull("api", 2, "open")
-    const { body, forgejo } = await pullsOf(
-      cardOrgs([reference(elsewhere), reference(own)], [own], { web: [elsewhere] }),
-    )
+  for (const link of [
+    `${FORGEJO_URL}/acme/web/pulls/10`,
+    `${FORGEJO_URL}/acme/api/pulls/3?next=/acme/web/pulls/9`,
+  ]) {
+    it(`leaves out a pull request whose link leads to another, as ${link}, and reads only the repositories besides the issue's own`, async () => {
+      const elsewhere = { ...pull("web", 9, "open"), html_url: link }
+      const own = pull("api", 2, "open")
+      const { body, forgejo } = await pullsOf(
+        cardOrgs([reference(elsewhere), reference(own)], [own], { web: [elsewhere] }),
+      )
 
-    expect(summary(body)).toEqual(["acme/api#2 open mentions"])
-    expect(body.complete).toBe(false)
-    expect(forgejo.requests.filter(({ path }) => path.startsWith("/api/v1/repositories/"))).toEqual(
-      [expect.objectContaining({ path: `/api/v1/repositories/${testRepoId("web")}` })],
-    )
+      expect(summary(body)).toEqual(["acme/api#2 open mentions"])
+      expect(body.complete).toBe(false)
+      expect(
+        forgejo.requests.filter(({ path }) => path.startsWith("/api/v1/repositories/")),
+      ).toEqual([expect.objectContaining({ path: `/api/v1/repositories/${testRepoId("web")}` })])
+    })
+  }
+
+  it("leaves out the pull requests of two repositories read under one name, though one links elsewhere", async () => {
+    // Between Tabulo's read of api and its read of web, api is renamed old and web takes its name;
+    // web's pull request links elsewhere than to its pull request page.
+    const own = pull("api", 9, "open")
+    const elsewhere = { ...pull("web", 9, "open"), html_url: `${FORGEJO_URL}/acme/web/issues/9` }
+    let renamed = false
+    const { forgejo, call, cookie } = await session({
+      orgs: cardOrgs([reference(own), reference(elsewhere)], [own], { web: [elsewhere] }),
+      intercept: (method, path) => {
+        if (!renamed && method === "GET" && path.startsWith("/api/v1/repositories/")) {
+          renamed = true
+          forgejo.renameRepo("acme", "api", "old")
+          forgejo.renameRepo("acme", "web", "api")
+        }
+        return undefined
+      },
+    })
+
+    const response = await call(PULLS, { headers: { cookie } })
+
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({ pullRequests: [], complete: false })
+  })
+
+  it("reads the pull requests again with a new token when Forgejo rejects the old one while reading a repository by id", async () => {
+    const web = pull("web", 9, "open")
+    let rejected = false
+    const { forgejo, call, cookie } = await session({
+      orgs: cardOrgs([reference(web)], [], { web: [web] }),
+      intercept: (method, path) => {
+        if (rejected || method !== "GET" || !path.startsWith("/api/v1/repositories/")) {
+          return undefined
+        }
+        rejected = true
+        return new Response(JSON.stringify({ message: "token expired" }), { status: 401 })
+      },
+    })
+
+    const response = await call(PULLS, { headers: { cookie } })
+
+    expect(response.status).toBe(200)
+    const body = (await response.json()) as Awaited<ReturnType<typeof pullsOf>>["body"]
+    expect(summary(body)).toEqual(["acme/web#9 open mentions"])
+    expect(body.complete).toBe(true)
+    expect(
+      forgejo.requests.filter(({ path }) => path === "/login/oauth/access_token"),
+      "the sign-in's grant and one refresh",
+    ).toHaveLength(2)
   })
 
   it("reads repositories by id only as far as the 20 reads the timeline leaves, and says Forgejo may list more", async () => {
