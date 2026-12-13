@@ -49,6 +49,7 @@ import {
   type PlanListId,
   type PlannedPlace,
   parsePoints,
+  pickIssue,
   placedPlan,
   placeScope,
   planLists,
@@ -924,6 +925,23 @@ describe("sentPlacement", () => {
       afterKey: "acme/api#9",
       beforeKey: "acme/api#1",
     })
+  })
+})
+
+describe("the issue a drag picks up", () => {
+  it("keeps the issue picked up at the press once a read lists another under its key", () => {
+    const shown = item(3, null)
+    const replacement = { ...item(3, null), repoId: testRepoId("api") + 1, title: "Replacement" }
+    // The member presses api#3; a read replaces it before the pointer moves far enough to start
+    // the drag, and again during it.
+    const pressed = pickIssue(null, shown.key, shown)
+    const started = pickIssue(pressed, shown.key, replacement)
+
+    expect(started).toMatchObject({ key: "acme/api#3", repoId: testRepoId("api") })
+    // A press that started no drag let its pick go, so the next press picks up the issue listed
+    // now, as does a press of another issue.
+    expect(pickIssue(null, shown.key, replacement)).toMatchObject({ repoId: testRepoId("api") + 1 })
+    expect(pickIssue(pressed, "acme/api#4", item(4, null))).toMatchObject({ key: "acme/api#4" })
   })
 })
 

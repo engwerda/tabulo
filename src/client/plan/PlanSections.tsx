@@ -24,7 +24,7 @@ import {
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
 import type { BoardColumn } from "../../shared/api.ts"
-import { isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
+import { isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -53,6 +53,7 @@ import {
   type Placement,
   type PlanListId,
   type PlanLists,
+  pickIssue,
   type ShownPlan,
   sprintHints,
   sprintListId,
@@ -184,6 +185,9 @@ export const PlanSections = ({
   // The issue picked up, as the plan showed it then: a refresh during the drag may give its key to
   // another issue, which the drop then does not place (`planPlacement`).
   const picked = useRef<PickedIssue | null>(null)
+  const pickUp = (key: string) => {
+    picked.current = pickIssue(picked.current, key, itemsByKey.get(key))
+  }
   const [overList, setOverList] = useState<PlanListId | null>(null)
   // An issue dragged over another list shows there, so that list opens a gap where it lands.
   const [arriving, setArriving] = useState<Arriving | null>(null)
@@ -514,9 +518,14 @@ export const PlanSections = ({
       collisionDetection={collision}
       accessibility={{ announcements, screenReaderInstructions }}
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
+      // A pointer drag waits to move a few pixels or for a long press; the issue is picked up at
+      // the press, and a press that never starts a drag lets it go.
+      onDragPending={({ id }) => pickUp(String(id))}
+      onDragAbort={() => {
+        picked.current = null
+      }}
       onDragStart={({ active }) => {
-        const item = itemsByKey.get(String(active.id))
-        picked.current = item !== undefined && isAnswered(item) ? item : null
+        pickUp(String(active.id))
         setActiveKey(String(active.id))
         onDragChange(true)
       }}

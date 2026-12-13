@@ -426,6 +426,19 @@ export type BacklogEnd = "top" | "bottom"
 export type PickedIssue = Pick<PlanItem, "key" | "repo" | "repoId" | "number">
 
 /**
+ * The pick once the member presses `key`, or a drag of it starts, while the plan lists `listed`
+ * under that key: the one already made of that key, or else the issue listed now, and none for a
+ * new issue on its way. A read before the drag starts or during it may list another repository's
+ * issue under the key. A press that never starts a drag, and a drag that ends, let the pick go.
+ */
+export const pickIssue = (
+  picked: PickedIssue | null,
+  key: string,
+  listed: ShownCard | undefined,
+): PickedIssue | null =>
+  picked?.key === key ? picked : listed !== undefined && isAnswered(listed) ? listed : null
+
+/**
  * A member's placement of the issue `key` in a list, `toSprint`'s or the backlog for null, with its
  * place as the request carries it: between the issues shown directly around a drop, or at an end
  * of the list, which the server finds on the board's plan when the placement comes.

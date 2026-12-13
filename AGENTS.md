@@ -325,7 +325,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`readPlansInto`). `epicNotices` (`epic-notices.ts`) keeps epic choices' notices alike
   (`epicChosenAsRead`).
 - `PickedIssue` in `src/client/plan/plan-view.ts` is the issue the member picked up: a drag keeps
-  it from its start, and a row's menu and a preview's pickers from their opening. `pickedAs` in
+  it from the press (`pickIssue`), and a row's menu and a preview's pickers from their opening. `pickedAs` in
   `src/client/board/writes.ts` finds it by key and identity; a placement (`planPlacement`),
   estimate, or epic choice sends nothing when it misses, which the page says (`didNotMoveNotice`).
   The Sprint picker's end comes from the plan now (`pickerEnd`). `usePlanWrites` in
