@@ -181,7 +181,7 @@ const disagree = (a: object, b: object) => {
  * TanStack Query's structural sharing, which dates what it keeps by when the read of `next` was
  * sent (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's. An
  * answer whose read was sent before the read of `previous` came, and that says otherwise, is
- * `overlapped`.
+ * `overlapped`; one whose read was sent after it came is not, though it keeps `previous`.
  */
 const sharedAsSent = (previous: unknown, next: unknown) => {
   const before = isAnswer(previous) ? readTimesOf(previous) : undefined
@@ -189,16 +189,9 @@ const sharedAsSent = (previous: unknown, next: unknown) => {
   if (isAnswer(next) && isAnswer(shared)) {
     keepReadTimes(next, shared)
     const times = readTimesOf(next)
-    if (
-      isAnswer(previous) &&
-      before !== undefined &&
-      times !== undefined &&
-      times.sentAt !== before.sentAt &&
-      times.sentAt < before.landedAt &&
-      disagree(previous, next)
-    ) {
-      overlapped.add(shared)
-    }
+    if (times === undefined || before === undefined || times.sentAt === before.sentAt) return shared
+    if (times.sentAt >= before.landedAt) overlapped.delete(shared)
+    else if (isAnswer(previous) && disagree(previous, next)) overlapped.add(shared)
   }
   return shared
 }

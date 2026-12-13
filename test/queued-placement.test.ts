@@ -2990,4 +2990,24 @@ describe("two reads of one view on their way together", () => {
       },
     )
   }
+
+  it("reads the view again once, though that read says the same as the earlier read", async () => {
+    const { forgejo, cookies } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    const title = forgejo.issue("acme", "api", 1)?.title
+    await client.open(plan)
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title: "Renamed" })
+    await client.readPlan("default")
+    // Someone renames it back before the view is read again, whose read answers as the earlier one.
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { title })
+    await client.land(plan)
+    expect(client.reading()).toEqual([plan])
+
+    await client.land(plan)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(client.reading()).toEqual([])
+    expect(titleOf(client, 1)).toBe(title)
+    client.close(plan)
+  })
 })
