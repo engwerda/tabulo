@@ -330,11 +330,12 @@ the board.
     on each of the member's writes on their way then that they made before that one, but the issue's
     own, whatever name its repository had for each, and an estimate or epic that moves no issue: one
     that clears it, or one of an issue that has a plan as the writes before it leave it, however the
-    page showed the issue when the member made it, since one made for an issue an earlier estimate
+    page showed the issue when the member made it, since one made for an issue an earlier write
     gave a plan gives it its first once that earlier one fails. An issue the server answered with a
     plan this session has one, though no read lists it now, since no plan is ever deleted, and so
-    does one that an earlier estimate or epic of it on its way gives a plan, though no page shows
-    the issue. Of the member's writes that ended, which the page keeps while a drag holds its view,
+    does one that an earlier write of it on its way gives a plan, though no page shows the issue: a
+    placement, a move, or an estimate or epic that sets a value, unless that write will not be
+    sent. Of the member's writes that ended, which the page keeps while a drag holds its view,
     an estimate or epic moves no issue when it clears it or the server answered its issue with a plan this session,
     since the page cannot tell what the writes before it left. Each
     write to an end among those had its end found the same way, so the drop also rests on the writes

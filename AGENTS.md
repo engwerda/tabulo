@@ -189,9 +189,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   apart (`NeighbourNotSaved.own`, `notSavedBeside`: another issue of the same name as "another
   issue previously named" it, or "another new issue" of that title), and a write that moves no
   issue (`movesNone`): one the projection will not send (`refusal`), an estimate or epic choice it
-  found moves none, which `fromNew` cannot tell once an earlier one failed, and one that ended that
+  found moves none, which `fromNew` cannot tell once an earlier write of the issue failed, and one that ended that
   clears its field or whose issue the server answered with a plan (`fieldMovesNone`,
-  `writesAhead`). A move names where it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice
+  `writesAhead`). A move names where it goes from (`MoveOrigin`, `seenFrom`), and keeps the id of
+  its card's repository, which its request does not name (`MoveWrite.repoId`); Undo and Retry build only from their notice
   (`undoMove` of `was`, `IssueMove`, `IssuePlacement`, `retryMove`); a new issue goes again only
   from its composer (`sendingFrom`, `draftAfterCreate`). Sprint and epic record writes wait as
   settings saves do (`sprintSaving`, `epicSaving`) and are never sent again (`sprintFailedNotice`).
@@ -237,8 +238,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`), and `placedBy` with `givesRank`
     (`kept` when a placement keeps the rank), and `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
-    them leave it, by its identity where nothing shows it (`planned`), or as the server answered it
-    this session (`OrgReads.known`), or that clear their field (`fieldMovesNone`).
+    them leave it, by its identity where nothing shows it, which each placement, move, and estimate
+    or epic choice of a value it will send gives, shown or not (`planned`, `plannedBy`; a move's
+    issue as the reads have its name, else `MoveWrite.repoId`), or as the server answered it this
+    session (`OrgReads.known`), or that clear their field (`fieldMovesNone`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

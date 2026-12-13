@@ -1564,6 +1564,141 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/board/move"])
   })
 
+  /**
+   * Offline, the New web#1, in progress, gets its first plan, on the Plan page by a placement at the
+   * bottom of the backlog or on the board by a move to the bottom of Review, and then an estimate on
+   * the Plan page. Then web fails to list, and the page reads the board and plan again, so no read
+   * lists web#1. On the board, api#3 goes to the bottom of Todo, and then api#6 directly above it.
+   * web lists again before anything is sent.
+   */
+  const plannedThenEstimatedUnlisted = async (by: "placement" | "move") => {
+    const { client, forgejo, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1, inProgress.name)]),
+    ])
+    await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const planned =
+      by === "placement"
+        ? client.place("default", { key: "acme/web#1", toSprint: null, target: BOTTOM_END })
+        : client.move("default", { key: "acme/web#1", toColumn: REVIEW, target: BOTTOM_END })
+    expect(client.estimate("default", "acme/web#1", 3)).toMatchObject({ fromNew: false })
+    forgejo.repo("acme", "web").failIssueListing = true
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const toEnd = client.move("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: BOTTOM_END,
+    })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/api#5",
+      beforeKey: "acme/api#3",
+    })
+    const seen = ["api#1", "api#2", "api#4", "api#5", "api#6", "api#3"]
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+    forgejo.repo("acme", "web").failIssueListing = false
+    return { client, planned, toEnd, seen }
+  }
+
+  it.each(["placement", "move"] as const)(
+    "is sent beside an issue at an end once an estimate failed of a New issue that a %s before it gave a plan, which no read lists since",
+    async (by) => {
+      const { client, seen } = await plannedThenEstimatedUnlisted(by)
+
+      // The placement or move gives web#1 its plan, so the estimate, which fails, would have moved
+      // no issue and decided no end of a list.
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(client.sent.map(({ path }) => path)).toEqual([
+        by === "placement" ? "/api/plan/place" : "/api/board/move",
+        "/api/board/move",
+        "/api/board/move",
+      ])
+      expect(column(await client.fetchBoard("default"))).toEqual(seen)
+    },
+  )
+
+  it.each(["placement", "move"] as const)(
+    "is not sent beside an issue at an end once a %s failed that the page took for giving a New issue no read lists since its plan before an estimate",
+    async (by) => {
+      const { client, planned, toEnd } = await plannedThenEstimatedUnlisted(by)
+
+      // The estimate then gives web#1 its first plan, after every other, which the page took the
+      // placement or move for.
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: planned, outcome: "failed", end: toEnd },
+      })
+      expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/board/move"])
+    },
+  )
+
+  it("is not sent beside an issue at an end once an estimate failed of a New issue whose placement before it was not sent", async () => {
+    const { client, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 1, inProgress.name)]),
+    ])
+    await order(backlog(1, 2, 3, 4, 5).map((key) => `acme/${key}`))
+    await client.readBoard("default")
+    await client.readPlan("default")
+    // Offline, on the Plan page, api#4 goes to the top of the backlog, and the New web#1 directly
+    // below it; then the placement of api#4 fails, so the page shows web#1 New again, and the
+    // member estimates it.
+    const top = client.place("default", { key: "acme/api#4", toSprint: null, target: TOP_END })
+    client.place("default", {
+      key: "acme/web#1",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#1" },
+    })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    const estimated = client.estimate("default", "acme/web#1", 3)
+    expect(estimated).toMatchObject({ fromNew: true })
+    // On the board, api#3 goes to the bottom of Todo, and then api#6 directly above it.
+    const toEnd = client.move("default", {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: BOTTOM_END,
+    })
+    client.drop("default", {
+      key: "acme/api#6",
+      toColumn: "todo",
+      afterKey: "acme/api#5",
+      beforeKey: "acme/api#3",
+    })
+
+    // The placement of web#1 is not sent, so it gives web#1 no plan, and the estimate would have
+    // given it its first, after every other, which the page showed.
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: top, outcome: "failed" },
+    })
+    expect(client.sent).toEqual([])
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: estimated, outcome: "failed", end: toEnd },
+    })
+    expect(client.sent.map(({ path }) => path)).toEqual(["/api/board/move"])
+  })
+
   it.each(["the board", "the Plan page"] as const)(
     "is sent beside an issue at an end, moved there on %s under its repository's new name, once the member's placement of it under the old name failed",
     async (on) => {

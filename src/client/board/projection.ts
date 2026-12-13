@@ -109,7 +109,7 @@ export type OrgViews = {
    * write it rests on already ended without being saved, and each estimate and epic choice that
    * moves none as the writes before it leave its issue (`projectField`): one of an issue with a
    * plan, which keeps its place, whether a read lists it so, the server answered it so this session
-   * (`OrgReads.known`), or an estimate or epic choice before it gives it one, by its identity,
+   * (`OrgReads.known`), or a write before it that will be sent gives it one, by its identity,
    * whether or not any board or plan shows it (`Projecting.planned`), and one that clears a field,
    * which gives no issue a plan. Any other estimate or epic choice may give its issue its first
    * plan.
@@ -665,8 +665,9 @@ type Projecting = {
   /**
    * Each issue that has a plan by its identity (`identityOf`), whether or not any board, plan, or
    * write's kept neighbour shows it: each the server answered with a plan this session, also once
-   * no read lists it (`OrgReads.known`), and each an estimate or epic choice so far gives one. No
-   * statement deletes a plan.
+   * no read lists it (`OrgReads.known`), and each a write so far that will be sent gives one
+   * (`plannedBy`), whether or not the projection could show that write. No statement deletes a
+   * plan.
    */
   readonly planned: Set<string>
   /**
@@ -938,13 +939,34 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   }
 }
 
+/** The points an estimate sets, or the epic an epic choice sets; null for a clear. */
+const fieldValue = (write: FieldWrite) => (write._tag === "Points" ? write.points : write.epic)
+
 /**
  * Whether the estimate or epic choice `write` moves no issue, with `planned` whether its issue has
  * a plan as the writes before it leave it. Only a value for an issue without a plan moves it: the
  * server gives it its first, after every other.
  */
 export const fieldMovesNone = (write: FieldWrite, planned: boolean) =>
-  (write._tag === "Points" ? write.points : write.epic) === null || planned
+  fieldValue(write) === null || planned
+
+/**
+ * The issue `write` gives a plan once the server saves it with its place, by its identity
+ * (`identityOf`), whether or not any board or plan shows it: a placement's, and an estimate's or
+ * epic choice's of a value, which name the issue by its identity, and a move's, which the server
+ * ranks in its column. A move names its card by name, so that is the issue the reads have under
+ * the name, or else the card the member moved (`MoveWrite.repoId`). None for a clear, which gives
+ * no issue a plan, or a new issue on its way, which has no identity until the server answers it
+ * with its plan (`OrgReads.known`).
+ */
+const plannedBy = ({ identities }: Projecting, write: OrgWrite) =>
+  write._tag === "Place"
+    ? identityOf(write.shown)
+    : write._tag === "Move"
+      ? identityOf(identities.get(write.cardMove.key) ?? write)
+      : isFieldWrite(write) && fieldValue(write) !== null
+        ? identityOf(write)
+        : undefined
 
 /**
  * An estimate or an epic choice, on every plan and board as the server's answer will be: the
@@ -960,14 +982,12 @@ const projectField = (projecting: Projecting, write: FieldWrite) => {
   const known = cards.get(write.key) ?? identities.get(write.key)
   const shows = known !== undefined && sameIssue(known, write)
   const plan = shows ? (plans.get(write.key) ?? null) : null
-  const value = write._tag === "Points" ? write.points : write.epic
+  const value = fieldValue(write)
   // Whether it has a plan goes by its identity too, since an earlier write may have given it one
   // where nothing shows it.
-  const identity = identityOf(write)
-  if (fieldMovesNone(write, plan !== null || planned.has(identity))) {
+  if (fieldMovesNone(write, plan !== null || planned.has(identityOf(write)))) {
     projecting.movesNone.add(write)
   }
-  if (value !== null) planned.add(identity)
   if (plan === null && value === null) return
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,
@@ -1322,6 +1342,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     else if (write._tag === "Create") projectCreate(projecting, write)
     else if (isFieldWrite(write)) projectField(projecting, write)
     else if (made._tag === "Place") projectPlacement(projecting, write, made)
+    // Its issue has a plan from now on, whether or not the projection could show the write. Should
+    // the server not save it, a later write of the issue gives the first, and a drop that rests on
+    // both is refused for this one.
+    const given = plannedBy(projecting, write)
+    if (given !== undefined) projecting.planned.add(given)
   }
   changeBefore(queue.pending.length)
   for (const [id, view] of projecting.lists) {
