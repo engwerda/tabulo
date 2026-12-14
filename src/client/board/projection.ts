@@ -2035,7 +2035,9 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * window, in the sprint an answer stored since found it in (`CachedPlan.unnamed`), else in the one
  * its newest plan before the writes on their way has (`before`); and every other in none, as a new
  * issue on its way, or one that came since of a repository it listed, which the view no longer
- * lists, as once a settings save took its repository off. The server counts every issue of a
+ * lists, as once a settings save took its repository off. Each sprint's count is at least the
+ * number of those issues its plan has in it now, since the read may have counted one in none that
+ * came since, as another member's placement a newer read shows. The server counts every issue of a
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  */
 const withUnnamedMoved = (
@@ -2063,6 +2065,11 @@ const withUnnamedMoved = (
     }
     if (now != null && Object.hasOwn(unlisted, now)) unlisted[now] = (unlisted[now] ?? 0) + 1
   }
+  /** The issues neither names that the page knows in each sprint now, by identity or key. */
+  const inSprint = new Map<number, Set<string>>()
+  const holds = (sprint: number | null | undefined, id: string) => {
+    if (sprint != null) inSprint.set(sprint, (inSprint.get(sprint) ?? new Set()).add(id))
+  }
   /** Whether the read counted `issue`, which it does not name, without naming it. */
   const unnamed = (issue: IssueIdentity & { readonly repoId: number }, known?: ShownCard) =>
     !listed.has(issue.repoId) || (known !== undefined && !listedSince(known, read.closedSince))
@@ -2074,7 +2081,9 @@ const withUnnamedMoved = (
       : kept.has(id)
         ? kept.get(id)?.sprint
         : before(issue)?.sprint
-    move(was, planOf(issue)?.sprint)
+    const now = planOf(issue)?.sprint
+    move(was, now)
+    holds(now, id)
   }
   const seen = new Set<string>()
   for (const issue of issues) {
@@ -2082,10 +2091,20 @@ const withUnnamedMoved = (
       seen.add(identityOf(issue))
       counted(issue, issue)
     } else if (!viewKeys.has(issue.key)) {
-      move(null, planned(issue.key)?.sprint)
+      const now = planned(issue.key)?.sprint
+      move(null, now)
+      holds(now, issue.key)
     }
   }
   for (const [id, issue] of kept) if (!seen.has(id)) counted(issue)
+  // A sprint holds at least each of them, also one the read counted in none though its newest plan
+  // has it there now, as one another member put there after the read, which a newer read shows.
+  for (const [sprint, ids] of inSprint) {
+    const counts = unlisted ?? view.unlisted
+    if (!Object.hasOwn(counts, sprint) || (counts[sprint] ?? 0) >= ids.size) continue
+    unlisted ??= { ...view.unlisted }
+    unlisted[sprint] = ids.size
+  }
   return unlisted === undefined ? view : { ...view, unlisted }
 }
 

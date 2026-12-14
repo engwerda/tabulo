@@ -328,8 +328,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     before its window, the issue named nowhere), in the sprint its plan has it in now and out of
     the one the read counted it in: the one an answer stored since found it in
     (`CachedPlan.unnamed`), else its newest plan's before the writes on their way; and each issue
-    it names nowhere that came since, a new issue on its way among them, in its sprint
-    (`withUnnamedMoved`). A new issue on its way into a sprint full at its turn shows there, and
+    it names nowhere that came since, a new issue on its way among them, in its sprint, each
+    sprint at least as many of them as the page knows in it now (`withUnnamedMoved`). A new issue on its way into a sprint full at its turn shows there, and
     the writes after it count it and find it as a neighbour or end in the backlog, where the
     server saves it (`Projecting.backlogged`, `asSaved`, `counted`'s `saved`); one that no rank
     fits above its column's first planned issue shows without a plan, as the server creates it

@@ -976,6 +976,46 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     readAt: 1,
   }
 
+  it("counts an issue a newer read shows in the sprint, though the read that failed to list it counted none there", () => {
+    // Round 157: the default board's read of web failed when no issue of Sprint 7 was unnamed.
+    // Another member then put web#1 in Sprint 7, as the other board's newer plan shows, so the
+    // sprint holds 200 issues and the server refuses api#1 (400 sprint_full).
+    const read = { ...failedWeb, data: { ...failedWeb.data, unlisted: { 7: 0 } } }
+    const newer = { ...other, readAt: 2 }
+    const views = viewsOf(
+      [
+        ["default", read],
+        ["other", newer],
+      ],
+      [intoSprint([read, newer])],
+    )
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  it("counts once an issue a newer read shows in the sprint that the read counted there unnamed", () => {
+    // Sprint 7 holds 198 issues of api and web#1, which the read counted without naming it, so
+    // api#1 makes 200, which the server takes.
+    const read = readOf([backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 2)], {
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+      readRepos: testReadRepos(["api"]),
+      unlisted: { 7: 1 },
+    })
+    const newer = { ...other, readAt: 2 }
+    const placed = intoSprint([read, newer])
+    const views = viewsOf(
+      [
+        ["default", read],
+        ["other", newer],
+      ],
+      [placed],
+    )
+
+    expect(views.placedBy.get("acme/api#1")?.rank).toBe(placed)
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
   it("shows one into a sprint that a placement before it takes the unnamed issue out of", () => {
     // Round 129: web#1 goes from Sprint 7 to the backlog, as the other board's plan shows it, so
     // Sprint 7 holds 199 issues when api#1 goes in, which the server takes.
