@@ -2054,39 +2054,46 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
 }
 
 /**
- * Whether `close` may have rolled the issue over without naming it, which the server answered since
- * with `seen` (none, null), as the page knew it before the close (`knew`: its plan, null when it saw
- * it without one, undefined when it knew nothing of it). Each statement that changes an issue's
- * list adds one list change and one revision, and every other that writes its plan adds a
- * revision; no statement deletes a plan, and a new one starts at revision 1, so a plan of a
- * sprint the close moved has at least revision 2. So the issue reached the closed sprint by none
- * or at least two changes from a plan in it, at least one from one elsewhere, and from none by at
- * least one, which made its plan; the close moved it once more; and it reached `seen` from the
- * rollover by none or at least two changes, or from it by at least one. A close keeps the rank,
- * points, and epic, so each that `seen` has otherwise than `knew` takes a revision more (`rewrites`).
- * A count of list changes that no such path gives rules the issue out, and so does a revision lower
- * than any gives.
+ * Whether a stretch of an issue's history from `from` to `to` (none, null) may hold the moves of
+ * closes into `into` from `closed`, their closed sprints in the order the closes came, besides other
+ * changes of list (`from`: its plan, null when it had none, undefined when the page knew nothing of
+ * it before). Each statement that changes an issue's list adds one list change and one revision,
+ * and every other that writes its plan adds a revision; no statement deletes a plan, and a new one
+ * starts at revision 1, so a plan a close moved has at least revision 2 then. Between two lists
+ * the issue changes lists at least once, and from a list back to it none or at least twice, so it
+ * reaches the first closed sprint from `from`, the next closed sprint from `into`, and `to` from
+ * `into`. A close keeps the rank, points, and epic, so each that `to` has otherwise than `from`
+ * takes a revision more (`rewrites`).
  */
-const mayHaveRolled = (
-  close: RolledUnnamed,
-  knew: CardPlan | null | undefined,
-  seen: CardPlan | null,
+const holdsCloses = (
+  from: CardPlan | null | undefined,
+  to: CardPlan | null,
+  closed: ReadonlyArray<number>,
+  into: number,
 ): boolean => {
-  if (seen === null) return false
-  const from = knew === null ? NO_PLAN : knew
-  for (let changes = 1; changes <= seen.listChanges; changes += 1) {
-    const before = from === undefined ? 0 : changes - 1 - from.listChanges
-    const reached =
-      from === undefined || (from.sprint === close.closed ? before !== 1 : before >= 1)
-    const after = seen.listChanges - changes
-    const left = seen.sprint === close.sprint ? after !== 1 : after >= 1
-    const revision =
-      from === undefined
-        ? Math.max(2, changes)
-        : from.revision + changes - from.listChanges + rewrites(from, seen, before + after > 0)
-    if (before >= 0 && reached && left && seen.revision >= revision + after) return true
+  const moves = closed.length
+  if (moves === 0) return true
+  if (to === null) return false
+  const last = to.sprint === into ? 0 : 1
+  if (from === undefined) {
+    // From an issue the page knew nothing of: its plan was in the first closed sprint as that close
+    // moved it, the close's change of list its `first`.
+    for (let first = 1; first <= to.listChanges; first += 1) {
+      const after = to.listChanges - first - (moves - 1)
+      const fits = after >= moves - 1 + last && (moves > 1 || last === 1 || after !== 1)
+      if (fits && to.revision >= Math.max(2, first) + to.listChanges - first) return true
+    }
+    return false
   }
-  return false
+  const start = from ?? NO_PLAN
+  const free = to.listChanges - start.listChanges - moves
+  const first = start.sprint === closed[0] ? 0 : 1
+  if (free < first + moves - 1 + last) return false
+  if (moves === 1 && first === 0 && last === 0 && free === 1) return false
+  return (
+    to.revision >=
+    start.revision + to.listChanges - start.listChanges + rewrites(start, to, free > 0)
+  )
 }
 
 /** An issue without a plan, as a path's start: the write that makes its plan gives it a rank. */
@@ -2101,7 +2108,7 @@ const NO_PLAN = {
 
 /**
  * How many writes besides changes of list a path from `from` to `seen` takes at least, `placed`
- * when it changes lists besides the close, which a placement may do: of a plan, a placement alone
+ * when it changes lists besides the closes, which a placement may do: of a plan, a placement alone
  * changes the rank, an estimate the points, and a choice, clearing, deletion, or rename of an epic
  * the epic, and a close or deletion of a sprint keeps all three.
  */
@@ -2115,34 +2122,123 @@ const rewrites = (
   Number(from.epic?.id !== seen.epic?.id || from.epic?.title !== seen.epic?.title)
 
 /**
- * How many of the issues (`mayBe`: each with the closes it may be one of the issues of) can each be
- * one of a close's, at most `counts` of each close's: the most the closes' counts can hold of them.
+ * The sets of `closes`, all into one sprint in the order they came, that may each have rolled the
+ * issue over without naming it on one path of its history (`history`, the plans the session learned
+ * of it), as their indexes, none a part of another: the most it may have been one of. Its plans are
+ * states the server had, in the order of their revisions. A close came after the plan the page
+ * knew when it was sent (`RolledUnnamed.knew`), and before every plan a read sent, or an answer
+ * that came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), of which there must be one;
+ * a plan learned between may be from either side. Each stretch between two plans in a row holds the
+ * moves of the closes that came in it (`holdsCloses`). A record that names the issue rules it out
+ * (`noneOf`).
+ */
+const rolledBy = (
+  closes: ReadonlyArray<RolledUnnamed>,
+  id: string,
+  history: ReadonlyArray<PlanSeen>,
+): ReadonlyArray<ReadonlyArray<number>> => {
+  const revisionOf = (plan: CardPlan | null) => plan?.revision ?? 0
+  const plans = [...history]
+  for (const close of closes) {
+    const knew = close.knew[id]
+    if (knew !== undefined && !plans.some((each) => revisionOf(each.plan) === revisionOf(knew))) {
+      plans.push({ plan: knew, at: Number.NEGATIVE_INFINITY })
+    }
+  }
+  plans.sort((a, b) => revisionOf(a.plan) - revisionOf(b.plan))
+  /** The stretches each close may have come in: stretch `n` ends at the `n`th plan, from 0. */
+  const between = closes.map((close) => {
+    if (close.noneOf.includes(id)) return undefined
+    const knew = close.knew[id]
+    const after =
+      knew === undefined
+        ? 0
+        : plans.filter((each) => revisionOf(each.plan) <= revisionOf(knew)).length
+    const before = plans.findIndex((each) => each.at > close.at)
+    return before === -1 || before < after ? undefined : ([after, before] as const)
+  })
+  const holds = (stretch: number, at: ReadonlyArray<number>) =>
+    holdsCloses(
+      stretch === 0 ? undefined : (plans[stretch - 1]?.plan ?? null),
+      plans[stretch]?.plan ?? null,
+      at.map((each) => closes[each]?.closed ?? Number.NaN),
+      closes[at[0] ?? 0]?.sprint ?? Number.NaN,
+    )
+  /** Whether the closes `set`, in order, fit the stretches together. */
+  const together = (set: ReadonlyArray<number>) => {
+    const place = (next: number, stretch: number, there: ReadonlyArray<number>): boolean => {
+      const close = set[next]
+      if (close === undefined) return holds(stretch, there)
+      const [after, before] = between[close] ?? [1, 0]
+      if (stretch >= after && stretch <= before && place(next + 1, stretch, [...there, close])) {
+        return true
+      }
+      if (there.length > 0 && !holds(stretch, there)) return false
+      for (let later = Math.max(stretch + 1, after); later <= before; later += 1) {
+        if (place(next + 1, later, [close])) return true
+      }
+      return false
+    }
+    return place(0, -1, [])
+  }
+  const sets: Array<ReadonlyArray<number>> = []
+  const grow = (set: ReadonlyArray<number>, from: number) => {
+    let grew = false
+    for (let close = from; close < closes.length; close += 1) {
+      const larger = [...set, close]
+      if (between[close] !== undefined && together(larger)) {
+        grew = true
+        grow(larger, close + 1)
+      }
+    }
+    if (!grew && set.length > 0) sets.push(set)
+  }
+  grow([], 0)
+  return sets.filter(
+    (set, at) =>
+      !sets.some(
+        (other, index) =>
+          index !== at && other.length > set.length && set.every((each) => other.includes(each)),
+      ),
+  )
+}
+
+/**
+ * How many of the issues (`mayBe`: each with the sets of closes it may have been one of the issues
+ * of together, `rolledBy`) can be one of a close's, at most `counts` of each close's: the most the
+ * closes' counts can hold of them, an issue once for each close of the set it takes. Each issue
+ * takes one of its sets; one that is more than a close holds counts as many fewer there, as it may
+ * have been one of none of them, which every set allows.
  */
 const assigned = (
   counts: ReadonlyArray<number>,
-  mayBe: ReadonlyMap<string, ReadonlyArray<number>>,
+  mayBe: ReadonlyMap<string, ReadonlyArray<ReadonlyArray<number>>>,
 ): number => {
-  const held = counts.map((): Array<string> => [])
-  const assign = (issue: string, tried: Set<number>): boolean => {
-    for (const close of mayBe.get(issue) ?? []) {
-      if (tried.has(close)) continue
-      tried.add(close)
-      const issues = held[close] ?? []
-      if (issues.length < (counts[close] ?? 0)) {
-        issues.push(issue)
-        return true
-      }
-      const at = issues.findIndex((other) => assign(other, tried))
-      if (at !== -1) {
-        issues[at] = issue
-        return true
-      }
-    }
-    return false
+  const held = counts.map(() => 0)
+  const open: Array<ReadonlyArray<ReadonlyArray<number>>> = []
+  for (const sets of mayBe.values()) {
+    const [only] = sets
+    if (sets.length !== 1 || only === undefined) open.push(sets)
+    else for (const close of only) held[close] = (held[close] ?? 0) + 1
   }
-  let total = 0
-  for (const issue of mayBe.keys()) if (assign(issue, new Set())) total += 1
-  return total
+  const most = new Map<string, number>()
+  const best = (next: number, loads: ReadonlyArray<number>): number => {
+    const capped = loads.map((load, close) => Math.min(load, counts[close] ?? 0))
+    const sets = open[next]
+    if (sets === undefined) return capped.reduce((sum, load) => sum + load, 0)
+    const key = `${next}:${capped.join(",")}`
+    const known = most.get(key)
+    if (known !== undefined) return known
+    let found = 0
+    for (const set of sets) {
+      const taken = [...capped]
+      for (const close of set) taken[close] = (taken[close] ?? 0) + 1
+      found = Math.max(found, best(next + 1, taken))
+    }
+    most.set(key, found)
+    return found
+  }
+  return best(0, held)
 }
 
 /**
@@ -2162,14 +2258,12 @@ const assigned = (
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  *
  * A close saved since the read rolled issues into a sprint without naming them, which the read's
- * count of it holds (`CachedPlan.rolledUnnamed`). An issue no record rules out (`noneOf`), each of
- * whose plans the page learned since the close (`OrgReads.history`, its plan before the writes on
- * their way among them, `before`) has at least the list changes being one of them needs then
- * (`RolledUnnamed.knew`, and one more for each change of list the plans show), may be one, when the
- * view counts it in that sprint one by one (an item, one the read lists that the view does not, or
- * one whose count moved there), or elsewhere now, unless its count moved out already.
- * Each close's issues are at most its count, so the sprint counts as many fewer as the closes'
- * counts can hold of them (`assigned`), and only at least (`ShownPlan.undercounted`).
+ * count of it holds (`CachedPlan.rolledUnnamed`). An issue may be one of them, or of several closes'
+ * on one path of its history (`rolledBy`, by the plans the page learned of it, `OrgReads.history`),
+ * when the view counts it in that sprint one by one (an item, one the read lists that the view does
+ * not, or one whose count moved there), or elsewhere now, unless its count moved out already. Each
+ * close's issues are at most its count, so the sprint counts as many fewer as the closes' counts
+ * can hold of them (`assigned`), and only at least (`ShownPlan.undercounted`).
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2252,26 +2346,12 @@ const withUnnamedMoved = (
   }
   for (const [sprint, closes] of rolledInto) {
     if (!Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
-    const noneOf = closes.map((close) => new Set(close.noneOf))
-    /**
-     * The closes `issue` may be one of the issues of: one that `noneOf` does not rule it out of,
-     * of which the session learned the issue's plan since (`OrgReads.history`, `PlanSeen.at`), and
-     * each such plan is one it may have had then (`mayHaveRolled`). The member's saved writes are
-     * among them, and one on its way changes as many lists as it moves the issue across.
-     */
+    /** The sets of closes `issue` may have been one of the issues of together (`rolledBy`). */
     const closesOf = (issue: IssueIdentity) => {
       const id = identityOf(issue)
-      const seen = history(id) ?? []
-      return closes.flatMap((close, at) => {
-        if (noneOf[at]?.has(id)) return []
-        const since = seen.filter((each) => each.at > close.at)
-        return since.length > 0 &&
-          since.every(({ plan }) => mayHaveRolled(close, close.knew[id], plan))
-          ? [at]
-          : []
-      })
+      return rolledBy(closes, id, history(id) ?? [])
     }
-    const mayBe = new Map<string, ReadonlyArray<number>>()
+    const mayBe = new Map<string, ReadonlyArray<ReadonlyArray<number>>>()
     const oneByOne = [
       ...view.items.filter(isAnswered).filter((each) => each.plan?.sprint === sprint),
       ...[...read.items, ...(read.takenOff ?? [])].filter(

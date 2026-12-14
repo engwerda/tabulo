@@ -374,14 +374,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   since (`storeBoardCard`), whatever plan their answers have, when its answer came, and what the
   page knew of each issue when the close was sent, before the reads it made since: its newest plan,
   or none for one the session saw only without one (`CachedPlan.rolledUnnamed`,
-  `RolledUnnamed.knew`, `knownWhenSent`). An issue may be one of them only when the
-  session learned its plan from a read sent, or an answer that came, after the close's answer
-  came (`OrgReads.history`, `PlanSeen`), and each such plan, and none, is one a path of list
-  changes gives from what the page knew, through the closed sprint and the close's move, each
-  change adding one list change and one revision, and each rank, points, or epic the close kept
-  that the plan has otherwise one write more (`mayHaveRolled`, `rewrites`); the views count it there one
-  by one or elsewhere, and count the sprint as many fewer as the closes' counts can hold of them,
-  only at least (`withUnnamedMoved`, `assigned`).
+  `RolledUnnamed.knew`, `knownWhenSent`). An issue may be one of them, or of several closes' into
+  one sprint, only on one path of list changes through the plans the session learned of it, in the
+  order of their revisions, each a state the server had (`OrgReads.history`, `PlanSeen`): each
+  close came after the plan the page knew when it was sent and before the first plan a read sent,
+  or an answer that came, after its answer came, of which there must be one, and a plan learned
+  between may be from either side; each change adds one list change and one revision, and each
+  rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
+  `holdsCloses`, `rewrites`). The views count it there one by one or elsewhere, and count the
+  sprint as many fewer as the closes' counts can hold of them, an issue once for each close of a
+  set it may have been one of together, only at least (`withUnnamedMoved`, `assigned`).
   The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it

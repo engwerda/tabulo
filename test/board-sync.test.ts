@@ -1603,6 +1603,172 @@ describe("a confirmed card move or new issue", () => {
     expect(knownFull(lists, 6)).toBe(true)
   })
 
+  it("counts in its rollover once an issue two closes moved there unnamed", () => {
+    // Round 176: Sprint 6 holds 198 issues the plan leaves out, and the plan lists api#1 in Sprint 5.
+    // A close of Sprint 5 into Sprint 6 rolls api#1 over without naming it, which a read of another
+    // board then shows there. The member moves api#1 to Sprint 7, and a close of Sprint 7 into
+    // Sprint 6 rolls it over again without naming it, which a newer read shows. Sprint 6 holds 199
+    // issues, and the server takes api#2.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const one = { ...issue(1, null), plan: inSprint(1) }
+    const two = issue(2, null)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 0, 6: 198, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const shows = (sprint: number, listChanges: number) =>
+      queryClient.setQueryData(
+        boardQueryKey("acme", "other"),
+        {
+          ...boardOf([{ ...one, plan: { ...inSprint(listChanges), sprint, listChanges } }, two]),
+          board: { ...SAVED, id: "other" },
+        },
+        sentSince(),
+      )
+
+    closeInto6(queryClient, 1, [])
+    shows(6, 2)
+    storePlan(queryClient, "acme", {
+      key: one.key,
+      repoId: one.repoId,
+      number: 1,
+      plan: { ...inSprint(3), sprint: 7, listChanges: 3 },
+    })
+    closeInto6(queryClient, 1, [], 7)
+    shows(6, 4)
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
+
+  it("counts in its rollover an issue that either of two closes may have moved, but not both", () => {
+    // Round 176: Sprint 6 holds 199 issues the plan leaves out, and the plan lists api#1 in Sprint 5
+    // with one list change. A close of Sprint 5 and then one of Sprint 7 each roll one issue into
+    // Sprint 6 without naming it, and a read since shows api#1 in Sprint 8 with four changes. Either
+    // close may have moved it, but no path through both gives four: Sprint 6 holds 200 issues, and
+    // the server refuses api#2 (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const one = { ...issue(1, null), plan: inSprint(1) }
+    const two = issue(2, null)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [
+          sprintOf(5, "active"),
+          sprintOf(6, "planned"),
+          sprintOf(7, "planned"),
+          sprintOf(8, "planned"),
+        ],
+        unlisted: { 5: 0, 6: 199, 7: 0, 8: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 1, [])
+    closeInto6(queryClient, 1, [], 7)
+    queryClient.setQueryData(
+      boardQueryKey("acme", "other"),
+      {
+        ...boardOf([{ ...one, plan: { ...inSprint(4), sprint: 8, listChanges: 4 } }, two]),
+        board: { ...SAVED, id: "other" },
+      },
+      sentSince(),
+    )
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items).toEqual([])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover an issue a read on its way with the close showed elsewhere", async () => {
+    // Round 176: the plan lists api#1 without a plan. While a close of Sprint 5 into empty Sprint 6
+    // is on its way, a read of another board shows api#1 in Sprint 7 at revision 2 with two list
+    // changes; the close rolls its 199 issues over without naming them. Someone moves api#1 into
+    // Sprint 6, which a read since shows at revision 3 with three. Whichever side of the close the
+    // read saw, the close did not move api#1: Sprint 6 is full, and the server refuses api#2 (400
+    // sprint_full).
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    const other = { ...SAVED, id: "other" }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 199, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const otherShows = (sprint: number, listChanges: number) => ({
+      ...boardOf([{ ...one, plan: { ...inSprint(listChanges), sprint, listChanges } }, two]),
+      board: other,
+    })
+    const write: SprintEnd = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 5,
+      version: 1,
+      rollover: 6,
+    }
+    const notSent = () => Promise.reject(new Error("not sent"))
+    await new MutationObserver(queryClient, {
+      ...sprintWrites(
+        queryClient,
+        "acme",
+        {
+          create: notSent,
+          update: notSent,
+          start: notSent,
+          delete: notSent,
+          close: () =>
+            sentWrite(async () => {
+              queryClient.setQueryData(
+                boardQueryKey("acme", "other"),
+                await sentRead(async () => otherShows(7, 2)),
+              )
+              return {
+                sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
+                rolledOver: 199,
+                kept: 0,
+                moved: [],
+              }
+            }),
+        },
+        { board: notSent, plan: notSent },
+      ),
+      onSuccess: (answer, sent) =>
+        storeSprintEnded(queryClient, "acme", sent as SprintEnd, answer as SprintEnded),
+    }).mutate(write)
+    queryClient.setQueryData(boardQueryKey("acme", "other"), otherShows(6, 3), sentSince())
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
   it("counts in its rollover once an issue it moved unnamed from before list changes were counted", () => {
     // Round 169: the plan lists api#1 in Sprint 5 with no list change, as the migration that
     // counts them left a plan already in a sprint, and Sprint 5 holds 198 issues more. A close of
