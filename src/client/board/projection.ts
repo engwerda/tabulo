@@ -2166,25 +2166,53 @@ type CloseOrder = {
 }
 
 /**
+ * Where a sprint is in its life at one moment of the server's, which only goes forward: planned,
+ * active, or ended, closed or deleted (`PLANNED`, `ACTIVE`, `ENDED`). A close is the last moment
+ * its sprint was active (`CLOSING`): after every other moment it was, and before every moment it
+ * had ended. Sprint ids are never used again (sprints' `AUTOINCREMENT`), and a sprint stays on its
+ * board.
+ */
+const PLANNED = 0
+const ACTIVE = 1
+const CLOSING = 1.5
+const ENDED = 2
+
+/** A sprint of a board whose one active sprint was another, or that had none. */
+const NOT_ACTIVE = [PLANNED, ENDED]
+
+/** A sprint a plan named, which no plan names once it ended. */
+const OPEN = [PLANNED, ACTIVE]
+
+/**
+ * One moment of the server's, between when the page sent it and when its answer came (`sent`,
+ * `came`, on the clock that dates reads), with the phases each sprint the page knows of there may
+ * have been in, by sprint id (`phases`).
+ */
+type Moment = {
+  readonly sent: number
+  readonly came: number
+  readonly phases: Map<number, ReadonlyArray<number>>
+}
+
+/**
  * How the page can order `closes` and `batches` (`CloseOrder`). Each close and each batch is one
  * moment of the server's, between when it was sent and when its answer came, and one came before
  * another along every chain of these:
  * - the page had one's answer before it sent the other (`RolledUnnamed.sent` and `at`,
  *   `ReadBatch.sentAt` and `landedAt`), which orders the closes, since the member's writes reach
  *   the server one at a time;
- * - a batch found a close's sprint open, which no write opens again (`ReadBatch.open`);
- * - a batch sent once the page knew the closed sprint active at the version the close named found
- *   another sprint of the closing board active, or none: the closed sprint was active from then
- *   until the close, and a board has one active sprint (`RolledUnnamed.activeFrom`,
- *   `ReadBatch.active`);
- * - a batch found active a sprint that had not started when the close came
- *   (`RolledUnnamed.unstarted`): its rollover, which the close found planned (sprint-close-1.sql),
- *   or one the plan's read found planned beside the closed sprint active, which could start only
- *   once the close ended that one;
- * - a batch found a sprint planned that another found active, which no write plans again: one it
- *   says it found planned (`ReadBatch.planned`), or another open sprint of a board it found another
- *   sprint active of, or none, since a board has one active sprint, by the board any batch or close
- *   names the sprint on, which no write changes;
+ * - one found a sprint at an earlier phase of its life than the other (`Moment.phases`): a batch
+ *   found it open as a plan's sprint (`ReadBatch.open`), planned (`ReadBatch.planned`), or active
+ *   (`ReadBatch.active`), and every other sprint of a board it found the active sprint of, or none,
+ *   not active; a close found its sprint closing, and every other sprint of its board not active.
+ *   Two more moments of each close are known before it: the read the page took the close's version
+ *   from, which found its sprint active, answered before the close was sent, since a start raises
+ *   the version; and the plan's read, which listed it active at that version beside the sprints it
+ *   found planned (`RolledUnnamed.plannedWith`), the rollover among them, which the close found
+ *   planned (sprint-close-1.sql), answered at `listedAt`. A moment between two that found a sprint
+ *   active found it active, and a sprint not active at a moment after one that found it active, or
+ *   at the close, had ended, and before one, had not started; so each order the page learns
+ *   narrows the phases, and those order more, until neither changes;
  * - a batch has an issue the close moved at a revision before the one the close gave it, or at it or
  *   later (`RolledUnnamed.moved`);
  * - a batch has an issue at a revision before the one the page knew when the close was sent
@@ -2199,31 +2227,64 @@ const closeOrder = (
   batches: ReadonlyArray<ReadBatch>,
 ): CloseOrder => {
   const closes = [...made].sort((a, b) => a.sent - b.sent)
-  // The moments: the closes, then the batches, at `first` on.
+  const boardOf = new Map<number, string>()
+  for (const { board, closed, plannedWith } of closes) {
+    for (const each of [closed, ...plannedWith]) boardOf.set(each, board)
+  }
+  for (const { active, planned } of batches) {
+    for (const { board, sprint } of [...active, ...planned]) {
+      if (sprint !== null) boardOf.set(sprint, board)
+    }
+  }
+  const narrow = (moment: Moment, sprint: number, to: ReadonlyArray<number>) => {
+    const was = moment.phases.get(sprint)
+    const now = was === undefined ? to : was.filter((phase) => to.includes(phase))
+    // Facts that disagree tell nothing of the sprint.
+    if (now.length > 0) moment.phases.set(sprint, now)
+  }
+  /** A moment that found the active sprint of each board of `active`, or none. */
+  const momentOf = (sent: number, came: number, active: ReadBatch["active"]): Moment => {
+    const moment = { sent, came, phases: new Map<number, ReadonlyArray<number>>() }
+    for (const { board, sprint } of active) {
+      for (const [each, its] of boardOf) {
+        if (its === board && each !== sprint) narrow(moment, each, NOT_ACTIVE)
+      }
+      if (sprint !== null) narrow(moment, sprint, [ACTIVE])
+    }
+    return moment
+  }
+  // The moments: the closes, then the batches, at `first` on, then the two known before each close.
   const first = closes.length
-  const spans = [
-    ...closes.map(({ sent, at }) => ({ sent, came: at })),
-    ...batches.map(({ sentAt, landedAt }) => ({ sent: sentAt, came: landedAt })),
+  const moments = [
+    ...closes.map(({ sent, at, board, closed }) => {
+      const moment = momentOf(sent, at, [{ board, sprint: closed }])
+      moment.phases.set(closed, [CLOSING])
+      return moment
+    }),
+    ...batches.map(({ sentAt, landedAt, active, planned, open }) => {
+      const moment = momentOf(sentAt, landedAt, active)
+      for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
+      for (const sprint of open) narrow(moment, sprint, OPEN)
+      return moment
+    }),
+    ...closes.flatMap(({ sent, listedAt, board, closed, plannedWith }) => {
+      const listed = momentOf(Number.NEGATIVE_INFINITY, listedAt ?? Number.POSITIVE_INFINITY, [
+        { board, sprint: closed },
+      ])
+      for (const sprint of plannedWith) narrow(listed, sprint, [PLANNED])
+      return [momentOf(Number.NEGATIVE_INFINITY, sent, [{ board, sprint: closed }]), listed]
+    }),
   ]
-  const later = spans.map(() => new Set<number>())
+  const later = moments.map(() => new Set<number>())
   const precedes = (one: number, other: number) => later[one]?.add(other)
-  spans.forEach(({ came }, one) => {
-    spans.forEach(({ sent }, other) => {
+  moments.forEach(({ came }, one) => {
+    moments.forEach(({ sent }, other) => {
       if (came < sent) precedes(one, other)
     })
   })
   closes.forEach((close, at) => {
     batches.forEach((batch, index) => {
       const read = first + index
-      if (batch.open.includes(close.closed)) precedes(read, at)
-      const otherActive = batch.active.some(
-        ({ board, sprint }) => board === close.board && sprint !== close.closed,
-      )
-      if (otherActive && batch.sentAt > close.activeFrom) precedes(at, read)
-      const started = batch.active.some(
-        ({ sprint }) => sprint !== null && close.unstarted.includes(sprint),
-      )
-      if (started) precedes(at, read)
       for (const [id, revision] of batch.revisions) {
         const moved = close.moved[id]
         if (moved !== undefined) {
@@ -2235,32 +2296,13 @@ const closeOrder = (
       }
     })
   })
-  const boardOf = new Map<number, string>()
-  for (const { board, closed, unstarted } of closes) {
-    for (const sprint of [closed, ...unstarted]) boardOf.set(sprint, board)
-  }
-  for (const { active, planned } of batches) {
-    for (const { board, sprint } of [...active, ...planned]) {
-      if (sprint !== null) boardOf.set(sprint, board)
-    }
-  }
-  const plannedIn = batches.map(({ open, active, planned }) =>
-    open.filter(
-      (sprint) =>
-        planned.some((each) => each.sprint === sprint) ||
-        active.some((each) => each.board === boardOf.get(sprint) && each.sprint !== sprint),
-    ),
-  )
   batches.forEach((one, a) => {
     batches.forEach((other, b) => {
       const older = [...one.revisions].some(([id, revision]) => {
         const theirs = other.revisions.get(id)
         return theirs !== undefined && revision < theirs
       })
-      const started = (plannedIn[a] ?? []).some((id) =>
-        other.active.some(({ sprint }) => sprint === id),
-      )
-      if (older || started) precedes(first + a, first + b)
+      if (older) precedes(first + a, first + b)
     })
   })
   /** Every moment a chain from `from` reaches. */
@@ -2276,7 +2318,47 @@ const closeOrder = (
     }
     return found
   }
-  const after = spans.map((_, node) => reached(node))
+  /** Whether `one` found a sprint at an earlier phase than `other` could have. */
+  const earlierPhase = (one: Moment, other: Moment) =>
+    [...one.phases].some(([sprint, phases]) => {
+      const theirs = other.phases.get(sprint)
+      return theirs !== undefined && Math.max(...phases) < Math.min(...theirs)
+    })
+  /** Narrows each moment's phases by those of the moments before and after it; whether any did. */
+  const narrowed = (after: ReadonlyArray<ReadonlySet<number>>) => {
+    let changed = false
+    moments.forEach((moment, at) => {
+      for (const [sprint, phases] of moment.phases) {
+        let fewest = Number.NEGATIVE_INFINITY
+        let most = Number.POSITIVE_INFINITY
+        moments.forEach((other, index) => {
+          const theirs = other.phases.get(sprint)
+          if (theirs === undefined || index === at) return
+          if (after[index]?.has(at)) fewest = Math.max(fewest, Math.min(...theirs))
+          if (after[at]?.has(index)) most = Math.min(most, Math.max(...theirs))
+        })
+        const now = phases.filter((phase) => fewest <= phase && phase <= most)
+        if (now.length > 0 && now.length < phases.length) {
+          moment.phases.set(sprint, now)
+          changed = true
+        }
+      }
+    })
+    return changed
+  }
+  let after = moments.map((_, node) => reached(node))
+  for (let changed = true; changed; ) {
+    changed = false
+    moments.forEach((one, a) => {
+      moments.forEach((other, b) => {
+        if (a === b || after[a]?.has(b) === true || !earlierPhase(one, other)) return
+        precedes(a, b)
+        changed = true
+      })
+    })
+    if (changed) after = moments.map((_, node) => reached(node))
+    if (narrowed(after)) changed = true
+  }
   const nodes = new Map(batches.map((batch, index) => [batch, first + index]))
   const bounds = new Map(
     batches.map((batch, index) => {

@@ -386,17 +386,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   one, and the plan of each read the server read after it, and a plan learned between may be from
   either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
-  came before the other was sent; a read found the close's sprint open, as a plan's sprint or a
-  board's active one; a read sent once the page knew the closed sprint active at the close's
-  version (`activeFrom`: the plan's read came, or the close was sent) found another sprint of the
-  closing board active, or none, as a board read's own or a plan read's `otherSprints`; a read found
-  active a sprint that had not started when the close came (`unstarted`: the rollover, which the
-  close found planned, and each sprint the plan's read found planned beside the closed one); a read
-  had an issue the close named before or at the revision the close gave it, or an issue before the
-  page knew it when the close was sent; or two reads had an issue at two revisions, or one found a
-  sprint planned that the other found active, as a plan read's `otherSprints` says, or as an open
-  sprint of a board whose active sprint, or none, the read found otherwise, by the board any read
-  or close names the sprint on. A read the page cannot place puts
+  came before the other was sent; one found a sprint at an earlier phase of its life, planned,
+  active, or ended, which only goes forward, than the other (`Moment.phases`: a plan's sprint is
+  open, a board read's own active sprint and a plan read's `otherSprints` say which is active or
+  planned, a board has one active sprint, and a close is its sprint's last active moment, after the
+  read the page took its version from and the plan's read, which listed the sprints planned beside
+  it, `plannedWith`, at `listedAt`), each order narrowing the phases a moment between, before, or
+  after others may have had, until neither changes; a read had an issue the close named before or
+  at the revision the close gave it, or an issue before the page knew it when the close was sent;
+  or two reads had an issue at two revisions. A read the page cannot place puts
   each issue it shows on one side of the close for all of them together, so the closes' counts hold
   the most of them that any one way the reads came among the closes allows (`worldsOf`, at most
   `MAX_WORLDS` ways, past which each issue is weighed apart). Each change adds one list change and one revision,

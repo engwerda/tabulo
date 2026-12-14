@@ -1304,17 +1304,16 @@ what the page last knew of it on any board or plan when the close was sent (a pl
 way with the close showed may be from either side of it, unless it is in the closed sprint, which
 takes no issue once closed, or the page can tell which side the server read it on: a read takes
 its plans, and a board read its active sprint, at one moment, which came before the close when the
-read found the closed sprint still open, holding an issue or as the board's active sprint, or had
-an issue the close named before the revision the close gave it, or had an issue before the page
-knew it when the close was sent, and after the close when the read, sent once the page knew the
-closed sprint active as the close found it (when the plan's read came, or the close was sent),
-found another sprint of the board active, or none, as a read of the board or of another board's
-plan whose issues are in it, or found active a sprint that had not started when the close came (the
-sprint the close rolled into, which the close found planned, or one the plan's read found planned
-beside the closed sprint active), or had an issue the close named at that revision or later; and a
-read whose answer came before another was sent, that had an issue before another read had it, or
-that found a sprint planned that another found active, came before it, a read that found a board's
-active sprint, or none, finding each other open sprint of that board planned; a read the page cannot place came on one side of the close for every issue it shows,
+read had an issue the close named before the revision the close gave it, or had an issue before
+the page knew it when the close was sent, and after the close when it had an issue the close named
+at that revision or later; a read whose answer came before another was sent, or that had an issue
+before another read had it, came before it; and a sprint goes from planned to active to ended and
+never back, a board has one active sprint, and a close is its sprint's last active moment, after
+the read the page took the close's version from and the plan's read, which found the sprints it
+lists planned beside it, so a read that found a sprint at an earlier point of its life than
+another moment came before it, as one that found the closed sprint still open came before the
+close, and one that found another sprint of the closing board active, or none, after a moment that
+found the closed sprint active came after the close; a read the page cannot place came on one side of the close for every issue it shows,
 so the close could have rolled over only the issues of one way the reads came), the page counts
 that sprint only at least until the plan reads itself again. An issue two closes into the sprint could both have
 rolled over on one path counts once for each. A close keeps an issue's rank, points, and epic, so

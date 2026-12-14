@@ -158,12 +158,10 @@ export type UnnamedIssue = {
  * (`sent`, `at`); the issues none of them, by identity (`noneOf`, `identityOf`): those the close
  * named, and the new issues the member made since (`storeBoardCard`); the revision the close gave
  * each issue it named (`moved`, by identity); what the page knew of each issue when the close
- * was sent (`knew`, by identity): its newest plan, or null for one it saw only without a plan; when
- * the page learned that the closed sprint was active at the version the close named, which it was
- * until the close: when the plan's read came, or the close was sent, whichever was first
- * (`activeFrom`); and the sprints of the board that had not started when the close came
- * (`unstarted`): the rollover, which the close found planned, and each sprint the plan's read
- * found planned beside the closed sprint at that version, since a board has one active sprint.
+ * was sent (`knew`, by identity): its newest plan, or null for one it saw only without a plan; and
+ * when the plan's read came, on that clock, null when the page cannot tell (`listedAt`), and the
+ * sprints it found planned (`plannedWith`), beside the closed sprint active at the version the
+ * close named.
  */
 export type RolledUnnamed = {
   readonly sprint: number
@@ -171,8 +169,8 @@ export type RolledUnnamed = {
   readonly board: string
   readonly sent: number
   readonly at: number
-  readonly activeFrom: number
-  readonly unstarted: ReadonlyArray<number>
+  readonly listedAt: number | null
+  readonly plannedWith: ReadonlyArray<number>
   readonly count: number
   readonly noneOf: ReadonlyArray<string>
   readonly moved: Readonly<Record<string, number>>

@@ -1485,15 +1485,10 @@ export const storeSprintEnded = (
               board: plan.board.id,
               sent: known.at,
               at: came,
-              // The plan lists the closed sprint at the version the close named, which it closed
-              // active: so was it when the plan was read, and every sprint it lists planned was.
-              activeFrom: Math.min(known.at, readTimesOf(plan)?.landedAt ?? known.at),
-              unstarted: [
-                rollover,
-                ...plan.sprints.flatMap((listed) =>
-                  listed.state === "planned" && listed.id !== rollover ? [listed.id] : [],
-                ),
-              ],
+              listedAt: readTimesOf(plan)?.landedAt ?? null,
+              plannedWith: plan.sprints.flatMap((listed) =>
+                listed.state === "planned" ? [listed.id] : [],
+              ),
               count: unnamed,
               noneOf: answered.map((each) => identityOf(each)),
               moved: Object.fromEntries(
