@@ -202,6 +202,11 @@ export type FakeForgejoFixtures = {
   ) => Response | undefined | Promise<Response | undefined>
   /** The signed-in user's contribution heatmap, in 15-minute slots. */
   readonly heatmap: ReadonlyArray<{ readonly timestamp: number; readonly contributions: number }>
+  /**
+   * The path Forgejo's own pages live under, as with a ROOT_URL that has one, which a
+   * repository's address starts with; empty for none.
+   */
+  readonly webPath: string
 }
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -256,6 +261,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     omitTotalCount: false,
     now: "2026-11-07T09:00:00Z",
     heatmap: [],
+    webPath: "",
     ...overrides,
   }
   const users = [fixtures.user, ...fixtures.otherUsers]
@@ -453,7 +459,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     owner: { id: 1, login: owner },
     private: repo.private,
     archived: repo.archived,
-    html_url: `${FORGEJO_URL}/${owner}/${repo.name}`,
+    html_url: `${FORGEJO_URL}${fixtures.webPath}/${owner}/${repo.name}`,
     default_branch: repo.default_branch ?? "main",
     updated_at: repo.updated_at ?? fixtures.now,
     // Forgejo derives push from the code unit; issue-unit write is not exposed here.

@@ -616,6 +616,34 @@ describe("GET /api/insights", () => {
     },
   )
 
+  it("links a failing run by its own number on a Forgejo whose own path looks like a run's page", async () => {
+    // Forgejo lives under /actions/runs/42, so every address starts with what a run's page ends in.
+    const webPath = "/actions/runs/42"
+    const org = insightsOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("no repository api")
+    org.repos[0] = {
+      ...api,
+      actionRuns: [
+        {
+          ...actionRun(5, "failure", "2026-11-07T07:00:00Z", 10),
+          html_url: `https://forgejo.example${webPath}/acme/api/actions/runs/5/jobs/2`,
+        },
+        ...(api.actionRuns ?? []),
+      ],
+    }
+    const { call, cookie } = await setup({ orgs: [org], webPath })
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    const insights = (await response.json()) as Insights
+    expect(
+      insights.attention.filter((item) => item.kind === "failing_ci").map((item) => item.url),
+    ).toEqual([`https://forgejo.example${webPath}/acme/api/actions/runs/5`])
+  })
+
   it.each(["api,core", "core,api"])(
     "names a repository renamed between two chosen names' reads by its new name, chosen %s",
     async (repos) => {
