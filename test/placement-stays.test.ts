@@ -915,3 +915,74 @@ describe("the notice of a placement someone else's change refused after the memb
     }
   }
 })
+
+describe("a placement's Retry into a sprint as both reads of its board show it", () => {
+  /**
+   * A member who read the default board's plan while it had no sprint, and whose page then learns
+   * of Sprint A by a read of the board alone. Someone adds Sprint A, fills it but for one place
+   * with 199 issues of a repository the board does not read, and starts it; and the page reads the
+   * board, which shows it active. grace's api#2 then fills it.
+   */
+  const startedSinceThePlan = async () => {
+    const { post, cookies, forgejo } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    expect((await client.readPlan("default")).sprints).toEqual([])
+    const a = await addSprint(post, { name: "Sprint A" })
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 199).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, list_changes,
+             updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 1, 0, 'grace')`,
+        ).bind(index + 1, rank, a.id),
+      ),
+    )
+    expect(
+      (await post("/api/sprints/start", { org: "acme", sprint: a.id, version: a.version })).status,
+    ).toBe(200)
+    expect((await client.readBoard("default")).sprint?.id).toBe(a.id)
+    const placement = sprintPlacement("api", 2, a.id, { from: [stay(null, 0)] })
+    expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    return { client, post, a }
+  }
+
+  it("offers Retry into a sprint that only a newer read of the board shows started, which the server refused as full", async () => {
+    const { client, a } = await startedSinceThePlan()
+    // The Plan page shows Sprint A, which the plan's read does not list.
+    expect(
+      client
+        .views()
+        .plans.get("default")
+        ?.sprints.map((sprint) => sprint.id),
+    ).toEqual([a.id])
+    const first = client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_full" },
+    })
+    expect(client.notice(first)).toMatchObject({
+      detail: expect.stringContaining("Sprint A is full"),
+      retry: { placement: { toSprint: a.id } },
+    })
+    expect(client.retry(first)).toMatchObject({ _tag: "Place", placement: { toSprint: a.id } })
+  })
+
+  it("withholds Retry into a sprint a newer read of the board shows ended, which the plan's read lists active", async () => {
+    const { client, post, a } = await startedSinceThePlan()
+    await client.readPlan("default")
+    const first = client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_full" },
+    })
+    expect(client.notice(first)?.retry).toBeDefined()
+    // Someone closes Sprint A, and the page reads the board, not the plan, which still lists it.
+    const close = { org: "acme", sprint: a.id, version: a.version + 1, rollover: null }
+    expect((await post("/api/sprints/close", close)).status).toBe(200)
+    expect((await client.readBoard("default")).sprint).toBeNull()
+    expect(client.views().plans.get("default")?.sprints).toEqual([])
+
+    expect(client.retry(first)).toBeNull()
+    expect(client.queued()).toEqual([])
+  })
+})

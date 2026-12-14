@@ -266,8 +266,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - `placementFailedNotice` words each code as the server means it: of `plan_changed`, neither who
     moved the issue nor when.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
-    Retry into or out of a sprint it then listed that the cached plans no longer list or a deletion
-    or close on its way removes, and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
+    Retry into or out of a sprint it then listed that no board's facts have open
+    (`BoardFacts.sprints`) or a deletion or close on its way removes, and says which
+    (`retryWithheld` of `sprintNow`, `SprintNow`).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board, the Plan page, and the palette's cards of the board on screen show
   (`useOrgViews`; `cardItems` in `src/client/palette/issues.ts`), so no reader of the board and plan
@@ -343,17 +344,25 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     move for the session, since the server applies it whenever the card is in the column it names;
     a placement until the issue's newest plan counts more list changes than every list it named,
     since the server places it only from one of those and the count never goes down, which a
-    revision does not tell, since an estimate raises it too; and a write of a sprint until a read
-    of its board's plan lists the sprint at a later version.
-    Every view of a board comes from its facts (`BoardFacts`, `boardFacts`), never from a read's
-    own window: the later clock of its board's read and its plan's read, which each name one
-    (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`; `laterClock`), and the active
-    sprint of the read sent later, or the other's at a higher version of that sprint. The board's
-    sprint and windows (`boardBy`), the plan's sprints, without one that ended since and with one
-    started or changed since (`withActiveOf`), the plan's window (`planBy`), so the ends of every
-    column and list and the sprints a placement may name (`takesPlacement`), and `boardWindows` all
-    take them (`showByFacts`), and after each sprint write on its way the active sprint it leaves
-    the plan with (`showActiveOf`). They decide which issues a list holds, of those any read lists;
+    revision does not tell, since an estimate raises it too; and a write of a sprint until its
+    board's facts have the sprint at a later version or ended.
+    Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`,
+    `everyBoardFacts`), never from one read: the later clock of its board's read and its plan's
+    read, which each name one (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`;
+    `laterClock`); the active sprint of the read sent later, or the other's at a higher version of
+    that sprint; the board's open sprints, its plan read's as that active sprint leaves them
+    (`withActive`), each at the newest version either read has; and the sprints either read has
+    active that it is not, which ended since (`ended`). The board's sprint and windows (`boardBy`),
+    the plan's sprints (`withActiveOf`) and window (`planBy`), so the ends of every column and list
+    and the sprints a placement may name (`takesPlacement`), `boardWindows`, `mayStillApply`, and
+    whether a Retry's sprint is there (`sprintNow`) all take them (`showByFacts`), and after each
+    sprint write on its way the active sprint it leaves the plan with (`showActiveOf`). An issue
+    whose plan has it in an ended sprint, which no read lists since, is in the backlog or any open
+    sprint of the board, since the page tells neither a deletion from a close nor a close's
+    rollover (`endedSprints`, `Projecting.ended`): `mayBeIn` counts it in each, a placement on its
+    way that names none of those, as one from that sprint alone, shows nowhere
+    (`projectPlacement`), and the plan counts no sprint's issues while an ended sprint held any
+    (`withActiveOf`). They decide which issues a list holds, of those any read lists;
     whether the reads listed every one is apart: `unloadedColumns` compares the board's read with
     the shown window, and the plan counts a sprint's issues unknown once it lists one its read
     counted unnamed (`countedUnnamed`), and counts those its window leaves out

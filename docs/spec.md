@@ -503,10 +503,15 @@ the board.
     card is in the column it names; in the sprint or backlog of a placement of it, until a plan of
     the issue shows it changed lists more times than in every list the placement named, since the
     server places it only from one of those; and, while the page has it in a sprint, in each list
-    a deletion or close of that sprint sends it to, until a read of the board's plan lists the
-    sprint at a later version, since the server applies a sprint write only at the version it
-    names. So does a saved deletion or close whose answer left out an issue the page had in its
-    sprint, until a plan of the issue shows it in another list.
+    a deletion or close of that sprint sends it to, until either read of the board shows the sprint
+    at a later version or ended (**Sprint**), since the server applies a sprint write only to an
+    open sprint at the version it names. So does a saved deletion or close whose answer left out an
+    issue the page had in its sprint, until a plan of the issue shows it in another list. An issue
+    the page has in a sprint that either read of its board shows ended since, closed or deleted by
+    anyone, is in the backlog or in any open sprint of that board until a read lists it, since the
+    page can tell neither a deletion from a close nor a close's rollover; a placement on its way
+    that names none of those lists, as one from that sprint alone, shows nowhere, since the server
+    refuses it.
     Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
@@ -657,7 +662,11 @@ the board.
   `sprintLimit`), since a window only shrinks as time passes, and the active sprint of the read
   the page sent later, as the member's writes on their way change it. So a sprint that a read of
   either view shows started, changed, or ended since the other's read shows so on both: an ended
-  one leaves the Plan page and takes no placement. Done shows a closed issue, and a sprint of the
+  one leaves the Plan page and takes no placement, and while it held any issue the Plan page counts
+  no sprint's issues, since a close may have rolled them over to any of them. Everything the page
+  decides of the board's sprints goes by that word too, never by one read: which sprints a
+  placement or its Retry may go into, each sprint's newest version, and which ended
+  (**Failures**). Done shows a closed issue, and a sprint of the
   plan lists one, whenever the server's window by that clock and that sprint would when a later
   write comes, whichever read lists the issue, and the ends of the columns and lists are found
   among those: a later clock, or a close or deletion, takes out of Done and the plan's sprints
@@ -1255,8 +1264,9 @@ the server refused with `plan_changed` offers no Retry, since it would be refuse
 does one refused because an issue it was dropped beside moved or shares its place, or for its board,
 repository, closed issue, or closed or deleted sprint. One refused because its sprint is full offers
 Retry. A Retry into or out of a sprint known to have ended, which the page listed when the member
-made the placement and no plan lists now, as once someone deleted or closed it, or that a deletion
-or close of the member's on its way removes, is not offered, and the notice says which: "The sprint
+made the placement and neither read of its board shows open now (**Sprint**), as once someone deleted
+or closed it, which a read of the board alone may show, or that a deletion or close of the member's
+on its way removes, is not offered, and the notice says which: "The sprint
 was deleted or closed meanwhile, so Retry would change nothing.", "The sprint is being deleted, so
 Retry would change nothing.", or "The sprint is being closed, so Retry would change nothing." A
 sprint the page never listed, as another board's, is not known to have ended: the notice says the

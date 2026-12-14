@@ -88,6 +88,7 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  everyBoardFacts,
   fieldMovesNone,
   identityOf,
   type NameOwners,
@@ -1059,11 +1060,13 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 /**
  * What became of a sprint of the organization as the client holds it now (`SprintNow`): a deletion
  * or close of the member's on its way removes it from the plans, which waits before any write made
- * now; no cached read of a plan lists it, as once someone deleted or closed it or the server saved
- * the member's deletion or close of it (`storeSprintEnded`); or a cached read lists it.
+ * now; no board's facts have it open (`BoardFacts.sprints`), as once someone deleted or closed it,
+ * which the newer of a board's two reads may show alone, or the server saved the member's deletion
+ * or close of it (`storeSprintEnded`); or they do, as when a read of the board alone shows it
+ * started since its plan's read.
  */
 export const sprintNow = (queryClient: QueryClient, org: string) => {
-  const plans = [...orgReads(queryClient, org).plans.values()]
+  const facts = [...everyBoardFacts(orgReads(queryClient, org)).values()]
   const ending = new Map(
     orgQueue(queryClient, org).changing.flatMap((change) =>
       change._tag === "Sprint" && endsSprint(change.write)
@@ -1074,7 +1077,7 @@ export const sprintNow = (queryClient: QueryClient, org: string) => {
   return (sprint: number): SprintNow => {
     const tag = ending.get(sprint)
     if (tag !== undefined) return tag === "SprintClose" ? "closing" : "deleting"
-    return plans.some(({ data }) => data.sprints.some((each) => each.id === sprint))
+    return facts.some(({ sprints }) => sprints.some((each) => each.id === sprint))
       ? "listed"
       : "gone"
   }
