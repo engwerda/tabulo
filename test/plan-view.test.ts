@@ -1219,6 +1219,92 @@ describe("a placement into a sprint whose count holds an issue the plan does not
       expect(views.placedBy.get("acme/api#1")).toBeUndefined()
       expect(newIssueIn(views)).toBe(7)
     })
+
+    /** api#101 dropped in Sprint 7 after `afterKey` and before api#102, beside the new issue. */
+    const reorder = (afterKey: string) =>
+      madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: apiInSprint(2)[1] as PlanItem,
+          sprints: [],
+          from: [{ sprint: 7, listChanges: 1 }],
+          placement: {
+            key: "acme/api#101",
+            toSprint: 7,
+            target: { _tag: "Between", afterKey, beforeKey: "acme/api#102" },
+          },
+        },
+        {
+          ...NOTHING_AHEAD,
+          read: seenOf([full]),
+          writes: [webInto7],
+          placedBy: new Map([[webInto7.key, { column: webInto7, rank: webInto7 }]]),
+        },
+      )
+
+    it("shows nowhere a drop beside it in the sprint, where the server does not have it", () => {
+      // Round 132: the server saved the new issue in the backlog, so the drop's neighbour is in
+      // another list (409 neighbour_moved).
+      const beside = reorder(webInto7.key)
+      const views = viewsWithChanges(full, [webInto7, beside])
+
+      expect(views.placedBy.get("acme/api#101")).toBeUndefined()
+      expect(newIssueIn(views)).toBe(7)
+    })
+
+    it("shows a drop between two issues the sprint holds", () => {
+      const between = reorder("acme/api#100")
+      const views = viewsWithChanges(full, [webInto7, between])
+
+      expect(views.placedBy.get("acme/api#101")?.rank).toBe(between)
+    })
+  })
+
+  describe("a new issue on its way of a repository a read shows archived", () => {
+    // Round 132: Sprint 7 holds 199 issues. A read of the board shows web archived, so the server
+    // refuses the new issue of web (403), which takes no room, and takes api#1.
+    const read = readOf([backlogApi, webIssue(null), ...apiInSprint(MAX_SPRINT_ISSUES - 1)], {})
+    const archived: PlanItem = { ...webIssue(null), readOnlyReason: "archived" }
+    // The board read lists web#2 too, which the plan read does not: the newest read of any issue
+    // of web decides.
+    const board: Board = {
+      ...boardOf(read),
+      cards: [
+        { ...archived, key: "acme/web#2", number: 2 },
+        ...read.data.items.map((each) => (each.key === archived.key ? archived : each)),
+      ],
+    }
+    const placed = intoSprint([read], { writes: [webInto7] })
+    /** The views with the board read sent at `boardAt`, and the plan read at 1. */
+    const viewsAt = (boardAt: number) =>
+      project(
+        {
+          boards: new Map([["default", { data: board, readAt: boardAt }]]),
+          plans: new Map([["default", read]]),
+          saved: new Map(),
+          known: new Map(),
+          owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
+        },
+        { ...NO_WRITES, pending: [webInto7, placed] },
+      )
+
+    it("shows the new issue nowhere once the newest read shows its repository archived", () => {
+      const views = viewsAt(2)
+
+      expect(views.plans.get("default")?.items.map((each) => each.key)).not.toContain(webInto7.key)
+      expect(views.placedBy.get("acme/api#1")?.rank).toBe(placed)
+    })
+
+    it("shows the new issue while a newer read shows its repository open", () => {
+      const views = viewsAt(0)
+
+      expect(
+        views.plans.get("default")?.items.find((each) => each.key === webInto7.key)?.plan?.sprint,
+      ).toBe(7)
+      expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    })
   })
 
   it("shows nowhere one into a sprint that still holds the unnamed issue", () => {

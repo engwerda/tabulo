@@ -294,11 +294,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `givesRank`. A write whose request names its issue's repository by a name the newest word says
     it no longer has (`namedBy`, `holdsName`: the claims and the refusals) is refused there, and so
     is a drop beside an issue the server reads under its key as another repository's
-    (`replacedBeside`), and so is a move or placement the projection shows nowhere because the
-    server refuses it (`Refused`, which `projectMove`, `projectPlacement`, and `projectField`
+    (`replacedBeside`), and so is a write the projection shows nowhere because the server refuses
+    it (`Refused`, which `projectMove`, `projectCreate`, `projectPlacement`, and `projectField`
     answer: a board's settings that do not name the repository, `namesRepo`, whatever its read
-    did, a card not in the column the move goes from, `sentFrom`, an issue the newest read shows
-    archived, `readOnlyReason`, or a sprint the page knows is full, `knownFull` of the counts so
+    did, or that hide a new issue's column, a card not in the column the move goes from,
+    `sentFrom`, a repository the newest read of any of its issues shows archived,
+    `Projecting.archived` by `archivedRepos`, or a sprint the page knows is full, `knownFull` of the counts so
     far, `Projecting.counted`; not one on a board or plan no read shows, nor of an issue no read
     shows once the settings name its repository; a plan whose read of the repository failed takes
     the issue as other reads show it), and every write that rests on any of them. A plan counts
@@ -308,8 +309,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`CachedPlan.unnamed`), else its newest plan's before the writes on their way; and each issue
     it names nowhere that came since, a new issue on its way among them, in its sprint
     (`withUnnamedMoved`). A new issue on its way into a sprint full at its turn shows there, and
-    the writes after it count it in the backlog, where the server saves it
-    (`Projecting.backlogged`, `counted`'s `saved`).
+    the writes after it count it and find it as a neighbour or end in the backlog, where the
+    server saves it (`Projecting.backlogged`, `asSaved`, `counted`'s `saved`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

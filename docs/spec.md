@@ -467,8 +467,9 @@ the board.
     that shows the card, and so does a placement of such an issue. A move or placement of an issue
     of a repository its board no longer reads shows nowhere, also once no read lists the issue, and
     so does a placement from another list into a sprint the page counts full, by its counts as the
-    writes before it leave them, and a move, placement, or estimate of an issue whose repository a
-    newer read shows archived. A repository the
+    writes before it leave them, and a move, placement, or estimate of an issue, or a new issue,
+    of a repository the newest read of any of its issues shows archived, and every write that
+    rests on it. A repository the
     organization renamed since stays on its board under its new name, so a drop beside its issue
     still shows. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board
@@ -1443,7 +1444,8 @@ gives no advice on closing a sprint until a read answers.
   it, "Sprint A is full: a sprint holds at most 200 issues, so an issue must leave it before
   another can join.", and its own issues still move within it. A new issue made into a sprint
   the page knows is full shows there until its answer comes, while every write after it counts it
-  in the backlog, where the server saves it. An issue whose
+  in the backlog, where the server saves it, and a drop beside it in the sprint shows nowhere. An
+  issue whose
   repository later leaves the board stays in the sprint, counts in `unlisted`, and shows again
   when the repository is back on the board. On an unchanged default board of an organization
   with more than 20 repositories, which lists none, a sprint can be added but takes no issues.

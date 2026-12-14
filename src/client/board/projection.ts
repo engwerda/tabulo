@@ -418,6 +418,22 @@ export const newestListings = <
 type Listings = ReturnType<typeof resolveListings>
 
 /**
+ * Whether each repository is archived, by its id, as the newest read that lists any issue of it
+ * has it (`readOnlyReason`): a read gives every issue it lists of a repository that repository's
+ * state, so a newer read of another issue of it says more than an older one of the issue itself.
+ */
+const archivedRepos = (listings: Iterable<NewestCard>) => {
+  const newest = new Map<number, NewestCard>()
+  for (const listing of listings) {
+    const known = newest.get(listing.data.repoId)
+    if (known === undefined || listing.readAt > known.readAt) {
+      newest.set(listing.data.repoId, listing)
+    }
+  }
+  return new Map([...newest].map(([repoId, { data }]) => [repoId, data.readOnlyReason !== null]))
+}
+
+/**
  * An issue as the newest read that lists it has it, when that read landed, and which read it is.
  */
 type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef }
@@ -984,6 +1000,22 @@ type Projecting = {
   readonly counted: (id: string, view: ShownPlan, saved?: boolean) => ShownPlan
   /** The new issues on their way so far that the server puts in the backlog, as their sprint is full. */
   readonly backlogged: Set<string>
+  /**
+   * `card` with its plan as the server will have saved the writes so far: a new issue it puts in
+   * the backlog (`backlogged`) there, as a new plan out of a sprint, though it shows in its sprint
+   * until the server answers.
+   */
+  readonly asSaved: <C extends { readonly key: string; readonly plan: CardPlan | null }>(
+    card: C,
+  ) => C
+  /**
+   * Whether the server takes the repository of `card` as archived, and so refuses every write of
+   * its issues and every new issue in it (403): as the newest read that lists any issue of it has
+   * it (`archivedRepos`), else as `card` says.
+   */
+  readonly archived: (
+    card: Pick<ShownCard, "readOnlyReason"> & { readonly repoId: number | null },
+  ) => boolean
   /** The writes so far that put each issue where it shows. */
   readonly placedBy: Map<string, PlacedBy>
   /** The placements on their way so far that show, each saved in the list it shows its issue in. */
@@ -1186,7 +1218,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   // An issue of another repository that took the name since: the server refuses the move.
   if (isAnswered(card) && card.repoId !== write.repoId) return true
   // The server moves no issue of an archived repository (403).
-  if (card.readOnlyReason !== null) return true
+  if (projecting.archived(card)) return true
   if (sentFrom(write) !== card.column) return true
   const { target } = write.cardMove
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
@@ -1205,14 +1237,16 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
  * ranked among every plan, in the sprint it was made in while the board shows that sprint active
  * so far or its plan lists it planned, as when the member's start of it was refused, since the
  * server puts it in a sprint that is not closed, and placed on every board and plan under the key
- * it shows with until the server answers.
+ * it shows with until the server answers. Answers whether the server refuses it (`Refused`): in a
+ * repository the board's settings do not name or a column they hide (409), or in a repository
+ * archived as the newest read says (403); one on a board no read shows says nothing.
  */
-const projectCreate = (projecting: Projecting, write: CreateWrite) => {
+const projectCreate = (projecting: Projecting, write: CreateWrite): Refused => {
   const madeOn = projecting.boards.get(write.board)
   const { column, repo, title } = write
-  if (madeOn === undefined || !namesRepo(madeOn.board, repo) || !showsColumn(madeOn, column)) {
-    return
-  }
+  if (madeOn === undefined) return false
+  if (!namesRepo(madeOn.board, repo) || !showsColumn(madeOn, column)) return true
+  if (projecting.archived({ repoId: write.repoId, readOnlyReason: null })) return true
   // The server puts it in the sprint the board showed while that sprint is not closed, and in the
   // backlog once it was closed or deleted. The board showed it active when the member made it, so
   // once the board no longer does, a read shows it ended, unless the member's start of it was
@@ -1234,7 +1268,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
     before === undefined
       ? undefined
       : projectedRank(projecting, { key: write.key }, { after: null, before, at: null })
-  if (rank === undefined) return
+  if (rank === undefined) return false
   const card: NewIssueCard = {
     key: write.key,
     repo,
@@ -1263,6 +1297,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
     readOnlyReason: null,
   }
   placeCard(projecting, card, write, true)
+  return false
 }
 
 /**
@@ -1319,20 +1354,26 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
       ? shown
       : undefined)
   if (item === undefined) return false
+  // The server finds the neighbours and ends of the lists as it saved the writes so far, so a new
+  // issue it puts in the backlog is there, though it shows in its sprint (`asSaved`).
+  const saved = projecting.counted(write.board, madeOn, true)
   const place = resolvePlace(
-    madeOn,
+    saved,
     write.placement,
-    (neighbour) => neighbourOf(projecting, made, target, neighbour),
+    (neighbour) => {
+      const card = neighbourOf(projecting, made, target, neighbour)
+      return card === undefined ? undefined : projecting.asSaved(card)
+    },
     item,
   )
   // The server places no closed issue (409 issue_closed), nor one of an archived repository (403).
-  if (place === undefined || item.state === "closed" || item.readOnlyReason !== null) return true
+  if (place === undefined || item.state === "closed" || projecting.archived(item)) return true
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return true
   // A sprint the page knows is full so far takes no issue from another list (400 sprint_full), by
   // its counts as the server counts them so far.
-  const counted = planLists(projecting.counted(write.board, madeOn, true))
+  const counted = planLists(saved)
   if (toSprint !== null && from.sprint !== toSprint && knownFull(counted, toSprint)) return true
   const after = neighbourRanked(projecting, made, write.placement.target, place.afterKey)
   const before = neighbourRanked(projecting, made, write.placement.target, place.beforeKey)
@@ -1381,7 +1422,7 @@ const projectField = (projecting: Projecting, write: FieldWrite): Refused => {
   const known = cards.get(write.key) ?? identities.get(write.key)
   const shows = known !== undefined && sameIssue(known, write)
   // The server plans no issue of an archived repository (403).
-  if (shows && known.readOnlyReason !== null) return true
+  if (shows && projecting.archived(known)) return true
   const plan = shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
   if (plan === null && value === null) return false
@@ -1820,27 +1861,24 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   }
   const cards = new Map<string, ShownCard>(shown)
   const backlogged = new Set<string>()
+  const asSaved = <C extends { readonly key: string; readonly plan: CardPlan | null }>(card: C) =>
+    card.plan !== null && backlogged.has(card.key)
+      ? { ...card, plan: { ...card.plan, sprint: null, listChanges: 0 } }
+      : card
   const counted = (id: string, view: ShownPlan, saved = false) => {
     const read = reads.plans.get(id)?.data
     if (read === undefined) return view
-    const asSaved = (key: string, plan: CardPlan | null | undefined) =>
-      saved && plan != null && backlogged.has(key) ? { ...plan, ...listMoved(plan, null) } : plan
-    const asWritten =
-      saved && view.items.some((item) => backlogged.has(item.key))
-        ? {
-            ...view,
-            items: view.items.map((item) =>
-              backlogged.has(item.key)
-                ? { ...item, plan: asSaved(item.key, item.plan) ?? null }
-                : item,
-            ),
-          }
-        : view
+    const items = saved ? view.items.map(asSaved) : view.items
+    const asWritten = items.some((item, at) => item !== view.items[at]) ? { ...view, items } : view
     const off = withUnlistedOff(asWritten, read, planOf, renamed)
     const before = (issue: IssueIdentity) => newestPlanned.get(identityOf(issue))
-    const planned = (key: string) => asSaved(key, plans.get(key))
+    const planned = (key: string) => {
+      const plan = plans.get(key)
+      return saved && plan != null ? asSaved({ key, plan }).plan : plan
+    }
     return withUnnamedMoved(off, read, cards.values(), planOf, planned, before)
   }
+  const archivedNow = archivedRepos(listings.byIssue.values())
   const projecting: Projecting = {
     plans,
     cards,
@@ -1851,6 +1889,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     lists,
     counted,
     backlogged,
+    asSaved,
+    archived: ({ repoId, readOnlyReason }) =>
+      (repoId === null ? undefined : archivedNow.get(repoId)) ?? readOnlyReason !== null,
     placedBy: new Map(),
     showing,
     ending,
@@ -1900,7 +1941,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     let refuses: Refused = false
     if (write._tag === "Move") refuses = projectMove(projecting, write, made)
-    else if (write._tag === "Create") projectCreate(projecting, write)
+    else if (write._tag === "Create") refuses = projectCreate(projecting, write)
     else if (isFieldWrite(write)) refuses = projectField(projecting, write)
     else if (made._tag === "Place") refuses = projectPlacement(projecting, write, made)
     if (refuses) failed.set(made, new RequestFailed("The server refuses it", 409, undefined))
