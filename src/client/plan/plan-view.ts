@@ -509,8 +509,8 @@ const placedItemPlan = (
   place: PlannedPlace,
   toSprint: number | null,
   find: FindIssue,
+  moved: ShownCard | undefined = plan.items.find((item) => item.key === place.key),
 ): CardPlan | undefined => {
-  const moved = plan.items.find((item) => item.key === place.key)
   if (moved === undefined) return undefined
   const neighbour = (key: string | null) => {
     if (key === null) return null
@@ -565,6 +565,7 @@ export const resolvePlace = (
   plan: ShownPlan,
   { key, toSprint, target }: Placement,
   find: FindIssue = (named) => plan.items.find((item) => item.key === named),
+  moved?: ShownCard,
 ): PlannedPlace | undefined => {
   if (!takesPlacement(plan, toSprint)) return undefined
   const others = () => listOf(plan.items, toSprint).filter((item) => item.key !== key)
@@ -574,7 +575,7 @@ export const resolvePlace = (
       : target.end === "top"
         ? { key, afterKey: null, beforeKey: others()[0]?.key ?? null }
         : { key, afterKey: others().at(-1)?.key ?? null, beforeKey: null }
-  return placedItemPlan(plan, place, toSprint, find) === undefined ? undefined : place
+  return placedItemPlan(plan, place, toSprint, find, moved) === undefined ? undefined : place
 }
 
 /** The plan with the server's answer to a placement, or a placement's plan, by key. */

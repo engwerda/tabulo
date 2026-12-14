@@ -296,9 +296,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     is a drop beside an issue the server reads under its key as another repository's
     (`replacedBeside`), and so is a move or placement the projection shows nowhere because the
     server refuses it (`Refused`, which `projectMove` and `projectPlacement` answer: a board's
-    settings that do not name the repository, `namesRepo`, whatever its read did, or a card not in
-    the column the move goes from, `sentFrom`; not one of a card or plan no read shows), and every
-    write that rests on any of them.
+    settings that do not name the repository, `namesRepo`, whatever its read did, a card not in
+    the column the move goes from, `sentFrom`, or a sprint the page counts full, `sprintIssues`;
+    not one on a board or plan no read shows, nor of an issue no read shows once the settings name
+    its repository; a plan whose read of the repository failed takes the issue as other reads show
+    it), and every write that rests on any of them.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

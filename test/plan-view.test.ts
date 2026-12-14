@@ -102,16 +102,20 @@ import {
   withBoardCard,
 } from "../src/client/plan/plan-view.ts"
 import {
+  type BacklogPlace,
   type Board,
   type BoardCard,
   type CardPlan,
   type IdentityKey,
+  type InList,
   identityKey,
   MAX_SPRINT_HISTORY,
+  MAX_SPRINT_ISSUES,
   type Plan,
   type PlanItem,
   type Sprint,
 } from "../src/shared/api.ts"
+import { rankBetween } from "../src/shared/card-order.ts"
 import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
@@ -746,6 +750,91 @@ describe("queuedPlans and resolvePlace", () => {
       afterKey: "acme/api#3",
       beforeKey: null,
     })
+  })
+})
+
+describe("a placement into a sprint the page counts full", () => {
+  const SPRINT: Sprint = {
+    id: 7,
+    board: "default",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-13",
+    state: "planned",
+    version: 1,
+    done: null,
+  }
+  // Sprint 7 holds as many issues as a sprint holds, all of them listed; api#1 and api#2 are in
+  // the backlog.
+  const ranks: Array<string> = []
+  for (let index = 0; index < MAX_SPRINT_ISSUES; index++) {
+    ranks.push(rankBetween(ranks.at(-1) ?? "a3", null, "V") ?? "")
+  }
+  const inSprint = ranks.map((rank, index) => item(100 + index, planned(rank, { sprint: 7 })))
+  const base = planOf([item(1, planned("a1")), item(2, planned("a2")), ...inSprint])
+  const read = { data: { ...base, sprints: [SPRINT], unlisted: { 7: 0 } }, readAt: 1 }
+  const visible = new Map(
+    read.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
+  )
+  const placementOf = (
+    number: number,
+    from: InList,
+    target: BacklogPlace,
+    ahead: Ahead = { ...NOTHING_AHEAD, read: visible },
+  ) =>
+    madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: read.data.items.find((each) => each.number === number) as PlanItem,
+        sprints: [],
+        from: [from],
+        placement: { key: `acme/api#${number}`, toSprint: 7, target },
+      },
+      ahead,
+    )
+  const viewsOf = (pending: ReadonlyArray<PlaceWrite>) =>
+    project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+        owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending },
+    )
+
+  it("shows nowhere one from the backlog, nor a drop that rests on it", () => {
+    // Round 128: the server answers 400 sprint_full, and the page then does not send the drop
+    // beside the issue (`NeighbourNotSaved`).
+    const first = placementOf(2, { sprint: null, listChanges: 0 }, { _tag: "End", end: "top" })
+    const resting = placementOf(
+      1,
+      { sprint: null, listChanges: 0 },
+      { _tag: "Between", afterKey: "acme/api#2", beforeKey: null, afterRepoId: testRepoId("api") },
+      {
+        ...NOTHING_AHEAD,
+        writes: [first],
+        placedBy: new Map([["acme/api#2", { rank: first }]]),
+        read: visible,
+      },
+    )
+    const views = viewsOf([first, resting])
+
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+  })
+
+  it("shows one of its own issues moving within it", () => {
+    const within = placementOf(100, { sprint: 7, listChanges: 1 }, { _tag: "End", end: "bottom" })
+    const views = viewsOf([within])
+
+    expect(views.placedBy.get("acme/api#100")?.rank).toBe(within)
+    expect(keys(planLists(views.plans.get("default") as Plan).planned[0]?.items ?? []).at(-1)).toBe(
+      "acme/api#100",
+    )
   })
 })
 

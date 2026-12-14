@@ -1778,6 +1778,28 @@ describe("Retry of a write whose issue no page shows", () => {
     expect(column(await client.fetchBoard(web))).toEqual(["web#57"])
   })
 
+  it("shows a placement on another board that shows the issue while its plan failed to read its repository", async () => {
+    // Round 128: the placement's plan read web as it failed to list; the projection showed the
+    // placement nowhere, though the server places web#57 once web lists again.
+    const { client, outage, boardOver } = await outageSession()
+    const scope = await boardOver("Delivery scope", ["api", "web"])
+    await client.readBoard("default")
+    await client.readPlan(scope)
+    client.place(scope, {
+      key: "acme/web#57",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    expect(column(client.views().boards.get("default"))).toEqual(["api#1", "web#57", "api#2"])
+    outage(true)
+    await client.readPlan(scope)
+    outage(false)
+
+    expect(column(client.views().boards.get("default"))).toEqual(["api#1", "web#57", "api#2"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(await client.fetchBoard("default"))).toEqual(["api#1", "web#57", "api#2"])
+  })
+
   it("offers no Retry of a placement Tabulo answered 503, which a gateway may answer after a save", async () => {
     const { client, outage } = await outageSession()
     await client.readPlan("default")
@@ -3138,6 +3160,58 @@ describe("a move beside an issue that another board's read shows in another colu
     expect(await client.step()).toMatchObject({
       status: "rejected",
       reason: expect.any(MoveSkipped),
+    })
+  })
+})
+
+describe("a move of a card no read lists any more, of a repository a newer read of its board's settings took off", () => {
+  it("shows no drop that rests on it", async () => {
+    // Round 128: a move of web#1 between api#1 and api#2, and a drop of api#3 between web#1 and
+    // api#2, which rests on it, waited while someone took web off the board, which a read since
+    // shows. No read lists web#1, so the projection said nothing of the move, and showed the drop
+    // beside the copy it kept, though the server refuses the move (off_board) and the page then
+    // does not send the drop.
+    const { client, ok, order, boardOver } = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#1", "acme/api#2"])
+    const scope = await boardOver("Delivery scope", ["api", "web"])
+    const { board } = await client.readBoard(scope)
+    client.move(scope, {
+      key: "acme/web#1",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    client.move(scope, {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/api#2" },
+    })
+    expect(column(client.views().boards.get(scope))).toEqual(["api#1", "web#1", "api#3", "api#2"])
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readBoard(scope)
+
+    expect(layout(client.views().boards.get(scope))).toEqual({
+      todo: ["api#1", "api#2"],
+      [REVIEW]: ["api#3"],
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "off_board" },
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(NeighbourNotSaved),
     })
   })
 })

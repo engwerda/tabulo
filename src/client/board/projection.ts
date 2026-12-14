@@ -7,6 +7,7 @@ import {
   type IssueIdentity,
   laterPlan,
   listMoved,
+  MAX_SPRINT_ISSUES,
   type MovePlace,
   planList,
   type SavedBoard,
@@ -23,8 +24,10 @@ import {
   compareSprints,
   listsCard,
   placedPlan,
+  planLists,
   resolvePlace,
   type ShownPlan,
+  sprintIssues,
   withBoardCard,
   withBoardCards,
   withLeftCounted,
@@ -622,22 +625,27 @@ type KeptCard = SeenCard & {
  * Whether the member lost read access to the repository of the issue `kept` since its write kept
  * it: a read of the board the write was made on, or of its plan, sent after the issue's read came,
  * under the settings version the page showed then (`seenOn`), no longer names the repository, which those
- * settings named. A save that took the repository off the board changes the version, and the server
+ * settings named, by the name they named or the one it took since, nor read it (`readRepos`). A save that took the repository off the board changes the version, and the server
  * still reads the issue then. This decides only whether the drop shows while it waits: the server
  * may still take a drop beside an issue of a repository a board whose settings were never saved no
  * longer names, as an archived one, and no write names a list by whether its drop showed.
  */
 const accessLost = (reads: OrgReads, { data, readAt, landedAt = readAt, by }: KeptCard) => {
   const seen = by.seenOn
-  const repo = data.repo.toLowerCase()
-  const names = (repos: ReadonlyArray<string>) => repos.some((each) => each.toLowerCase() === repo)
-  if (seen === undefined || !names(seen.repos)) return false
+  const names = (repos: ReadonlyArray<string>, repo: string | null | undefined) =>
+    repo != null && repos.some((each) => each.toLowerCase() === repo.toLowerCase())
+  if (seen === undefined || !names(seen.repos, data.repo)) return false
+  // A repository the organization renamed since is still the board's under its new name, as the
+  // read that lists its issues or the newest claim says, whose old name Forgejo redirects.
+  const renamed = data.repoId === null ? undefined : reads.owners.byRepo.get(data.repoId)?.name
   return [reads.boards.get(by.board), reads.plans.get(by.board)].some(
     (read) =>
       read !== undefined &&
       read.readAt > landedAt &&
       read.data.board.version === seen.version &&
-      !names(read.data.board.repos),
+      !names(read.data.board.repos, data.repo) &&
+      !names(read.data.board.repos, renamed) &&
+      !read.data.readRepos.some((each) => each.repoId === data.repoId),
   )
 }
 
@@ -1153,18 +1161,20 @@ const showsColumn = (board: ShownBoard, column: string) =>
  * from another column than the card is in so far shows nowhere: the server refuses it, as when
  * someone moved or closed the card since. `made` is the move as the member made it, which put the
  * card there. Answers whether the server refuses it (`Refused`), so that no write that rests on it
- * shows either; one of a card or on a board no read shows says nothing, since the page cannot
- * tell.
+ * shows either; one on a board no read shows says nothing, and so does one of a card no read shows,
+ * once the board's settings name its repository and show the column it goes to, since the page
+ * cannot tell.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): Refused => {
   const { plans, boards, cards } = projecting
   const madeOn = boards.get(write.board)
   const card = cards.get(write.cardMove.key)
-  if (madeOn === undefined || card === undefined) return false
-  if (!namesRepo(madeOn.board, card.repo)) return true
+  if (madeOn === undefined) return false
+  if (!namesRepo(madeOn.board, write.repo)) return true
+  if (!showsColumn(madeOn, write.cardMove.toColumn)) return true
+  if (card === undefined) return false
   // An issue of another repository that took the name since: the server refuses the move.
   if (isAnswered(card) && card.repoId !== write.repoId) return true
-  if (!showsColumn(madeOn, write.cardMove.toColumn)) return true
   if (sentFrom(write) !== card.column) return true
   const { target } = write.cardMove
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
@@ -1265,29 +1275,43 @@ const placePlan = (
  * may leave the issue in (`placedFrom`), each as it ends so far (`endsAs`), as many as its request
  * names (`namedLists`), so one from another list than the issue is in so far on the plan it was
  * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so
- * far, which a Retry may still name. Answers whether the server refuses it (`Refused`); one on a
- * plan no read shows, or of an issue its plan does not list as the member placed it while its
- * settings name its repository, says nothing.
+ * far, which a Retry may still name, one of a repository the plan's settings no longer name, and
+ * one from another list into a sprint the page counts full (`sprintIssues`). A plan whose read of
+ * the issue's repository failed lists none of its issues, so the issue as the other reads show it
+ * stands in there. Answers whether the server refuses it (`Refused`); one on a plan no read shows,
+ * or of an issue no read shows as the member placed it, says nothing.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite): Refused => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
-  // The issue the member placed, which the key may no longer name, as once another repository took
-  // the name of its own, which the claims say (`namedBy`).
-  const item = madeOn?.items.find(
-    (each) => each.key === write.placement.key && sameIssue(each, write.shown),
-  )
   if (madeOn === undefined) return false
-  // A plan whose read of the issue's repository failed lists none of its issues, which the server
-  // still places; one whose settings no longer name it, the server refuses (409 off_board).
-  if (item === undefined) return !namesRepo(madeOn.board, write.shown.repo)
-  const place = resolvePlace(madeOn, write.placement, (key) =>
-    neighbourOf(projecting, made, write.placement.target, key),
+  const { key, toSprint, target } = write.placement
+  // The server refuses an issue of a repository the plan's settings no longer name (409 off_board).
+  if (!namesRepo(madeOn.board, write.shown.repo)) return true
+  // The issue the member placed, which the key may no longer name, as once another repository took
+  // the name of its own, which the claims say (`namedBy`). A plan whose read of its repository
+  // failed lists none of its issues, which the server still places, so the issue as the other reads
+  // show it stands in, though that plan still shows none of them.
+  const shown = cards.get(key)
+  const item =
+    madeOn.items.find((each) => each.key === key && sameIssue(each, write.shown)) ??
+    (shown !== undefined && sameIssue(shown, write.shown) && !readsRepo(madeOn, write.shown.repo)
+      ? shown
+      : undefined)
+  if (item === undefined) return false
+  const place = resolvePlace(
+    madeOn,
+    write.placement,
+    (neighbour) => neighbourOf(projecting, made, target, neighbour),
+    item,
   )
   if (place === undefined || item.state === "closed") return true
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return true
+  // A sprint the page counts full so far takes no issue from another list (400 sprint_full).
+  const holds = toSprint === null ? null : sprintIssues(planLists(madeOn), toSprint)
+  if (from.sprint !== toSprint && holds !== null && holds >= MAX_SPRINT_ISSUES) return true
   const after = neighbourRanked(projecting, made, write.placement.target, place.afterKey)
   const before = neighbourRanked(projecting, made, write.placement.target, place.beforeKey)
   if (after === undefined || before === undefined) return true

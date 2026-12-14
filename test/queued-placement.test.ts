@@ -3660,6 +3660,34 @@ describe("two reads of one view on their way together", () => {
   })
 })
 
+describe("a drop beside an issue whose repository the organization renamed since, which a newer plan read lists", () => {
+  it("shows the drop where the server puts it", async () => {
+    // Round 128: the default board, whose settings were never saved, reads every repository of the
+    // organization, so its plan read after web was renamed site names site. The drop's copy of
+    // web#9 took that for lost access, though the read lists site#9 and the server reads web#9 at
+    // its old name, which Forgejo redirects.
+    const { post, cookies, forgejo } = await session()
+    for (const [repo, number] of [
+      ["web", 9],
+      ["api", 2],
+    ] as const) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, null))).status).toBe(200)
+    }
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    const drop = client.place("default", {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#2" },
+    })
+    forgejo.renameRepo("acme", "web", "site")
+    await client.readPlan("default")
+
+    expect(client.views().placedBy.get("acme/api#1")?.rank).toBe(drop)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+  })
+})
+
 describe("a drop beside an issue whose repository's name a refusal said another repository took", () => {
   it("shows it nowhere once the server refused an estimate of that repository's issue so", async () => {
     // Round 122: an estimate of web#9 came back 409 issue_replaced while a drop beside web#9 waited
