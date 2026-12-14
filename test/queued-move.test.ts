@@ -5012,7 +5012,9 @@ describe("a new issue on its way, which has no number yet", () => {
     ])
 
     // Previous from api#1, the column's first card with a number, has nowhere to go.
-    const steps = panelCards(cards, "acme/api#1", () => true).map((card) => short(card.key))
+    const steps = panelCards(cards, { key: "acme/api#1", repoId: API }, () => true).map((card) =>
+      short(card.key),
+    )
     expect(steps).toEqual(["api#1", "api#2"])
     const fresh = cards.find((card) => card.key === created.key)
     expect(fresh === undefined ? undefined : cardName(fresh)).toBe("the new issue “Ship it”")

@@ -6,6 +6,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import type { NameOwners } from "./projection.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
@@ -324,19 +325,63 @@ export const panelCard = (
 }
 
 /**
- * The cards the issue panel's previous and next step through for the open card `key`: its
+ * Whether the board's read failed to load the repository of the panel's card `ref` (`failedRepos`),
+ * which keeps the panel open until a read loads it: the repository `repoId` that the address names,
+ * under the name the newest claim gives it (`NameOwners.byRepo`), as the panel follows the issue
+ * through a rename; or under the reference's name when no claim names that repository. One the
+ * claims put in another organization failed on no board of this one.
+ */
+export const panelRepoFailed = (
+  failedRepos: Board["failedRepos"],
+  owners: NameOwners,
+  ref: string,
+  repoId: number | undefined,
+) => {
+  const claim = repoId === undefined ? undefined : owners.byRepo.get(repoId)
+  const repo = claim === undefined ? ref.slice(0, ref.lastIndexOf("#")).toLowerCase() : claim.name
+  return repo !== null && failedRepos.some((failure) => failure.repo.toLowerCase() === repo)
+}
+
+/**
+ * The card the panel of `ref` shows on `board` (`panelCard`). A read that failed to load the card's
+ * repository (`panelRepoFailed`) lists none of its cards, so the panel keeps `kept`, the card it
+ * last showed, when that is the issue `ref` and `repoId` name: it stays open, focus and all, until
+ * a read loads the repository again. `kept` says it shows that card, which the board does not
+ * have to move, so its Status does not offer a move.
+ */
+export const panelCardNow = (
+  board: ShownBoard,
+  owners: NameOwners,
+  ref: string,
+  repoId: number | undefined,
+  kept: BoardCard | undefined,
+) => {
+  const found = panelCard(board.cards, ref, repoId)
+  const keeps =
+    found.card === undefined &&
+    !found.replaced &&
+    kept !== undefined &&
+    panelCard([kept], ref, repoId).card !== undefined &&
+    panelRepoFailed(board.failedRepos, owners, ref, repoId)
+  return keeps ? { card: kept, replaced: false, kept: true } : { ...found, kept: false }
+}
+
+/**
+ * The cards the issue panel's previous and next step through for the open card `shown`: its
  * column's cards that the filters show, in order, with the open card among them even when the
- * filters hide it, and no new issue on its way, which nothing opens.
+ * filters hide it, and no new issue on its way, which nothing opens. None when `cards` does not
+ * have that issue, by its repository's id, as when the panel keeps a card a read failed to load
+ * (`panelCardNow`), whatever card `cards` has under its key.
  */
 export const panelCards = (
   cards: ReadonlyArray<ShownCard>,
-  key: string,
+  shown: Pick<BoardCard, "key" | "repoId">,
   visible: (card: ShownCard) => boolean,
 ) => {
-  const open = cards.find((card) => card.key === key)
+  const open = cards.find((card) => card.key === shown.key && card.repoId === shown.repoId)
   if (open === undefined) return []
   return columnCards(cards, open.column).filter(
-    (card) => !isNewIssue(card.key) && (visible(card) || card.key === key),
+    (card) => !isNewIssue(card.key) && (visible(card) || card === open),
   )
 }
 

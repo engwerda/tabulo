@@ -17,6 +17,9 @@ import {
   nextHold,
   nextSeen,
   panelCard,
+  panelCardNow,
+  panelCards,
+  panelRepoFailed,
   type ShownBoard,
   shownSprint,
   shownThrough,
@@ -715,6 +718,69 @@ describe("the card the board's panel shows", () => {
     expect(panelMountKey(replacement)).not.toBe(panelMountKey(first))
     // An address without the repository's id knows no issue by it.
     expect(panelCard([renamed], "api#2", undefined)).toEqual({ card: undefined, replaced: false })
+  })
+
+  it("keeps the panel of a renamed repository's card open while its new name fails to load", () => {
+    // The address names web#9 of web's id; a read listed the repository as api, and the next read
+    // failed to load api.
+    const web = testRepoId("web")
+    const renamed = withNameClaims(NO_NAME_CLAIMS, [{ repo: "API", repoId: web }], 1)
+    const failed = (repo: string) => [{ repo, message: "Forgejo answered 502" }]
+
+    expect(panelRepoFailed(failed("api"), renamed, "web#9", web)).toBe(true)
+    expect(panelRepoFailed(failed("web"), renamed, "web#9", web)).toBe(false)
+    // With no claim of the repository, or no id in the address, the reference's name decides.
+    expect(panelRepoFailed(failed("Web"), NO_NAME_CLAIMS, "web#9", web)).toBe(true)
+    expect(panelRepoFailed(failed("web"), renamed, "web#9", undefined)).toBe(true)
+    // A repository transferred to another organization fails on no board of this one.
+    const gone = withNameClaims(NO_NAME_CLAIMS, [{ repo: null, repoId: web }], 1)
+    expect(panelRepoFailed(failed("web"), gone, "web#9", web)).toBe(false)
+  })
+
+  it("keeps the panel's card while a read fails to load its repository, under its newest name", () => {
+    // The address names api#2 of api's id; a read listed the repository as core, and the next read
+    // failed to load core, so it lists none of its cards.
+    const api = testRepoId("api")
+    const renamed = { ...card(2, "todo", "a1"), key: "acme/core#2", repo: "core" }
+    const claims = withNameClaims(NO_NAME_CLAIMS, [{ repo: "core", repoId: api }], 1)
+    const failed = (repo: string): Board => ({
+      ...held,
+      cards: [],
+      failedRepos: [{ repo, message: "Forgejo answered 502" }],
+      readRepos: [],
+    })
+
+    expect(panelCardNow(failed("core"), claims, "api#2", api, renamed)).toEqual({
+      card: renamed,
+      replaced: false,
+      kept: true,
+    })
+    // Another repository's failure, a read that loads the repository without the issue, or an
+    // address that names another issue keeps nothing.
+    expect(panelCardNow(failed("web"), claims, "api#2", api, renamed).card).toBeUndefined()
+    expect(panelCardNow({ ...held, cards: [] }, claims, "api#2", api, renamed).card).toBeUndefined()
+    expect(panelCardNow(failed("core"), claims, "api#3", api, renamed).card).toBeUndefined()
+    // A read that lists the issue shows it as that read lists it.
+    expect(panelCardNow(held, claims, "api#2", api, renamed)).toEqual({
+      card: held.cards[1],
+      replaced: false,
+      kept: false,
+    })
+    // The panel steps through no column of a board that lists another repository's issue under
+    // its key, while it keeps its own.
+    const other = { ...renamed, repoId: 99 }
+    const keptOver = { ...failed("lib"), cards: [other, card(3, "todo", "a2")] }
+    const libClaims = withNameClaims(claims, [{ repo: "lib", repoId: api }], 2)
+    expect(panelCardNow(keptOver, libClaims, "api#2", api, renamed)).toMatchObject({
+      card: renamed,
+      kept: true,
+    })
+    expect(panelCards(keptOver.cards, renamed, () => true)).toEqual([])
+    expect(panelCards(keptOver.cards, other, () => true)).toEqual(keptOver.cards)
+    // A read that lists another repository's issue under the key keeps nothing either.
+    expect(
+      panelCardNow({ ...failed("core"), cards: [other] }, claims, "core#2", api, renamed),
+    ).toEqual({ card: undefined, replaced: true, kept: false })
   })
 
   it("takes a held card's name as taken once a newer claim names another repository", () => {

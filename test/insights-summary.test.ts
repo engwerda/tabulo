@@ -8,7 +8,9 @@ import {
   labelStride,
   niceTicks,
 } from "../src/client/charts/scale.ts"
+import { boardCardHref } from "../src/client/epics/epics-view.ts"
 import {
+  attentionCard,
   attentionPage,
   formatWindowStart,
   insightsSummary,
@@ -171,6 +173,23 @@ describe("an attention item's Forgejo page", () => {
       url: "https://forgejo.example/acme/web/issues/9",
     })
     expect(attentionPage(insights.attention[0] ?? idle).number).toBeNull()
+  })
+
+  it("opens a card on a board that shows its repository, but none once a transfer moved it to another owner", () => {
+    const design = { id: "design", repos: ["web"] }
+    const onBoard = (item: typeof idle | typeof moved) => {
+      const card = attentionCard(item)
+      return card === null ? null : boardCardHref("acme", design, { ...card, state: "open" })
+    }
+    // web moved to the organization other before insights read it, so the read named it other/web.
+    const moved = {
+      ...idle,
+      fullName: "other/web",
+      url: "https://forgejo.example/other/web/issues/9",
+    } as const
+    expect(onBoard(idle)).toBe(`/board/acme/design?card=web%239&cardRepo=${testRepoId("web")}`)
+    expect(onBoard(moved)).toBeNull()
+    expect(attentionCard({ ...idle, kind: "stale_pull" })).toBeNull()
   })
 
   it("links nothing once a panel's read says another repository took the name it was transferred to", async () => {

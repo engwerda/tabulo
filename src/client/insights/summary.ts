@@ -77,6 +77,16 @@ export const incompleteNotice = (incomplete: ReadonlyArray<IncompleteListing>) =
 export const attentionPage = (item: AttentionItem): ForgejoPage =>
   forgejoPage(item.fullName, { repoId: item.repoId, number: item.number, url: item.url })
 
+/**
+ * The board card an attention item names: an idle issue's, by its repository's name as the read
+ * that built its address answered it (`fullName`), so a repository transferred to another owner
+ * names no card on this organization's boards. Other items name none.
+ */
+export const attentionCard = (item: AttentionItem) =>
+  item.kind === "stale_issue" && item.number !== null
+    ? { repo: item.fullName, repoId: item.repoId, number: item.number }
+    : null
+
 /** A repository's own Forgejo page, by its name as the read that built its address answered it. */
 export const repoPage = (repo: RepoInsight): ForgejoPage =>
   forgejoPage(repo.fullName, { repoId: repo.repoId, number: null, url: repo.url })

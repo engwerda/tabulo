@@ -29,6 +29,7 @@ import {
   planWindowStart,
   sprintListedSince,
 } from "../shared/closed-window.ts"
+import { issuePageBase } from "../shared/forgejo-address.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -436,7 +437,7 @@ const parseLogin = (value: string) =>
     : Effect.fail(new BoardRequestInvalid({ message: "login is not a valid login" }))
 
 const ISSUE_NUMBER = /^[1-9][0-9]{0,9}$/
-const REPO_ID = /^[1-9][0-9]{0,14}$/
+const REPO_ID = /^[1-9][0-9]*$/
 
 /** The repository a request names. */
 export const parseRepoQuery = (org: string | undefined, repo: string | undefined) =>
@@ -472,10 +473,13 @@ export const parseCardQuery = (
     } satisfies CardQuery
   })
 
-const parseRepoId = (repoId: string | undefined) =>
-  repoId !== undefined && REPO_ID.test(repoId)
-    ? Effect.succeed(Number(repoId))
+/** A repository's Forgejo id: a positive integer up to the largest safe one, as `Schema.Int` reads. */
+const parseRepoId = (repoId: string | undefined) => {
+  const id = repoId !== undefined && REPO_ID.test(repoId) ? Number(repoId) : Number.NaN
+  return Number.isSafeInteger(id)
+    ? Effect.succeed(id)
     : Effect.fail(new BoardRequestInvalid({ message: "repoId is not a repository id" }))
+}
 
 /**
  * A repository a panel reads: by its name, and the Forgejo id of the repository the member saw,
@@ -1150,21 +1154,32 @@ const sharingNames = (named: Iterable<readonly [string, number]>) => {
 }
 
 /**
- * `pull` under the name its repository has now, `repo`, or nothing when its link's path does not end
- * in its repository's name and number, as Forgejo's links do, wherever Forgejo is served, or the
- * link is not an HTTP one or has a query or fragment.
+ * `pull` under the name its repository has now, `repo`, or nothing when its link is not its own
+ * page by its repository's name and number, as Forgejo's links are, wherever Forgejo is served,
+ * read as the parser reads one (`issuePageBase`), or the link is not an HTTP one or has a query or
+ * fragment. Its link keeps the path before that page's and names the number as Forgejo writes it.
  */
 const namedAs = (pull: CardPullRequest, repo: ForgejoRepo): CardPullRequest | undefined => {
   // A link that ends in `?` or `#` has an empty query or fragment, which `URL` does not tell apart.
   const parsed = URL.canParse(pull.url) && !/[?#]/.test(pull.url) ? new URL(pull.url) : undefined
   // Only a hierarchical URL's path can be set; an opaque one, as `custom:acme/web`, keeps its own.
   const url = parsed?.protocol === "https:" || parsed?.protocol === "http:" ? parsed : undefined
-  const tail = `/${pull.repo}/pulls/${pull.number}`.toLowerCase()
-  const at = (url?.pathname.length ?? 0) - tail.length
-  if (url === undefined || at < 0 || url.pathname.slice(at).toLowerCase() !== tail) {
+  const [linkOwner = "", linkName = ""] = pull.repo.split("/")
+  if (
+    url === undefined ||
+    issuePageBase(url.href, linkOwner, linkName, "pulls", pull.number) === null
+  ) {
     return undefined
   }
-  url.pathname = `${url.pathname.slice(0, at)}/${repo.full_name}/pulls/${pull.number}`
+  // The path before the page's four segments, owner, name, `pulls`, and number, as it is written.
+  const segments = url.pathname.split("/")
+  let cut = segments.length
+  let found = 0
+  while (found < 4 && cut > 0) {
+    cut -= 1
+    if (segments[cut] !== "") found += 1
+  }
+  url.pathname = `${segments.slice(0, cut).join("/")}/${repo.full_name}/pulls/${pull.number}`
   const [owner = "", name = ""] = repo.full_name.split("/")
   return { ...pull, key: cardKey(owner, name, pull.number), repo: repo.full_name, url: url.href }
 }

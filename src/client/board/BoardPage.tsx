@@ -93,7 +93,9 @@ import {
   ME,
   matchesFilters,
   panelCard,
+  panelCardNow,
   panelCards,
+  panelRepoFailed,
   readFilters,
   type ShownBoard,
   type ShownCard,
@@ -510,12 +512,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     )
 
   /**
-   * Puts a card first in another column, before its first planned card whether or not a filter
-   * hides it, as a new issue goes, so it shows first in every view.
+   * Puts a card first in another column, from its menu or panel, before its first planned card
+   * whether or not a filter hides it, as a new issue goes, so it shows first in every view. The
+   * move names the card the member chose it on (`picked`), as a drag does, so the server refuses
+   * it once the board has another repository's issue under its key.
    */
   const moveToTop = (card: ShownCard, toColumn: string) => {
     if (toColumn === card.column) return
-    startMove({ key: card.key, toColumn, target: { _tag: "End", end: "top" } })
+    const top = { key: card.key, toColumn, target: { _tag: "End", end: "top" } } as const
+    startMove(top, isAnswered(card) ? card : undefined)
   }
 
   /**
@@ -700,12 +705,15 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const unloaded = unloadedColumns(data, shownRead)
 
   // The open card stays the issue of the repository the address names, which an address that names
-  // none gets once it shows the card.
+  // none gets once it shows the card, and stays open while a read fails to load its repository.
   const panelRepoId = cardRepoId(params)
-  const selectedCard =
+  const keptPanel = useRef<BoardCard | undefined>(undefined)
+  const panelNow =
     selectedRef === null || data === undefined
       ? undefined
-      : panelCard(data.cards, selectedRef, panelRepoId).card
+      : panelCardNow(data, views.owners, selectedRef, panelRepoId, keptPanel.current)
+  const selectedCard = panelNow?.card
+  keptPanel.current = selectedCard
   const shownRepoId = selectedCard?.repoId
   // A card's Forgejo address (`forgejoUrl`): none once the newest claim of its name, as a held board
   // shows a card under a name a newer read read as another repository's, names another repository;
@@ -740,11 +748,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
-      : panelCards(data.cards, selectedCard.key, visible)
+      : panelCards(data.cards, selectedCard, visible)
+  // The open card's place among them, and the key the columns mark it by: none when the board does
+  // not have the panel's issue, whatever card it has under its key.
   const selectedIndex =
     selectedCard === undefined
       ? -1
-      : selectedColumn.findIndex((card) => card.key === selectedCard.key)
+      : selectedColumn.findIndex(
+          (card) => card.key === selectedCard.key && card.repoId === selectedCard.repoId,
+        )
+  const selectedKey = selectedIndex === -1 ? null : (selectedCard?.key ?? null)
   const step = (offset: -1 | 1) => {
     const target = selectedColumn[selectedIndex + offset]
     if (target !== undefined) setCardParam(target, true)
@@ -864,8 +877,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return
     }
     // A repository that failed to load this time keeps its card open until it loads again.
-    const repo = selectedRef.split("#")[0]?.toLowerCase()
-    if (live.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return
+    if (panelRepoFailed(live.failedRepos, views.owners, selectedRef, panelRepoId)) return
     toast({
       tone: "warning",
       title: `${selectedRef} is not on this board`,
@@ -1415,7 +1427,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   visible={visible}
                   hidden={filtered ? "filters" : sprint !== null ? "sprint" : null}
                   viewer={viewer.login}
-                  selectedKey={selectedCard?.key ?? null}
+                  selectedKey={selectedKey}
                   collapsed={collapsed}
                   onToggleCollapsed={toggleCollapsed}
                   composing={canCreate ? composing : null}
@@ -1452,7 +1464,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               card={selectedCard}
               columns={data.columns}
               viewer={viewer.login}
-              movable={data.viewerCanArrange && selectedCard.readOnlyReason === null}
+              movable={
+                data.viewerCanArrange &&
+                selectedCard.readOnlyReason === null &&
+                panelNow?.kept !== true
+              }
               position={{
                 index: selectedIndex,
                 count: selectedColumn.length,

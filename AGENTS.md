@@ -467,8 +467,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   view its links open, so switching boards stays on the page.
 - `src/client/board/use-held-board.ts` wires the hold into `BoardPage`. Writes build from the
   projection (`orgViews`), not a held board, but a move's `fromColumn` and `repoId` from the shown
-  board, and a drag's `repoId` from the card it picked up at the press, and its `fromColumn` too
-  when the board shows another repository's issue under the key (`pickCard`, `seenFrom`), so
+  board, and a drag's `repoId` from the card it picked up at the press, a card menu's or panel's
+  from the card it was chosen on, and its `fromColumn` too when the board shows another
+  repository's issue under the key (`pickCard`, `seenFrom`), so
   the server refuses a move
   made on a stale layout or of an issue another repository's replaced under its key. Cards mount by
   `cardMountKey`, and every issue panel, the card panel's included, and its comment box by

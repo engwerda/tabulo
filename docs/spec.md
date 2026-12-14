@@ -681,7 +681,13 @@ the board.
   address named the card lists the name only as another repository's issue, as after a rename,
   and no write of the member's is on its way, the details close with a notice ("web#9 is now
   another issue"); a cached board that does not list the issue reads itself again before it says
-  so. The board as it is now decides, not as the page holds it while the member uses it. Logins cannot contain `@`; a milestone titled `@none` cannot be
+  so. When such a read does not list the issue at all, the details close with a notice that it is
+  not on this board, unless the read failed to load its repository: the one `cardRepo` names, under
+  the newest name the server gave it this session (`panelRepoFailed`), else the address's name.
+  The details then stay open on the card as they last showed it (`panelCardNow`), with no move,
+  previous, or next offered, and the board marks no card as open, since it does not have the card,
+  whatever card it lists under its key (`panelCards`).
+  The board as it is now decides, not as the page holds it while the member uses it. Logins cannot contain `@`; a milestone titled `@none` cannot be
   chosen by name.
 
 | Endpoint | Result |
@@ -1019,11 +1025,12 @@ see. Each entry of `pullRequests` is `{ key, repo, repoId, number, title, url, s
   references closes, and otherwise as its latest reference has it. Entries are told apart by
   `repoId` and number, so the pull requests of two repositories that held one name while the
   timeline was read keep one entry each. Tabulo names each pull request, key and link, as its
-  repository is named now, changing only the repository's name before `/pulls/` in the link: the
-  issue's own repository as Tabulo read it after the timeline, and each other one read by its id.
-  A pull request whose repository Tabulo did not read, or that read does not answer, or whose
-  link is not an `http` or `https` one, or has a path that does not end in its repository's name,
-  `/pulls/`, and its number, or has a query or fragment, leaves the list, and so do those of two
+  repository is named now, changing only the repository's name before `/pulls/` in the link, and
+  writing its number as Forgejo does: the issue's own repository as Tabulo read it after the
+  timeline, and each other one read by its id. A pull request whose repository Tabulo did not
+  read, or that read does not answer, or whose link is not an `http` or `https` one, or has a path
+  that does not end in its repository's name, `/pulls/`, and its number, read as Forgejo reads one
+  (`+10` and `010` are 10), or has a query or fragment, leaves the list, and so do those of two
   repositories read under one name; `complete` is then false. Forgejo's rejection of the token on
   any of these reads reads them all again with a refreshed one.
 - Open pull requests come first, then drafts, merged, and closed ones, each by repository
@@ -1786,7 +1793,9 @@ copied summary say which numbers are too low.
   its old address with its new owner, whose name the item's address has, and the page and the
   copied summary decide its link by that name (**Forgejo links**). An idle issue or pull request
   names its number (`number`), which its address is never read for; a milestone or workflow names
-  none.
+  none. When the organization's last board, as this tab loaded it, shows an idle issue's
+  repository by that `fullName`, the row opens the issue's card there (`attentionCard`), so an
+  issue of a repository transferred to another organization opens none.
 - **Health.** A repository starts at 100 and each rule that applies subtracts its penalty.
   The score is strong from 80, watch from 60, and risky below. `HEALTH_RULES` in
   `src/worker/insights.ts` is the rule table. The rules read all of a repository's issues,
