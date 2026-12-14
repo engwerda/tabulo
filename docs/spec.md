@@ -416,8 +416,8 @@ the board.
     sends; while the listing loads it offers none. A title it keeps goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
     and the composer asks for one when the title has none, as one typed before composers kept it
-    or begun while the composer asked; a repository chosen in a composer with no title stays with
-    no title.
+    or begun while the composer asked; a repository chosen in a composer with no title, one of only
+    spaces among them, stays with no title.
     With no title, it holds the repository the member chose, or
     the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
     together: when that one leaves the board, or the listing names it under another id or its id

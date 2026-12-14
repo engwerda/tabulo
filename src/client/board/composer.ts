@@ -65,6 +65,9 @@ const takeColumnDraft = (at: ComposerAt) => {
  * The titles typed in the composers, by board and column, kept while the tab is open (`drafts`).
  * A title typed on one board never shows in another board's composer.
  */
+/** Whether `title` is no title, as the drafts keep none of only spaces (`drafts`). */
+const noTitle = (title: string) => title.trim() === ""
+
 export const composerTitles = {
   read: (at: ComposerAt) => {
     const title = typed.get(keyOf(at)) ?? drafts.read(keyOf(at))
@@ -72,11 +75,13 @@ export const composerTitles = {
   },
   /** Changes the title at `at` to what `edit` makes of it. */
   edit: (at: ComposerAt, edit: (title: string) => string) => {
-    const next = edit(composerTitles.read(at))
+    const before = composerTitles.read(at)
+    const next = edit(before)
     drafts.write(keyOf(at), next)
     typed.set(keyOf(at), next)
-    // A title gone takes the repository it was typed for with it (`draftRepos`).
-    if (next === "") draftRepos.drop(at)
+    // A title begun or gone has no repository (`draftRepos`), whatever storage kept from before: the
+    // composer keeps the one it holds as the member types.
+    if (noTitle(before) || noTitle(next)) draftRepos.drop(at)
     titlesVersion += 1
     titlesChanged.notify()
   },
@@ -233,7 +238,7 @@ export const draftRepos = {
   read: (at: ComposerAt): CreatableRepo | null =>
     typedFor.get(keyOf(at)) ?? keptRepo(session.read(repoDraftKey(at.org, at.board, at.column))),
   keep: (at: ComposerAt, { name, repoId }: CreatableRepo) => {
-    if (composerTitles.read(at) === "") return
+    if (noTitle(composerTitles.read(at))) return
     typedFor.set(keyOf(at), { name, repoId })
     session.write(repoDraftKey(at.org, at.board, at.column), JSON.stringify({ name, repoId }))
   },
@@ -256,7 +261,7 @@ export const composerHolds = (
   held: CreatableRepo | null,
   remembered: CreatableRepo | null,
 ): CreatableRepo | undefined => {
-  if (composerTitles.read(at) === "") return composerRepo(creatable, held, remembered)
+  if (noTitle(composerTitles.read(at))) return composerRepo(creatable, held, remembered)
   const typedIn = draftRepos.read(at)
   return typedIn === null ? undefined : composerRepo(creatable, typedIn, remembered)
 }

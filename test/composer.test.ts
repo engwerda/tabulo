@@ -173,6 +173,36 @@ describe("a title typed before drafts named their board", () => {
   })
 })
 
+describe("the repository a title keeps across a reload", () => {
+  it("is none for a title of only spaces, and none for a title begun after storage kept one alone", () => {
+    // Round 106: storage keeps no title of only spaces, but kept its repository, which a title
+    // begun after a reload then went to while the composer asked.
+    const items = new Map<string, string>()
+    const global = globalThis as { sessionStorage?: KeyValueStorage }
+    global.sessionStorage = storageOf(items)
+    try {
+      const spaces = { org: "acme", board: "y7u9i1o3", column: "todo" }
+      composerTitles.edit(spaces, () => " ")
+      draftRepos.keep(spaces, API)
+      expect(draftRepos.read(spaces)).toBeNull()
+
+      // A reload left a repository kept with no title, and another repository took web's name.
+      const at = { org: "acme", board: "y7u9i1o3", column: "Status/Blocked" }
+      items.set("tabulo.board.draft-repo.acme/y7u9i1o3.Status/Blocked", JSON.stringify(API))
+      const replacement = { name: "web", repoId: 99 }
+      expect(composerHolds(at, [API, replacement], WEB, null)).toBeUndefined()
+      // The member begins a title while the composer asks: it goes nowhere until they choose.
+      composerTitles.edit(at, () => "F")
+      expect(composerHolds(at, [API, replacement], WEB, null)).toBeUndefined()
+      expect(items.has("tabulo.board.draft-repo.acme/y7u9i1o3.Status/Blocked")).toBe(false)
+      discardTitle(at)
+      discardTitle(spaces)
+    } finally {
+      delete global.sessionStorage
+    }
+  })
+})
+
 describe("the repository the composers remember", () => {
   it("is kept by its name and id, and a name kept without its id is none", () => {
     const items = new Map<string, string>()
