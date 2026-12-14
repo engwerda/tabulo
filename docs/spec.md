@@ -1295,9 +1295,9 @@ each of them again as it closes, so a closed issue of a repository the board nam
 the plan failed is finished too: a close whose read of it fails again changes nothing. Once the
 close is saved, an issue it rolled over counts in the sprint it rolled over to, whether its answer
 names the issue or not, also one of a repository whose read on the plan failed and one made since
-the plan's read, and once: while the plan lists an issue in the closed sprint that the answer does
-not name, which may be one it rolled over without naming it, the page counts that sprint only at
-least until the plan reads itself again. A new sprint shows at once, marked Saving, and takes no issues until
+the plan's read, and once: once the page has an issue in that sprint that the plan's read did not
+have there and the answer does not name, which may be one it rolled over without naming it, the
+page counts that sprint only at least until the plan reads itself again. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the

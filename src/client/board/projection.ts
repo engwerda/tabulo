@@ -2026,6 +2026,45 @@ const withUnlistedOff = (
 }
 
 /**
+ * `view` without as many of the issues saved closes rolled into a sprint without naming them
+ * (`CachedPlan.rolledUnnamed`), which its read counts, as issues the page has there now by their
+ * newest plans before the writes on their way (`newest`), that the read did not have there and the
+ * closes did not name: one may be such an issue, as one whose repository took another name since,
+ * which the views count where its newest plan has it, so the sprint then counts at least
+ * (`ShownPlan.undercounted`).
+ */
+const withRolledNamed = (
+  view: ShownPlan,
+  read: CachedPlan,
+  newest: ReadonlyMap<string, CardPlan | null>,
+): ShownPlan => {
+  let unlisted: Record<string, number> | undefined
+  const unsure: Array<number> = []
+  for (const { sprint, count, named } of read.rolledUnnamed ?? []) {
+    if (!Object.hasOwn(view.unlisted, sprint)) continue
+    const had = new Set([
+      ...named,
+      ...[...read.items, ...(read.takenOff ?? [])]
+        .filter((issue) => issue.plan?.sprint === sprint)
+        .map((issue) => identityOf(issue)),
+      ...(read.unnamed ?? [])
+        .filter((issue) => issue.sprint === sprint)
+        .map((issue) => identityOf(issue)),
+    ])
+    let came = 0
+    for (const [issue, plan] of newest) if (plan?.sprint === sprint && !had.has(issue)) came += 1
+    if (came === 0) continue
+    unlisted ??= { ...view.unlisted }
+    unlisted[sprint] = Math.max(0, (unlisted[sprint] ?? 0) - Math.min(count, came))
+    unsure.push(sprint)
+  }
+  if (unlisted === undefined) return view
+  return undercountedAs({ ...view, unlisted }, [
+    ...new Set([...(view.undercounted ?? []), ...unsure]),
+  ])
+}
+
+/**
  * Whether the page names an issue with a plan of a repository whose issues `read` did not list
  * (`Plan.readRepos`): one `view` lists, as once that repository took a name the read reads, one the
  * read lists, which an answer stored on it put there, or one an answer took off it since
@@ -2303,7 +2342,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     if (read === undefined) return view
     const items = saved ? view.items.map(asSaved) : view.items
     const asWritten = items.some((item, at) => item !== view.items[at]) ? { ...view, items } : view
-    const off = withUnlistedOff(asWritten, read, planOf)
+    const off = withUnlistedOff(withRolledNamed(asWritten, read, newestPlanned), read, planOf)
     const before = (issue: IssueIdentity) => newestPlanned.get(identityOf(issue))
     const planned = (key: string) => {
       const plan = plans.get(key)

@@ -740,37 +740,76 @@ describe("a confirmed card move or new issue", () => {
     expect(shown?.unlisted).toEqual({ 6: 200 })
   })
 
-  it("counts in its rollover at least the issues a close moved unnamed that the plan may list", () => {
-    // Round 164: the plan lists api#7 in Sprint 5, and Sprint 6 holds 198 issues it leaves out. A
-    // close of Sprint 5 into Sprint 6 rolls one issue over without naming it, which may be api#7,
-    // as once api took another name. A newer read of another board shows api#7 in Sprint 6, so
-    // Sprint 6 holds 199 issues, and the server takes another.
+  it.each([
+    {
+      // Round 164: the plan lists api#7 in Sprint 5.
+      case: "in the sprint",
+      before: 5,
+    },
+    {
+      // Round 165: the plan lists api#7 in the backlog, and another member put it in Sprint 5 since.
+      case: "elsewhere",
+      before: null,
+    },
+  ])(
+    "counts in its rollover at least the issues a close moved unnamed, one the plan lists $case among them",
+    ({ before }) => {
+      // Sprint 6 holds 198 issues the plan leaves out. A close of Sprint 5 into Sprint 6 rolls one
+      // issue over without naming it, which may be api#7, as once api took another name. A newer read
+      // of another board shows api#7 in Sprint 6, so Sprint 6 holds 199 issues, and the server takes
+      // another.
+      const queryClient = new QueryClient()
+      keepNewestPlans(queryClient)
+      const held = { ...issue(7, null), plan: { ...inSprint(1), sprint: before } }
+      queryClient.setQueryData(
+        planQueryKey("acme", "default"),
+        {
+          ...planOf([held]),
+          sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+          unlisted: { 5: 0, 6: 198 },
+        },
+        { updatedAt: 1 },
+      )
+
+      closeInto6(queryClient, 1, [])
+      const rolled = { ...held, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+      queryClient.setQueryData(
+        boardQueryKey("acme", "other"),
+        { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
+        { updatedAt: 2 },
+      )
+
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+      const lists = planLists(shown as Plan)
+      expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#7"])
+      expect(sprintIssues(lists, 6)).toBeNull()
+      expect(knownFull(lists, 6)).toBe(false)
+    },
+  )
+
+  it("counts in its rollover every issue a close moved unnamed while no read names one there", () => {
+    // Round 165: the plan lists api#1 in Sprint 5, and Sprint 5 holds 199 issues it leaves out. A
+    // close of Sprint 5 into Sprint 6 rolls all 200 over without naming them, so Sprint 6 is full,
+    // though the plan still has api#1 in Sprint 5, and the server refuses another (400
+    // sprint_full).
     const queryClient = new QueryClient()
     keepNewestPlans(queryClient)
-    const held = { ...issue(7, null), plan: inSprint(1) }
     queryClient.setQueryData(
       planQueryKey("acme", "default"),
       {
-        ...planOf([held]),
+        ...planOf([{ ...issue(1, null), plan: inSprint(1) }]),
         sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
-        unlisted: { 5: 0, 6: 198 },
+        unlisted: { 5: 199, 6: 0 },
       },
       { updatedAt: 1 },
     )
 
-    closeInto6(queryClient, 1, [])
-    const rolled = { ...held, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
-    queryClient.setQueryData(
-      boardQueryKey("acme", "other"),
-      { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
-      { updatedAt: 2 },
-    )
+    closeInto6(queryClient, 200, [])
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
     const lists = planLists(shown as Plan)
-    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#7"])
-    expect(sprintIssues(lists, 6)).toBeNull()
-    expect(knownFull(lists, 6)).toBe(false)
+    expect(sprintIssues(lists, 6)).toBe(200)
+    expect(knownFull(lists, 6)).toBe(true)
   })
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {

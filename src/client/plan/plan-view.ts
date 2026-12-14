@@ -152,6 +152,17 @@ export type UnnamedIssue = {
 }
 
 /**
+ * The issues a saved close rolled into `sprint` without naming them, which a plan read before it
+ * counts among those it leaves out (`unlisted`): how many (`count`), and the issues it named there
+ * by identity (`named`, `identityOf`), which are none of them.
+ */
+export type RolledUnnamed = {
+  readonly sprint: number
+  readonly count: number
+  readonly named: ReadonlyArray<string>
+}
+
+/**
  * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), the issues that
  * answers stored since took off its items under every name (`takenOff`), each with its own plan
  * then, at most once each, which the views count in their sprints (`withLeftCounted`), and the
@@ -162,8 +173,8 @@ export type UnnamedIssue = {
 export type CachedPlan = Plan & {
   readonly takenOff?: ReadonlyArray<BoardCard>
   readonly unnamed?: ReadonlyArray<UnnamedIssue>
-  /** The sprints a saved close left counted only at least (`ShownPlan.undercounted`). */
-  readonly undercounted?: ReadonlyArray<number>
+  /** Of each sprint saved closes rolled issues into without naming them, how many and which they named. */
+  readonly rolledUnnamed?: ReadonlyArray<RolledUnnamed>
 }
 
 /** An issue with a plan, which has a place in the organization's one order. */
