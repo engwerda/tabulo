@@ -494,7 +494,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository or number taken out of an address comes from it: a notification's, past its
   repository's address, on the server (`toNotificationItem`, `NotificationItem.issue`), which
   `notificationRef`, `notificationPage`, `isAbout`, and `NotificationRow` take; and a rendered
-  link's, past the panel issue's own address by its name, kind, and number (`linkedRepoPage`). An
+  link's, past the panel issue's own address by its name, kind, and number, read as the parser
+  reads one (`issuePageBase`, `linkedRepoPage`). An
   attention item names its issue's number (`AttentionItem.number`), never read from its address.
   A link goes by the number of every page under an issue, since each opens that issue's of
   whichever repository has the name; a notification opens a preview only for an issue's or pull

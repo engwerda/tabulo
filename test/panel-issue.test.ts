@@ -462,6 +462,20 @@ describe("linkedRepoPage", () => {
     expect(linkedRepoPage(href, "acme/web", web)).toEqual(opened)
   })
 
+  it.each(["+9", "009"])(
+    "reads the issue's own address ending in %s as Forgejo reads its number",
+    (index) => {
+      const spelled = { ...web, url: `https://forgejo.example/acme/web/issues/${index}` }
+
+      expect(
+        linkedRepoPage("https://forgejo.example/acme/web/issues/10", "acme/web", spelled),
+      ).toEqual(page(10))
+      expect(
+        linkedRepoPage("https://example.com/acme/web/issues/10", "acme/web", spelled),
+      ).toBeNull()
+    },
+  )
+
   it("finds the repository by the name the text was rendered under, whatever name the issue has", () => {
     const frontend = issue("acme/frontend", 12, 9)
 

@@ -55,6 +55,24 @@ export const forgejoBase = (address: string, page: ReadonlyArray<string>): Forge
 const ISSUE_INDEX = /^\+?(\d+)(\.(?:diff|patch))?$/
 
 /**
+ * Forgejo's own address, from `address`, the address Forgejo gave of the own page of the issue or
+ * pull request (`page`) `number` of the repository `owner/name` (`forgejoBase`), its number read as
+ * `forgejoAddress` reads one, as `+10` or `010` for 10. Null for an address of another page.
+ */
+export const issuePageBase = (
+  address: string,
+  owner: string,
+  name: string,
+  page: "issues" | "pulls",
+  number: number,
+): ForgejoBase | null => {
+  const index = URL.canParse(address) ? pathSegments(new URL(address))?.at(-1) : undefined
+  const read = index === undefined ? null : ISSUE_INDEX.exec(index)
+  if (read?.[1] === undefined || read[2] !== undefined || Number(read[1]) !== number) return null
+  return forgejoBase(address, [owner, name, page, read[0]])
+}
+
+/**
  * What `url` opens on the Forgejo `base`, by its path after `base`'s: a repository's `owner/name`,
  * then its page. Null for an address on another host, outside `base`'s path, or of no repository.
  * A path on that host that does not decode opens a page of a repository it cannot tell.
