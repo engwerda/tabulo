@@ -2036,8 +2036,9 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * its newest plan before the writes on their way has (`before`); and every other in none, as a new
  * issue on its way, or one that came since of a repository it listed, which the view no longer
  * lists, as once a settings save took its repository off. Each sprint's count is at least the
- * number of those issues its plan has in it now, and of those the page knows only by their newest
- * plan (`plannedIssues`), as once every listing of one was left out, since the read may have counted
+ * number of the distinct issues the view does not list that the page has in it now: those, those
+ * the read lists (`withLeftCounted`), and those the page knows only by their newest plan
+ * (`plannedIssues`), as once every listing of one was left out, since the read may have counted
  * one in none that came since, as another member's placement a newer read shows. The server counts every issue of a
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  */
@@ -2099,12 +2100,14 @@ const withUnnamedMoved = (
     }
   }
   for (const [id, issue] of kept) if (!seen.has(id)) counted(issue)
-  // An issue the page knows only by its newest plan, as once every listing of it was left out,
-  // never moves a count, since the page cannot tell where the read counted it, but it is in its
-  // sprint, since no statement deletes a plan.
-  for (const issue of plannedIssues) {
+  // An issue the read lists that the view does not, which `withLeftCounted` counted already, and
+  // one the page knows only by its newest plan, as once every listing of it was left out, which
+  // never moves a count, since the page cannot tell where the read counted it, are in their sprint
+  // too, since no statement deletes a plan.
+  const inView = new Set(view.items.filter(isAnswered).map((each) => identityOf(each)))
+  for (const issue of [...read.items, ...(read.takenOff ?? []), ...plannedIssues]) {
     const id = identityOf(issue)
-    if (!named.has(id)) holds(planOf(issue)?.sprint, id)
+    if (!inView.has(id)) holds(planOf(issue)?.sprint, id)
   }
   // A sprint holds at least each of them, also one the read counted in none though its newest plan
   // has it there now, as one another member put there after the read, which a newer read shows.

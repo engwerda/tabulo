@@ -1024,6 +1024,47 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
   })
 
+  it("counts an issue the view lists nowhere apart from one a newer read shows in the sprint", () => {
+    // Round 159: Sprint 7 lists 198 issues of api and web#1, and the read of docs failed when no
+    // issue of Sprint 7 was unnamed. web is renamed site, so web#1 shows under no key; another
+    // board's newer plan shows docs#1, put in Sprint 7 since. The sprint holds 200 issues, and the
+    // server refuses api#1 (400 sprint_full).
+    const docs: PlanItem = {
+      ...item(1, planned("a5", { sprint: 7 })),
+      key: "acme/docs#1",
+      repo: "docs",
+      repoId: testRepoId("docs"),
+      url: "https://forgejo.example/acme/docs/issues/1",
+    }
+    const read = readOf(
+      [backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 2), webIssue(planned("a0", { sprint: 7 }))],
+      {
+        board: { ...planOf([]).board, repos: ["api", "web", "docs"] },
+        failedRepos: [{ repo: "docs", message: "Forgejo failed" }],
+      },
+    )
+    const docsBase = planOf([docs])
+    const newer = {
+      data: {
+        ...docsBase,
+        board: { ...docsBase.board, id: "other", repos: ["docs"] },
+        readRepos: testReadRepos(["docs"]),
+      },
+      readAt: 2,
+    }
+    const views = viewsOf(
+      [
+        ["default", read],
+        ["other", newer],
+      ],
+      [intoSprint([read, newer])],
+      renamed,
+    )
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
   it("counts once an issue a newer read shows in the sprint that the read counted there unnamed", () => {
     // Sprint 7 holds 198 issues of api and web#1, which the read counted without naming it, so
     // api#1 makes 200, which the server takes.

@@ -369,8 +369,8 @@ the board.
     write on its way or saved since that moves it to another list counts it there instead, and a
     new issue of that repository counts in the sprint it joins, until the plan's next read. So
     does a new issue on its way that the plan lists nowhere, as once a settings save takes its
-    repository off the board. A sprint counts at least each issue the plan names nowhere that the
-    page knows in it now, as one another member put there after the plan's read, which a newer read
+    repository off the board. A sprint counts at least each issue the plan does not list that the
+    page knows in it now, one the plan's read listed among them, as one another member put there after the plan's read, which a newer read
     of another board shows, since that read may have counted it in no sprint, also once no read
     lists it any more and the page knows it only by its newest plan, since no statement deletes a
     plan.
