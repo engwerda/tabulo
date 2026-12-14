@@ -4,7 +4,11 @@ import { keepReadTimes, RequestFailed, readClock, readTimesOf, sentRead } from "
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
-  /** Lowercased `owner/repo#number`, as `cardKey` writes it; keys the comment draft. */
+  /**
+   * Lowercased `owner/repo#number`, as `cardKey` writes it: the issue's name, which a rename or
+   * transfer changes. The comment draft and the panel's mount go by `repoId` and `number` instead
+   * (`commentDraftKey`, `panelMountKey`).
+   */
   readonly key: string
   readonly owner: string
   /** The repository name without its owner. */
