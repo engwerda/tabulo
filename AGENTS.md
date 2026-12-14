@@ -97,7 +97,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `beforeRepoId`) or a repository another organization holds now, and takes one the
     organization renamed since, whose old name Forgejo redirects. A request names an id for every
     neighbour key (`NamedBetween` in `src/shared/api.ts`, 400 otherwise), which `parseNeighbours`
-    reads for moves and placements alike.
+    reads for moves and placements alike, and refuses two of the issue and its neighbours that are
+    one by repository id and number, under whatever names.
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, close, and delete;
   `src/worker/epics.ts` the epic records' writes. Each checks its fields, then the organization and
   membership (`requireVisibleMember`), and makes one `PlanStore` write, whose statement decides the
@@ -289,7 +290,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     issue a read lists under its key), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `keptGone`, `lost`), and `placedBy` with
-    `givesRank`.
+    `givesRank`. A write whose request names its issue's repository by a name the newest word says
+    it no longer has (`namedBy`, `holdsName`: the claims and the refusals) is refused there, and so
+    is every write that rests on it.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

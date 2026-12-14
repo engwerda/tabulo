@@ -2180,6 +2180,61 @@ describe("a drop beside an issue that no read lists any more", () => {
     })
   }
 
+  for (const renamed of [false, true]) {
+    it(`${renamed ? "shows nowhere" : "shows"} a drop beside a New issue an estimate on its way ranks${renamed ? ", once an answer said the issue's repository was renamed" : ""}`, () => {
+      // The member estimated web#9, which had no plan, and dropped api#2 directly below it. With
+      // web renamed site, the server refuses the estimate under web, and skips the drop.
+      const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
+      const drop = madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: item(2, planned("a3")),
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: {
+            key: "acme/api#2",
+            toSprint: null,
+            target: {
+              _tag: "Between",
+              afterKey: "acme/web#9",
+              beforeKey: null,
+              afterRepoId: web(null).repoId,
+            },
+          },
+        },
+        {
+          ...NOTHING_AHEAD,
+          writes: [estimate],
+          placedBy: new Map([["acme/web#9", { rank: estimate }]]),
+          read: new Map([["acme/web#9", { data: web(null), readAt: 1 }]]),
+        },
+      )
+      const views = project(
+        {
+          boards: new Map(),
+          plans: new Map([
+            [
+              "default",
+              readOf(
+                ["api", "web"],
+                [item(1, planned("a1")), item(2, planned("a3")), web(null)],
+                1,
+              ),
+            ],
+          ]),
+          saved: new Map(),
+          known: new Map(),
+          owners: renamed ? claimsOf([["site", web(null).repoId]]) : NO_NAME_CLAIMS,
+          replaced: new Map(),
+        },
+        { ...NO_WRITES, pending: [estimate, drop] },
+      )
+
+      expect(views.placedBy.get("acme/api#2")?.rank).toBe(renamed ? undefined : drop)
+    })
+  }
+
   it("gives a New issue an estimate on its way ranks after every plan, a drop's copy of another repository's issue under its key included", () => {
     // A drop kept web#9 of the repository that took the name since, at a9.
     const taken = { ...web(planned("a9")), repoId: testRepoId("site") }

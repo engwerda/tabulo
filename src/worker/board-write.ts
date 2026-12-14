@@ -435,7 +435,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     const repoRef = { owner: org, name: yield* parseName("repository", request.repo) }
     const movedKey = cardKey(org, repoRef.name, request.number)
     const { place } = request
-    const around = yield* parseNeighbours(org, movedKey, place)
+    const around = yield* parseNeighbours(org, { ...request, key: movedKey }, place)
 
     const forgejo = yield* ForgejoClient
     const laidOut = yield* openBoardToWrite(

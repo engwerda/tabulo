@@ -545,6 +545,21 @@ describe("POST /api/plan/place of an issue whose repository's name another repos
     expect(nine.plan.rank < two.plan.rank && two.plan.rank < one.plan.rank).toBe(true)
   })
 
+  it("answers 400 to a drop of an issue beside itself under its repository's old name", async () => {
+    const { place, placed, forgejo } = await placing()
+    await placed(await place("web", 9))
+    await placed(await place("api", 1))
+    forgejo.renameRepo("acme", "web", "site")
+    expect(forgejo.repoId("acme", "site")).toBe(PLAN_REPO_IDS.web)
+    const before = await storedRows()
+
+    // site#9 and web#9 name one issue, each with web's id, since Forgejo redirects web.
+    const response = await place("site", 9, { afterKey: "acme/web#9", beforeKey: "acme/api#1" })
+
+    expect(response.status).toBe(400)
+    expect(await storedRows()).toEqual(before)
+  })
+
   it("answers 409 neighbour_moved to a drop beside an issue of a repository another organization holds now", async () => {
     const org = planOrg()
     const globex = { ...org, name: "globex", full_name: "Globex", repos: [] }

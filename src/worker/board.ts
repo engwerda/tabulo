@@ -359,12 +359,21 @@ export type Neighbours = { readonly after: Neighbour | null; readonly before: Ne
 
 const NO_NEIGHBOURS: Neighbours = { after: null, before: null }
 
+/** An issue by its repository's id and its number, whatever name a key gives the repository. */
+const identityKey = (repoId: number, number: number | undefined) => `${repoId}#${number}`
+
 /**
  * The neighbours a request's place names, their keys parsed: a place between cards names at least
  * one other card, which the request's schema requires, and two different ones, each with its
- * repository id.
+ * repository id. Two keys under different names of one repository, as once it was renamed and
+ * Forgejo redirects the old name (`readShownIssue`), name one issue, so they are compared by the
+ * repository id each comes with and the number too.
  */
-export const parseNeighbours = (org: string, movedKey: string, place: MoveCardRequest["place"]) =>
+export const parseNeighbours = (
+  org: string,
+  moved: { readonly key: string; readonly repoId: number; readonly number: number },
+  place: MoveCardRequest["place"],
+) =>
   Effect.gen(function* () {
     if (place._tag !== "Between") return NO_NEIGHBOURS
     const after =
@@ -378,8 +387,12 @@ export const parseNeighbours = (org: string, movedKey: string, place: MoveCardRe
             key: yield* parseCardKey(org, "beforeKey", place.beforeKey),
             repoId: place.beforeRepoId,
           }
-    const keys = [after?.key, before?.key]
-    if (keys.includes(movedKey) || (after !== null && after.key === before?.key)) {
+    const named = [after, before].flatMap((each) => (each === null ? [] : [each]))
+    const keys = named.map(({ key }) => key)
+    const issues = named.map(({ key, repoId }) => identityKey(repoId, cardIssue(key)?.number))
+    const all = [moved.key, ...keys]
+    const identities = [identityKey(moved.repoId, moved.number), ...issues]
+    if (new Set(all).size < all.length || new Set(identities).size < identities.length) {
       return yield* new BoardRequestInvalid({
         message: "afterKey and beforeKey must name two other cards",
       })

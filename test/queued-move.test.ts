@@ -2987,6 +2987,50 @@ describe("a new issue composed before another repository took its repository's n
   })
 })
 
+describe("a new issue in a repository whose name a refusal said another repository took", () => {
+  it("shows it nowhere, nor a drop beside it, once the server refused an estimate in that repository so", async () => {
+    // Round 124: an estimate of api#3 came back 409 issue_replaced while a new issue in api, and a
+    // drop of api#4 beside it, waited behind it; both still showed, though the server refuses the
+    // new issue under the name, and so never sends the drop.
+    const { client, forgejo, order } = await session([
+      repo("api", API, [issue("api", 3), issue("api", 4)]),
+      repo("next", DOCS, [issue("next", 3)]),
+    ])
+    await order(["acme/api#3", "acme/api#4"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.estimate("default", "acme/api#3", 3)
+    const created = client.create("default", { repo: "api", title: "New", column: "todo" })
+    client.drop("default", {
+      key: "acme/api#4",
+      toColumn: "todo",
+      afterKey: created.key,
+      beforeKey: "acme/api#3",
+    })
+    expect(column(client.views().boards.get("default"))).toEqual([
+      short(created.key),
+      "api#4",
+      "api#3",
+      "next#3",
+    ])
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_replaced" },
+    })
+
+    const shown = column(client.views().boards.get("default"))
+    expect(shown).not.toContain(short(created.key))
+    expect(client.views().placedBy.get("acme/api#4")).toBeUndefined()
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "repo_replaced" },
+    })
+  })
+})
+
 describe("a move of an issue whose repository's name a refusal said another repository took", () => {
   it("shows it nowhere once the server refused an estimate of the issue so", async () => {
     // Round 123: an estimate of api#3 came back 409 issue_replaced while a move of api#3 waited

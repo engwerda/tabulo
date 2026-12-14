@@ -327,7 +327,10 @@ the board.
     column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
     moves, or changes it until the server answers with its number; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
-    until a read succeeds. A drop on any board or plan saves what the member saw. What the pages
+    until a read succeeds. A write whose request names its issue's repository by a name the newest
+    word the page has says that repository no longer has (**Newest reads**) shows nowhere, since
+    the server refuses it, and neither does a write that rests on it. A drop on any board or plan
+    saves what the member saw. What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server
     refuses the write.
@@ -767,8 +770,9 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
 The server makes every check before it writes anything:
 
 1. Answers 400 to an invalid name, key, rank, or place, a neighbour without its repository id
-   among them, 404 with the code `board_not_found` when
-   the organization has no such board, and 403 unless the user is a member of the organization or
+   among them, and a place whose two keys, or a key and the card, name one issue by repository id
+   and number, as under a renamed repository's old and new names, 404 with the code
+   `board_not_found` when the organization has no such board, and 403 unless the user is a member of the organization or
    if the repository is archived.
 2. Answers 409 with the code `off_board` when the board does not read the card's repository, as
    after a settings save since the move was made, or when Forgejo answers the repository under
@@ -1586,7 +1590,7 @@ writes:
 
 1. Answers 400 to an invalid key or place, a neighbour without its repository id among them, a key
    of another organization, a neighbour that is the
-   issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
+   issue itself, by its key or by its repository id and number, or a pull request, 404 with the code `board_not_found` when the organization has
    no such board, and 403 unless the user is a member of the organization or when the repository
    is archived. Forgejo answers 404 for an issue the user cannot read. So does an issue read that
    names another repository id than the repository read, because another repository was renamed

@@ -16,6 +16,7 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
+import { RequestFailed } from "../api.ts"
 import { replacedAt } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
@@ -208,22 +209,37 @@ export const hasName = (owners: NameOwners, repo: string, repoId: number | null)
 }
 
 /**
- * Whether the server refused a write or read under the repository name of the issue `key`, an
- * `owner/name#number`, as another repository's than `repoId` (`OrgReads.replaced`), and no claim
- * since (`NameOwners.byName`) gave the name to that repository again.
+ * Whether the server refused a write or read under the name `fullName`, an `owner/name` of the
+ * organization, as another repository's than `repoId` (`OrgReads.replaced`), and no claim since
+ * (`NameOwners.byName`) gave the name to that repository again.
  */
 export const refusedName = (
   owners: NameOwners,
   replaced: ReadonlyMap<string, number>,
-  key: string,
+  fullName: string,
   repoId: number,
 ) => {
-  const fullName = key.slice(0, key.lastIndexOf("#"))
   const refused = replacedAt(replaced, fullName, repoId)
   if (refused === undefined) return false
   const owner = owners.byName.get(fullName.slice(fullName.indexOf("/") + 1).toLowerCase())
   return owner === undefined || owner.repoId !== repoId || owner.at <= refused
 }
+
+/**
+ * Whether the repository `repoId` has the name `fullName`, an `owner/name` of the organization, by
+ * the newest word the page has: the claims (`hasName`) and no refusal since (`refusedName`).
+ */
+export const holdsName = (
+  owners: NameOwners,
+  replaced: ReadonlyMap<string, number>,
+  fullName: string,
+  repoId: number,
+) =>
+  hasName(owners, fullName.slice(fullName.indexOf("/") + 1), repoId) &&
+  !refusedName(owners, replaced, fullName, repoId)
+
+/** The `owner/name` of the repository an issue's key `owner/name#number` names. */
+const fullNameOf = (key: string) => key.slice(0, key.lastIndexOf("#"))
 
 /** Whether `claim` replaces `known`, the claim kept of its name or of its repository. */
 const replaces = (known: RepoClaim | undefined, claim: RepoClaim) =>
@@ -387,10 +403,8 @@ export const newestListings = <
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
     const { repo, repoId, key } = listing.data
-    const refused = repoId !== null && refusedName(owners, replaced, key, repoId)
-    if (hasName(owners, repo, repoId) && !refused) {
-      shown.set(key, listing)
-    }
+    const refused = repoId !== null && refusedName(owners, replaced, fullNameOf(key), repoId)
+    if (hasName(owners, repo, repoId) && !refused) shown.set(key, listing)
   }
   return { byIssue, byKey, shown }
 }
@@ -1014,7 +1028,7 @@ const neighbourOf = (
   if (
     (owner !== undefined && owner.repoId !== seen) ||
     owners.byRepo.get(seen)?.name === null ||
-    refusedName(owners, replaced, key, seen)
+    refusedName(owners, replaced, fullNameOf(key), seen)
   ) {
     return undefined
   }
@@ -1572,6 +1586,18 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * views also say which write put each issue where they show it (`placedBy`): a drop the member
  * makes beside the issue rests on it.
  */
+/**
+ * The repository a write's request names its issue by, as `owner/name`, and its id; none for a
+ * placement of a new issue the server has not answered yet.
+ */
+const namedBy = (write: OrgWrite) => {
+  if (write._tag !== "Place") return { name: `${write.org}/${write.repo}`, repoId: write.repoId }
+  const { shown } = write
+  return isAnswered(shown)
+    ? { name: `${write.org}/${shown.repo}`, repoId: shown.repoId }
+    : undefined
+}
+
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newestPlanned = newestPlans(reads)
   const listings = resolveListings(reads, newestPlanned)
@@ -1677,6 +1703,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       continue
     }
     const write = withSavedKeys(made, queue.created)
+    // The server refuses a write under a name its repository no longer has, and every write that
+    // rests on it, as the newest word the page has of the name says.
+    const named = namedBy(write)
+    if (named !== undefined && !holdsName(reads.owners, reads.replaced, named.name, named.repoId)) {
+      failed.set(made, new RequestFailed(`${named.name} is another repository's`, 409, undefined))
+      continue
+    }
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     if (write._tag === "Move") projectMove(projecting, write, made)
     else if (write._tag === "Create") projectCreate(projecting, write)
