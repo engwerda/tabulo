@@ -27,6 +27,7 @@ import {
   listsInWindow,
   placedPlan,
   planLists,
+  type RolledUnnamed,
   resolvePlace,
   type ShownPlan,
   withBoardCard,
@@ -2042,6 +2043,37 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
 }
 
 /**
+ * How many of the issues (`mayBe`: each with the closes it may be one of the issues of) can each be
+ * one of a close's, at most `counts` of each close's: the most the closes' counts can hold of them.
+ */
+const assigned = (
+  counts: ReadonlyArray<number>,
+  mayBe: ReadonlyMap<string, ReadonlyArray<number>>,
+): number => {
+  const held = counts.map((): Array<string> => [])
+  const assign = (issue: string, tried: Set<number>): boolean => {
+    for (const close of mayBe.get(issue) ?? []) {
+      if (tried.has(close)) continue
+      tried.add(close)
+      const issues = held[close] ?? []
+      if (issues.length < (counts[close] ?? 0)) {
+        issues.push(issue)
+        return true
+      }
+      const at = issues.findIndex((other) => assign(other, tried))
+      if (at !== -1) {
+        issues[at] = issue
+        return true
+      }
+    }
+    return false
+  }
+  let total = 0
+  for (const issue of mayBe.keys()) if (assign(issue, new Set())) total += 1
+  return total
+}
+
+/**
  * `view`, a plan as it shows, with each issue the page knows (`issues`, or kept by an answer,
  * `CachedPlan.unnamed`) that neither its read nor the view names counted in the sprint its plan
  * has it in now (`planOf`, of a new issue on its way `planned`) rather than the one the read
@@ -2058,11 +2090,13 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  *
  * A close saved since the read rolled issues into a sprint without naming them, which the read's
- * count of it holds (`CachedPlan.rolledUnnamed`). Each issue the plan did not have there when the
- * close was stored may be one of them: one the view counts there one by one (an item, one the read
- * lists that the view does not, or one that moved there), and one the page had there before the
- * writes on their way, which move it out. So the sprint counts as many fewer, but no fewer than
- * those it rolled over, and only at least (`ShownPlan.undercounted`).
+ * count of it holds (`CachedPlan.rolledUnnamed`). An issue the plan did not have there when the
+ * close was stored, by the page's newest word of it before the writes on their way in that sprint
+ * or the one the close ended, may be one of them, when the view counts it there one by one (an
+ * item, one the read lists that the view does not, or one that moved there); so may one the page
+ * had there that those writes move out. Each close's issues are at most its count, so the sprint
+ * counts as many fewer as the closes' counts can hold of them (`assigned`), and only at least
+ * (`ShownPlan.undercounted`). One the writes bring from anywhere else enters by the write.
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2090,14 +2124,13 @@ const withUnnamedMoved = (
     }
     if (now != null && Object.hasOwn(unlisted, now)) unlisted[now] = (unlisted[now] ?? 0) + 1
   }
-  const add = (sets: Map<number, Set<string>>, sprint: number | null | undefined, id: string) => {
-    if (sprint != null) sets.set(sprint, (sets.get(sprint) ?? new Set()).add(id))
-  }
   /** The issues neither names that the page knows in each sprint now, by identity or key. */
   const inSprint = new Map<number, Set<string>>()
-  const holds = (sprint: number | null | undefined, id: string) => add(inSprint, sprint, id)
-  /** The issues that moved into each sprint's count, by identity. */
-  const entered = new Map<number, Set<string>>()
+  const holds = (sprint: number | null | undefined, id: string) => {
+    if (sprint != null) inSprint.set(sprint, (inSprint.get(sprint) ?? new Set()).add(id))
+  }
+  /** The issues that moved into a sprint's count, with that sprint. */
+  const entered: Array<readonly [number, IssueIdentity]> = []
   /** Whether the read counted `issue`, which it does not name, without naming it. */
   const unnamed = (issue: IssueIdentity & { readonly repoId: number }, known?: ShownCard) =>
     !listed.has(issue.repoId) || (known !== undefined && !listedSince(known, read.closedSince))
@@ -2111,7 +2144,7 @@ const withUnnamedMoved = (
         : before(issue)?.sprint
     const now = planOf(issue)?.sprint
     move(was, now)
-    if (was !== now) add(entered, now, id)
+    if (was !== now && now != null) entered.push([now, issue])
     holds(now, id)
   }
   const seen = new Set<string>()
@@ -2137,20 +2170,38 @@ const withUnnamedMoved = (
     if (!inView.has(id)) holds(planOf(issue)?.sprint, id)
   }
   const unsure: Array<number> = []
-  for (const { sprint, count, had } of read.rolledUnnamed ?? []) {
+  const rolledInto = new Map<number, Array<RolledUnnamed>>()
+  for (const close of read.rolledUnnamed ?? []) {
+    rolledInto.set(close.sprint, [...(rolledInto.get(close.sprint) ?? []), close])
+  }
+  for (const [sprint, closes] of rolledInto) {
     if (!Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
-    const there = new Set(had)
-    const counted = [
+    const had = closes.map((close) => new Set(close.had))
+    /** The closes `issue` may be one of the issues of, which `was` tells. */
+    const closesOf = (issue: IssueIdentity, was: (close: RolledUnnamed) => boolean) =>
+      closes.flatMap((close, at) => (!had[at]?.has(identityOf(issue)) && was(close) ? [at] : []))
+    const mayBe = new Map<string, ReadonlyArray<number>>()
+    const oneByOne = [
       ...view.items.filter(isAnswered).filter((each) => each.plan?.sprint === sprint),
       ...[...read.items, ...(read.takenOff ?? [])].filter(
         (each) => !inView.has(identityOf(each)) && planOf(each)?.sprint === sprint,
       ),
-      ...known.filter((each) => before(each)?.sprint === sprint && planOf(each)?.sprint !== sprint),
-    ].map((each) => identityOf(each))
-    const came = new Set(
-      [...counted, ...(entered.get(sprint) ?? [])].filter((id) => !there.has(id)),
+      ...entered.flatMap(([into, issue]) => (into === sprint ? [issue] : [])),
+    ]
+    for (const issue of oneByOne) {
+      const was = before(issue)?.sprint
+      const of = closesOf(issue, (close) => was === sprint || was === close.from)
+      if (of.length > 0) mayBe.set(identityOf(issue), of)
+    }
+    for (const issue of known) {
+      if (before(issue)?.sprint !== sprint || planOf(issue)?.sprint === sprint) continue
+      const of = closesOf(issue, () => true)
+      if (of.length > 0) mayBe.set(identityOf(issue), of)
+    }
+    const off = assigned(
+      closes.map((close) => close.count),
+      mayBe,
     )
-    const off = Math.min(count, came.size)
     if (off === 0) continue
     unlisted ??= { ...view.unlisted }
     unlisted[sprint] = Math.max(0, (unlisted[sprint] ?? 0) - off)

@@ -1234,8 +1234,8 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
  * them already. The views may name one of them since, which they count where its newest plan has
- * it, so such a plan keeps how many there were, and which issues it had there by name and the
- * answer named there, none of them, as they were when the close was stored
+ * it, so such a plan keeps, of each close apart, how many there were, and which issues it had
+ * there by name and the answer named there, none of them, as they were when the close was stored
  * (`CachedPlan.rolledUnnamed`), by which the views count the rollover at least once one may be
  * such an issue (`withUnnamedMoved`). Such a plan keeps each issue the answer names in the rollover that it names
  * nowhere (`CachedPlan.unnamed`): one of a repository its read failed to list, which it counted in
@@ -1283,7 +1283,6 @@ export const storeSprintEnded = (
     const unlisted =
       counts && rollover !== null ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed } : rest
     const kept = (plan.rolledUnnamed ?? []).filter((each) => each.sprint !== sprint)
-    const earlier = kept.find((each) => each.sprint === rollover)
     const hadThere = [
       ...answered.filter((each) => each.plan.sprint === rollover),
       ...[...plan.items, ...(plan.takenOff ?? [])].filter((each) => each.plan?.sprint === rollover),
@@ -1291,14 +1290,7 @@ export const storeSprintEnded = (
     ].map((each) => identityOf(each))
     const rolledUnnamed =
       counts && rollover !== null && unnamed > 0
-        ? [
-            ...kept.filter((each) => each !== earlier),
-            {
-              sprint: rollover,
-              count: (earlier?.count ?? 0) + unnamed,
-              had: [...new Set([...(earlier?.had ?? []), ...hadThere])],
-            },
-          ]
+        ? [...kept, { sprint: rollover, from: sprint, count: unnamed, had: [...new Set(hadThere)] }]
         : kept
     const { rolledUnnamed: _rolled, ...counted } = plan
     const without = {

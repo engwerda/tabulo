@@ -39,6 +39,7 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
+  madePlacement,
   NOTHING_AHEAD,
   type OrgQueue,
   type OrgWrite,
@@ -618,14 +619,26 @@ describe("a confirmed card move or new issue", () => {
     version: 1,
     done: null,
   })
-  /** A close of Sprint 5 into Sprint 6, which rolled `rolledOver` issues over, naming `moved`. */
-  const closeInto6 = (queryClient: QueryClient, rolledOver: number, moved: Array<MovedIssue>) =>
+  /** A close of Sprint `closing` (5) into Sprint 6, which rolled `rolledOver` issues over, naming `moved`. */
+  const closeInto6 = (
+    queryClient: QueryClient,
+    rolledOver: number,
+    moved: Array<MovedIssue>,
+    closing = 5,
+  ) =>
     storeSprintEnded(
       queryClient,
       "acme",
-      { _tag: "SprintClose", org: "acme", board: "default", sprint: 5, version: 1, rollover: 6 },
       {
-        sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
+        _tag: "SprintClose",
+        org: "acme",
+        board: "default",
+        sprint: closing,
+        version: 1,
+        rollover: 6,
+      },
+      {
+        sprint: { ...sprintOf(closing, "closed"), version: 2, done: { issues: 0, points: 0 } },
         rolledOver,
         kept: 0,
         moved,
@@ -865,6 +878,87 @@ describe("a confirmed card move or new issue", () => {
     const lists = planLists(shown as Plan)
     expect(sprintIssues(lists, 6)).toBe(200)
     expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover each issue the member places there that had no plan", () => {
+    // Round 167: a close of Sprint 5 into empty Sprint 6 rolls its 199 issues over without naming
+    // them. The member places api#1 and api#2, which have no plan, into Sprint 6: neither can be one
+    // of them, so the first fills Sprint 6, and the server refuses the second (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 199, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 199, [])
+    const ahead = writesAhead(queryClient, "acme")
+    const into6 = (shown: BoardCard) =>
+      madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown,
+          sprints: [],
+          from: [{ sprint: null, listChanges: 0 }],
+          placement: { key: shown.key, toSprint: 6, target: { _tag: "End", end: "bottom" } },
+        },
+        ahead,
+      )
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [into6(one), into6(two)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover once an issue one of two closes moved unnamed", () => {
+    // Round 167: Sprint 6 holds 197 issues the plan leaves out, and the plan lists api#7 in Sprint 5.
+    // A close of Sprint 5 into Sprint 6 rolls api#7 over without naming it, a newer read of another
+    // board shows it there, and the member saves an estimate of it, whose answer the plan stores. A
+    // close of Sprint 7 into Sprint 6 then rolls its one issue over without naming it. Sprint 6
+    // holds 199 issues, and the server takes another.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const held = { ...issue(7, null), plan: inSprint(1) }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([held]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 0, 6: 197, 7: 1 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 1, [])
+    const rolled = { ...held, plan: { ...inSprint(3), sprint: 6, listChanges: 2 } }
+    queryClient.setQueryData(
+      boardQueryKey("acme", "other"),
+      { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
+      { updatedAt: 2 },
+    )
+    storePlan(queryClient, "acme", {
+      key: "acme/api#7",
+      repoId: testRepoId("api"),
+      number: 7,
+      plan: { ...rolled.plan, points: 3, revision: 4 },
+    })
+    closeInto6(queryClient, 1, [], 7)
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#7"])
+    expect(knownFull(lists, 6)).toBe(false)
   })
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
