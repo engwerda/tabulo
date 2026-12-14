@@ -155,15 +155,16 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * A board or plan read's own answer, which the server read in one batch, at one moment between when
  * it was sent and when it came (`sentAt`, `landedAt`, on the clock that dates reads): each issue's
  * revision then, by identity, 0 for one without a plan (`revisions`); the sprints open then, as its
- * plans named them or as a board read's active one (`open`); and a board read's board with the
- * sprint it found active, none null (`active`).
+ * plans named them or as a board's active one (`open`); and each board whose active sprint it
+ * found, none null (`active`): a board read's own, and each other board's sprint a plan read's
+ * items are in that it found active (`Plan.otherSprints`).
  */
 export type ReadBatch = {
   readonly sentAt: number
   readonly landedAt: number
   readonly revisions: ReadonlyMap<string, number>
   readonly open: ReadonlyArray<number>
-  readonly active?: { readonly board: string; readonly sprint: number | null }
+  readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
 }
 
 /**
@@ -187,7 +188,7 @@ export type OrgReads = {
   /**
    * Each board and plan read's own answer this session that was on its way with a close of the
    * member's, in the order they came (`keepNewestPlans`), by which the views tell which side of the
-   * close the server read it on (`closeSides`).
+   * close the server read it on (`closeOrder`).
    */
   readonly batches: ReadonlyArray<ReadBatch>
   /**
@@ -2142,23 +2143,37 @@ const rewrites = (
   Number(from.points !== seen.points) +
   Number(from.epic?.id !== seen.epic?.id || from.epic?.title !== seen.epic?.title)
 
-/** The reads the server read before a close, and those it read after (`closeSides`). */
+/** The reads the server read before a close, and those it read after (`sidesIn`). */
 type CloseSides = {
   readonly before: ReadonlyArray<ReadBatch>
   readonly after: ReadonlyArray<ReadBatch>
 }
 
+/** The fewest and the most of a plan's closes the server may have made before it read a batch. */
+type Slots = readonly [number, number]
+
 /**
- * Of each of `closes`, the reads of `batches` the server read before it and those it read after, as
- * far as the page can tell. Each close and each batch is one moment of the server's, between when it
- * was sent and when its answer came, and the moments the page can order are in the order of every
- * chain of these:
+ * A plan's closes in the order they came (`closes`), and where the page can tell the reads on their
+ * way with them came among them: of each batch, the fewest and the most of the closes the server
+ * made before it read it (`bounds`), and whether it read one batch before another (`earlier`).
+ */
+type CloseOrder = {
+  readonly closes: ReadonlyArray<RolledUnnamed>
+  readonly bounds: ReadonlyMap<ReadBatch, Slots>
+  readonly earlier: (one: ReadBatch, other: ReadBatch) => boolean
+}
+
+/**
+ * How the page can order `closes` and `batches` (`CloseOrder`). Each close and each batch is one
+ * moment of the server's, between when it was sent and when its answer came, and one came before
+ * another along every chain of these:
  * - the page had one's answer before it sent the other (`RolledUnnamed.sent` and `at`,
- *   `ReadBatch.sentAt` and `landedAt`);
+ *   `ReadBatch.sentAt` and `landedAt`), which orders the closes, since the member's writes reach
+ *   the server one at a time;
  * - a batch found a close's sprint open, which no write opens again (`ReadBatch.open`);
- * - a board read sent after a close was sent found another sprint of the closing board active, or
- *   none: the closed sprint was active at the version the close named from before it was sent until
- *   the close (`ReadBatch.active`);
+ * - a batch sent after a close was sent found another sprint of the closing board active, or none:
+ *   the closed sprint was active at the version the close named from before it was sent until the
+ *   close, and a board has one active sprint (`ReadBatch.active`);
  * - a batch has an issue the close moved at a revision before the one the close gave it, or at it or
  *   later (`RolledUnnamed.moved`);
  * - a batch has an issue at a revision before the one the page knew when the close was sent
@@ -2168,11 +2183,11 @@ type CloseSides = {
  * No batch comes after a read sent once a close's answer came: the page stops the reads on their
  * way before it reads again then (`readBoardsAgain`), and when it stores the answer.
  */
-const closeSides = (
-  closes: ReadonlyArray<RolledUnnamed>,
+const closeOrder = (
+  made: ReadonlyArray<RolledUnnamed>,
   batches: ReadonlyArray<ReadBatch>,
-): ReadonlyMap<RolledUnnamed, CloseSides> => {
-  if (closes.length === 0) return new Map()
+): CloseOrder => {
+  const closes = [...made].sort((a, b) => a.sent - b.sent)
   // The moments: the closes, then the batches, at `first` on.
   const first = closes.length
   const spans = [
@@ -2180,11 +2195,7 @@ const closeSides = (
     ...batches.map(({ sentAt, landedAt }) => ({ sent: sentAt, came: landedAt })),
   ]
   const later = spans.map(() => new Set<number>())
-  const earlier = spans.map(() => new Set<number>())
-  const precedes = (one: number, other: number) => {
-    later[one]?.add(other)
-    earlier[other]?.add(one)
-  }
+  const precedes = (one: number, other: number) => later[one]?.add(other)
   spans.forEach(({ came }, one) => {
     spans.forEach(({ sent }, other) => {
       if (came < sent) precedes(one, other)
@@ -2193,11 +2204,11 @@ const closeSides = (
   closes.forEach((close, at) => {
     batches.forEach((batch, index) => {
       const read = first + index
-      const active = batch.active
       if (batch.open.includes(close.closed)) precedes(read, at)
-      if (active?.board === close.board && batch.sentAt > close.sent) {
-        if (active.sprint !== close.closed) precedes(at, read)
-      }
+      const otherActive = batch.active.some(
+        ({ board, sprint }) => board === close.board && sprint !== close.closed,
+      )
+      if (otherActive && batch.sentAt > close.sent) precedes(at, read)
       for (const [id, revision] of batch.revisions) {
         const moved = close.moved[id]
         if (moved !== undefined) {
@@ -2218,22 +2229,104 @@ const closeSides = (
       if (older) precedes(first + a, first + b)
     })
   })
-  /** The batches every chain of `next` from `from` reaches. */
-  const reached = (from: number, next: ReadonlyArray<ReadonlySet<number>>) => {
+  /** Every moment a chain from `from` reaches. */
+  const reached = (from: number) => {
     const found = new Set<number>()
     const queue = [from]
     for (let node = queue.pop(); node !== undefined; node = queue.pop()) {
-      for (const each of next[node] ?? []) {
+      for (const each of later[node] ?? []) {
         if (found.has(each)) continue
         found.add(each)
         queue.push(each)
       }
     }
-    return batches.filter((_, index) => found.has(first + index))
+    return found
   }
-  return new Map(
-    closes.map((close, at) => [close, { before: reached(at, earlier), after: reached(at, later) }]),
+  const after = spans.map((_, node) => reached(node))
+  const nodes = new Map(batches.map((batch, index) => [batch, first + index]))
+  const bounds = new Map(
+    batches.map((batch, index) => {
+      const read = first + index
+      let fewest = 0
+      let most = closes.length
+      closes.forEach((_, at) => {
+        if (after[at]?.has(read)) fewest = Math.max(fewest, at + 1)
+        if (after[read]?.has(at)) most = Math.min(most, at)
+      })
+      return [batch, [fewest, most] as const]
+    }),
   )
+  return {
+    closes,
+    bounds,
+    earlier: (one, other) => after[nodes.get(one) ?? -1]?.has(nodes.get(other) ?? -1) === true,
+  }
+}
+
+/** How many ways of the reads among the closes `worldsOf` weighs at most. */
+const MAX_WORLDS = 256
+
+/**
+ * Every way `shown`, batches of `order`, may have come among its closes together, each batch at its
+ * own count of closes before it, beside the bounds of every other batch (`CloseOrder.bounds`): two
+ * issues a batch the page cannot place shows may each have been rolled over only on its own side of
+ * a close. Past `MAX_WORLDS` ways, or when none fits, the bounds alone, which weigh each issue apart.
+ */
+const worldsOf = (
+  order: CloseOrder,
+  shown: ReadonlyArray<ReadBatch>,
+): ReadonlyArray<ReadonlyMap<ReadBatch, Slots>> => {
+  const slotsOf = (batch: ReadBatch): Slots => order.bounds.get(batch) ?? [0, order.closes.length]
+  const unplaced = shown.filter((batch) => slotsOf(batch)[0] < slotsOf(batch)[1])
+  if (unplaced.length === 0) return [order.bounds]
+  const worlds: Array<ReadonlyMap<ReadBatch, Slots>> = []
+  const placed = new Map<ReadBatch, number>()
+  const place = (next: number): boolean => {
+    const batch = unplaced[next]
+    if (batch === undefined) {
+      worlds.push(
+        new Map([
+          ...order.bounds,
+          ...[...placed].map(([each, slot]) => [each, [slot, slot] as const] as const),
+        ]),
+      )
+      return worlds.length <= MAX_WORLDS
+    }
+    const [fewest, most] = slotsOf(batch)
+    for (let slot = fewest; slot <= most; slot += 1) {
+      const fits = [...placed].every(
+        ([other, at]) =>
+          (!order.earlier(other, batch) || at <= slot) &&
+          (!order.earlier(batch, other) || slot <= at),
+      )
+      if (!fits) continue
+      placed.set(batch, slot)
+      const more = place(next + 1)
+      placed.delete(batch)
+      if (!more) return false
+    }
+    return true
+  }
+  return place(0) && worlds.length > 0 ? worlds : [order.bounds]
+}
+
+/** Of each close of `order`, the batches the server read before it and after it in `world`. */
+const sidesIn = (order: CloseOrder, world: ReadonlyMap<ReadBatch, Slots>) => {
+  const known = new Map<RolledUnnamed, CloseSides>()
+  return (close: RolledUnnamed): CloseSides => {
+    const kept = known.get(close)
+    if (kept !== undefined) return kept
+    const at = order.closes.indexOf(close)
+    const before: Array<ReadBatch> = []
+    const after: Array<ReadBatch> = []
+    for (const [batch, [fewest, most]] of world) {
+      if (most <= at) before.push(batch)
+      else if (fewest > at) after.push(batch)
+    }
+    const sides = { before, after }
+    known.set(close, sides)
+    return sides
+  }
 }
 
 /**
@@ -2242,7 +2335,7 @@ const closeSides = (
  * of it), as their indexes, none a part of another: the most it may have been one of. Its plans are
  * states the server had, in the order of their revisions. A close came after the plan the page
  * knew when it was sent (`RolledUnnamed.knew`), every plan in its closed sprint, and the plan of
- * each read the server read before it (`sides`, `closeSides`), and before every plan a read sent, or
+ * each read the server read before it (`sides`, `closeOrder`), and before every plan a read sent, or
  * an answer that came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), of which there
  * must be one, and the plan of each read the server read after it; a plan learned between may be
  * from either side. Each stretch between two plans in a row holds the moves of the closes that came
@@ -2252,11 +2345,11 @@ const rolledBy = (
   closes: ReadonlyArray<RolledUnnamed>,
   id: string,
   history: ReadonlyArray<PlanSeen>,
-  sides: ReadonlyMap<RolledUnnamed, CloseSides>,
+  sides: (close: RolledUnnamed) => CloseSides,
 ): ReadonlyArray<ReadonlyArray<number>> => {
   const revisionOf = (plan: CardPlan | null) => plan?.revision ?? 0
   /** The revisions the issue had in `batches`. */
-  const revisionsIn = (batches: ReadonlyArray<ReadBatch> = []) =>
+  const revisionsIn = (batches: ReadonlyArray<ReadBatch>) =>
     batches.flatMap(({ revisions }) => {
       const revision = revisions.get(id)
       return revision === undefined ? [] : [revision]
@@ -2277,9 +2370,9 @@ const rolledBy = (
   const between = closes.map((close) => {
     if (close.noneOf.includes(id)) return undefined
     const knew = close.knew[id]
-    const side = sides.get(close)
-    const readBefore = Math.max(-1, ...revisionsIn(side?.before))
-    const readAfter = Math.min(Number.POSITIVE_INFINITY, ...revisionsIn(side?.after))
+    const side = sides(close)
+    const readBefore = Math.max(-1, ...revisionsIn(side.before))
+    const readAfter = Math.min(Number.POSITIVE_INFINITY, ...revisionsIn(side.after))
     const after = plans.reduce(
       (last, each, index) =>
         each.plan?.sprint === close.closed ||
@@ -2480,43 +2573,65 @@ const withUnnamedMoved = (
   }
   const unsure: Array<number> = []
   const rolledInto = new Map<number, Array<RolledUnnamed>>()
-  const sides = closeSides(read.rolledUnnamed ?? [], batches)
   for (const close of read.rolledUnnamed ?? []) {
     rolledInto.set(close.sprint, [...(rolledInto.get(close.sprint) ?? []), close])
   }
+  const order = rolledInto.size === 0 ? undefined : closeOrder(read.rolledUnnamed ?? [], batches)
   for (const [sprint, closes] of rolledInto) {
-    if (!Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
-    /** The sets of closes `issue` may have been one of the issues of together (`rolledBy`). */
-    const closesOf = (issue: IssueIdentity) => {
-      const id = identityOf(issue)
-      return rolledBy(closes, id, history(id) ?? [], sides)
-    }
-    const mayBe = new Map<string, ReadonlyArray<ReadonlyArray<number>>>()
-    const oneByOne = [
-      ...view.items.filter(isAnswered).filter((each) => each.plan?.sprint === sprint),
-      ...[...read.items, ...(read.takenOff ?? [])].filter(
-        (each) => !inView.has(identityOf(each)) && planOf(each)?.sprint === sprint,
-      ),
-      ...shifted.flatMap(([issue, , now]) => (now === sprint ? [issue] : [])),
-    ]
-    for (const issue of oneByOne) {
-      const of = closesOf(issue)
-      if (of.length > 0) mayBe.set(identityOf(issue), of)
-    }
-    // One out of the sprint whose count moved out of it already counts no more there.
+    if (order === undefined || !Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
+    // The issues that may be one of the closes' by identity: each the view counts in the sprint one
+    // by one, and each elsewhere now whose count did not move out of it already.
+    const mayBeOne = new Set([
+      ...view.items
+        .filter(isAnswered)
+        .filter((each) => each.plan?.sprint === sprint)
+        .map(identityOf),
+      ...[...read.items, ...(read.takenOff ?? [])]
+        .filter((each) => !inView.has(identityOf(each)) && planOf(each)?.sprint === sprint)
+        .map(identityOf),
+      ...shifted.flatMap(([issue, , now]) => (now === sprint ? [identityOf(issue)] : [])),
+    ])
     const leftAlready = new Set(
       shifted.flatMap(([issue, was]) => (was === sprint ? [identityOf(issue)] : [])),
     )
     for (const issue of known) {
       const id = identityOf(issue)
       const plan = planOf(issue)
-      if (plan == null || plan.sprint === sprint || mayBe.has(id) || leftAlready.has(id)) continue
-      const of = closesOf(issue)
-      if (of.length > 0) mayBe.set(id, of)
+      if (plan != null && plan.sprint !== sprint && !leftAlready.has(id)) mayBeOne.add(id)
     }
-    const off = assigned(
-      closes.map((close) => close.count),
-      mayBe,
+    // The closes' counts hold as many of them as they can in one way the reads came among the
+    // closes, whichever (`worldsOf`): the most of any way.
+    const counts = closes.map((close) => close.count)
+    const shown = batches.filter((batch) =>
+      [...batch.revisions.keys()].some((id) => mayBeOne.has(id)),
+    )
+    const mayBeIn = (world: ReadonlyMap<ReadBatch, Slots>, ids: Iterable<string>) => {
+      const sides = sidesIn(order, world)
+      const mayBe = new Map<string, ReadonlyArray<ReadonlyArray<number>>>()
+      for (const id of ids) {
+        const of = rolledBy(closes, id, history(id) ?? [], sides)
+        if (of.length > 0) mayBe.set(id, of)
+      }
+      return mayBe
+    }
+    // Only an issue a batch the page cannot place shows may be one in one way and not another.
+    const placing = new Set(
+      shown
+        .filter((batch) => {
+          const [fewest, most] = order.bounds.get(batch) ?? [0, order.closes.length]
+          return fewest < most
+        })
+        .flatMap((batch) => [...batch.revisions.keys()]),
+    )
+    const settled = mayBeIn(
+      order.bounds,
+      [...mayBeOne].filter((id) => !placing.has(id)),
+    )
+    const varying = [...mayBeOne].filter((id) => placing.has(id))
+    const off = Math.max(
+      ...worldsOf(order, shown).map((world) =>
+        assigned(counts, new Map([...settled, ...mayBeIn(world, varying)])),
+      ),
     )
     if (off === 0) continue
     unlisted ??= { ...view.unlisted }

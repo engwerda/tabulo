@@ -484,8 +484,9 @@ const readBatches = new WeakMap<QueryClient, Map<string, ReadonlyArray<ReadBatch
 const NO_BATCHES: ReadonlyArray<ReadBatch> = []
 
 /**
- * Keeps the batch a read sent at `times` read `plans` in, with a board read's board and active
- * sprint (`active`), when it was on its way with a close of the member's (`closingUntil`): one sent
+ * Keeps the batch a read sent at `times` read `plans` in, with the active sprint it found of each
+ * board it found one of, none null (`active`), when it was on its way with a close of the member's
+ * (`closingUntil`): one sent
  * after the last close's answer came, or that came before the next was sent, tells nothing the
  * page does not know of when it was sent (`RolledUnnamed.knew`) or of a read sent after its answer
  * came (`PlanSeen.at`).
@@ -495,7 +496,7 @@ const keepBatch = (
   org: string,
   times: ReadTimes,
   plans: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
-  active?: ReadBatch["active"],
+  active: ReadBatch["active"],
 ) => {
   const name = orgKey(org)
   const batches = readBatches.get(queryClient)
@@ -503,7 +504,7 @@ const keepBatch = (
   if (batches === undefined || until === undefined || until <= times.sentAt) return
   const revisions = new Map<string, number>()
   const open = new Set<number>()
-  if (active?.sprint != null) open.add(active.sprint)
+  for (const { sprint } of active) if (sprint !== null) open.add(sprint)
   for (const each of plans) {
     if (each.repoId === null) continue
     revisions.set(identityOf(each), each.plan?.revision ?? 0)
@@ -514,7 +515,7 @@ const keepBatch = (
     landedAt: times.landedAt,
     revisions,
     open: [...open],
-    ...(active === undefined ? {} : { active }),
+    active,
   }
   batches.set(name, [...(batches.get(name) ?? NO_BATCHES), batch])
 }
@@ -552,12 +553,16 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       const { board, cards, sprint } = state.data as Board
       learnPlans(queryClient, org, cards, sentAt)
-      const active = { board: board.id, sprint: sprint?.id ?? null }
+      const active = [{ board: board.id, sprint: sprint?.id ?? null }]
       if (batch !== undefined) keepBatch(queryClient, org, batch, cards, active)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      const { items } = state.data as Plan
+      const { items, otherSprints } = state.data as Plan
       learnPlans(queryClient, org, items, sentAt)
-      if (batch !== undefined) keepBatch(queryClient, org, batch, items)
+      // The other boards' sprints its items are in, which it read with their plans.
+      const active = otherSprints.flatMap(({ id: sprint, board, state }) =>
+        state === "active" ? [{ board, sprint }] : [],
+      )
+      if (batch !== undefined) keepBatch(queryClient, org, batch, items, active)
     }
   })
 }
