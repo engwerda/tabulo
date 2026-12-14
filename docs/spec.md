@@ -419,7 +419,13 @@ the board.
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories that the organization's repository listing
     names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
-    sends; while the listing loads it offers none. A title it keeps, which the tab keeps together
+    sends; while the listing loads it offers none. Forgejo pages the listing, so a read across a
+    rename may name a repository under two names, or give its name to another repository too; the
+    composer and the palette offer no repository a listing names so, and take the whole listing as
+    telling which name or id another repository has. Once the server refuses a new issue as its
+    repository has another name now or another repository has its name, the page reads the
+    listing again, and the board takes no new issue of that repository under that name until a
+    read sent since answers, so while it is the board's only one, the board takes no new issues. A title it keeps, which the tab keeps together
     with its repository, goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
     and the composer asks for one when the title has none, as one typed before composers kept it,
@@ -432,9 +438,8 @@ the board.
     it asks for another
     rather than pick one or send the one that has the name now; so too when the listing names the
     one it holds or remembers so, though the board does not offer it, as once it was renamed while
-    the board still names its old name, or names it under two names, as a listing read across its
-    rename, and it never offers first a repository the listing names so. A title kept alone before
-    stays in the tab until the tab keeps it with its repository. A column whose cards the board's own read did
+    the board still names its old name. A title kept alone before stays in the tab until the tab
+    keeps it with its repository. A column whose cards the board's own read did
     not list, as while a save that adds a repository waits, says that its cards have not loaded yet
     rather than that it has none; after a repository failed to list or was cut short, in the board's
     read or a newer read of its plan, it says that some cards could not load. A move, new issue, or
@@ -590,8 +595,10 @@ the board.
     board from wherever they went meanwhile and opens the column's composer with the title, focused,
     and the repository the title keeps: the one the issue went to, by name and id, or the one the
     member chose in that composer since, whatever the member chose in another. When the board no
-    longer takes that repository, or another has its name, the composer asks for one. When that board no longer
-    shows the column, or is gone, or the server refused the issue because the board hides its
+    longer takes that repository, or another has its name, the composer asks for one. Edit waits
+    for the organization's repository listing, while a read of it is on its way, before it says the
+    board takes no new issues. When
+    that board no longer shows the column, or is gone, or the server refused the issue because the board hides its
     column, the notice says so and offers no Edit. Sending from the composer, or discarding its
     title, takes the notice away. While a new issue from a composer is on its way, the composer
     cannot discard the title: its Discard button becomes Close, which closes it and keeps the title,

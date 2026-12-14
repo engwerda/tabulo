@@ -1,9 +1,16 @@
 import { env } from "cloudflare:workers"
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
+import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
+import { repositoryLinks } from "../src/client/palette/repositories.ts"
+import { Board, type CardPlan, OrgRepo, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo, type FakeForgejoFixtures, type FakeRepo } from "./fake-forgejo.ts"
+import {
+  createFakeForgejo,
+  type FakeForgejoFixtures,
+  type FakeRepo,
+  FORGEJO_URL,
+} from "./fake-forgejo.ts"
 import {
   acme,
   ada,
@@ -882,6 +889,86 @@ describe("GET /api/orgs", () => {
       expect.objectContaining({ name: "service", fullName: "acme/service", repoId: api }),
       expect.objectContaining({ name: "web", repoId: forgejo.repoId("acme", "web") }),
     ])
+  })
+})
+
+describe("GET /api/orgs/:org/repos", () => {
+  // Forgejo pages the listing, so a read across a rename between two pages lists a repository
+  // under its old name and its new, or one name for two repositories.
+  const acrossRename =
+    (
+      forgejo: ReturnType<typeof createFakeForgejo>,
+      extra: (repos: Array<ListedRepo>) => ListedRepo,
+    ) =>
+    async (request: Request) => {
+      const response = await forgejo.fetch(request)
+      if (new URL(request.url).pathname !== "/api/v1/orgs/acme/repos") return response
+      const repos = (await response.json()) as Array<ListedRepo>
+      const all = [...repos, extra(repos)]
+      return Response.json(all, { headers: { "x-total-count": String(all.length) } })
+    }
+  type ListedRepo = { readonly id: number; readonly name: string; readonly full_name: string }
+  const named = (repos: ReadonlyArray<ListedRepo>, name: string) => {
+    const repo = repos.find((each) => each.name === name)
+    if (repo === undefined) throw new Error(`no ${name}`)
+    return repo
+  }
+
+  it.each([
+    [
+      "one repository under two names",
+      (repos: Array<ListedRepo>) => ({
+        ...named(repos, "api"),
+        name: "service",
+        full_name: "acme/service",
+      }),
+    ],
+    [
+      "one name for two repositories",
+      (repos: Array<ListedRepo>) => ({
+        ...named(repos, "web"),
+        id: 99,
+        name: "API",
+        full_name: "acme/API",
+      }),
+    ],
+  ])("answers every repository of %s, and no page offers one so named", async (_, extra) => {
+    // Round 111: an answer that left them out gave the pages no sign that api's name or id was
+    // another's, so the composer sent a remembered api's new issue to web, and the palette linked
+    // api under a name another repository has.
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(acrossRename(forgejo, extra))
+    const cookie = await signIn(call, forgejo)
+
+    const repos = await call("/api/orgs/acme/repos", { headers: { cookie } })
+
+    const listing = Schema.decodeUnknownSync(Schema.Array(OrgRepo))(await repos.json())
+    expect(listing).toHaveLength(3)
+    const listed = (name: string) => {
+      const repoId = forgejo.repoId("acme", name)
+      if (repoId === undefined) throw new Error(`no ${name}`)
+      return { name, repoId }
+    }
+    const [api, web] = [listed("api"), listed("web")]
+    const board = {
+      board: {
+        id: "k3x9q2m7",
+        name: "Design",
+        repos: ["api", "web"],
+        unreadableRepos: 0,
+        columns: [],
+        hidden: [],
+        version: 1,
+      },
+      failedRepos: [],
+    }
+    const creatable = creatableRepos(board, listing)
+    expect(creatable).toEqual([web])
+    expect(composerRepo(creatable, api, null, listing)).toBeUndefined()
+    expect(composerRepo(creatable, null, api, listing)).toBeUndefined()
+    expect(composerRepo(creatable, null, null, listing)).toEqual(web)
+    const commands = repositoryLinks(listing, FORGEJO_URL, (page) => page.url)
+    expect(commands.map(({ repo }) => repo.name)).toEqual(["web"])
   })
 })
 

@@ -1,3 +1,4 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
@@ -16,6 +17,10 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
+  listingRead,
+  newIssueRepos,
+  offeredRepos,
+  refuseRepo,
   rememberedComposerRepo,
   type SprintsNow,
   showingBoard,
@@ -371,6 +376,7 @@ describe("an Edit that asks for a composer", () => {
       board: boardShowing([TODO, BLOCKED, DONE], repos),
       canCreate: true,
       filteredOut: false,
+      listingRead: true,
     })
 
     const opened = editOnBoard(asked, page(["api", "web"]))
@@ -401,6 +407,7 @@ describe("an Edit that asks for a composer", () => {
       board: boardShowing([TODO, BLOCKED, DONE], ["api", "web"]),
       canCreate: true,
       filteredOut: false,
+      listingRead: true,
     })
     expect(opened).toEqual({ _tag: "Open", column: "Status/Blocked" })
     expect(composerHolds(at, [API, WEB], WEB, WEB)).toEqual(API)
@@ -457,7 +464,12 @@ describe("an Edit that asks for a composer", () => {
 
   it("says why it cannot open the composer on the board as the page shows it", () => {
     const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
-    const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
+    const page = {
+      board: boardShowing([TODO, BLOCKED, DONE]),
+      canCreate: true,
+      filteredOut: false,
+      listingRead: true,
+    }
 
     expect(editOnBoard(asked, { ...page, board: boardShowing([TODO, DONE]) })).toEqual({
       _tag: "ColumnHidden",
@@ -468,6 +480,124 @@ describe("an Edit that asks for a composer", () => {
       _tag: "FilteredOut",
       title: "Blocked",
     })
+  })
+
+  it("waits for the organization's listing before it says the board takes no issues", () => {
+    // Round 112: the board's read came from the cache before the listing, which offered no
+    // repository yet, and Edit said the board takes no issues and never opened the composer.
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
+    const page = {
+      board: boardShowing([TODO, BLOCKED, DONE]),
+      canCreate: false,
+      filteredOut: false,
+      listingRead: false,
+    }
+
+    expect(editOnBoard(asked, page)).toEqual({ _tag: "Waiting" })
+    expect(editOnBoard(asked, { ...page, canCreate: true })).toEqual({
+      _tag: "Open",
+      column: "Status/Blocked",
+    })
+    expect(editOnBoard(asked, { ...page, listingRead: true })).toEqual({ _tag: "TakesNoIssues" })
+  })
+})
+
+describe("a repository a new issue was refused for", () => {
+  it("is offered by no composer until a listing read since answers, which the refusal asks for", async () => {
+    // Round 112: Forgejo gave api's name to the repository 22, and the server refused a new issue
+    // of api, 11; the listing kept api as 11, so Edit reopened on it and Add sent 11 again.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const listing = [{ name: "api", repoId: 11 }, WEB]
+    const now = [{ name: "api", repoId: 22 }, WEB]
+    // Round 113: the board page's first read of the listing, sent before the refusal, has not
+    // answered: its answer must not stand for the read the refusal asks for.
+    const answer = () => {
+      let resolve: (value: typeof listing) => void = () => {}
+      const promise = new Promise<typeof listing>((settle) => {
+        resolve = settle
+      })
+      return { promise, resolve }
+    }
+    const answers = [answer(), answer()]
+    let reads = 0
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ["org-repos", "Acme"],
+      queryFn: () => answers[reads++]?.promise ?? Promise.reject(new Error("read once more")),
+    })
+    const stop = observer.subscribe(() => {})
+    const replaced = new RequestFailed("acme/api is now another repository", 409, "repo_replaced")
+    const write = { repo: "api", repoId: 11 }
+
+    const down = new RequestFailed("down", 503, undefined)
+    expect(refuseRepo(queryClient, "acme", down, write, 100)).toBeUndefined()
+    const reread = refuseRepo(queryClient, "acme", replaced, write, 100)
+    answers[0]?.resolve(listing)
+    answers[1]?.resolve(now)
+    await reread
+    expect(reads).toBe(2)
+    expect(observer.getCurrentResult().data).toEqual(now)
+    stop()
+
+    expect(offeredRepos("Acme", listing, 90)).toEqual([WEB])
+    expect(offeredRepos("acme", listing, 100)).toEqual([WEB])
+    expect(offeredRepos("acme", now, 100)).toEqual(now)
+    expect(offeredRepos("globex", listing, 90)).toEqual(listing)
+    // A listing read after the refusal: whatever it says is the server's.
+    expect(offeredRepos("acme", listing, 101)).toEqual(listing)
+    // The composer, offered no api, asks for the title typed for it.
+    const at = { org: "acme", board: "k3x9q2m7", column: "todo" }
+    composerTitles.edit(at, () => "Fix the build")
+    draftRepos.keep(at, { name: "api", repoId: 11 })
+    expect(composerHolds(at, offeredRepos("acme", listing, 90), null, null)).toBeUndefined()
+    discardTitle(at)
+    queryClient.clear()
+  })
+})
+
+describe("the repositories a board takes new issues of", () => {
+  it("leave out a refused one until a listing read since answers, so Edit waits while it is the only one", async () => {
+    // Round 114: the board counted the refused repository as one it takes, so Edit opened a
+    // composer that offered none while the listing was read again.
+    const listed = (repoId: number): OrgRepo => ({
+      name: "solo",
+      fullName: "acme/solo",
+      repoId,
+      private: true,
+      archived: false,
+    })
+    const board = boardShowing([TODO, BLOCKED, DONE], ["solo"])
+    const replaced = new RequestFailed("acme/solo is now another repository", 409, "repo_replaced")
+    await refuseRepo(new QueryClient(), "acme", replaced, { repo: "solo", repoId: 31 }, 200)
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
+    const page = (repos: ReadonlyArray<unknown>, listingRead: boolean) => ({
+      board,
+      canCreate: repos.length > 0,
+      filteredOut: false,
+      listingRead,
+    })
+
+    const cached = newIssueRepos("acme", board, { data: [listed(31)], dataUpdatedAt: 150 })
+    expect(cached).toEqual([])
+    expect(editOnBoard(asked, page(cached, false))).toEqual({ _tag: "Waiting" })
+    // The read since failed, and the cached answer stands: the board takes no issues.
+    expect(editOnBoard(asked, page(cached, true))).toEqual({ _tag: "TakesNoIssues" })
+    // The read since answers that the repository 32 has the name now.
+    const now = newIssueRepos("acme", board, { data: [listed(32)], dataUpdatedAt: 250 })
+    expect(now).toEqual([{ name: "solo", repoId: 32 }])
+    expect(editOnBoard(asked, page(now, true))).toEqual({ _tag: "Open", column: "Status/Blocked" })
+  })
+})
+
+describe("the listing an Edit waits for", () => {
+  it("is read once it answered or failed and no read of it is on its way", () => {
+    // Round 113: a cached answer that offered the board no repository stood while a newer read
+    // was on its way, and Edit said the board takes no issues.
+    const cached = { data: [WEB], isError: false }
+    expect(listingRead({ ...cached, fetchStatus: "fetching" })).toBe(false)
+    expect(listingRead({ ...cached, fetchStatus: "paused" })).toBe(false)
+    expect(listingRead({ ...cached, fetchStatus: "idle" })).toBe(true)
+    expect(listingRead({ data: undefined, isError: true, fetchStatus: "idle" })).toBe(true)
+    expect(listingRead({ data: undefined, isError: false, fetchStatus: "idle" })).toBe(false)
   })
 })
 

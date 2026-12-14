@@ -86,7 +86,6 @@ import {
   type CardMove,
   cardRef,
   cardRepoId,
-  creatableRepos,
   FILTER_PARAMS,
   isAnswered,
   isFiltered,
@@ -112,6 +111,7 @@ import {
 import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
 import { cardPlan } from "./card-plan.ts"
+import { listingRead, newIssueRepos } from "./composer.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
@@ -696,7 +696,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const creatable = data === undefined ? [] : creatableRepos(data, repos.data)
+  const creatable = data === undefined ? [] : newIssueRepos(org, data, repos)
   const canCreate = data?.viewerCanArrange === true && creatable.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
@@ -1033,6 +1033,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           filteredOut: noMatches,
           repos: creatable,
           listed: repos.data ?? [],
+          listingRead: listingRead(repos),
           sprint,
           allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,

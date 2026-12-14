@@ -6455,7 +6455,12 @@ describe("a new issue composed before another repository took its repository's n
     expect(now).toEqual([{ name: "api", repoId: DOCS }])
     const board = client.views().boards.get("default")
     if (board === undefined) throw new Error("the page shows no default board")
-    const edit = editOnBoard(asked, { board, canCreate: true, filteredOut: false })
+    const edit = editOnBoard(asked, {
+      board,
+      canCreate: true,
+      filteredOut: false,
+      listingRead: true,
+    })
     expect(edit).toEqual({ _tag: "Open", column: "todo" })
 
     // The composer asks, whether the member chose api, it remembers api, or Edit reopened its title.

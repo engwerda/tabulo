@@ -25,6 +25,7 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
+  refuseRepo,
   rememberedComposerRepo,
   showingBoard,
   sprintsNow,
@@ -41,10 +42,15 @@ export type ComposerPage = {
   readonly canCreate: boolean
   /** Whether the filters hide every card, so the board shows no columns. */
   readonly filteredOut: boolean
-  /** The repositories a new issue can go to, each with its id (`creatableRepos`). */
+  /**
+   * The repositories a new issue can go to, each with its id (`creatableRepos`), but one a new
+   * issue was refused for until a listing read since answers (`offeredRepos`).
+   */
   readonly repos: ReadonlyArray<CreatableRepo>
   /** The organization's repositories as its listing names them, each with its id. */
   readonly listed: ReadonlyArray<CreatableRepo>
+  /** Whether the page can say which repositories the board takes (`listingRead`). */
+  readonly listingRead: boolean
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
   /** Whether the address shows every issue (`sprint=all`), whatever sprint the board has. */
@@ -133,6 +139,7 @@ export const useComposer = (org: string, board: string) => {
     // again from there, the one place that makes it. Edit takes them back to it, from wherever
     // they went meanwhile, while the board it was made on still shows its column.
     onError: (error, write) => {
+      void refuseRepo(queryClient, org, error, write, Date.now())
       const where = { org, board: write.board, column: write.column }
       const edit = () => {
         if (!askComposer(composerOf(org, write))) {
@@ -152,10 +159,14 @@ export const useComposer = (org: string, board: string) => {
   useEffect(() => {
     const shown = page.current
     if (requested === null || shown === undefined) return
+    // The request waits while the page cannot say whether the board takes new issues.
+    if (editOnBoard(requested, shown)._tag === "Waiting") return
     const asked = takeComposerRequest({ org, board })
     if (asked === null) return
     const edit = editOnBoard(asked, shown)
     switch (edit._tag) {
+      case "Waiting":
+        return
       case "Open":
         // The title goes where it went before, or to the one the member chose there since, and asks
         // for a repository once that one left (`composerHolds`).

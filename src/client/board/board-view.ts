@@ -14,6 +14,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import { onceListed } from "../issue/repo-ids.ts"
 import type { NameOwners } from "./projection.ts"
 
 /**
@@ -875,14 +876,14 @@ export type CreatableRepo = Pick<OrgRepo, "name" | "repoId">
  * The repositories of `board` a new issue can go to, each with its id as `listed`, the
  * organization's repository listing, has it, so the server creates nothing once another
  * repository took the name: none that is archived, whose read failed, or that `listed` does not
- * name, as while it loads, since the page cannot say which repository the member chose. Names
- * match whatever the case, as Forgejo's do.
+ * name once (`onceListed`), as while it loads, since the page cannot say which repository the
+ * member chose. Names match whatever the case, as Forgejo's do.
  */
 export const creatableRepos = (
   board: Pick<ShownBoard, "board" | "failedRepos">,
   listed: ReadonlyArray<OrgRepo> | undefined,
 ): ReadonlyArray<CreatableRepo> => {
-  const byName = new Map((listed ?? []).map((repo) => [repo.name.toLowerCase(), repo]))
+  const byName = new Map(onceListed(listed ?? []).map((repo) => [repo.name.toLowerCase(), repo]))
   const failed = new Set(board.failedRepos.map((failure) => failure.repo.toLowerCase()))
   return board.board.repos.flatMap((name) => {
     const repo = byName.get(name.toLowerCase())
@@ -898,10 +899,9 @@ export const creatableRepos = (
  * none held, the one remembered from before, or else the first. Undefined once the held one left
  * the board, or so that the composer asks for one rather than pick another, once `creatable` or
  * `listed`, the organization's listing, names the held or remembered one under another id or its
- * id under another name: after a rename and another repository took the name, after a rename while
- * the board still names the old name, or in a listing read across a rename, which names one
- * repository under both. A repository so named is never the first either. Names compare whatever
- * the case, as Forgejo's do.
+ * id under another name: after a rename and another repository took the name, or after a rename
+ * while the board still names the old name. A repository so named is never the first either. Names
+ * compare whatever the case, as Forgejo's do.
  */
 export const composerRepo = (
   creatable: ReadonlyArray<CreatableRepo>,

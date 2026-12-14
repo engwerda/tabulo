@@ -27,6 +27,17 @@ const linksAmong =
 const ofListing = listing.map(({ fullName, repoId }) => ({ repo: fullName, repoId }))
 
 describe("the palette's repository commands", () => {
+  it("open no repository a listing read across its rename names under two names", () => {
+    // Round 110: api was renamed service between the listing's pages, and both commands opened
+    // the repository 11, Recent and the keyboard under the name api, which another may have now.
+    const acrossRename = [repo("api", 11), repo("service", 11), repo("web", 12)]
+    const listed = acrossRename.map(({ fullName, repoId }) => ({ repo: fullName, repoId }))
+
+    const links = repositoryLinks(acrossRename, FORGEJO, linksAmong(listed))
+
+    expect(links.map(({ id, repo }) => [id, repo.name])).toEqual([["repo:forgejo:12", "web"]])
+  })
+
   it("open each repository the listing has that is not archived, by its name", () => {
     const links = repositoryLinks(listing, FORGEJO, linksAmong(ofListing))
 
