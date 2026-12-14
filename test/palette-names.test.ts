@@ -328,3 +328,32 @@ describe("the organization an edit's answer names a repository under", () => {
     ])
   })
 })
+
+describe("a palette item of the work or search groups", () => {
+  // The last board shows acme/web, so the address of web#9's card is at hand whatever it is.
+  const onBoard = () => "/board/acme/design?card=web%239&cardRepo=11"
+  const item = (kind: DashboardItem["kind"]): DashboardItem => ({
+    kind,
+    repo: "acme/web",
+    repoId: 11,
+    number: 9,
+    title: "Fix the login",
+    url: `${FORGEJO}/acme/web/${kind === "issue" ? "issues" : "pulls"}/9`,
+    state: "open",
+    labels: [],
+    author: "ada",
+    updatedAt: "2026-11-01T00:00:00Z",
+    comments: 0,
+  })
+  const listed = (kind: DashboardItem["kind"], url: string | null) =>
+    issueItem(item(kind), `work:11#9`, onBoard, url, OPENS_NOTHING, { remember: true })
+
+  it("opens an issue on the board, and a pull request, which no board shows, only in Forgejo", () => {
+    expect(listed("issue", null)?.enterLabel).toBe("Open on the board")
+    const pull = listed("pull", `${FORGEJO}/acme/web/pulls/9`)
+    expect(pull?.enterLabel).toBeUndefined()
+    expect(pull?.external).toBe(true)
+    // Once another repository has the name, the pull request opens nothing, so it is not listed.
+    expect(listed("pull", null)).toBeNull()
+  })
+})

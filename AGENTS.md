@@ -466,10 +466,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/move-notices.ts` words a saved or failed move, and offers Retry only after a
   refusal below 500 (`failedRequestAs`); `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
-  the titles typed, by board and column (`composerTitles`, `columnDraftKey`), the notices of new
+  the titles typed, by board and column (`composerTitles`, `columnDraftKey`), and the repository
+  each was typed for or chosen in its composer, the only one a kept title goes to, and none, so the
+  composer asks, when it has none (`draftRepos`, `composerHolds`),
+  the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed
-  new issue's composer, on its board and column, with its title and repository by name and id
-  (`ComposerRequest`, `composerOf`, `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why
+  new issue's composer, on its board and column, with its title, which keeps its repository, so
+  Edit names none (`ComposerRequest`, `composerOf`, `askComposer`, `takeComposerRequest`,
+  `editOnBoard`), or says why
   it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no longer
   takes that one, or another has its name, whatever another composer remembers. The remembered
   repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none.

@@ -13,6 +13,7 @@ import {
   askComposer,
   type ComposerAt,
   columnTitle,
+  composerHolds,
   composerOf,
   composerRequests,
   composerTitles,
@@ -21,6 +22,7 @@ import {
   createFailedNotice,
   discardTitle,
   dismissCreateFailure,
+  draftRepos,
   editOnBoard,
   keepCreateFailure,
   rememberedComposerRepo,
@@ -88,8 +90,7 @@ export const useComposer = (org: string, board: string) => {
 
   const open = (column: string, from: HTMLElement | null = null) => {
     opener.current = from
-    const creatable = page.current?.repos ?? []
-    setOpenedRepo(composerRepo(creatable, null, rememberedRepo) ?? null)
+    setOpenedRepo(composerRepo(page.current?.repos ?? [], null, rememberedRepo) ?? null)
     setComposing(column)
     page.current?.expand(column)
   }
@@ -145,8 +146,8 @@ export const useComposer = (org: string, board: string) => {
     const edit = editOnBoard(asked, shown)
     switch (edit._tag) {
       case "Open":
-        // The draft goes where it went before, or asks for a repository once that one left.
-        setChosenRepo(edit.repo)
+        // The title goes where it went before, or to the one the member chose there since, and asks
+        // for a repository once that one left (`composerHolds`).
         open(edit.column)
         focusTitle()
         return
@@ -192,7 +193,7 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
-    const repo = composerRepo(shown.repos, chosenRepo ?? openedRepo, rememberedRepo)
+    const repo = composerHolds(here, shown.repos, chosenRepo ?? openedRepo, rememberedRepo)
     const close = () => {
       const from = opener.current
       setComposing(null)
@@ -210,7 +211,10 @@ export const useComposer = (org: string, board: string) => {
         key={column}
         columnTitle={columnTitle(shown.board, column)}
         title={composerTitles.read(here)}
-        onTitleChange={(title) => composerTitles.edit(here, () => title)}
+        onTitleChange={(title) => {
+          composerTitles.edit(here, () => title)
+          if (repo !== undefined) draftRepos.keep(here, repo)
+        }}
         sending={sendingFrom(shown.pending, board, column)}
         repos={shown.repos.map(({ name }) => name)}
         sprint={shown.sprint?.name ?? null}
@@ -220,6 +224,7 @@ export const useComposer = (org: string, board: string) => {
           const picked = shown.repos.find((each) => each.name === name)
           if (picked === undefined) return
           setChosenRepo(picked)
+          draftRepos.keep(here, picked)
           setRememberedRepo(picked)
           rememberedComposerRepo.write(org, picked)
         }}

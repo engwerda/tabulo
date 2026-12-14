@@ -17,7 +17,14 @@ import {
   type ShownCard,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
-import { composerOf, editOnBoard } from "../src/client/board/composer.ts"
+import {
+  composerHolds,
+  composerOf,
+  composerTitles,
+  discardTitle,
+  draftRepos,
+  editOnBoard,
+} from "../src/client/board/composer.ts"
 import type { OrgViews } from "../src/client/board/projection.ts"
 import {
   draftAfterCreate,
@@ -6198,7 +6205,10 @@ describe("a new issue composed before another repository took its repository's n
     forgejo.renameRepo("acme", "next", "api")
     expect(await client.step()).toMatchObject({ reason: { status: 409, code: "repo_replaced" } })
     const asked = composerOf("acme", write)
-    expect(asked.repo).toEqual(chosen)
+    // The member typed its title while the composer held api, which the title keeps.
+    if (chosen === null) throw new Error("the listing offers no api")
+    composerTitles.edit(asked, () => "Made")
+    draftRepos.keep(asked, chosen)
 
     // The board and the listing read again name api under 14.
     const now = await creatable()
@@ -6206,13 +6216,14 @@ describe("a new issue composed before another repository took its repository's n
     const board = client.views().boards.get("default")
     if (board === undefined) throw new Error("the page shows no default board")
     const edit = editOnBoard(asked, { board, canCreate: true, filteredOut: false })
-    expect(edit).toEqual({ _tag: "Open", column: "todo", repo: chosen })
+    expect(edit).toEqual({ _tag: "Open", column: "todo" })
 
-    // The composer asks, whether the member chose api, it remembers api, or Edit reopened it.
+    // The composer asks, whether the member chose api, it remembers api, or Edit reopened its title.
     expect(composerRepo(now, chosen, null)).toBeUndefined()
     expect(composerRepo(now, null, chosen)).toBeUndefined()
-    expect(composerRepo(now, edit._tag === "Open" ? edit.repo : null, null)).toBeUndefined()
-    // With nothing held, it offers the repository that has the name now, by its own id.
-    expect(composerRepo(now, null, null)).toEqual({ name: "api", repoId: DOCS })
+    expect(composerHolds(asked, now, null, null)).toBeUndefined()
+    // With no title and nothing held, it offers the repository that has the name now, by its own id.
+    discardTitle(asked)
+    expect(composerHolds(asked, now, null, null)).toEqual({ name: "api", repoId: DOCS })
   })
 })

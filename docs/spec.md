@@ -419,7 +419,12 @@ the board.
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories that the organization's repository listing
     names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
-    sends; while the listing loads it offers none. It holds the repository the member chose, or
+    sends; while the listing loads it offers none. A title it keeps goes only to the repository it
+    was typed for or the member chose in that composer since, whatever the member chose in another,
+    and the composer asks for one when the title has none, as one typed before composers kept it
+    or begun while the composer asked; a repository chosen in a composer with no title stays with
+    no title.
+    With no title, it holds the repository the member chose, or
     the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
     together: when that one leaves the board, or the listing names it under another id or its id
     under another name, as once it was renamed and another repository took its name, in any case,
@@ -575,9 +580,9 @@ the board.
     made in, the one place that sends it again; another board's composer does not show it. Its
     notice never offers a Retry of its own: it offers Edit, which takes the member back to that
     board from wherever they went meanwhile and opens the column's composer with the title, focused,
-    and the repository the issue went to, by name and id, whatever the member chose in another
-    composer since. When the board no longer takes that repository, or another has its name, the
-    composer asks for one. When that board no longer
+    and the repository the title keeps: the one the issue went to, by name and id, or the one the
+    member chose in that composer since, whatever the member chose in another. When the board no
+    longer takes that repository, or another has its name, the composer asks for one. When that board no longer
     shows the column, or is gone, or the server refused the issue because the board hides its
     column, the notice says so and offers no Edit. Sending from the composer, or discarding its
     title, takes the notice away. While a new issue from a composer is on its way, the composer
@@ -692,9 +697,10 @@ the board.
   so. When such a read does not list the issue at all, the details close with a notice that it is
   not on this board, unless the read failed to load its repository: the one `cardRepo` names, under
   the newest name the server gave it this session (`panelRepoFailed`), else the address's name.
-  The details then stay open on the card as they last showed it (`panelCardNow`), with no move,
-  previous, or next offered, and the board marks no card as open, since it does not have the card,
-  whatever card it lists under its key (`panelCards`).
+  The details then stay open on the card as they last showed it (`panelCardNow`). While the board
+  as it is now does not have the issue, by its identity, also while a held layout still shows it,
+  the details offer no move, previous, or next, and the columns mark no card as open, whatever card
+  the board lists under its key (`panelOnBoard`, `panelCards`).
   The board as it is now decides, not as the page holds it while the member uses it. Logins cannot contain `@`; a milestone titled `@none` cannot be
   chosen by name.
 

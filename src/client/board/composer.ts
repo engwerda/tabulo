@@ -2,8 +2,8 @@ import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
-import type { CreatableRepo, ShownBoard } from "./board-view.ts"
-import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
+import { type CreatableRepo, composerRepo, type ShownBoard } from "./board-view.ts"
+import { columnDraftKey, drafts, repoDraftKey, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
 // The new-issue composer's state that outlives the board page: the titles typed in each column of
@@ -75,6 +75,8 @@ export const composerTitles = {
     const next = edit(composerTitles.read(at))
     drafts.write(keyOf(at), next)
     typed.set(keyOf(at), next)
+    // A title gone takes the repository it was typed for with it (`draftRepos`).
+    if (next === "") draftRepos.drop(at)
     titlesVersion += 1
     titlesChanged.notify()
   },
@@ -111,18 +113,17 @@ export const discardTitle = (at: ComposerAt) => {
 }
 
 /**
- * What a failed new issue's Edit asks its board for: the composer it was made in, with the
- * repository it went to by name and id, which the draft keeps whatever the member chose in another
- * composer.
+ * What a failed new issue's Edit asks its board for: the composer it was made in. Its title keeps
+ * the repository it went to (`draftRepos`), or the one the member chose there since, so Edit names
+ * none, and never replaces a newer choice.
  */
-export type ComposerRequest = ComposerAt & { readonly repo: CreatableRepo }
+export type ComposerRequest = ComposerAt
 
-/** The composer a failed new issue's Edit asks for in `org`: where `write` was made, and its repository. */
+/** The composer a failed new issue's Edit asks for in `org`: where `write` was made. */
 export const composerOf = (org: string, write: CreateWrite): ComposerRequest => ({
   org,
   board: write.board,
   column: write.column,
-  repo: { name: write.repo, repoId: write.repoId },
 })
 
 const requestsChanged = signal()
@@ -176,13 +177,11 @@ export const takeComposerRequest = (
 
 /**
  * What an Edit does on the page that shows the board it asked for, as the page shows `board`: it
- * opens the composer of the new issue's column with the repository the new issue went to, by name
- * and id, which the composer asks the member to replace once the board no longer takes it or the
- * listing has another repository under its name (`composerRepo`); or it says why it cannot open
- * there.
+ * opens the composer of the new issue's column, whose title holds its own repository
+ * (`composerHolds`); or it says why it cannot open there.
  */
 export type EditOnBoard =
-  | { readonly _tag: "Open"; readonly column: string; readonly repo: CreatableRepo }
+  | { readonly _tag: "Open"; readonly column: string }
   | { readonly _tag: "ColumnHidden"; readonly title: string }
   | { readonly _tag: "TakesNoIssues" }
   | { readonly _tag: "FilteredOut"; readonly title: string }
@@ -197,11 +196,70 @@ export const editOnBoard = (
   }
   if (!page.canCreate) return { _tag: "TakesNoIssues" }
   if (page.filteredOut) return { _tag: "FilteredOut", title }
-  return { _tag: "Open", column: asked.column, repo: asked.repo }
+  return { _tag: "Open", column: asked.column }
 }
 
 const local = browserStorage("localStorage")
 const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
+
+/** A repository kept by name and id; none for anything else, as a name kept without its id. */
+const keptRepo = (text: string | null): CreatableRepo | null => {
+  try {
+    const kept: unknown = JSON.parse(text ?? "null")
+    return typeof kept === "object" &&
+      kept !== null &&
+      "name" in kept &&
+      typeof kept.name === "string" &&
+      "repoId" in kept &&
+      typeof kept.repoId === "number"
+      ? { name: kept.name, repoId: kept.repoId }
+      : null
+  } catch {
+    return null
+  }
+}
+
+const session = browserStorage("sessionStorage")
+/** The repositories titles were typed for, also where storage keeps none. */
+const typedFor = new Map<string, CreatableRepo>()
+
+/**
+ * The repository each composer's title was typed for, by name and id, kept while the tab is open
+ * as the title is (`composerTitles`): the one the composer held as the member typed it, or the one
+ * the member chose in that composer since. Only a title keeps one, and it goes with its title, so a
+ * title begun while the composer asks has none, whatever an earlier title had.
+ */
+export const draftRepos = {
+  read: (at: ComposerAt): CreatableRepo | null =>
+    typedFor.get(keyOf(at)) ?? keptRepo(session.read(repoDraftKey(at.org, at.board, at.column))),
+  keep: (at: ComposerAt, { name, repoId }: CreatableRepo) => {
+    if (composerTitles.read(at) === "") return
+    typedFor.set(keyOf(at), { name, repoId })
+    session.write(repoDraftKey(at.org, at.board, at.column), JSON.stringify({ name, repoId }))
+  },
+  drop: (at: ComposerAt) => {
+    typedFor.delete(keyOf(at))
+    session.write(repoDraftKey(at.org, at.board, at.column), null)
+  },
+}
+
+/**
+ * The repository the composer at `at` sends a new issue to, among `creatable` (`composerRepo`). A
+ * title kept there goes only to the repository it was typed for or the member chose in that
+ * composer (`draftRepos`), whatever the member chose in another, and to none, so the composer asks,
+ * when it has none kept, as for a title typed before composers kept one. With no title, `held`, the
+ * one the member chose on the page or the composer showed when it opened, or the remembered one.
+ */
+export const composerHolds = (
+  at: ComposerAt,
+  creatable: ReadonlyArray<CreatableRepo>,
+  held: CreatableRepo | null,
+  remembered: CreatableRepo | null,
+): CreatableRepo | undefined => {
+  if (composerTitles.read(at) === "") return composerRepo(creatable, held, remembered)
+  const typedIn = draftRepos.read(at)
+  return typedIn === null ? undefined : composerRepo(creatable, typedIn, remembered)
+}
 
 /**
  * The repository the member last chose in a composer of `org`, by name and id, which the composers
@@ -210,21 +268,7 @@ const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase(
  * the id was kept, is no repository remembered.
  */
 export const rememberedComposerRepo = {
-  read: (org: string): CreatableRepo | null => {
-    try {
-      const kept: unknown = JSON.parse(local.read(repoKey(org)) ?? "null")
-      return typeof kept === "object" &&
-        kept !== null &&
-        "name" in kept &&
-        typeof kept.name === "string" &&
-        "repoId" in kept &&
-        typeof kept.repoId === "number"
-        ? { name: kept.name, repoId: kept.repoId }
-        : null
-    } catch {
-      return null
-    }
-  },
+  read: (org: string): CreatableRepo | null => keptRepo(local.read(repoKey(org))),
   write: (org: string, { name, repoId }: CreatableRepo) =>
     local.write(repoKey(org), JSON.stringify({ name, repoId })),
 }
