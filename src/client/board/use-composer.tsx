@@ -25,6 +25,8 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
+  offeredRepos,
+  refuseRepo,
   rememberedComposerRepo,
   showingBoard,
   sprintsNow,
@@ -45,6 +47,10 @@ export type ComposerPage = {
   readonly repos: ReadonlyArray<CreatableRepo>
   /** The organization's repositories as its listing names them, each with its id. */
   readonly listed: ReadonlyArray<CreatableRepo>
+  /** When the listing answered (`Date.now()`), or 0 while it has not. */
+  readonly listedAt: number
+  /** Whether the listing answered or failed, so the page can say which repositories it takes. */
+  readonly listingRead: boolean
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
   /** Whether the address shows every issue (`sprint=all`), whatever sprint the board has. */
@@ -96,7 +102,7 @@ export const useComposer = (org: string, board: string) => {
     setOpenedRepo(
       composerHolds(
         at(column),
-        page.current?.repos ?? [],
+        offeredRepos(org, page.current?.repos ?? [], page.current?.listedAt ?? 0),
         null,
         rememberedRepo,
         page.current?.listed,
@@ -133,6 +139,7 @@ export const useComposer = (org: string, board: string) => {
     // again from there, the one place that makes it. Edit takes them back to it, from wherever
     // they went meanwhile, while the board it was made on still shows its column.
     onError: (error, write) => {
+      refuseRepo(queryClient, org, error, write, Date.now())
       const where = { org, board: write.board, column: write.column }
       const edit = () => {
         if (!askComposer(composerOf(org, write))) {
@@ -152,10 +159,14 @@ export const useComposer = (org: string, board: string) => {
   useEffect(() => {
     const shown = page.current
     if (requested === null || shown === undefined) return
+    // The request waits while the page cannot say whether the board takes new issues.
+    if (editOnBoard(requested, shown)._tag === "Waiting") return
     const asked = takeComposerRequest({ org, board })
     if (asked === null) return
     const edit = editOnBoard(asked, shown)
     switch (edit._tag) {
+      case "Waiting":
+        return
       case "Open":
         // The title goes where it went before, or to the one the member chose there since, and asks
         // for a repository once that one left (`composerHolds`).
@@ -204,9 +215,11 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
+    // A repository a new issue was refused for waits for a listing read since (`refuseRepo`).
+    const offered = offeredRepos(org, shown.repos, shown.listedAt)
     const repo = composerHolds(
       here,
-      shown.repos,
+      offered,
       chosenRepo ?? openedRepo,
       rememberedRepo,
       shown.listed,
@@ -233,12 +246,12 @@ export const useComposer = (org: string, board: string) => {
           if (repo !== undefined) draftRepos.keep(here, repo)
         }}
         sending={sendingFrom(shown.pending, board, column)}
-        repos={shown.repos.map(({ name }) => name)}
+        repos={offered.map(({ name }) => name)}
         sprint={shown.sprint?.name ?? null}
         repo={repo?.name}
         onRepoChange={(name) => {
           // The member picked a name among those the composer shows now, each with its id.
-          const picked = shown.repos.find((each) => each.name === name)
+          const picked = offered.find((each) => each.name === name)
           if (picked === undefined) return
           setChosenRepo(picked)
           draftRepos.keep(here, picked)

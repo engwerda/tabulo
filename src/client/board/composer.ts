@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query"
 import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
@@ -268,18 +269,89 @@ export type EditOnBoard =
   | { readonly _tag: "ColumnHidden"; readonly title: string }
   | { readonly _tag: "TakesNoIssues" }
   | { readonly _tag: "FilteredOut"; readonly title: string }
+  | { readonly _tag: "Waiting" }
 
+/**
+ * What an Edit does on the page as it shows `board` (`EditOnBoard`): Waiting while the board takes
+ * no new issues and the organization's repository listing has not answered or failed
+ * (`listingRead`), since the page cannot yet say which repositories the board takes, so the page
+ * keeps the request until it can.
+ */
 export const editOnBoard = (
   asked: ComposerRequest,
-  page: { readonly board: ShownBoard; readonly canCreate: boolean; readonly filteredOut: boolean },
+  page: {
+    readonly board: ShownBoard
+    readonly canCreate: boolean
+    readonly filteredOut: boolean
+    readonly listingRead: boolean
+  },
 ): EditOnBoard => {
   const title = columnTitle(page.board, asked.column)
   if (!page.board.columns.some((column) => column.key === asked.column)) {
     return { _tag: "ColumnHidden", title }
   }
-  if (!page.canCreate) return { _tag: "TakesNoIssues" }
+  if (!page.canCreate) return page.listingRead ? { _tag: "TakesNoIssues" } : { _tag: "Waiting" }
   if (page.filteredOut) return { _tag: "FilteredOut", title }
   return { _tag: "Open", column: asked.column }
+}
+
+/** A repository a new issue was refused for, and when (`Date.now()`) the refusal came. */
+type RefusedRepo = CreatableRepo & { readonly at: number }
+
+/** The repositories new issues were refused for this session, by organization (`refuseRepo`). */
+const refused = new Map<string, Array<RefusedRepo>>()
+
+const orgOf = (org: string) => org.toLowerCase()
+
+/**
+ * Keeps the repository of `write`, by name and id, once the server refused its new issue as
+ * another repository has the name now (409 `repo_replaced`) or the board no longer reads it under
+ * that name (409 `off_board`), and reads the organization's repository listing again, which said
+ * it had that name: the composers offer it no more until a listing read after the refusal answers
+ * (`offeredRepos`). Answers whether it kept one.
+ */
+export const refuseRepo = (
+  queryClient: QueryClient,
+  org: string,
+  error: Error,
+  write: Pick<CreateWrite, "repo" | "repoId">,
+  at: number,
+) => {
+  if (!refusedWith(error, "repo_replaced") && !refusedWith(error, "off_board")) return false
+  const kept = refused.get(orgOf(org)) ?? []
+  refused.set(orgOf(org), [...kept, { name: write.repo, repoId: write.repoId, at }])
+  // Every listing of the organization, shown or not, and a read on its way is made again, so the
+  // next answer is of a read sent after the refusal.
+  void queryClient.invalidateQueries({
+    predicate: ({ queryKey }) =>
+      queryKey[0] === "org-repos" &&
+      typeof queryKey[1] === "string" &&
+      orgOf(queryKey[1]) === orgOf(org),
+    refetchType: "all",
+  })
+  return true
+}
+
+/**
+ * The repositories of `creatable` the composers offer: none a new issue was refused for by its
+ * name and id, whatever the case, while the listing `creatable` comes from answered no later than
+ * the refusal (`listedAt`, when it answered, 0 for none).
+ */
+export const offeredRepos = (
+  org: string,
+  creatable: ReadonlyArray<CreatableRepo>,
+  listedAt: number,
+): ReadonlyArray<CreatableRepo> => {
+  const withheld = (refused.get(orgOf(org)) ?? []).filter(({ at }) => listedAt <= at)
+  return withheld.length === 0
+    ? creatable
+    : creatable.filter(
+        (repo) =>
+          !withheld.some(
+            ({ name, repoId }) =>
+              name.toLowerCase() === repo.name.toLowerCase() && repoId === repo.repoId,
+          ),
+      )
 }
 
 const local = browserStorage("localStorage")

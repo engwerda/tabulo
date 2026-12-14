@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
@@ -16,6 +17,8 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
+  offeredRepos,
+  refuseRepo,
   rememberedComposerRepo,
   type SprintsNow,
   showingBoard,
@@ -371,6 +374,7 @@ describe("an Edit that asks for a composer", () => {
       board: boardShowing([TODO, BLOCKED, DONE], repos),
       canCreate: true,
       filteredOut: false,
+      listingRead: true,
     })
 
     const opened = editOnBoard(asked, page(["api", "web"]))
@@ -401,6 +405,7 @@ describe("an Edit that asks for a composer", () => {
       board: boardShowing([TODO, BLOCKED, DONE], ["api", "web"]),
       canCreate: true,
       filteredOut: false,
+      listingRead: true,
     })
     expect(opened).toEqual({ _tag: "Open", column: "Status/Blocked" })
     expect(composerHolds(at, [API, WEB], WEB, WEB)).toEqual(API)
@@ -457,7 +462,12 @@ describe("an Edit that asks for a composer", () => {
 
   it("says why it cannot open the composer on the board as the page shows it", () => {
     const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
-    const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }
+    const page = {
+      board: boardShowing([TODO, BLOCKED, DONE]),
+      canCreate: true,
+      filteredOut: false,
+      listingRead: true,
+    }
 
     expect(editOnBoard(asked, { ...page, board: boardShowing([TODO, DONE]) })).toEqual({
       _tag: "ColumnHidden",
@@ -468,6 +478,60 @@ describe("an Edit that asks for a composer", () => {
       _tag: "FilteredOut",
       title: "Blocked",
     })
+  })
+
+  it("waits for the organization's listing before it says the board takes no issues", () => {
+    // Round 112: the board's read came from the cache before the listing, which offered no
+    // repository yet, and Edit said the board takes no issues and never opened the composer.
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
+    const page = {
+      board: boardShowing([TODO, BLOCKED, DONE]),
+      canCreate: false,
+      filteredOut: false,
+      listingRead: false,
+    }
+
+    expect(editOnBoard(asked, page)).toEqual({ _tag: "Waiting" })
+    expect(editOnBoard(asked, { ...page, canCreate: true })).toEqual({
+      _tag: "Open",
+      column: "Status/Blocked",
+    })
+    expect(editOnBoard(asked, { ...page, listingRead: true })).toEqual({ _tag: "TakesNoIssues" })
+  })
+})
+
+describe("a repository a new issue was refused for", () => {
+  it("is offered by no composer until a listing read since answers, which the refusal asks for", async () => {
+    // Round 112: Forgejo gave api's name to the repository 22, and the server refused a new issue
+    // of api, 11; the listing kept api as 11, so Edit reopened on it and Add sent 11 again.
+    const queryClient = new QueryClient()
+    const listing = [{ name: "api", repoId: 11 }, WEB]
+    queryClient.setQueryData(["org-repos", "Acme"], listing)
+    const replaced = new RequestFailed("acme/api is now another repository", 409, "repo_replaced")
+    const write = { repo: "api", repoId: 11 }
+
+    expect(
+      refuseRepo(queryClient, "acme", new RequestFailed("down", 503, undefined), write, 100),
+    ).toBe(false)
+    expect(refuseRepo(queryClient, "acme", replaced, write, 100)).toBe(true)
+    expect(queryClient.getQueryState(["org-repos", "Acme"])?.isInvalidated).toBe(true)
+
+    expect(offeredRepos("Acme", listing, 90)).toEqual([WEB])
+    expect(offeredRepos("acme", listing, 100)).toEqual([WEB])
+    expect(offeredRepos("acme", [{ name: "API", repoId: 22 }, WEB], 100)).toEqual([
+      { name: "API", repoId: 22 },
+      WEB,
+    ])
+    expect(offeredRepos("globex", listing, 90)).toEqual(listing)
+    // A listing read after the refusal: whatever it says is the server's.
+    expect(offeredRepos("acme", listing, 101)).toEqual(listing)
+    // The composer, offered no api, asks for the title typed for it.
+    const at = { org: "acme", board: "k3x9q2m7", column: "todo" }
+    composerTitles.edit(at, () => "Fix the build")
+    draftRepos.keep(at, { name: "api", repoId: 11 })
+    expect(composerHolds(at, offeredRepos("acme", listing, 90), null, null)).toBeUndefined()
+    discardTitle(at)
+    queryClient.clear()
   })
 })
 

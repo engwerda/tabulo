@@ -1033,6 +1033,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           filteredOut: noMatches,
           repos: creatable,
           listed: repos.data ?? [],
+          listedAt: repos.dataUpdatedAt,
+          listingRead: repos.data !== undefined || repos.isError,
           sprint,
           allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,

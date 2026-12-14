@@ -395,7 +395,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`composerRepo`'s `listed`). A title kept alone stays in storage until its draft is kept
   (`takenFrom`). The organization's listing comes whole, as Forgejo paged it; the composer and
   the palette offer only the repositories it names once (`onceListed` in
-  `src/client/issue/repo-ids.ts`), and judge names and ids by all of it.
+  `src/client/issue/repo-ids.ts`), and judge names and ids by all of it. A new issue refused as
+  `repo_replaced` or `off_board` reads the listing again, and no composer offers that repository
+  by its name and id until a listing read since answers (`refuseRepo`, `offeredRepos`). An Edit
+  waits for the listing before it says the board takes no issues (`editOnBoard`'s `Waiting`).
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen, opened, and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and Plan page share around them: notices,
