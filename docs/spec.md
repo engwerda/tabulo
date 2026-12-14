@@ -415,7 +415,9 @@ the board.
     names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
     sends; while the listing loads it offers none. A title it keeps goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
-    and the composer asks for one when the title has none, as one typed before composers kept it.
+    and the composer asks for one when the title has none, as one typed before composers kept it
+    or begun while the composer asked; a repository chosen in a composer with no title stays with
+    no title.
     With no title, it holds the repository the member chose, or
     the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
     together: when that one leaves the board, or the listing names it under another id or its id
@@ -501,9 +503,9 @@ the board.
     made in, the one place that sends it again; another board's composer does not show it. Its
     notice never offers a Retry of its own: it offers Edit, which takes the member back to that
     board from wherever they went meanwhile and opens the column's composer with the title, focused,
-    and the repository the issue went to, by name and id, whatever the member chose in another
-    composer since. When the board no longer takes that repository, or another has its name, the
-    composer asks for one. When that board no longer
+    and the repository the title keeps: the one the issue went to, by name and id, or the one the
+    member chose in that composer since, whatever the member chose in another. When the board no
+    longer takes that repository, or another has its name, the composer asks for one. When that board no longer
     shows the column, or is gone, or the server refused the issue because the board hides its
     column, the notice says so and offers no Edit. Sending from the composer, or discarding its
     title, takes the notice away. While a new issue from a composer is on its way, the composer

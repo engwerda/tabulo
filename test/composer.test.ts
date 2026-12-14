@@ -230,11 +230,14 @@ describe("an Edit that asks for a composer", () => {
     takeComposerRequest(at)
   })
 
-  it("restores the draft with the repository its new issue went to, or asks for one once it left", () => {
+  it("restores the draft with the repository its title went to, or asks for one once it left", () => {
     // Round 17: the draft took the repository remembered from another board's composer, or the
     // only one left on the board, and Add created the issue where the member never sent it.
     const asked = composerOf("acme", { ...failedCreate, column: "todo" })
-    expect(asked).toEqual({ org: "acme", board: "k3x9q2m7", column: "todo", repo: WEB })
+    expect(asked).toEqual({ org: "acme", board: "k3x9q2m7", column: "todo" })
+    // The member typed the title while the composer held web, which the title keeps.
+    composerTitles.edit(asked, () => "Fix the login")
+    draftRepos.keep(asked, WEB)
     const page = (repos: ReadonlyArray<string>) => ({
       board: boardShowing([TODO, BLOCKED, DONE], repos),
       canCreate: true,
@@ -242,13 +245,37 @@ describe("an Edit that asks for a composer", () => {
     })
 
     const opened = editOnBoard(asked, page(["api", "web"]))
-    expect(opened).toEqual({ _tag: "Open", column: "todo", repo: WEB })
-    // The member chose api in another board's composer since, which the composers remember.
-    expect(composerRepo([API, WEB], asked.repo, API)).toEqual(WEB)
+    expect(opened).toEqual({ _tag: "Open", column: "todo" })
+    // The member chose api in another composer since, which the composers remember.
+    expect(composerHolds(asked, [API, WEB], API, API)).toEqual(WEB)
 
     // A settings save took web off the board: the composer asks, and Add waits for a choice.
     expect(editOnBoard(asked, page(["api"]))).toEqual(opened)
-    expect(composerRepo([API], asked.repo, WEB)).toBeUndefined()
+    expect(composerHolds(asked, [API], API, WEB)).toBeUndefined()
+    discardTitle(asked)
+  })
+
+  it("keeps a repository chosen in a composer only with its title, and Edit replaces none", () => {
+    // Round 105: a choice in an empty composer stayed with it, so a title begun later while it
+    // asked went there; and an old failure's Edit put back the repository the member changed since.
+    const at = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
+    draftRepos.keep(at, API)
+    expect(draftRepos.read(at)).toBeNull()
+    composerTitles.edit(at, () => "F")
+    expect(composerHolds(at, [WEB], WEB, null)).toBeUndefined()
+
+    // A new issue from here failed in web; the member chose api there and typed another title.
+    draftRepos.keep(at, WEB)
+    draftRepos.keep(at, API)
+    composerTitles.edit(at, () => "Fix the build")
+    const opened = editOnBoard(at, {
+      board: boardShowing([TODO, BLOCKED, DONE], ["api", "web"]),
+      canCreate: true,
+      filteredOut: false,
+    })
+    expect(opened).toEqual({ _tag: "Open", column: "Status/Blocked" })
+    expect(composerHolds(at, [API, WEB], WEB, WEB)).toEqual(API)
+    discardTitle(at)
   })
 
   it("offers the board's repositories with the id the organization's listing names each by, and none it cannot name", () => {

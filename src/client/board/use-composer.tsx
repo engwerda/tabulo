@@ -146,9 +146,8 @@ export const useComposer = (org: string, board: string) => {
     const edit = editOnBoard(asked, shown)
     switch (edit._tag) {
       case "Open":
-        // The draft goes where it went before, or asks for a repository once that one left.
-        setChosenRepo(edit.repo)
-        draftRepos.keep(at(edit.column), edit.repo)
+        // The title goes where it went before, or to the one the member chose there since, and asks
+        // for a repository once that one left (`composerHolds`).
         open(edit.column)
         focusTitle()
         return
@@ -214,7 +213,7 @@ export const useComposer = (org: string, board: string) => {
         title={composerTitles.read(here)}
         onTitleChange={(title) => {
           composerTitles.edit(here, () => title)
-          if (repo !== undefined && title !== "") draftRepos.keep(here, repo)
+          if (repo !== undefined) draftRepos.keep(here, repo)
         }}
         sending={sendingFrom(shown.pending, board, column)}
         repos={shown.repos.map(({ name }) => name)}

@@ -113,18 +113,17 @@ export const discardTitle = (at: ComposerAt) => {
 }
 
 /**
- * What a failed new issue's Edit asks its board for: the composer it was made in, with the
- * repository it went to by name and id, which the draft keeps whatever the member chose in another
- * composer.
+ * What a failed new issue's Edit asks its board for: the composer it was made in. Its title keeps
+ * the repository it went to (`draftRepos`), or the one the member chose there since, so Edit names
+ * none, and never replaces a newer choice.
  */
-export type ComposerRequest = ComposerAt & { readonly repo: CreatableRepo }
+export type ComposerRequest = ComposerAt
 
-/** The composer a failed new issue's Edit asks for in `org`: where `write` was made, and its repository. */
+/** The composer a failed new issue's Edit asks for in `org`: where `write` was made. */
 export const composerOf = (org: string, write: CreateWrite): ComposerRequest => ({
   org,
   board: write.board,
   column: write.column,
-  repo: { name: write.repo, repoId: write.repoId },
 })
 
 const requestsChanged = signal()
@@ -178,13 +177,11 @@ export const takeComposerRequest = (
 
 /**
  * What an Edit does on the page that shows the board it asked for, as the page shows `board`: it
- * opens the composer of the new issue's column with the repository the new issue went to, by name
- * and id, which the composer asks the member to replace once the board no longer takes it or the
- * listing has another repository under its name (`composerRepo`); or it says why it cannot open
- * there.
+ * opens the composer of the new issue's column, whose title holds its own repository
+ * (`composerHolds`); or it says why it cannot open there.
  */
 export type EditOnBoard =
-  | { readonly _tag: "Open"; readonly column: string; readonly repo: CreatableRepo }
+  | { readonly _tag: "Open"; readonly column: string }
   | { readonly _tag: "ColumnHidden"; readonly title: string }
   | { readonly _tag: "TakesNoIssues" }
   | { readonly _tag: "FilteredOut"; readonly title: string }
@@ -199,7 +196,7 @@ export const editOnBoard = (
   }
   if (!page.canCreate) return { _tag: "TakesNoIssues" }
   if (page.filteredOut) return { _tag: "FilteredOut", title }
-  return { _tag: "Open", column: asked.column, repo: asked.repo }
+  return { _tag: "Open", column: asked.column }
 }
 
 const local = browserStorage("localStorage")
@@ -229,12 +226,14 @@ const typedFor = new Map<string, CreatableRepo>()
 /**
  * The repository each composer's title was typed for, by name and id, kept while the tab is open
  * as the title is (`composerTitles`): the one the composer held as the member typed it, or the one
- * the member chose in that composer since. It goes with its title.
+ * the member chose in that composer since. Only a title keeps one, and it goes with its title, so a
+ * title begun while the composer asks has none, whatever an earlier title had.
  */
 export const draftRepos = {
   read: (at: ComposerAt): CreatableRepo | null =>
     typedFor.get(keyOf(at)) ?? keptRepo(session.read(repoDraftKey(at.org, at.board, at.column))),
   keep: (at: ComposerAt, { name, repoId }: CreatableRepo) => {
+    if (composerTitles.read(at) === "") return
     typedFor.set(keyOf(at), { name, repoId })
     session.write(repoDraftKey(at.org, at.board, at.column), JSON.stringify({ name, repoId }))
   },

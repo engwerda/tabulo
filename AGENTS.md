@@ -383,8 +383,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   composer asks, when it has none (`draftRepos`, `composerHolds`),
   the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed
-  new issue's composer, on its board and column, with its title and repository by name and id
-  (`ComposerRequest`, `composerOf`, `askComposer`, `takeComposerRequest`, `editOnBoard`), or says why
+  new issue's composer, on its board and column, with its title, which keeps its repository, so
+  Edit names none (`ComposerRequest`, `composerOf`, `askComposer`, `takeComposerRequest`,
+  `editOnBoard`), or says why
   it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no longer
   takes that one, or another has its name, whatever another composer remembers. The remembered
   repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none.
