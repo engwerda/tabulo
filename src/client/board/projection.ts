@@ -91,13 +91,27 @@ export type Sighting = SeenCard & { readonly from?: ReadRef }
 
 /**
  * When a listing of an issue was read: when its read was sent and its answer came, or when the
- * answer to a write came (`OrgReads.dead`).
+ * answer to a write came.
  */
 export type ListedAt = { readonly readAt: number; readonly landedAt: number }
 
 /** Whether a listing read at `a` says no more than one read at `b`: sent and answered no later. */
 export const noNewerThan = (a: ListedAt, b: ListedAt) =>
   a.readAt <= b.readAt && a.landedAt <= b.landedAt
+
+/**
+ * A listing of an issue that a read sent after its answer came left out where it would show it:
+ * when that listing's read was sent (`readAt`), and when the read that left it out was (`leftAt`)
+ * (`OrgReads.dead`).
+ */
+export type LeftOut = { readonly readAt: number; readonly leftAt: number }
+
+/**
+ * Whether `listing` says no more of where its issue is once `death` was read: sent no later than
+ * the listing that read left out, and answered before that read was sent, so that read is newer.
+ */
+export const refutedBy = (listing: ListedAt, death: LeftOut) =>
+  listing.readAt <= death.readAt && listing.landedAt < death.leftAt
 
 /**
  * Whether a repository is archived, as a read or answer that had an issue of it had it, with when
@@ -140,11 +154,12 @@ export type OrgReads = {
    */
   readonly seen: ReadonlyMap<string, ReadonlyArray<Sighting>>
   /**
-   * When each listing of an issue was read that a read sent after its answer came left out where it
-   * would show it, by the issue's identity (`keepLastSeen`): every listing of the issue read no later,
-   * sent and answered, says no more of where it is now, also once that read was replaced.
+   * Each listing of an issue that a read sent after its answer came left out where it would show
+   * it, by the issue's identity (`keepLastSeen`): every listing of the issue sent no later and
+   * answered before that read was sent says no more of where it is now (`refutedBy`), also once
+   * that read was replaced.
    */
-  readonly dead: ReadonlyMap<string, ReadonlyArray<ListedAt>>
+  readonly dead: ReadonlyMap<string, ReadonlyArray<LeftOut>>
   /**
    * Whether each repository is archived, by its id, as the newest read or answer this session that
    * had any issue of it had it (`keepLastSeen`), which no read that leaves that issue out takes away.
@@ -513,16 +528,14 @@ const withRepoState = (
 type NewestCard = SeenCard & { readonly landedAt: number; readonly from?: ReadRef }
 
 /**
- * Whether a read sent after the answer of a listing of the issue at least as new as `listing` came
- * left the issue out where it would show it, so `listing` says no more of where it is now
- * (`OrgReads.dead`).
+ * Whether a read that left the issue out where it would show it, sent after the answer of a listing
+ * of it sent no earlier than `listing` came, was sent after `listing`'s answer came too, so `listing`
+ * says no more of where it is now (`OrgReads.dead`, `refutedBy`).
  */
 const deadIn =
   (reads: OrgReads) =>
   ({ data, readAt, landedAt = readAt }: SeenCard) =>
-    (reads.dead.get(identityOf(data)) ?? []).some((death) =>
-      noNewerThan({ readAt, landedAt }, death),
-    )
+    (reads.dead.get(identityOf(data)) ?? []).some((death) => refutedBy({ readAt, landedAt }, death))
 
 /**
  * The key each issue shows under (`Listings.shown`), by its identity, for a card a read lists:
@@ -814,8 +827,9 @@ const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
     found.add(`${key} ${pair.join(" ")}`)
     overlaps.push({ key, other, newest: from })
   }
-  // A read that left the issue out where it would show it, sent after the answer of a listing at
-  // least as new came, stays said once a newer read of its view replaced it (`OrgReads.dead`).
+  // A read that left the issue out where it would show it, sent after the answers of the listing
+  // and of one sent no earlier came, stays said once a newer read of its view replaced it
+  // (`OrgReads.dead`).
   const dead = deadIn(reads)
   for (const card of newest) {
     if (dead(card)) gone.add(card)

@@ -93,6 +93,7 @@ import type { SprintNow } from "./placement-outcome.ts"
 import {
   type ArchivedAsSeen,
   identityOf,
+  type LeftOut,
   type ListedAt,
   type NameOwners,
   NO_NAME_CLAIMS,
@@ -106,6 +107,7 @@ import {
   type Read,
   type ReadRef,
   type RepoName,
+  refutedBy,
   resolveListings,
   type Sighting,
   withNameClaims,
@@ -429,7 +431,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  */
 type Sightings = {
   readonly cards: ReadonlyMap<string, ReadonlyArray<Sighting>>
-  readonly dead: ReadonlyMap<string, ReadonlyArray<ListedAt>>
+  readonly dead: ReadonlyMap<string, ReadonlyArray<LeftOut>>
   readonly archived: ReadonlyMap<number, ArchivedAsSeen>
 }
 
@@ -451,13 +453,16 @@ const sameListing = (a: Sighting, b: Sighting) =>
   a.from?.kind === b.from?.kind &&
   a.from?.board === b.from?.board
 
-/** Of `times`, each that no other is newer than or, once, equal to. */
-const latestTimes = (times: ReadonlyArray<ListedAt>) =>
-  times.filter(
+/** Whether every listing `a` says no more of, `b` says no more of too (`refutedBy`). */
+const coveredBy = (a: LeftOut, b: LeftOut) => a.readAt <= b.readAt && a.leftAt <= b.leftAt
+
+/** Of `deaths`, each that no other covers or, once, equals (`coveredBy`). */
+const latestDeaths = (deaths: ReadonlyArray<LeftOut>) =>
+  deaths.filter(
     (each, index) =>
-      !times.some(
+      !deaths.some(
         (other, at) =>
-          at !== index && noNewerThan(each, other) && (at < index || !noNewerThan(other, each)),
+          at !== index && coveredBy(each, other) && (at < index || !coveredBy(other, each)),
       ),
   )
 
@@ -465,12 +470,13 @@ const latestTimes = (times: ReadonlyArray<ListedAt>) =>
  * Keeps each of `cards`, and whether its repository is archived, as a read of the view `at.from`
  * sent `at.readAt` and answered `at.landedAt`, or an answer that came then, had it, beside every
  * listing of its issue kept that it is not newer than, sent and answered, and in place of those it
- * is newer than; an edit of a read kept, of the same times, replaces its card. None that a listing
- * left out since is newer than (`dead`). And, for a read, which would show a card as `shows` says,
- * each listing kept of an issue it leaves out where it would show it, or under whose name it lists
- * another repository's issue, if it was sent after that listing's answer came, as `keptGone`
- * decides: the session keeps when that listing was read, and lets go of every listing kept of the
- * issue no newer (`keepLastSeen`).
+ * is newer than; an edit of a read kept, of the same times, replaces its card. None that a read
+ * that left out a listing since says no more of (`dead`, `refutedBy`). And, for a read, which would
+ * show a card as `shows` says, each listing kept of an issue it leaves out where it would show it,
+ * or under whose name it lists another repository's issue, if it was sent after that listing's
+ * answer came, as `keptGone` decides: the session keeps when that listing's read and this one were
+ * sent, and lets go of every listing kept of the issue sent no later than that listing and
+ * answered before this read was sent (`keepLastSeen`).
  */
 const learnSeen = (
   queryClient: QueryClient,
@@ -484,7 +490,7 @@ const learnSeen = (
   const name = orgKey(org)
   const kept = orgs.get(name) ?? NOTHING_SEEN
   let seen: Map<string, ReadonlyArray<Sighting>> | undefined
-  let dead: Map<string, ReadonlyArray<ListedAt>> | undefined
+  let dead: Map<string, ReadonlyArray<LeftOut>> | undefined
   let archived: Map<number, ArchivedAsSeen> | undefined
   for (const data of cards) {
     const repo = (archived ?? kept.archived).get(data.repoId)
@@ -493,7 +499,7 @@ const learnSeen = (
       archived.set(data.repoId, { archived: data.readOnlyReason !== null, readAt: at.readAt })
     }
     const id = identityOf(data)
-    if (((dead ?? kept.dead).get(id) ?? []).some((death) => noNewerThan(at, death))) continue
+    if (((dead ?? kept.dead).get(id) ?? []).some((death) => refutedBy(at, death))) continue
     const listing: Sighting = { data, ...at }
     const known = (seen ?? kept.cards).get(id) ?? []
     const same = known.find((each) => sameListing(each, listing))
@@ -512,9 +518,15 @@ const learnSeen = (
           at.readAt > landedAt && (shows(data) || keys.has(data.key)),
       )
       if (refuted.length === 0) continue
-      const deaths = latestTimes([...((dead ?? kept.dead).get(id) ?? []), ...refuted.map(listedAt)])
-      // The listings kept of an issue are no newer than one another, so only those it left out go.
-      const alive = sightings.filter((each) => !refuted.includes(each))
+      const deaths = latestDeaths([
+        ...((dead ?? kept.dead).get(id) ?? []),
+        ...refuted.map(({ readAt }) => ({ readAt, leftAt: at.readAt })),
+      ])
+      // Those it left out go, and with them every listing sent no later and answered before it was
+      // sent, which is older.
+      const alive = sightings.filter((each) =>
+        deaths.every((death) => !refutedBy(listedAt(each), death)),
+      )
       seen ??= new Map(kept.cards)
       if (alive.length === 0) seen.delete(id)
       else seen.set(id, alive)
@@ -562,7 +574,8 @@ const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
  * it came, that no other was both sent and answered after. A read that no longer lists the issue,
  * as once its repository's listing failed, does not take it away, so the page still knows where
  * the server has it (`OrgReads.seen`); only a read sent after a listing's answer came that leaves
- * the issue out where it would show it does, which the session keeps too (`dead`), so a read that
+ * the issue out where it would show it does, and with it every listing of the issue sent no later
+ * and answered before that read was sent, which the session keeps too (`dead`), so a read that
  * replaces that one, as once its repository's listing failed, does not bring it back. It lives as
  * long as `queryClient`.
  */

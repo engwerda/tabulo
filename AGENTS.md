@@ -380,10 +380,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   that no other was both sent and answered after (`noNewerThan`), so a read that no longer lists
   the issue, as once its repository's listing failed, does not take away where the server has it,
   nor one on its way with a read sent later. A read sent after a listing's answer came that leaves
-  the issue out where it would show it lets go of it, and the session keeps when it was read
-  (`dead`, `learnSeen`), so a read that replaces that read does not bring it back: every listing of
-  the issue read no later, sent and answered, says no more of where it is (`deadIn`), and the issue
-  shows as its newest listing that is not so (`newestListings`' `leftOut`), an answer's among them.
+  the issue out where it would show it lets go of it, and the session keeps when that listing's
+  read and the one that left it out were sent (`dead`, `learnSeen`), so a read that replaces that
+  read does not bring it back: every listing of the issue sent no later than that listing and
+  answered before that read was sent says no more of where it is (`refutedBy`, `deadIn`), and the
+  issue shows as its newest listing that is not so (`newestListings`' `leftOut`), an answer's among
+  them.
   A newer read dates the issue anew, also when the cache kept the card it had, and an edit keeps
   its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),
