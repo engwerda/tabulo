@@ -702,6 +702,34 @@ describe("GET /api/board/issue-pulls", () => {
     }
   })
 
+  it("refuses another repository's pull requests though the name comes back before the repository read", async () => {
+    // A stale panel asks for api's #1 while web has api's name, and web gives it back after the
+    // server read the timeline, before it reads the repository.
+    let timelineRead = false
+    let giveBack: (() => void) | undefined
+    const { forgejo, call, cookie } = await session({
+      orgs: cardOrgs([], [], { web: [boardIssue("web", 1)] }),
+      intercept: (method, path) => {
+        if (method !== "GET") return undefined
+        if (path === "/api/v1/repos/acme/api/issues/1/timeline") timelineRead = true
+        else if (timelineRead && path === "/api/v1/repos/acme/api") giveBack?.()
+        return undefined
+      },
+    })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "web", "api")
+    giveBack = () => {
+      forgejo.renameRepo("acme", "api", "web")
+      forgejo.renameRepo("acme", "legacy", "api")
+      giveBack = undefined
+    }
+
+    const response = await call(PULLS, { headers: { cookie } })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+  })
+
   it("answers 409, not 404, when the repository that took the name has no such issue", async () => {
     const { forgejo, call, cookie } = await session({ orgs: cardOrgs([], []) })
     forgejo.renameRepo("acme", "api", "legacy")

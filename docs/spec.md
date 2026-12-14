@@ -677,7 +677,7 @@ the board.
 | `POST /api/board/comment` | Comments on the issue and answers with `{ comment }`. |
 | `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
-| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read after them, has another id than `repoId`. |
+| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
 
 A board in an answer is `{ id, name, repos, unreadableRepos, columns, hidden, version }`.
 `repos` holds only the repositories the user can read, and `unreadableRepos` counts the others
@@ -953,13 +953,14 @@ answered, never by an answer that came later with an older one.
 
 `GET /api/board/issue` and `GET /api/board/issue-pulls` take `repoId`, the Forgejo id of the
 repository the member saw the issue in, and answer 400 without it. Forgejo reads an issue by its
-repository's name, so each reads the issue's id after the rest: `issue` reads the comments, then
-the issue, and `issue-pulls` reads the timeline, then the repository. Each answers 409 with the code
-`issue_replaced` when that read answers another repository id than `repoId`, since another
-repository took the name and the number names another issue, which that repository may not have:
-when the issue read fails, `issue` reads the repository for its id, and a failed read answers only
-once the id is `repoId`. Only a name that moved away and back
-between the two reads goes unseen.
+repository's name, so each reads the repository's id before and after the rest: `issue` reads the
+repository, the comments, then the issue, and `issue-pulls` the repository, the timeline, then the
+repository again. Each answers 409 with the code `issue_replaced` when either read answers another
+repository id than `repoId`, since another repository took the name and the number names another
+issue, which that repository may not have: when the issue read fails, `issue` reads the repository
+for its id, and a failed read answers only once the id is `repoId`. A panel that asks while another
+repository has the name is refused, though the name comes back before the last read. Only a name
+that moved away and back between the first read and the last goes unseen.
 
 `GET /api/board/issue` reads the issue's description and its comments and has Forgejo render
 them (`POST /api/v1/markdown` in `comment` mode, as Forgejo shows an issue), at most four at
@@ -1710,8 +1711,9 @@ between those of two chosen names: it shows by the name of the last of its reads
 of a chosen name that then failed included, and its issues' and runs' pages link by that one
 whatever name Tabulo listed them under, also one it had only between those reads, since another
 repository may take an earlier name. An issue's page is that address's, by its kind and number,
-and a run's by the number its address's path names after `/actions/runs/`, whatever follows it, or
-the repository's runs when it names none. One whose name a later read answered as another repository
+and a run's by the number its address's path names at `owner/name/actions/runs/` past Forgejo's own
+path, which the repository's address tells, whatever name it was read under and whatever follows
+the number, or the repository's runs when it names none. One whose name a later read answered as another repository
 was renamed after Tabulo read it, to a name Tabulo did not read: it is listed in `failedRepos` as
 renamed or replaced while read, rather than link to the other repository's pages. Insights count each repository once, by its id, as two chosen names may
 answer as one repository once one was renamed to the other, and each issue and pull request once,

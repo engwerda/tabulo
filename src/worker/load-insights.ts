@@ -90,8 +90,22 @@ type RepoResult =
     }
   | { readonly _tag: "Failed"; readonly repo: string; readonly message: string }
 
-/** A run's number in its page's path, whatever follows it, as a job's page. */
-const RUN_PAGE = /\/actions\/runs\/(\d+)(?:\/|$)/
+/** The path's segments of an address. */
+const segments = (address: string) => new URL(address).pathname.split("/").filter((part) => part)
+
+/**
+ * The number of the run whose page `url` opens, whatever follows it, as a job's page, or undefined.
+ * Past Forgejo's own path, which `repo`'s address tells, a run's page is
+ * `owner/name/actions/runs/<number>`, under whatever name it was read.
+ */
+const runNumber = (repo: ForgejoInsightRepo, url: string) => {
+  if (!URL.canParse(url) || !URL.canParse(repo.html_url)) return undefined
+  const base = segments(repo.html_url).slice(0, -2)
+  const path = segments(url)
+  if (base.some((part, index) => path[index] !== part)) return undefined
+  const [, , actions, runs, number] = path.slice(base.length)
+  return actions === "actions" && runs === "runs" && /^\d+$/.test(number ?? "") ? number : undefined
+}
 
 /**
  * Each loaded repository as the last read of it to answer, in any chosen name, a failed one's
@@ -124,7 +138,7 @@ const asLastRead = (
     return to === undefined ? each : { ...each, html_url: `${to.html_url}/${page}/${each.number}` }
   }
   const runPage = (to: ForgejoInsightRepo, url: string) => {
-    const number = URL.canParse(url) ? RUN_PAGE.exec(new URL(url).pathname)?.[1] : undefined
+    const number = runNumber(to, url)
     return `${to.html_url}/actions${number === undefined ? "" : `/runs/${number}`}`
   }
   return results.map((result): RepoResult => {

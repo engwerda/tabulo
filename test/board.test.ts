@@ -2955,6 +2955,40 @@ describe("GET /api/board/issue", () => {
     }
   })
 
+  it("refuses another repository's comments though the name comes back before the issue read", async () => {
+    // A stale panel asks for web's #9 while next has web's name, and next gives it back while the
+    // server reads the comments, so the issue read answers web's issue.
+    let giveBack: (() => void) | undefined
+    const { forgejo, call, cookie } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { issues: [boardIssue("web", 9, { body: "The web issue" })] }),
+          boardRepo("next", { issues: [boardIssue("next", 9, { body: "Another issue" })] }),
+        ]),
+      ],
+      intercept: (method, path) => {
+        if (method === "GET" && path === "/api/v1/repos/acme/web/issues/9") giveBack?.()
+        return undefined
+      },
+    })
+    const web = forgejo.repoId("acme", "web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    giveBack = () => {
+      forgejo.renameRepo("acme", "web", "next")
+      forgejo.renameRepo("acme", "legacy", "web")
+      giveBack = undefined
+    }
+
+    const response = await call(`/api/board/issue?org=acme&repo=web&repoId=${web}&number=9`, {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "issue_replaced" })
+    expect(markdownRenders(forgejo)).toEqual([])
+  })
+
   it("answers 409, not 404, when the repository that took the name has no such issue", async () => {
     const { forgejo, call, cookie } = await boardSession({
       orgs: [acme([boardRepo("web", { issues: [boardIssue("web", 9)] }), boardRepo("next")])],
@@ -3199,6 +3233,42 @@ describe("GET /api/board/issue-options", () => {
         error: "acme/web is now another repository: it was renamed or replaced meanwhile",
       })
     }
+  })
+
+  it("refuses another repository's options though the name comes back before the repository read", async () => {
+    // A stale picker asks for web's options while next has web's name, and next gives it back
+    // after the server read the labels, before it reads the repository.
+    let labelsRead = false
+    let giveBack: (() => void) | undefined
+    const { forgejo, call, cookie } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("web", { milestones: [milestone(5, "Web 1.0")] }),
+          boardRepo("next", { milestones: [milestone(6, "Next 1.0")] }),
+        ]),
+      ],
+      intercept: (method, path) => {
+        if (method !== "GET") return undefined
+        if (path === "/api/v1/repos/acme/web/labels") labelsRead = true
+        else if (labelsRead && path === "/api/v1/repos/acme/web") giveBack?.()
+        return undefined
+      },
+    })
+    const web = forgejo.repoId("acme", "web")
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    giveBack = () => {
+      forgejo.renameRepo("acme", "web", "next")
+      forgejo.renameRepo("acme", "legacy", "web")
+      giveBack = undefined
+    }
+
+    const response = await call(`/api/board/issue-options?org=acme&repo=web&repoId=${web}`, {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "repo_replaced" })
   })
 
   it("answers 409, not the 404 of an options read, when another repository took the name", async () => {
