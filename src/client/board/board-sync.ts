@@ -97,6 +97,7 @@ import {
   type OrgReads,
   type OrgViews,
   overlappingReads,
+  ownerIds,
   project,
   type Read,
   type ReadRef,
@@ -482,11 +483,21 @@ const NO_ORGANIZATIONS: ReadonlyMap<string, NameOwners> = new Map()
 /**
  * Which repository has each name of every organization, and which name each repository has, by the
  * newest claims this session (`keepNameOwners`), by organization (`orgKey`): a new map whenever an
- * organization's claims change, so a page that names repositories of several organizations, as the
- * palette does, follows them.
+ * organization's claims change, so every Forgejo link, which may name a repository of any
+ * organization, follows them (`useForgejoLinks`).
  */
 export const sessionNameOwners = (queryClient: QueryClient) =>
   nameOwners.get(queryClient) ?? NO_ORGANIZATIONS
+
+/**
+ * The id of the repository that has the name `repo`, an `owner/name` in any case, by the newest
+ * claim of the name this session in the organization its owner names, whatever the spelling
+ * (`keepNameOwners`, `ownerIds`); none for a name the server said nothing of.
+ */
+export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
+  const org = repo.slice(0, repo.indexOf("/"))
+  return ownerIds(org, knownOwners(queryClient, org), repo)
+}
 
 /**
  * Keeps, for the session, which repository has each name of every organization and which name each

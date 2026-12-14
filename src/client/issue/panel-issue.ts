@@ -4,7 +4,11 @@ import { keepReadTimes, RequestFailed, readClock, readTimesOf, sentRead } from "
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
-  /** Lowercased `owner/repo#number`, as `cardKey` writes it; keys the comment draft. */
+  /**
+   * Lowercased `owner/repo#number`, as `cardKey` writes it: the issue's name, which a rename or
+   * transfer changes. The comment draft and the panel's mount go by `repoId` and `number` instead
+   * (`commentDraftKey`, `panelMountKey`).
+   */
   readonly key: string
   readonly owner: string
   /** The repository name without its owner. */
@@ -86,36 +90,55 @@ export const panelRead = <A extends object>(read: () => Promise<A>): Promise<A |
   })
 
 /**
- * Whether `href`, a link in the issue's rendered text, opens a page of the issue's repository by
- * the name its address has, which another repository may have taken: a page of its Forgejo
- * address up to its number, whatever the case or percent-encoding. An address of another form,
- * and a link to Forgejo whose path does not decode, count as such a page.
+ * The page of a repository by the name `fullName`, its `owner/name`, which another repository may
+ * have taken, that `href`, a link in the issue's rendered text, opens: a page under that name on
+ * the Forgejo of the issue's address, whatever the case or percent-encoding, or null for a link
+ * elsewhere. Its `number` is the issue's or pull request's whose page it opens (`/issues/12`,
+ * `/pulls/12`, and any page under either, its anchor and query aside), and null for another page
+ * of the repository. An issue address of another form, and a link to that Forgejo whose path does
+ * not decode, count as a page of the repository with no number.
  */
-export const linksIntoRepo = (href: string, issue: Pick<PanelIssue, "kind" | "url">) => {
+export const linkedRepoPage = (
+  href: string,
+  fullName: string,
+  issue: Pick<PanelIssue, "kind" | "url">,
+): { readonly number: number | null } | null => {
   const at = issue.url.lastIndexOf(issue.kind === "pull" ? "/pulls/" : "/issues/")
-  if (at === -1) return true
+  if (at === -1) return { number: null }
   let target: URL
   try {
     target = new URL(href, issue.url)
   } catch {
-    return false
+    return null
   }
-  const repo = new URL(issue.url.slice(0, at))
-  if (target.origin !== repo.origin) return false
-  try {
-    const path = pathSegments(target)
-    return pathSegments(repo).every((segment, index) => path[index] === segment)
-  } catch {
-    return true
+  const ownRepo = new URL(issue.url.slice(0, at))
+  if (target.origin !== ownRepo.origin) return null
+  const own = pathSegments(ownRepo)
+  const path = pathSegments(target)
+  if (own === null || path === null) return { number: null }
+  // Forgejo's own path, as when it is served under one, then `owner/name`.
+  const repo = [...own.slice(0, -2), ...fullName.toLowerCase().split("/")]
+  if (!repo.every((segment, index) => path[index] === segment)) return null
+  const [page, index = ""] = path.slice(repo.length)
+  // Forgejo reads the number with Go's `strconv.ParseInt`, which takes a `+`, and serves a pull
+  // request's diff and patch at `/pulls/12.diff` and `/pulls/12.patch`.
+  const number = /^\+?(\d+)(?:\.(?:diff|patch))?$/.exec(index)?.[1]
+  return {
+    number: (page === "issues" || page === "pulls") && number !== undefined ? Number(number) : null,
   }
 }
 
-/** A URL's path, segment by segment, decoded and lowercased; throws on a malformed escape. */
-const pathSegments = (url: URL) =>
-  url.pathname
-    .split("/")
-    .filter((segment) => segment !== "")
-    .map((segment) => decodeURIComponent(segment).toLowerCase())
+/** A URL's path, segment by segment, decoded and lowercased; null for a malformed escape. */
+const pathSegments = (url: URL): ReadonlyArray<string> | null => {
+  try {
+    return url.pathname
+      .split("/")
+      .filter((segment) => segment !== "")
+      .map((segment) => decodeURIComponent(segment).toLowerCase())
+  } catch {
+    return null
+  }
+}
 
 /** A `Replaced` answer the session keeps, and when it came, on the clock that dates reads. */
 type KeptAnswer = { readonly answer: Replaced; readonly landedAt: number }
@@ -255,7 +278,9 @@ export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its
- * repository's id and number, whatever name a panel read it under, once. A read of one on its way
+ * repository's id and number, whatever name a panel read it under, once. It keeps the name Forgejo
+ * rendered it under (`CardComment.repo`), which a panel decides its links by (`unlinkedIn`), not
+ * the name the detail was read under. A read of one on its way
  * may have read the comments before the comment was saved, and would put them back as they were,
  * or bring none at all to a panel that had none yet: each such read stops, and goes again once the
  * comment shows.

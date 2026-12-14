@@ -2584,6 +2584,8 @@ describe("POST /api/board/comment", () => {
       author: { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },
       createdAt: "2026-11-07T09:00:00Z",
       bodyHtml: "<p>Looks &lt;fine&gt;<br>\nto me</p>",
+      repo: "acme/api",
+      repoId: forgejo.repoId("acme", "api"),
     })
     expect(markdownRenders(forgejo)).toEqual([
       { Mode: "comment", Context: "https://forgejo.example/acme/api", Text: "Looks <fine>\nto me" },
@@ -3030,6 +3032,8 @@ describe("GET /api/board/issue", () => {
       author: { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },
       createdAt: "2026-11-04T09:32:00Z",
       bodyHtml: "<p>Comment **32**</p>",
+      repo: "acme/api",
+      repoId: forgejo.repoId("acme", "api"),
     })
     expect(detail.comments[19]).toMatchObject({ id: 151, author: { login: "grace" }, bodyHtml: "" })
     const renders = markdownRenders(forgejo) as Array<{

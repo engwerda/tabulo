@@ -12,10 +12,10 @@ import {
 } from "../api.ts"
 import { boardListQueryKey, isAnswered, withCardParams } from "../board/board-view.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
-import { useNameClaims, useOrgViews } from "../board/use-org-views.ts"
+import { useOrgViews } from "../board/use-org-views.ts"
 import { DASHBOARD } from "../Dashboard.tsx"
 import { boardCardHref } from "../epics/epics-view.ts"
-import { forgejoPage } from "../issue/preview.ts"
+import { forgejoPage, takenAmong } from "../issue/preview.ts"
 import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { ORGS } from "../scope/OrgPicker.tsx"
 import { rememberedScope, useLastScope } from "../scope/remembered.ts"
@@ -35,14 +35,7 @@ import {
   type ThemePreference,
   useThemePreference,
 } from "../theme.ts"
-import {
-  cardItems,
-  cardRepo,
-  type IssueBoardHref,
-  issueItem,
-  issueKey,
-  paletteTaken,
-} from "./issues.ts"
+import { cardItems, cardRepo, type IssueBoardHref, issueItem, issueKey } from "./issues.ts"
 import type { GlyphName, PaletteItem } from "./item.ts"
 import { isMac } from "./keys.tsx"
 import { pageSlot } from "./page-slot.ts"
@@ -188,28 +181,24 @@ export const usePaletteGroups = (query: string, active: boolean) => {
 
   const pageGroups = pageCommands.useValue()
 
-  // The repositories and issues the palette lists, and the newest claims of which repository has
-  // each name, tell it when another repository took a name one of them has, and a panel's answer
-  // that it did reaches an open palette.
+  // The repositories and issues the palette lists tell it when another repository took a name one
+  // of them has, besides the session's claims of each name (`forgejoUrl`), and a panel's answer
+  // or a new claim that it did reaches an open palette (`useForgejoLinks`).
   const repoList = repos.data
-  const claims = useNameClaims()
   const listedTaken = useMemo(
     () =>
-      paletteTaken(
-        [
-          ...(repoList ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
-          ...(boardData?.cards ?? [])
-            .filter(isAnswered)
-            .map((card) => ({ repo: cardRepo(card), repoId: card.repoId })),
-          ...WORK_SECTIONS.flatMap(({ key }) => {
-            const section = dashboardData?.[key]
-            return section?._tag === "Loaded" ? section.items : []
-          }),
-          ...(searchItems ?? []),
-        ],
-        claims,
-      ),
-    [repoList, boardData, dashboardData, searchItems, claims],
+      takenAmong([
+        ...(repoList ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
+        ...(boardData?.cards ?? [])
+          .filter(isAnswered)
+          .map((card) => ({ repo: cardRepo(card), repoId: card.repoId })),
+        ...WORK_SECTIONS.flatMap(({ key }) => {
+          const section = dashboardData?.[key]
+          return section?._tag === "Loaded" ? section.items : []
+        }),
+        ...(searchItems ?? []),
+      ]),
+    [repoList, boardData, dashboardData, searchItems],
   )
   const forgejoLink = useForgejoLinks(listedTaken)
 

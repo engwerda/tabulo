@@ -22,14 +22,19 @@ import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
 import {
   isReplaced,
-  linksIntoRepo,
   type PanelIssue,
   panelMountKey,
   panelQuery,
   type Replaced,
   storeDetailComment,
 } from "./panel-issue.ts"
-import { type ForgejoPage, forgejoPage, type NameTaken } from "./preview.ts"
+import {
+  type ForgejoPage,
+  forgejoPage,
+  type NameTaken,
+  type RenderedUnder,
+  unlinkedIn,
+} from "./preview.ts"
 import { useForgejoLinks } from "./use-forgejo-links.ts"
 
 /**
@@ -43,7 +48,7 @@ const FORM_ATTRIBUTES = ["action", "formaction", "popover", "popovertarget"]
  * Forgejo already sanitizes rendered Markdown; this keeps Tabulo safe if it ever does not. A link
  * `unlinked` names keeps its text and links nothing.
  */
-const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefined) => {
+const sanitize = (html: string, unlinked: (href: string) => boolean) => {
   const content = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [...FORM_TAGS, "style"],
@@ -53,7 +58,7 @@ const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefine
   for (const link of content.querySelectorAll("a[href]")) {
     const href = link.getAttribute("href") ?? ""
     if (href.startsWith("#")) continue
-    if (unlinked?.(href)) {
+    if (unlinked(href)) {
       const text = document.createElement("span")
       text.append(...link.childNodes)
       link.replaceWith(text)
@@ -90,13 +95,7 @@ const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefine
 }
 
 /** Forgejo-rendered Markdown; a link `unlinked` names shows as text (`sanitize`). */
-const Rendered = ({
-  html,
-  unlinked,
-}: {
-  html: string
-  unlinked: ((href: string) => boolean) | undefined
-}) => (
+const Rendered = ({ html, unlinked }: { html: string; unlinked: (href: string) => boolean }) => (
   <div
     className="prose-forgejo"
     // biome-ignore lint/security/noDangerouslySetInnerHtml: Forgejo-rendered Markdown, sanitized again with DOMPurify
@@ -542,7 +541,9 @@ type IssuePanelProps = {
    * the name `issue` was read under makes its Forgejo address open that repository's issue: the
    * panel links nothing to Forgejo and says why, as it does once its own read answers so
    * (`readAsReplaced`). One that has a referencing pull request's repository's name leaves that
-   * pull request unlinked.
+   * pull request unlinked, and one that has the name a description or comment was rendered under
+   * leaves its links into that name unlinked (`unlinkedIn`). The session's claims of each name, of
+   * the organization the address names, do the same whatever the page lists (`forgejoUrl`).
    */
   readonly nameTaken?: NameTaken
 }
@@ -580,8 +581,12 @@ export const IssuePanel = ({
   // Null once either read answered `Replaced` or the page lists another repository under the name.
   const linkOf = useForgejoLinks(nameTaken)
   const url = linkOf(issue)
-  // The text's links into the repository by that name open the other repository's pages.
-  const unlinked = url === null ? (href: string) => linksIntoRepo(href, issue) : undefined
+  // Each text's links into the repository carry the name Forgejo rendered it under: the
+  // description the name the panel reads the issue by, and a comment its own, which a comment
+  // saved under another name keeps (`storeDetailComment`). Each link is decided by that name and
+  // id and the issue or pull request it opens, as any other link to that page.
+  const unlinked = (rendered: RenderedUnder) => unlinkedIn(linkOf, issue, rendered)
+  const readUnder = { repo: `${issue.owner}/${issue.repo}`, repoId: issue.repoId }
   // The description and comments as the last read answered them, while it answered the issue.
   const answer = isReplaced(detail.data) ? undefined : detail.data
   const heading = useRef<HTMLHeadingElement>(null)
@@ -750,7 +755,7 @@ export const IssuePanel = ({
                           No description provided.
                         </p>
                       ) : (
-                        <Rendered html={answer.bodyHtml} unlinked={unlinked} />
+                        <Rendered html={answer.bodyHtml} unlinked={unlinked(readUnder)} />
                       )
                     ) : (
                       <div role="status" className="space-y-2">
@@ -814,7 +819,7 @@ export const IssuePanel = ({
                                 No text.
                               </p>
                             ) : (
-                              <Rendered html={item.bodyHtml} unlinked={unlinked} />
+                              <Rendered html={item.bodyHtml} unlinked={unlinked(item)} />
                             )}
                           </div>
                         </div>

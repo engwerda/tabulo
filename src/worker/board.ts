@@ -985,11 +985,19 @@ const renderIssueMarkdown = (token: AccessToken, repo: RepoRef, text: string) =>
     ? Effect.succeed("")
     : ForgejoClient.use((forgejo) => forgejo.renderMarkdown(token, repo, text))
 
-const toCardComment = (comment: ForgejoComment, bodyHtml: string): CardComment => ({
+/** `comment` as Forgejo rendered it under the name `repo` of the repository `repoId`. */
+const toCardComment = (
+  comment: ForgejoComment,
+  bodyHtml: string,
+  repo: RepoRef,
+  repoId: number,
+): CardComment => ({
   id: comment.id,
   author: { login: comment.user.login, avatarUrl: comment.user.avatar_url },
   createdAt: comment.created_at,
   bodyHtml,
+  repo: `${repo.owner}/${repo.name}`,
+  repoId,
 })
 
 const plainHtml = (text: string) =>
@@ -1015,7 +1023,9 @@ export const addComment = (token: AccessToken, _login: string, request: AddComme
         }),
       ),
     )
-    return { comment: toCardComment(comment, bodyHtml) } satisfies AddCommentResult
+    return {
+      comment: toCardComment(comment, bodyHtml, repoRef, repo.id),
+    } satisfies AddCommentResult
   })
 
 // Each comment costs a render request; with the issue and its comments a detail stays at 23
@@ -1054,7 +1064,7 @@ export const cardDetail = (token: AccessToken, query: CardQuery) =>
           latest,
           (comment) =>
             renderIssueMarkdown(token, query.repo, comment.body).pipe(
-              Effect.map((html) => toCardComment(comment, html)),
+              Effect.map((html) => toCardComment(comment, html, query.repo, repoId)),
             ),
           { concurrency: RENDER_CONCURRENCY - 1 },
         ),

@@ -26,7 +26,6 @@ import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
 import { panelMountKey } from "../issue/panel-issue.ts"
-import { nameTaken } from "../issue/preview.ts"
 import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
@@ -121,7 +120,6 @@ import {
   useNow,
   useOnline,
 } from "./page-parts.tsx"
-import { ownerIds } from "./projection.ts"
 import { BOARD_SHORTCUTS } from "./shortcuts.ts"
 import { useBoardUpdate } from "./use-board-writes.ts"
 import { useComposer } from "./use-composer.tsx"
@@ -709,11 +707,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       ? undefined
       : panelCard(data.cards, selectedRef, panelRepoId).card
   const shownRepoId = selectedCard?.repoId
-  // A held board may show a card under a name a newer read read as another repository's: its
-  // Forgejo address by that name would open the other one.
-  const taken = nameTaken((repo) => ownerIds(org, views.owners, repo))
-  // A card's Forgejo address, by the board as read now (`forgejoUrl`); a card's open menu follows.
-  const forgejoLink = useForgejoLinks(taken)
+  // A card's Forgejo address (`forgejoUrl`): none once the newest claim of its name, as a held board
+  // shows a card under a name a newer read read as another repository's, names another repository;
+  // a card's open menu follows.
+  const forgejoLink = useForgejoLinks()
   const cardUrl = (card: ShownCard) =>
     isAnswered(card) ? forgejoLink({ ...card, owner: org }) : null
   const linked = (card: ShownCard) => cardUrl(card) !== null
@@ -1453,7 +1450,6 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               key={panelMountKey(selectedCard)}
               org={data.org}
               card={selectedCard}
-              nameTaken={taken}
               columns={data.columns}
               viewer={viewer.login}
               movable={data.viewerCanArrange && selectedCard.readOnlyReason === null}

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { sentWrite } from "../src/client/api.ts"
 import { storeBoardCard, storeSprintEnded } from "../src/client/board/board-sync.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
-import { nameTaken } from "../src/client/issue/preview.ts"
+import { claimedTaken } from "../src/client/issue/preview.ts"
 import { planLists, planQueryKey, sprintIssues } from "../src/client/plan/plan-view.ts"
 import {
   CardUpdateResult,
@@ -196,7 +196,7 @@ describe("a name another repository took, by a read that lists none of the issue
     expect(issuesNumbered(7, views.boards.get(todo)?.cards)).toEqual([])
     // A board held still while the member uses it keeps showing api's card, whose address by the
     // name now opens service's #7.
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("acme/api", SERVICE)).toBe(false)
   })
@@ -225,7 +225,7 @@ describe("a name another repository took, by a read that lists none of the issue
     expect(issuesNumbered(3, views.boards.get(second)?.cards)).toEqual([["acme/docs#3", DOCS]])
     // First's read lists api's #1 under the name service took, whose #1 its address would open.
     expect(issuesNumbered(1, views.boards.get(first)?.cards)).toEqual([])
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("acme/api", SERVICE)).toBe(false)
   })
@@ -248,7 +248,7 @@ describe("a name another repository took, by a read that lists none of the issue
     const views = client.views()
     expect(issuesNumbered(1, views.boards.get(first)?.cards)).toEqual([])
     expect(issuesNumbered(2, views.boards.get(first)?.cards)).toEqual([["acme/api#2", SERVICE]])
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("acme/api", SERVICE)).toBe(false)
   })
@@ -281,7 +281,7 @@ describe("a name another repository took, by an edit's answer", () => {
     // api's #1 is under the name legacy now, which no read reads; its address by api opens
     // service's issues.
     expect(issuesNumbered(1, views.boards.get(every)?.cards)).toEqual([])
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("acme/api", SERVICE)).toBe(false)
   })
@@ -525,7 +525,7 @@ describe("a sprint deletion whose answer names two repositories under one name",
 
     const views = client.views()
     expect(issuesNumbered(7, views.boards.get("default")?.cards)).toEqual([["acme/service#7", API]])
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/service", API)).toBe(false)
     expect(taken("acme/service", SERVICE)).toBe(true)
     // The plan read before the deletion lists api's #7 under api, and the answer names it under
@@ -558,7 +558,7 @@ describe("a write's answer and a read sent after it came", () => {
     const views = client.views()
     expect(issuesNumbered(5, views.boards.get(every)?.cards)).toEqual([["acme/api#5", SERVICE]])
     expect(issuesNumbered(1, views.boards.get(every)?.cards)).toEqual([])
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", SERVICE)).toBe(false)
     expect(taken("acme/api", API)).toBe(true)
   })
@@ -612,7 +612,7 @@ describe("a sprint deletion whose answer leaves out an issue a cache has in the 
     const views = client.views()
     expect(issuesNumbered(5, views.boards.get("default")?.cards)).toEqual([["acme/api#5", SERVICE]])
     expect(issuesNumbered(5, views.plans.get("default")?.items)).toEqual([["acme/api#5", SERVICE]])
-    const taken = nameTaken((repo) => ownerIds("acme", views.owners, repo))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", SERVICE)).toBe(false)
     expect(taken("acme/api", API)).toBe(true)
   })

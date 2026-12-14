@@ -696,17 +696,30 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
 
   /**
    * Forgejo's POST /markdown, with a stand-in renderer: each blank-line separated paragraph
-   * becomes a `<p>`, and in comment mode a line break becomes `<br>`. Empty text renders as
-   * an empty body, as in Forgejo.
+   * becomes a `<p>`, and in comment mode a line break becomes `<br>`. An issue reference such as
+   * `#12` links to that issue of the repository at `Context`, by the name `Context` names it by,
+   * as Forgejo links it. Empty text renders as an empty body, as in Forgejo.
    */
   const renderMarkdown = (body: unknown) => {
-    const { Text: text = "", Mode: mode } = body as { Text?: string; Mode?: string }
+    const {
+      Text: text = "",
+      Mode: mode,
+      Context: context,
+    } = body as { Text?: string; Mode?: string; Context?: string }
+    const references = (html: string) =>
+      context === undefined
+        ? html
+        : html.replaceAll(
+            /(?<![\w&/])#(\d+)\b/g,
+            (_, number: string) =>
+              `<a href="${escapeHtml(context)}/issues/${number}" class="ref-issue">#${number}</a>`,
+          )
     const html = text
       .split(/\n{2,}/)
       .filter((paragraph) => paragraph.trim() !== "")
       .map(
         (paragraph) =>
-          `<p>${escapeHtml(paragraph.trim()).replaceAll("\n", mode === "comment" ? "<br>\n" : "\n")}</p>`,
+          `<p>${references(escapeHtml(paragraph.trim())).replaceAll("\n", mode === "comment" ? "<br>\n" : "\n")}</p>`,
       )
       .join("\n")
     return new Response(html, { headers: { "content-type": "text/html; charset=UTF-8" } })

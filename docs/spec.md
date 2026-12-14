@@ -91,9 +91,10 @@ browser; a tab whose session changes to another user reloads.
   another repository: a board or plan read that read the name, whatever issues or columns it
   shows (`readRepos`), as of when the read was sent, or the answer to a write that names an issue
   under the name, as of when that answer came, also once no read the page keeps reads the name.
-  The board, the Plan page, and the command palette follow it, the palette by the newest word of
-  the name's own organization, whatever its repository listing says, also when that listing is
-  stale or failed; while the dashboard's sections or the Epics page's issues
+  Every page follows it, by the newest word of the organization the address names, whichever
+  organization the page shows, as for a pull request of another organization that references an
+  issue, whatever a listing the page holds says, also when that listing is stale or failed; while
+  the dashboard's sections or the Epics page's issues
   list another repository's issue, of any number, under the name; or while the command palette's
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
@@ -201,13 +202,24 @@ others. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays
 on that issue when another repository takes the name, and a preview whose issue a refresh no
 longer lists keeps showing it. When the page lists an issue of another repository, of any
-number, under the repository name of the issue a preview shows, in any of its sections, or, on the
-Plan page, the newest board or plan read that read the name read it as another repository's
-(**Forgejo links**), that issue's Forgejo address may open the other
+number, under the repository name of the issue a preview shows, in any of its sections, or the
+newest word of the server on which repository has the name, in its organization, names another
+repository (**Forgejo links**), that issue's Forgejo address may open the other
 one, so the preview links neither it nor its pull requests to Forgejo, nor the links of its
 description and comments to pages of its repository by that name, `O` does nothing, and the
 preview says why. A pull request that references the issue links nothing either while the page
-lists another repository under its own repository's name. Every issue panel, the board's included, does the same once its read of the
+lists another repository under its own repository's name, or the newest word of the pull request's
+own organization names another repository by it, whichever organization the page shows. Forgejo
+renders a description or comment under the name the read or the comment named the repository by,
+and its links into the repository, such as a `#12` reference's, keep that name, so each link is
+decided as that page's Forgejo address is anywhere on the page, by its text's own name and
+repository id, whichever name the panel shows the issue under, and the page it opens: an issue's
+or pull request's (`/issues/12`, `/pulls/12`, and the pages under them) by its number too, so a
+link to an issue whose own read answered 409 `issue_replaced` shows as text while the text's other
+links into the repository stay, and another page of the repository by the name alone. A comment
+saved from a panel that showed the repository's old name shows on every panel of the issue, and
+once another repository has that name links nothing into it, also on a panel of the new name,
+until a read renders it again under the new one. Every issue panel, the board's included, does the same once its read of the
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
 of the description, the comments, and the comment box, with Retry for that read, until a read
 sent after that answer came answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel
@@ -923,7 +935,8 @@ answered, never by an answer that came later with an older one.
   which clears it. Forgejo answers 403 when the user cannot write the repository's issues and
   500 (Tabulo answers 502) for a milestone the repository does not have.
 - `comment` takes `{ body }`, trimmed text of 1 to 65,535 characters, and answers with the new
-  comment, its body rendered as in `GET /api/board/issue`. When the render fails after the
+  comment, its body rendered as in `GET /api/board/issue`, under the name the request named the
+  repository by. When the render fails after the
   comment is posted, the answer carries the comment's text as escaped HTML instead, so that a
   token refresh does not post it twice. Anyone who can read the repository
   may comment unless Forgejo has locked the issue.
@@ -941,7 +954,10 @@ between the two reads goes unseen.
 `GET /api/board/issue` reads the issue's description and its comments and has Forgejo render
 them (`POST /api/v1/markdown` in `comment` mode, as Forgejo shows an issue), at most four at
 once. Forgejo does not page an issue's comments, so Tabulo reads them all and answers the
-latest 20, oldest first, with `commentCount` for all of them. Empty text answers `""` without
+latest 20, oldest first, with `commentCount` for all of them. Each comment is
+`{ id, author, createdAt, bodyHtml, repo, repoId }`: `repo` is the `owner/name` Forgejo rendered
+it under, the name the request named the repository by, which its links into the repository
+carry, and `repoId` that repository's id. Empty text answers `""` without
 a render. Anyone who can read the repository may ask; Forgejo
 answers 404 for an issue the user cannot see. The client sanitizes the HTML again before
 showing it.

@@ -98,6 +98,7 @@ import {
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
+import { keepReplacedReads } from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
@@ -253,6 +254,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
+  keepReplacedReads(queryClient)
   keepNewestPlans(queryClient)
   keepNameOwners(queryClient)
   syncBoardsWithWrites(queryClient)

@@ -32,8 +32,9 @@ export type OpenPreview = (ref: string, link: HTMLAnchorElement) => void
 
 /**
  * What a page's panel gets to open another preview, close this one, and give focus back, and
- * whether another repository took a repository's name the page lists (`nameTaken`), as of the
- * issue it shows or of a pull request that references it.
+ * whether the page lists another repository's issue under a repository's name (`nameTaken`), as of
+ * the issue it shows or of a pull request that references it, which `forgejoUrl` takes besides the
+ * session's claims of the name.
  */
 export type PreviewControls = {
   readonly open: OpenPreview
@@ -55,6 +56,8 @@ const PREVIEW_SHORTCUTS: ReadonlyArray<ShortcutSection> = [
 ]
 
 const NO_SHORTCUTS: ReadonlyArray<ShortcutSection> = []
+
+const NOTHING_LISTED = (): ReadonlyArray<number> => []
 
 /** Marks what focus returns to after a preview: a dashboard section, an epic's card, a list. */
 export const previewSection = (id: string) => ({ "data-preview-section": id })
@@ -138,9 +141,11 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
   /**
    * The ids of the repositories the page lists issues of under `repo`, an `owner/name`, in any of
    * its loaded data, matching without regard to case, each once (`nameTaken`): a lookup in an index
-   * of the listing (`indexedRepoIds`), since every row the page shows asks it.
+   * of the listing (`indexedRepoIds`), since every row the page shows asks it. None for a page whose
+   * reads claim every name they list (`keepNameOwners`), as the Plan page's, which `forgejoUrl`
+   * reads itself.
    */
-  readonly listed: (repo: string) => ReadonlyArray<number>
+  readonly listed?: (repo: string) => ReadonlyArray<number>
   /** The page's last read succeeded and came after the page opened, so a miss is current. */
   readonly fresh: boolean
   /** The notice that closes a preview the page does not list; null keeps it in the address. */
@@ -160,7 +165,7 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
  */
 export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   find,
-  listed,
+  listed = NOTHING_LISTED,
   fresh,
   missing,
   homeSection,

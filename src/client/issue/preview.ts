@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
-import { nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import { claimedOwnerIds } from "../board/board-sync.ts"
+import { linkedRepoPage, nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 import { repoIdsByName } from "./repo-ids.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
@@ -143,6 +144,15 @@ export const issueNameTaken = (issue: PanelIssue, taken: NameTaken) =>
   taken(`${issue.owner}/${issue.repo}`, issue.repoId)
 
 /**
+ * Whether the newest claim this session of the name `repo`, in the organization its owner names,
+ * whatever the spelling, gives it to another repository than `repoId` (`claimedOwnerIds`): a board
+ * or plan read of that organization read it so, or a write's answer named an issue under it, also
+ * once no read the cache holds reads the name (`keepNameOwners`).
+ */
+export const claimedTaken = (queryClient: QueryClient): NameTaken =>
+  nameTaken((repo) => claimedOwnerIds(queryClient, repo))
+
+/**
  * `nameTaken` over `listed`, the issues a page lists, each by its repository's `owner/name`,
  * whatever the case, and id.
  */
@@ -176,9 +186,10 @@ const NOTHING_TAKEN: NameTaken = () => false
  * The address of the Forgejo page `page`, or null once the page knows that another repository took
  * the name it names the repository by, so it would open that repository's page: a panel's read of
  * any issue of the repository under that name answered so (`nameReplaced`), or of this issue
- * (`readAsReplaced`), or what the page lists says so (`taken`). Every link to an issue or pull
- * request in Forgejo, and every copy or opening of its address, takes it from here, through
- * `useForgejoLinks`.
+ * (`readAsReplaced`), or the newest claim of the name this session, in the organization the
+ * address names, says so (`claimedTaken`), whichever organization the page shows, or what the page
+ * lists says so (`taken`). Every link to an issue or pull request in Forgejo, and every copy or
+ * opening of its address, takes it from here, through `useForgejoLinks`.
  */
 export const forgejoUrl = (
   queryClient: QueryClient,
@@ -190,8 +201,45 @@ export const forgejoUrl = (
   const replaced =
     nameReplaced(queryClient, fullName, page.repoId) ||
     (number !== null && readAsReplaced(queryClient, { ...page, number }))
-  return replaced || taken(fullName, page.repoId) ? null : page.url
+  return replaced ||
+    claimedTaken(queryClient)(fullName, page.repoId) ||
+    taken(fullName, page.repoId)
+    ? null
+    : page.url
 }
+
+/**
+ * The `owner/name` Forgejo rendered an issue's HTML under, and the id of the repository that had
+ * it then: a comment's own (`CardComment.repo`), or the name a detail read read the description
+ * by. The HTML's links into the issue's repository, such as a `#12` reference's, carry that name
+ * for good, whatever name the repository has since.
+ */
+export type RenderedUnder = { readonly repo: string; readonly repoId: number }
+
+/**
+ * Whether an issue panel shows `href`, a link of HTML that Forgejo rendered under `rendered`, as
+ * text: a link into a page of the repository by that name (`linkedRepoPage`), whichever name the
+ * panel shows `issue` under now, once `linkOf` links nothing to that page (`forgejoUrl`), by that
+ * name, that repository's id, and the number of the issue or pull request the link opens, or none
+ * for another page of the repository, as for any other link to it. A link elsewhere stays: Tabulo
+ * cannot tell which repository its author meant. `issue`'s address finds the Forgejo.
+ */
+export const unlinkedIn =
+  (
+    linkOf: (page: ForgejoPage) => string | null,
+    issue: Pick<PanelIssue, "kind" | "url">,
+    rendered: RenderedUnder,
+  ) =>
+  (href: string) => {
+    const linked = linkedRepoPage(href, rendered.repo, issue)
+    if (linked === null) return false
+    const page = forgejoPage(rendered.repo, {
+      repoId: rendered.repoId,
+      number: linked.number,
+      url: href,
+    })
+    return linkOf(page) === null
+  }
 
 /** The notice that closes a preview the page does not list. */
 export type MissNotice = { readonly title: string; readonly detail: string }
