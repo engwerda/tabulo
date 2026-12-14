@@ -731,6 +731,19 @@ const renamedFrom = (owners: NameOwners, key: string, issue: BoardCard) =>
   issue.key.toLowerCase() !== key.toLowerCase() || !hasName(owners, issue.repo, issue.repoId)
 
 /**
+ * Whether the repository of `write`'s issue, or of a new issue, still has the name its request
+ * names it by, the one the member saw, whenever its turn comes (`sentMove`, `sentPlacement`,
+ * `sentEstimate`, `sentEpic`, `sentCreate`), by the newest claims (`hasName`, `OrgReads.owners`), as
+ * a drop's neighbour's must (`renamedFrom`). The server follows no rename: once the repository was
+ * renamed or transferred it refuses the write (409 `off_board`), and once another took the name,
+ * `issue_replaced`, or for a new issue `repo_replaced`, saving nothing.
+ */
+const namesItsRepo = (owners: NameOwners, write: OrgWrite) => {
+  const { repo, repoId } = write._tag === "Place" ? write.shown : write
+  return hasName(owners, repo, repoId)
+}
+
+/**
  * Whether a read sent after the answer of the read that `kept` came from came leaves out its issue
  * although it would show it as the copy has it, or lists another repository's issue under its name,
  * as once its repository was renamed and another took the name: someone moved or closed it since,
@@ -1405,10 +1418,9 @@ const plannedBy = (write: OrgWrite) => {
  * An estimate or an epic choice, on every plan and board as the server's answer will be: the
  * issue's plan as the writes before it leave it, by its identity, with the estimate's points or the
  * chosen epic, or for an issue without a plan, a plan in the backlog ranked after every plan the
- * client knows, as the server ranks it after every plan of the organization. It shows under the
- * name a page shows the issue under now, which may be another than its own once the repository was
- * renamed (`writtenShown`); one that no page shows still keeps that plan, which later writes rank
- * around and keep. Clearing the field of an issue without a plan changes nothing.
+ * client knows, as the server ranks it after every plan of the organization. It shows where a page
+ * shows the issue (`writtenShown`); one that no page shows still keeps that plan, which later writes
+ * rank around and keep. Clearing the field of an issue without a plan changes nothing.
  */
 const projectField = (projecting: Projecting, write: FieldWrite): boolean => {
   const { plans } = projecting
@@ -1418,11 +1430,6 @@ const projectField = (projecting: Projecting, write: FieldWrite): boolean => {
   const card = writtenShown(projecting, write)
   const plan = plans.get(ref)?.plan ?? null
   const value = fieldValue(write)
-  // Whether it has a plan goes by its identity, since an earlier write may have given it one where
-  // nothing shows it, or under another name.
-  if (fieldMovesNone(write, projecting.rankedBy.has(ref))) {
-    projecting.movesNone.add(write)
-  }
   if (plan === null && value === null) return false
   const withField = (on: CardPlan | null, at: string): CardPlan => ({
     rank: at,
@@ -1734,11 +1741,13 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * moves its open issues to its rollover and its closed ones to the backlog. A projected rank
  * is only ever compared with ranks of the same projection, and never leaves it: no request, Undo,
  * cache, or held board carries one. A write whose board or plan is not cached, that will not be
- * sent (`refusal`), or that the server will refuse, leaves its issue where it is until the server
- * answers. Without writes, and with reads that agree, each board and plan is the one read. The
- * views also say which write put each issue where they show it (`placedBy`): a drop the member
- * makes beside the issue rests on it; and which writes move no issue (`movesNone`), those it leaves
- * out as not sent among them, so decide no end of a list that a later write goes to.
+ * sent (`refusal`), or that the server will refuse leaves its issue where it is until the server
+ * answers; one whose request names its repository by a name it no longer has (`namesItsRepo`),
+ * which the server refuses whatever else it names, gives it no rank either. Without writes, and
+ * with reads that agree, each board and plan is the one read. The views also say which write put
+ * each issue where they show it (`placedBy`): a drop the member makes beside the issue rests on it;
+ * and which writes move no issue (`movesNone`), those it leaves out as not sent among them, so
+ * decide no end of a list that a later write goes to.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newestPlanned = newestPlans(reads)
@@ -1863,17 +1872,27 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       continue
     }
     const write = withSavedKeys(made, queue.created)
+    // An estimate or epic choice of an issue with a plan so far, by its identity, since an earlier
+    // write may have given it one where nothing shows it or under another name, or one that clears
+    // its field, moves no issue, whether or not the server takes it.
+    if (isFieldWrite(write) && fieldMovesNone(write, projecting.rankedBy.has(rankRef(write)))) {
+      projecting.movesNone.add(made)
+    }
+    // One whose request names its repository by a name it no longer has shows nowhere and plans
+    // nothing, as the server refuses it.
+    const named = namesItsRepo(reads.owners, write)
     // A new issue is in no list before it.
     const before = write._tag === "Create" ? undefined : writtenShown(projecting, write)
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     const shows =
-      write._tag === "Move"
+      named &&
+      (write._tag === "Move"
         ? projectMove(projecting, write, made)
         : write._tag === "Create"
           ? projectCreate(projecting, write)
           : isFieldWrite(write)
             ? projectField(projecting, write)
-            : made._tag === "Place" && projectPlacement(projecting, write, made)
+            : made._tag === "Place" && projectPlacement(projecting, write, made))
     const after = writtenShown(projecting, write)
     if (shows && after !== undefined && (before !== undefined || write._tag === "Create")) {
       const lists = [...(before === undefined ? [] : listedOn(projecting, before))]
@@ -1883,7 +1902,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // or not the projection could show it, so a later write of the issue that ranks nothing leaves
     // its place to this one, under whatever name it shows: a drop beside it rests on this one, and
     // should the server not save it, is refused for it, since the later one then gives the first.
-    const given = plannedBy(write)
+    const given = named ? plannedBy(write) : undefined
     if (given !== undefined && !projecting.rankedBy.has(given)) {
       projecting.rankedBy.set(given, made)
     }

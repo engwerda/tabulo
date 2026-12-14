@@ -289,8 +289,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     only the view and the read, so no later step clears it before a new read. The server
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
-  - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
-    `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
+  - Writes, in the order made, none whose request names its issue's repository, or a new issue's,
+    by a name the repository no longer has (`namesItsRepo`: `hasName` on `OrgReads.owners`, as
+    `renamedFrom` for a neighbour), which shows nowhere and gives no rank, since the server follows
+    no rename (409 `off_board`, `issue_replaced`, `repo_replaced`): `withCard`, `withBoardCard`,
+    `placedPlan`, `withCardPlan`, `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
     server does; a kept neighbour by its own copy, never by another repository's issue a read lists
     under its key), a placement by `placedFrom` and `endsAs` (once per run, `known`), of the issue
@@ -311,8 +314,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     identity): its column, and of a closed issue no backlog and its sprint only from the board's
     plan's `closedSince` on (`listedSince`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
-    last showed under), so a write under one name plans the issue that a later write under another,
-    after a rename, ranks around and keeps (`projectedRank`, `projectField`). It starts from every
+    last showed under), so a write plans the issue whatever key shows it, or none, and later writes
+    rank around and keep that plan (`projectedRank`, `projectField`). It starts from every
     plan the client knows (`everyPlan`): the issues the views show, every write's kept neighbour
     whether or not the drop may still name it (eligibility is `lost`'s alone), and the newest plan
     a read or answer had of an issue under no key (`newestPlans`), so an issue that lost its name
@@ -321,7 +324,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session
     (`OrgReads.known`), a write that shows and ranks it (`givesRank`), or the first that will be
-    sent and gives it a plan, shown or not (`plannedBy`, by the issue `writtenIssue` names, as
+    sent, names its repository by its name now (`namesItsRepo`), and gives it a plan, shown or not
+    (`plannedBy`, by the issue `writtenIssue` names, as
     `sameWritten` does, never by a drop's kept neighbours, which `identities` holds only to tell whose a key's neighbour or plan is). A write that ranks nothing leaves the
     rank to that one, so a drop beside the issue rests on it.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board

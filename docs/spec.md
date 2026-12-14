@@ -296,7 +296,13 @@ the board.
     column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
     moves, or changes it until the server answers with its number; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
-    until a read succeeds. A drop on any board or plan saves what the member saw. What the pages
+    until a read succeeds. A drop on any board or plan saves what the member saw. A write names
+    the repository of its issue, or of a new issue, by the name the member saw, and the server
+    follows no rename: once the newest word the page has of that repository's name, from any read
+    or any write's answer, is another, as once it was renamed or transferred or another repository
+    took the name, the write shows nowhere and gives the issue no place in the order, a move, new
+    issue, placement, estimate, and epic choice alike, as the server refuses it (409 `off_board`,
+    `issue_replaced`, or for a new issue `repo_replaced`) and saves nothing. What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server
     refuses the write.
@@ -1359,10 +1365,12 @@ issue whose repository was renamed away, as once another repository took its nam
 the server keeps of it, as a read listed it, a drop kept it beside it, or an answer named it this
 session, so an estimate of the issue that took the name ranks after it as the server does. The page
 plans each issue once, by its repository id and number, as the server keeps one plan per issue,
-whatever name a write, read, or copy has it under: the plan an estimate gives a New issue under the
-name its repository had then is the one the writes after it rank around, and an estimate of the
-issue under the name its repository took since keeps it, also when no page lists the first name any
-more. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
+whatever name a read or copy has it under, or whether a page lists the issue under any: the plan an
+estimate gives a New issue is the one the writes after it rank around and keep. An estimate, like
+every write, names the issue's repository by the name it had when the member made it, which the
+server takes only while the repository still has it (**Writes on their way**), so once the page
+knows the repository took another name since, the estimate shows nowhere and plans nothing, and an
+estimate of the issue under the new name gives it its first plan, as the server does. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
 issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
 board's read lists; of a new issue the drop was made beside, which no read showed it, any such read
 says so. These rules decide only

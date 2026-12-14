@@ -14,6 +14,7 @@ import {
   nextHold,
   panelCards,
   type ShownBoard,
+  type ShownCard,
   unloadedColumns,
 } from "../src/client/board/board-view.ts"
 import { composerOf, editOnBoard } from "../src/client/board/composer.ts"
@@ -31,6 +32,7 @@ import { planLists, planQueryKey, type ShownPlan } from "../src/client/plan/plan
 import type {
   Board,
   BoardCard,
+  EpicResult,
   MoveCardRequest,
   MoveCardResult,
   MovePlace,
@@ -708,62 +710,86 @@ describe("a write dropped beside an issue whose own write failed", () => {
   })
 
   /**
-   * Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy and has
-   * the board read it, and the page reads again, so it lists legacy#1, which the estimate on its way
-   * plans after every other; the member estimates it again, and drops api#3 directly above it in the
-   * backlog.
+   * api#1 and api#2 planned in this order, and the New web#1, with `renamedAs`, which renames a
+   * repository of the default board and has the board read it by its new name, and the page read
+   * the board and its plan again, so the page knows which name the repository has.
    */
-  const estimatedUnderBothNames = async () => {
-    const { client, forgejo, ok, order } = await session([
+  const renamedMeanwhile = async (issues: ReadonlyArray<number>) => {
+    const all = await session([
       repo(
         "api",
         API,
-        [1, 2, 3].map((n) => issue("api", n)),
+        issues.map((n) => issue("api", n)),
       ),
       repo("web", WEB, [issue("web", 1)]),
     ])
-    await order(["acme/api#1", "acme/api#2"])
-    const { board } = await client.readBoard("default")
-    await client.readPlan("default")
+    await all.order(["acme/api#1", "acme/api#2"])
+    await all.client.readBoard("default")
+    await all.client.readPlan("default")
+    const renamedAs = async (from: string, to: string) => {
+      const { board } = await all.client.fetchBoard("default")
+      all.forgejo.renameRepo("acme", from, to)
+      await all.ok("/api/boards/update", {
+        org: "acme",
+        board: "default",
+        version: board.version,
+        name: board.name,
+        repos: ["api", to],
+        columns: [],
+        hidden: [],
+        dropUnreadable: false,
+      })
+      await all.client.readBoard("default")
+      await all.client.readPlan("default")
+    }
+    return { ...all, renamedAs }
+  }
+
+  /**
+   * Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy, and
+   * the page lists legacy#1, still New, since the server refuses an estimate by the name its
+   * repository no longer has; the member estimates it again. Someone renames it web again, and the
+   * page lists web#1, which the first estimate plans after every other, while the server refuses
+   * the second by its name; the member drops api#3 directly above it in the backlog.
+   */
+  const estimatedUnderBothNames = async () => {
+    const { client, renamedAs } = await renamedMeanwhile([1, 2, 3])
     const first = client.estimate("default", "acme/web#1", 3)
     expect(first).toMatchObject({ fromNew: true })
-    forgejo.renameRepo("acme", "web", "legacy")
-    await ok("/api/boards/update", {
-      org: "acme",
-      board: "default",
-      version: board.version,
-      name: board.name,
-      repos: ["api", "legacy"],
-      columns: [],
-      hidden: [],
-      dropUnreadable: false,
-    })
-    await client.readBoard("default")
-    await client.readPlan("default")
-    expect(client.estimate("default", "acme/legacy#1", 5)).toMatchObject({ fromNew: false })
+    await renamedAs("web", "legacy")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+    expect(client.estimate("default", "acme/legacy#1", 5)).toMatchObject({ fromNew: true })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2", "legacy#1"])
+    await renamedAs("legacy", "web")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2", "web#1"])
     client.place("default", {
       key: "acme/api#3",
       toSprint: null,
-      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/legacy#1" },
+      target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/web#1" },
     })
-    const seen = ["api#1", "api#2", "api#3", "legacy#1"]
+    const seen = ["api#1", "api#2", "api#3", "web#1"]
     expect(backlogOf(client.views().plans.get("default"))).toEqual(seen)
-    return { client, forgejo, first, seen }
+    return { client, first, seen }
   }
 
   it("goes beside an issue an estimate under its repository's old name gave its plan, once a later estimate of it under the new name failed", async () => {
-    const { client, forgejo, seen } = await estimatedUnderBothNames()
-    // web has its old name while the first estimate goes, which gives the issue its plan, after
-    // every other, and legacy again after.
-    forgejo.renameRepo("acme", "legacy", "web")
+    const { client, seen } = await estimatedUnderBothNames()
+    // The first estimate gives the issue its plan, after every other; the server refuses the second
+    // by the name web no longer has.
     expect(await client.step()).toMatchObject(fulfilled)
-    forgejo.renameRepo("acme", "web", "legacy")
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "off_board" },
+    })
 
-    // The second estimate, which fails, would only have changed the points of a planned issue, so
-    // the drop rests on the first.
-    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    // The second would only have changed the points of a planned issue, so the drop rests on the
+    // first.
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/points", "/api/plan/place"])
+    expect(client.sent.map(({ path }) => path)).toEqual([
+      "/api/plan/points",
+      "/api/plan/points",
+      "/api/plan/place",
+    ])
     expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
   })
 
@@ -771,7 +797,7 @@ describe("a write dropped beside an issue whose own write failed", () => {
     const { client, first } = await estimatedUnderBothNames()
 
     // The drop rests on the first estimate, which put the issue where the page showed it, whatever
-    // name the page shows it under now; the second fails too, so the issue stays New.
+    // name the page showed it under before; the second fails too, so the issue stays New.
     expect(await client.refuse()).toMatchObject({ status: "rejected" })
     expect(await client.refuse()).toMatchObject({ status: "rejected" })
     expect(await client.step()).toMatchObject({
@@ -782,59 +808,47 @@ describe("a write dropped beside an issue whose own write failed", () => {
   })
 
   it("ranks an estimate of a New issue made between two estimates of an issue renamed meanwhile after the first", async () => {
-    const { client, forgejo, ok, order } = await session([
-      repo(
-        "api",
-        API,
-        [1, 2, 3, 4].map((n) => issue("api", n)),
-      ),
-      repo("web", WEB, [issue("web", 1)]),
-    ])
-    await order(["acme/api#1", "acme/api#2"])
-    const { board } = await client.readBoard("default")
-    await client.readPlan("default")
-    // Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy and
-    // has the board read it, and the page reads again; the member estimates the New api#4, then
-    // legacy#1 again, and drops api#3 between the two.
+    const { client, renamedAs } = await renamedMeanwhile([1, 2, 3, 4])
+    // Offline, on the Plan page, the New web#1 gets an estimate. Someone renames web to legacy, and
+    // the page reads again; the member estimates the New api#4, then legacy#1 again.
     client.estimate("default", "acme/web#1", 3)
-    forgejo.renameRepo("acme", "web", "legacy")
-    await ok("/api/boards/update", {
-      org: "acme",
-      board: "default",
-      version: board.version,
-      name: board.name,
-      repos: ["api", "legacy"],
-      columns: [],
-      hidden: [],
-      dropUnreadable: false,
-    })
-    await client.readBoard("default")
-    await client.readPlan("default")
+    await renamedAs("web", "legacy")
     client.estimate("default", "acme/api#4", 2)
     client.estimate("default", "acme/legacy#1", 5)
-    // The first estimate gives the issue its plan after every other, whatever name it has since,
-    // and api#4 gets its own after that one.
+    // The server refuses the first by the name its repository no longer has, so api#4 gets its
+    // plan after every other, and legacy#1 its first after that one.
     expect(backlogOf(client.views().plans.get("default"))).toEqual([
       "api#1",
       "api#2",
+      "api#4",
       "legacy#1",
+    ])
+    // Someone renames it web again, and the page reads again: the first estimate gives the issue
+    // its plan after every other, api#4 gets its own after that one, and the server refuses the
+    // last by its name. The member drops api#3 between the two.
+    await renamedAs("legacy", "web")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      "api#1",
+      "api#2",
+      "web#1",
       "api#4",
     ])
     client.place("default", {
       key: "acme/api#3",
       toSprint: null,
-      target: { _tag: "Between", afterKey: "acme/legacy#1", beforeKey: "acme/api#4" },
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/api#4" },
     })
 
-    // web has its old name while the first estimate goes, and legacy again after.
-    forgejo.renameRepo("acme", "legacy", "web")
-    expect(await client.step()).toMatchObject(fulfilled)
-    forgejo.renameRepo("acme", "web", "legacy")
-    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(await client.settle()).toMatchObject([
+      fulfilled,
+      fulfilled,
+      { status: "rejected", reason: { status: 409, code: "off_board" } },
+      fulfilled,
+    ])
     expect(backlogOf(await client.fetchPlan("default"))).toEqual([
       "api#1",
       "api#2",
-      "legacy#1",
+      "web#1",
       "api#3",
       "api#4",
     ])
@@ -2802,6 +2816,154 @@ describe("a plan of an issue whose repository was renamed away while another too
       expect(rankOf(server, "acme/legacy#9")).toBe("a9")
       expect(below(saved)).toEqual(["api#1", "api#3", "legacy#9"])
       expect(below(projected)).toEqual(below(saved))
+    },
+  )
+})
+
+describe("a write on its way that names its issue by a name its repository no longer has", () => {
+  // web is renamed site, or renamed legacy while next takes the name web; board B reads the
+  // repository by the name it has now, and its issue under it.
+  const LOSSES = {
+    renamed: { name: "site", over: ["api", "site"], code: "off_board", createCode: "off_board" },
+    taken: {
+      name: "legacy",
+      over: ["api", "legacy", "web"],
+      code: "issue_replaced",
+      createCode: "repo_replaced",
+    },
+  } as const
+  type Loss = keyof typeof LOSSES
+
+  /** Before ada's writes: api#1 and api#3 planned, web#9 New, and an open epic. */
+  const setUp = async () => {
+    const all = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+      repo("next", NEXT, [issue("next", 9)]),
+    ])
+    await all.seed(API, 1, "a1")
+    await all.seed(API, 3, "a3")
+    const added = (await all.ok("/api/epics", { org: "acme", title: "Checkout" })) as unknown
+    const { epic } = added as EpicResult
+    await all.client.readBoard("default")
+    await all.client.readPlan("default")
+    /** Loses web the name, and reads board B, which reads the repository by its name now. */
+    const lose = async (loss: Loss) => {
+      if (loss === "renamed") all.forgejo.renameRepo("acme", "web", "site")
+      else {
+        all.forgejo.renameRepo("acme", "web", "legacy")
+        all.forgejo.renameRepo("acme", "next", "web")
+      }
+      const { name, over } = LOSSES[loss]
+      const b = await all.boardOver("B", over)
+      await all.client.readBoard(b)
+      expect((await all.client.readPlan(b)).readRepos).toContainEqual({ repo: name, repoId: WEB })
+      return b
+    }
+    return { ...all, epic, lose }
+  }
+
+  /** The plan of an issue a plan shows, but its rank, which a projection only guesses. */
+  const fieldsOf = (plan: Plan | ShownPlan | undefined, key: string) => {
+    const planned = plan?.items.find((item) => item.key === key)?.plan
+    return planned == null
+      ? planned
+      : { sprint: planned.sprint, points: planned.points, epic: planned.epic?.id ?? null }
+  }
+
+  it.each(
+    (
+      [
+        ["an estimate", "estimate"],
+        ["an epic choice", "epic"],
+        ["a placement", "placement"],
+        ["a move", "move"],
+      ] as const
+    ).flatMap(([label, kind]) =>
+      (["renamed", "taken"] as const).map((loss) => [label, loss, kind] as const),
+    ),
+  )(
+    "shows %s made by the old name nowhere and gives it no rank, as the server refuses it, once the repository was %s",
+    async (_, loss, kind) => {
+      const { client, epic, lose } = await setUp()
+      // Offline, ada writes web#9, New, by its name.
+      if (kind === "estimate") client.estimate("default", "acme/web#9", 3)
+      else if (kind === "epic") {
+        client.chooseEpic("default", "acme/web#9", { id: epic.id, title: epic.title })
+      } else if (kind === "placement") {
+        client.place("default", { key: "acme/web#9", toSprint: null, target: BOTTOM_END })
+      } else client.move("default", toTop("acme/web#9", REVIEW))
+      const made = client.views()
+      if (kind === "move") expect(layout(made.boards.get("default"))[REVIEW]).toEqual(["web#9"])
+      else expect(backlogOf(made.plans.get("default"))).toEqual(["api#1", "api#3", "web#9"])
+
+      // The repository loses the name web before the write's turn comes, and stays so.
+      const b = await lose(loss)
+      const { name, code } = LOSSES[loss]
+      const key = `acme/${name}#9`
+      // The request names web#9, which the server refuses, so the issue stays New where it is, and
+      // no write on its way gave it a rank.
+      const views = client.views()
+      expect(fieldsOf(views.plans.get(b), key)).toBeNull()
+      expect(backlogOf(views.plans.get(b))).toEqual(["api#1", "api#3"])
+      expect(layout(views.boards.get(b))[REVIEW]).toEqual([])
+      expect(views.placedBy.get(key)).toBeUndefined()
+
+      // ada estimates it by its name now, which the server takes, giving the issue its first plan.
+      const estimate = client.estimate(b, key, 5)
+      const shown = client.views()
+      expect(shown.movesNone.has(estimate)).toBe(false)
+      expect(shown.placedBy.get(key)?.rank).toBe(estimate)
+      const projected = {
+        backlog: backlogOf(shown.plans.get(b)),
+        layout: layout(shown.boards.get(b)),
+        fields: fieldsOf(shown.plans.get(b), key),
+      }
+      expect(projected.backlog).toEqual(["api#1", "api#3", `${name}#9`])
+
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: 409, code },
+      })
+      expect(await client.step()).toMatchObject(fulfilled)
+      const server = await client.fetchPlan(b)
+      expect({
+        backlog: backlogOf(server),
+        layout: layout(await client.fetchBoard(b)),
+        fields: fieldsOf(server, key),
+      }).toEqual(projected)
+      expect(projected.fields).toEqual({ sprint: null, points: 5, epic: null })
+    },
+  )
+
+  it.each(["renamed", "taken"] as const)(
+    "shows a new issue made in the repository by its old name on no board, as the server makes none, once the repository was %s",
+    async (loss) => {
+      const { client, forgejo, lose } = await setUp()
+      // Offline, ada makes a new issue in web on the default board.
+      client.create("default", { repo: "web", repoId: WEB, title: "Made on web", column: "todo" })
+      const isNew = (card: ShownCard) => card.repoId === null
+      expect(client.views().boards.get("default")?.cards.filter(isNew)).toHaveLength(1)
+
+      const b = await lose(loss)
+      // The request names web, which the server refuses, so the new issue shows on no board.
+      const views = client.views()
+      expect([...views.boards.values()].flatMap((board) => board.cards.filter(isNew))).toEqual([])
+      const projected = column(views.boards.get(b))
+
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: 409, code: LOSSES[loss].createCode },
+      })
+      expect(column(await client.fetchBoard(b))).toEqual(projected)
+      const issues = (repoName: string) =>
+        forgejo.repo("acme", repoName).issues.map((each) => each.number)
+      expect(issues(LOSSES[loss].name)).toEqual([9])
+      if (loss === "taken") expect(issues("web")).toEqual([9])
     },
   )
 })
