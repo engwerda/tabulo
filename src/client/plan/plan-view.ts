@@ -152,35 +152,20 @@ export type UnnamedIssue = {
 }
 
 /**
- * The issues a saved close rolled into `sprint` without naming them, which a plan read before it
- * counts among those it leaves out (`unlisted`): how many (`count`); the issues none of them, by
- * identity (`noneOf`, `identityOf`): those the close named and those the member made since; and
- * what the page knew of each issue before it (`knew`).
+ * The issues a saved close of `closed` rolled into `sprint` without naming them, which a plan read
+ * before it counts among those it leaves out (`unlisted`): how many (`count`); when its answer came,
+ * on the clock that dates reads (`at`); the issues none of them, by identity (`noneOf`,
+ * `identityOf`), those the close named; and what the page knew of each issue before it (`knew`, by
+ * identity): its newest plan, or null for one it saw only without a plan.
  */
 export type RolledUnnamed = {
   readonly sprint: number
+  readonly closed: number
+  readonly at: number
   readonly count: number
   readonly noneOf: ReadonlyArray<string>
-  readonly knew: Readonly<Record<string, KnewBefore>>
+  readonly knew: Readonly<Record<string, CardPlan | null>>
 }
-
-/**
- * What the page knew of an issue before a close, by which it may be one the close rolled over
- * without naming it: how many list changes it has at least once the close moved it (`least`), one
- * more than its plan then for one in the closed sprint, two more for one elsewhere, into that
- * sprint and out, and two for one the page saw without a plan; and the revision of that plan
- * (`revision`), whose later plans the page learned since the close. An issue the page knew nothing
- * of has at least 1, since a plan of a sprint from before list changes were counted has none, and
- * every plan of it is since.
- */
-export type KnewBefore = { readonly least: number; readonly revision: number }
-
-/** `plan` with each record of a saved close's issues rolled over unnamed as `edit` leaves it. */
-export const editRolled = (
-  plan: CachedPlan,
-  edit: (rolled: RolledUnnamed) => RolledUnnamed,
-): CachedPlan =>
-  plan.rolledUnnamed === undefined ? plan : { ...plan, rolledUnnamed: plan.rolledUnnamed.map(edit) }
 
 /**
  * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), the issues that

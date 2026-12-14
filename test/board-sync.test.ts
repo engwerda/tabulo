@@ -1,6 +1,6 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
-import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { RequestFailed, readClock, sentRead } from "../src/client/api.ts"
 import {
   type BoardReads,
   createWrites,
@@ -647,6 +647,9 @@ describe("a confirmed card move or new issue", () => {
       },
     )
 
+  /** Dates a read as sent after every close stored so far, whose answers came before it. */
+  const sentSince = () => ({ updatedAt: readClock() })
+
   /** A plan of api's issue #1 in sprint 5 of the board, at `revision`. */
   const inSprint = (revision: number): CardPlan => ({
     rank: "a1",
@@ -793,11 +796,13 @@ describe("a confirmed card move or new issue", () => {
       )
 
       closeInto6(queryClient, 1, [])
-      const rolled = { ...held, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+      // One change the close made, and for one elsewhere one that put it in Sprint 5 first.
+      const listChanges = before === 5 ? 2 : 3
+      const rolled = { ...held, plan: { ...inSprint(3), sprint: 6, listChanges } }
       queryClient.setQueryData(
         boardQueryKey("acme", "other"),
         { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
-        { updatedAt: 2 },
+        sentSince(),
       )
       if (estimated) {
         storePlan(queryClient, "acme", {
@@ -873,7 +878,7 @@ describe("a confirmed card move or new issue", () => {
         board: { ...SAVED, id: "other", repos: ["web"] },
         readRepos: testReadRepos(["web"]),
       },
-      { updatedAt: 2 },
+      sentSince(),
     )
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
@@ -975,7 +980,7 @@ describe("a confirmed card move or new issue", () => {
       queryClient.setQueryData(
         boardQueryKey("acme", "other"),
         { ...boardOf([one, two]), board: { ...SAVED, id: "other" } },
-        { updatedAt: 2 },
+        sentSince(),
       )
       const out = placing(queryClient, one, null, [{ sprint: 6, listChanges: 2 }])
       if (saved) {
@@ -1071,7 +1076,7 @@ describe("a confirmed card move or new issue", () => {
       queryClient.setQueryData(
         boardQueryKey("acme", "other"),
         { ...boardOf([in7, two]), board: { ...SAVED, id: "other" } },
-        { updatedAt: 2 },
+        sentSince(),
       )
       const into6 = placing(queryClient, in7, 6, [{ sprint: 7, listChanges: 2 }])
       if (saved) {
@@ -1125,7 +1130,7 @@ describe("a confirmed card move or new issue", () => {
         ...boardOf([{ ...one, plan: { ...inSprint(1), sprint: 6, listChanges: 1 } }, two]),
         board: other,
       },
-      { updatedAt: 3 },
+      sentSince(),
     )
 
     const shown = project(orgReads(queryClient, "acme"), {
@@ -1179,7 +1184,7 @@ describe("a confirmed card move or new issue", () => {
         ...boardOf([{ ...one, plan: { ...inSprint(1), sprint: 6, listChanges: 1 } }, two]),
         board: { ...SAVED, id: "third" },
       },
-      { updatedAt: 4 },
+      sentSince(),
     )
 
     const shown = project(orgReads(queryClient, "acme"), {
@@ -1221,9 +1226,98 @@ describe("a confirmed card move or new issue", () => {
           ...boardOf([{ ...one, plan: { ...inSprint(revision), sprint, listChanges } }, two]),
           board: other,
         },
-        { updatedAt: 1 + revision },
+        sentSince(),
       )
     }
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it.each([
+    {
+      // Round 172: a read since the close lists api#1 without a plan, and someone puts it in Sprint 7
+      // and then in Sprint 6, which a newer read shows with two list changes.
+      case: "that a read since showed without a plan",
+      reads: [null, { ...inSprint(2), sprint: 6, listChanges: 2 }],
+    },
+    {
+      // Round 172: someone made api#1's first plan in Sprint 6, which a read since shows at revision 1.
+      case: "whose first plan came since",
+      reads: [{ ...inSprint(1), sprint: 6, listChanges: 1 }],
+    },
+  ])(
+    "counts in its rollover an issue the page knew nothing of before the close $case",
+    ({ reads }) => {
+      // A close of Sprint 5 into empty Sprint 6 rolls its 199 issues over without naming them, and
+      // api#1 is none of them: Sprint 6 is full, and the server refuses api#2 (400 sprint_full).
+      const queryClient = new QueryClient()
+      keepNewestPlans(queryClient)
+      const [one, two] = [issue(1, null), issue(2, null)]
+      queryClient.setQueryData(
+        planQueryKey("acme", "default"),
+        {
+          ...planOf([two]),
+          sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+          unlisted: { 5: 199, 6: 0 },
+        },
+        { updatedAt: 1 },
+      )
+
+      closeInto6(queryClient, 199, [])
+      for (const plan of reads) {
+        queryClient.setQueryData(
+          boardQueryKey("acme", "other"),
+          { ...boardOf([{ ...one, plan }, two]), board: { ...SAVED, id: "other" } },
+          sentSince(),
+        )
+      }
+
+      const shown = project(orgReads(queryClient, "acme"), {
+        ...NO_WRITES,
+        pending: [placing(queryClient, two, 6)],
+      }).plans.get("default")
+      const lists = planLists(shown as Plan)
+      expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+      expect(knownFull(lists, 6)).toBe(true)
+    },
+  )
+
+  it("counts in its rollover an issue whose list changes since the close no change of lists gives", () => {
+    // Round 172: the plan lists api#1 in Sprint 5 with one list change, and Sprint 5 holds 199
+    // issues more. Someone moves api#1 to Sprint 7, a close of Sprint 5 into empty Sprint 6 rolls
+    // the 199 over without naming them, and someone moves api#1 into Sprint 6, which a read since
+    // shows with three changes. Had the close moved it, it would have had two then, and one change
+    // more cannot leave it in Sprint 6: Sprint 6 is full, and the server refuses api#2 (400
+    // sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const one = { ...issue(1, null), plan: inSprint(1) }
+    const two = issue(2, null)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 199, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 199, [])
+    queryClient.setQueryData(
+      boardQueryKey("acme", "other"),
+      {
+        ...boardOf([{ ...one, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }, two]),
+        board: { ...SAVED, id: "other" },
+      },
+      sentSince(),
+    )
 
     const shown = project(orgReads(queryClient, "acme"), {
       ...NO_WRITES,
@@ -1264,7 +1358,7 @@ describe("a confirmed card move or new issue", () => {
         ]),
         board: { ...SAVED, id: "other" },
       },
-      { updatedAt: 2 },
+      sentSince(),
     )
 
     const shown = project(orgReads(queryClient, "acme"), {
@@ -1299,7 +1393,7 @@ describe("a confirmed card move or new issue", () => {
     queryClient.setQueryData(
       boardQueryKey("acme", "other"),
       { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
-      { updatedAt: 2 },
+      sentSince(),
     )
     storePlan(queryClient, "acme", {
       key: "acme/api#7",

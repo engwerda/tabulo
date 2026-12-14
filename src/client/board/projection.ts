@@ -146,6 +146,12 @@ export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
 )
 
 /**
+ * A plan the server answered of an issue, or none (null), and when it last said so: the latest a
+ * read that listed it so was sent, or an answer that named it so came, on the clock that dates reads.
+ */
+export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
+
+/**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
  * under the settings it holds, and the settings the server answered the member's saves with; the
  * newest plan the server answered of each issue this session, by its identity (`identityOf`),
@@ -160,9 +166,9 @@ export type OrgReads = {
   readonly known: ReadonlyMap<string, CardPlan>
   /**
    * Every plan the server answered of each issue this session, by identity, one of each revision,
-   * in their order (`keepNewestPlans`).
+   * and none for one it answered without a plan, each with when it last said so (`keepNewestPlans`).
    */
-  readonly history: ReadonlyMap<string, ReadonlyArray<CardPlan>>
+  readonly history: ReadonlyMap<string, ReadonlyArray<PlanSeen>>
   /**
    * Each issue's listings this session that may still be its newest, by identity (`keepLastSeen`):
    * each read's or answer's that no other was both sent and answered after, and that no read left
@@ -2048,6 +2054,38 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
 }
 
 /**
+ * Whether `close` may have rolled the issue over without naming it, which the server answered since
+ * with `seen` (none, null), as the page knew it before the close (`knew`: its plan, null when it saw
+ * it without one, undefined when it knew nothing of it). Each statement that changes an issue's
+ * list adds one list change and one revision, and every other that writes its plan adds a
+ * revision; no statement deletes a plan, and a new one starts at revision 1, so a plan of a
+ * sprint the close moved has at least revision 2. So the issue reached the closed sprint by none
+ * or at least two changes from a plan in it, at least one from one elsewhere, and from none by at
+ * least one, which made its plan; the close moved it once more; and it reached `seen` from the
+ * rollover by none or at least two changes, or from it by at least one. A count of list changes
+ * that no such path gives rules the issue out, and so does a revision lower than any gives.
+ */
+const mayHaveRolled = (
+  close: RolledUnnamed,
+  knew: CardPlan | null | undefined,
+  seen: CardPlan | null,
+): boolean => {
+  if (seen === null) return false
+  const from = knew === null ? { sprint: null, listChanges: 0, revision: 0 } : knew
+  for (let changes = 1; changes <= seen.listChanges; changes += 1) {
+    const before = from === undefined ? 0 : changes - 1 - from.listChanges
+    const reached =
+      from === undefined || (from.sprint === close.closed ? before !== 1 : before >= 1)
+    const after = seen.listChanges - changes
+    const left = seen.sprint === close.sprint ? after !== 1 : after >= 1
+    const revision =
+      from === undefined ? Math.max(2, changes) : from.revision + changes - from.listChanges
+    if (before >= 0 && reached && left && seen.revision >= revision + after) return true
+  }
+  return false
+}
+
+/**
  * How many of the issues (`mayBe`: each with the closes it may be one of the issues of) can each be
  * one of a close's, at most `counts` of each close's: the most the closes' counts can hold of them.
  */
@@ -2111,7 +2149,7 @@ const withUnnamedMoved = (
   planOf: (issue: IssueIdentity) => CardPlan | null | undefined,
   planned: (key: string) => CardPlan | null | undefined,
   before: (issue: IssueIdentity) => CardPlan | null | undefined,
-  history: (id: string) => ReadonlyArray<CardPlan> | undefined,
+  history: (id: string) => ReadonlyArray<PlanSeen> | undefined,
   plannedIssues: Iterable<IssueIdentity> = [],
 ): ShownPlan => {
   const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
@@ -2188,37 +2226,20 @@ const withUnnamedMoved = (
     const noneOf = closes.map((close) => new Set(close.noneOf))
     /**
      * The closes `issue` may be one of the issues of: one that `noneOf` does not rule it out of,
-     * whose every plan the page learned since it (`KnewBefore.revision`), its newest before the
-     * writes on their way among them, has at least as many list changes as being one needs: those
-     * it had once the close moved it (`KnewBefore.least`), and one for each time the plans show it
-     * in another list than the one before, starting from that sprint. The writes on their way add
-     * as many changes as lists, the member's saved ones are among the plans, and someone else's
-     * between two plans is a change at least.
+     * of which the session learned the issue's plan since (`OrgReads.history`, `PlanSeen.at`), and
+     * each such plan is one it may have had then (`mayHaveRolled`). The member's saved writes are
+     * among them, and one on its way changes as many lists as it moves the issue across.
      */
     const closesOf = (issue: IssueIdentity) => {
       const id = identityOf(issue)
-      const newest = before(issue)
-      const plans = [...(history(id) ?? []), ...(newest == null ? [] : [newest])]
+      const seen = history(id) ?? []
       return closes.flatMap((close, at) => {
-        const { least, revision } = close.knew[id] ?? { least: 1, revision: 0 }
-        const since = [
-          ...new Map(
-            plans
-              .filter((plan) => plan.revision > revision)
-              .sort((a, b) => a.revision - b.revision)
-              .map((plan) => [plan.revision, plan]),
-          ).values(),
-        ]
-        let list: number | null = sprint
-        let moves = 0
-        const may =
-          since.length > 0 &&
-          since.every((plan) => {
-            if (plan.sprint !== list) moves += 1
-            list = plan.sprint
-            return plan.listChanges >= least + moves
-          })
-        return may && !noneOf[at]?.has(id) ? [at] : []
+        if (noneOf[at]?.has(id)) return []
+        const since = seen.filter((each) => each.at > close.at)
+        return since.length > 0 &&
+          since.every(({ plan }) => mayHaveRolled(close, close.knew[id], plan))
+          ? [at]
+          : []
       })
     }
     const mayBe = new Map<string, ReadonlyArray<number>>()

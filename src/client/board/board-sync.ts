@@ -59,10 +59,8 @@ import { replacedReadsOf, sentAbout } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
-  editRolled,
   everyPlanQueryKey,
   historyQueryKey,
-  type KnewBefore,
   listsCard,
   openEpicsRead,
   placedPlan,
@@ -105,6 +103,7 @@ import {
   type OrgViews,
   overlappingReads,
   ownerIds,
+  type PlanSeen,
   project,
   type Read,
   type ReadRef,
@@ -364,35 +363,42 @@ export const keepBoardReads = (queryClient: QueryClient) =>
 const newestPlans = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, CardPlan>>>()
 
 /**
- * Every plan the server answered of each issue of an organization this session, by its identity, one
- * of each revision, in their order (`plans`), and the issues it answered without one
- * (`unplanned`).
+ * By query client and organization (`orgKey`), every plan the server answered of each issue this
+ * session, by its identity, one of each revision, and none for one it answered without a plan, each
+ * with when it last said so (`PlanSeen`, `keepNewestPlans`). Each organization's map is replaced,
+ * never changed, as the newest plans are.
  */
-type PlansSeen = {
-  readonly plans: ReadonlyMap<string, ReadonlyArray<CardPlan>>
-  readonly unplanned: ReadonlySet<string>
-}
+const plansSeen = new WeakMap<
+  QueryClient,
+  Map<string, ReadonlyMap<string, ReadonlyArray<PlanSeen>>>
+>()
 
-/**
- * By query client and organization (`orgKey`), what the session's answers said of each issue's
- * plans (`keepNewestPlans`), replaced, never changed, as the newest plans are.
- */
-const plansSeen = new WeakMap<QueryClient, Map<string, PlansSeen>>()
-
-const NO_PLANS_SEEN: PlansSeen = { plans: new Map(), unplanned: new Set() }
+const NO_PLANS_SEEN: ReadonlyMap<string, ReadonlyArray<PlanSeen>> = new Map()
 
 const plansSeenOf = (queryClient: QueryClient, org: string) =>
   plansSeen.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS_SEEN
 
+/** `seen` with `plan` said at `at`: one of each revision, none at 0, each when it was last said. */
+const withPlanSeen = (
+  seen: ReadonlyArray<PlanSeen>,
+  plan: CardPlan | null,
+  at: number,
+): ReadonlyArray<PlanSeen> => {
+  const revision = plan?.revision ?? 0
+  const kept = seen.find((each) => (each.plan?.revision ?? 0) === revision)
+  if (kept !== undefined && kept.at >= at) return seen
+  return [...seen.filter((each) => each !== kept), { plan: kept?.plan ?? plan, at }]
+}
+
 /**
- * Keeps each plan of `answered` that is later than the one kept of its issue (`laterPlan`,
- * `keepNewestPlans`), each plan of a revision not kept yet, and each issue answered without one
- * (`PlansSeen`).
+ * Keeps each plan of `answered`, which the server said at `at`, that is later than the one kept of
+ * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said (`withPlanSeen`).
  */
 const learnPlans = (
   queryClient: QueryClient,
   org: string,
   answered: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
+  at: number,
 ) => {
   const orgs = newestPlans.get(queryClient)
   const seenBy = plansSeen.get(queryClient)
@@ -401,36 +407,25 @@ const learnPlans = (
   const kept = orgs.get(name) ?? new Map<string, CardPlan>()
   const seen = seenBy.get(name) ?? NO_PLANS_SEEN
   let learnt: Map<string, CardPlan> | undefined
-  let plans: Map<string, ReadonlyArray<CardPlan>> | undefined
-  let unplanned: Set<string> | undefined
+  let said: Map<string, ReadonlyArray<PlanSeen>> | undefined
   for (const answer of answered) {
     const { plan } = answer
     if (answer.repoId === null) continue
     const id = identityOf(answer)
-    if (plan === null) {
-      if (!(unplanned ?? seen.unplanned).has(id)) {
-        unplanned ??= new Set(seen.unplanned)
-        unplanned.add(id)
-      }
-      continue
+    const had = (said ?? seen).get(id) ?? []
+    const now = withPlanSeen(had, plan, at)
+    if (now !== had) {
+      said ??= new Map(seen)
+      said.set(id, now)
     }
-    const had = (plans ?? seen.plans).get(id) ?? []
-    if (!had.some((each) => each.revision === plan.revision)) {
-      plans ??= new Map(seen.plans)
-      plans.set(
-        id,
-        [...had, plan].sort((a, b) => a.revision - b.revision),
-      )
-    }
+    if (plan === null) continue
     const known = (learnt ?? kept).get(id)
     if (known !== undefined && !laterPlan(plan, known)) continue
     learnt ??= new Map(kept)
     learnt.set(id, plan)
   }
   if (learnt !== undefined) orgs.set(name, learnt)
-  if (plans !== undefined || unplanned !== undefined) {
-    seenBy.set(name, { plans: plans ?? seen.plans, unplanned: unplanned ?? seen.unplanned })
-  }
+  if (said !== undefined) seenBy.set(name, said)
 }
 
 const NO_PLANS: ReadonlyMap<string, CardPlan> = new Map()
@@ -447,10 +442,11 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
  * function also keeps when no cache lists its issue under its key, and one that a later read of its
  * view replaced still does. Every view shows an issue with that plan unless a read that lists it
  * has one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does
- * not take its newest plan away. It also keeps every plan of each issue it learned, one of each
- * revision, and the issues it saw without one (`PlansSeen`), by which a close's issues rolled over
- * unnamed are told (`OrgReads.history`, `storeSprintEnded`). It lives as long as `queryClient`, whose
- * cache nothing clears; answers what stops it.
+ * not take its newest plan away. It also keeps every plan it learned of each issue, one of each
+ * revision, and none for one it saw without a plan, each with when it was last said
+ * (`withPlanSeen`), by which a close's issues rolled over unnamed are told (`OrgReads.history`,
+ * `storeSprintEnded`). It lives as long as `queryClient`, whose cache nothing clears; answers what
+ * stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
@@ -461,10 +457,11 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
     const [scope, org] = queryKey
     if (scope !== BOARD_READ || typeof org !== "string" || state.data === undefined) return
     const id = String(queryKey.at(-1))
+    const sentAt = readTimesOf(state.data)?.sentAt ?? state.dataUpdatedAt
     if (queryHash === hashKey(boardQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Board).cards)
+      learnPlans(queryClient, org, (state.data as Board).cards, sentAt)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Plan).items)
+      learnPlans(queryClient, org, (state.data as Plan).items, sentAt)
     }
   })
 }
@@ -1082,11 +1079,11 @@ export const storeBoardCard = (
   const { card } = answer
   const ours = cardOfOrg(org, card)
   const before = knownPlans(queryClient, org).get(identityOf(card)) ?? null
+  const came = answeredAt(answer) ?? readClock()
   // The server read the plan in `org`, whatever organization has the issue now.
-  learnPlans(queryClient, org, [card])
+  learnPlans(queryClient, org, [card], came)
   learnAnsweredNames(queryClient, org, answer, [card])
   // The issue is where the answer says, whatever read lists it, also when none can take it.
-  const came = answeredAt(answer) ?? readClock()
   if (ours) learnSeen(queryClient, org, [card], { readAt: came, landedAt: came })
   /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
@@ -1102,14 +1099,7 @@ export const storeBoardCard = (
     const kept = keepingLaterPlan(plan.items)
     const stored = ours ? withBoardCard(listed, kept) : listed
     const taken = withTakenOff(stored, plan.items, newestOf(kept, known))
-    const counted = withUnnamed(taken, card, before, card.plan)
-    // A new issue the member made is none of the issues a close rolled over before.
-    return "planSaved" in answer
-      ? editRolled(counted, (rolled) => ({
-          ...rolled,
-          noneOf: [...rolled.noneOf, identityOf(card)],
-        }))
-      : counted
+    return withUnnamed(taken, card, before, card.plan)
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
@@ -1185,7 +1175,7 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
   const before = knownPlans(queryClient, org).get(identityOf(result)) ?? null
-  learnPlans(queryClient, org, [result])
+  learnPlans(queryClient, org, [result], answeredAt(result) ?? readClock())
   learnAnsweredNames(queryClient, org, result, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
   // whose card of the key is another issue, of a repository renamed away since, lists none of it.
@@ -1291,9 +1281,10 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * that lists the sprint at the version the close named, so read before it; one read since counts
  * them already. The views may name one of them since, which they count where its newest plan has
  * it, so such a plan keeps, of each close apart, how many there were, the issues the answer named,
- * none of them, and what the page knew of each issue before (`CachedPlan.rolledUnnamed`,
- * `KnewBefore`: its newest plan, or that the session saw it without one, `PlansSeen`), by which the
- * views count the rollover at least once one may be such an issue (`withUnnamedMoved`). Such a plan keeps each issue the answer names in the rollover that it names
+ * none of them, when its answer came, and what the page knew of each issue before
+ * (`CachedPlan.rolledUnnamed`: its newest plan, or none for one the session saw only without one),
+ * by which the views count the rollover at least once one may be such an issue
+ * (`withUnnamedMoved`). Such a plan keeps each issue the answer names in the rollover that it names
  * nowhere (`CachedPlan.unnamed`): one of a repository its read failed to list, which it counted in
  * the closed sprint, and one that came since, which it counted in none, so the views count it in
  * the rollover. An
@@ -1310,30 +1301,24 @@ export const storeSprintEnded = (
 ) => {
   const { sprint } = ended
   // What the page knew of each issue before the close, which the answer has not taught it yet: its
-  // newest plan, or that it saw it without one.
+  // newest plan, or none when it saw it only without one.
   const knownBefore = knownPlans(queryClient, org)
-  const { unplanned } = plansSeenOf(queryClient, org)
-  let knew: Record<string, KnewBefore> | undefined
+  const seenBefore = plansSeenOf(queryClient, org)
+  let knew: Record<string, CardPlan | null> | undefined
   const knewBefore = () => {
     knew ??= Object.fromEntries([
-      ...[...unplanned].map((id) => [id, { least: 2, revision: 0 }] as const),
-      ...[...knownBefore].map(
-        ([id, plan]) =>
-          [
-            id,
-            {
-              least: plan.listChanges + (plan.sprint === sprint ? 1 : 2),
-              revision: plan.revision,
-            },
-          ] as const,
+      ...[...seenBefore].flatMap(([id, seen]) =>
+        seen.some((each) => each.plan === null) ? [[id, null] as const] : [],
       ),
+      ...knownBefore,
     ])
     return knew
   }
+  const came = (answer === undefined ? undefined : answeredAt(answer)) ?? readClock()
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
-  learnPlans(queryClient, org, answered)
+  learnPlans(queryClient, org, answered, came)
   if (answer !== undefined) learnAnsweredNames(queryClient, org, answer, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null
   const unnamed =
@@ -1366,6 +1351,8 @@ export const storeSprintEnded = (
             ...kept,
             {
               sprint: rollover,
+              closed: sprint,
+              at: came,
               count: unnamed,
               noneOf: answered.map((each) => identityOf(each)),
               knew: knewBefore(),
@@ -1467,7 +1454,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     plans,
     saved,
     known: knownPlans(queryClient, org),
-    history: plansSeenOf(queryClient, org).plans,
+    history: plansSeenOf(queryClient, org),
     seen: sightings.cards,
     dead: sightings.dead,
     archived: sightings.archived,
