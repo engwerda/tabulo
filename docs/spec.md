@@ -471,9 +471,11 @@ the board.
     a closed issue in no sprint is in no list of the plan, and one only another board's sprint
     keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever the
     page cannot tell the window: it holds no read of the board or of its plan, the read does not
-    reach back to the first day of the board's active sprint as the page has it, as after a start
-    the server answered, or a start or change of a sprint of the board is on its way, which may
-    widen the window before the write to the end comes. Ranks are shared by every list, so a placement or an estimate of an issue
+    reach back to the first day of the board's active sprint as the page has it (**Sprint**), as
+    after a start the server answered or the board's other read showed, or the page cannot tell
+    that sprint: a start or change of a sprint of the board is on its way, which may widen the
+    window before the write to the end comes, or one's answer was lost, and the page has sent no
+    read of the board or its plan since. Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
@@ -611,8 +613,11 @@ the board.
   planned included, and in the backlog once it closed or was deleted, and its notice says where it
   went. A start, change, close, or deletion of the member's own shows on the board at once, and a
   close or deletion takes the sprint's issues closed before the Done window out of Done, as a later
-  first day takes out those closed before both. Without an active sprint, the board shows every
-  issue, offers no switch, and says nothing of sprints.
+  first day takes out those closed before both. The board's active sprint is the one the later of
+  its own read and its plan's names, as the member's writes on their way change it, so a sprint
+  that a read of the Plan page shows started or ended since the board's read shows so on the board
+  too. Without an active sprint, the board shows every issue, offers no switch, and says nothing of
+  sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a

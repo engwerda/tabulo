@@ -314,9 +314,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     identity): its column, and of a closed issue no backlog, Done only as the board's window shows
     it (`inBoardWindow`), and its sprint only from the board's plan's `closedSince` on
     (`listedSince`), each also where the page cannot tell that window: no read of the board or
-    plan, a read short of the first day of its active sprint as the projection has it
-    (`coversSprint`, `planCoversSprint`), or a start or change of a sprint of the board on its way
-    (`widening`).
+    plan, a read short of the first day of the board's active sprint as the projection has it
+    (`coversSprint`, `planCoversSprint`), or a board whose active sprint the page cannot tell
+    (`sprintUnknown`): with a start or change of one of its sprints on its way, or one whose answer
+    was lost since every read of the board and its plan was sent (`OrgQueue.lostStarts`). The
+    board's active sprint, which every view of the board shows, is the one of the later read of the
+    board and its plan (`withSprintOf`), as the writes on their way change it.
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write plans the issue whatever key shows it, or none, and later writes
     rank around and keep that plan (`projectedRank`, `projectField`). It starts from every
@@ -424,15 +427,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   one at a time, in order. `orgQueue` reads from the mutation cache the settings saves and sprint
   writes on their way, and each `OrgWrite` and sprint deletion and close, kept with how it ended
   until no write of the organization is pending (`KEPT_WRITES`), however long a write waits;
-  `syncBoardsWithWrites` then lets them go. Undo and its Retry start only once no write is pending
-  (`undoWhenSaved`). After a move, plan, or sprint write that may have been saved
-  (`failedRequestAs`, `readAgainUnlessNotSaved`), a move Forgejo applied in part among them, an epic
-  rename or deletion
-  (`changesChips`), or a saved deletion or close whose answer leaves out an issue a cache has in its
-  sprint (`leftOut`), `readBoardsAgain` reads again before the next write, `READS_AT_ONCE` at a
-  time, each cached board and plan a page shows, that a write on its way was made on, or that lists
-  an issue the write may have changed, under its name or by its identity. A read that fails leaves
-  its board or plan as it was. The others read themselves when a page shows them.
+  `syncBoardsWithWrites` then lets them go. A start or change of a sprint whose answer was lost is
+  kept for the session instead, by its board, with when it ended (`keepLostStart`, `lostStarts`).
+  Undo and its Retry start only once no write is pending (`undoWhenSaved`). After a move, plan, or
+  sprint write that may have been saved (`failedRequestAs`, `readAgainUnlessNotSaved`), a move
+  Forgejo applied in part among them, an epic rename or deletion (`changesChips`), or a saved
+  deletion or close whose answer leaves out an issue a cache has in its sprint (`leftOut`),
+  `readBoardsAgain` reads again before the next write, `READS_AT_ONCE` at a time, each cached board
+  and plan a page shows, that a write on its way was made on, or that lists an issue the write may
+  have changed, under its name or by its identity. A read that fails leaves its board or plan as it
+  was. The others read themselves when a page shows them.
 - `src/client/board/move-notices.ts` words a saved or failed move, and offers Retry only after a
   refusal below 500 (`failedRequestAs`); `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:

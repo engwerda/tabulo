@@ -114,6 +114,7 @@ import {
   type MoveWrite,
   mayHaveSaved,
   movedBy,
+  movesWindow,
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
@@ -1090,7 +1091,31 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
   return tag === "Move" || tag === "Place" || tag === "Create" || tag === "Points" || tag === "Epic"
 }
 
-/** The organization's writes as the mutation cache holds them, in the order made. */
+/**
+ * By query client, organization (`orgKey`), and board id, when the answer to the member's latest
+ * start or change of a sprint of the board was lost (`OrgQueue.lostStarts`): a new map for the
+ * organization each time one is.
+ */
+const lostStarts = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, number>>>()
+
+const NO_LOST_STARTS: ReadonlyMap<string, number> = new Map()
+
+/**
+ * Keeps for the session that the answer to `write` was lost now, when it starts or changes a sprint
+ * (`movesWindow`) and `error` may follow a save (`failedRequestAs`).
+ */
+const keepLostStart = (queryClient: QueryClient, write: SprintWrite, error: unknown) => {
+  if (!movesWindow(write) || failedRequestAs(error) !== "unknown") return
+  const byOrg = lostStarts.get(queryClient) ?? new Map<string, ReadonlyMap<string, number>>()
+  lostStarts.set(queryClient, byOrg)
+  const org = orgKey(write.org)
+  byOrg.set(org, new Map(byOrg.get(org)).set(write.board, readClock()))
+}
+
+/**
+ * The organization's writes as the mutation cache holds them, in the order made, and the starts
+ * and changes of sprints whose answer was lost this session.
+ */
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
   const changing: Array<BoardChange> = []
@@ -1131,7 +1156,8 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (answer.orderSaved === false) unplaced.push(write)
     if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card)
   }
-  return { pending, changing, failed, unplaced, created, answers, endings }
+  const lost = lostStarts.get(queryClient)?.get(orgKey(org)) ?? NO_LOST_STARTS
+  return { pending, changing, failed, unplaced, created, answers, endings, lostStarts: lost }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -1679,7 +1705,8 @@ const leftOut = (queryClient: QueryClient, org: string, ended: SprintEnd, answer
  * One that may have been saved is read again with `reads` before the next write starts
  * (`readAgainUnlessNotSaved`), and so is a saved deletion or close whose answer leaves out an issue a cache
  * has in its sprint (`leftOut`), so a placement the member makes once it ended names where the
- * issue is; one made while it waits names both lists (`endedAs`).
+ * issue is; one made while it waits names both lists (`endedAs`). A start or change of a sprint
+ * that may have been saved is kept for the session (`keepLostStart`), as no read since may tell.
  */
 export const sprintWrites = (
   queryClient: QueryClient,
@@ -1693,9 +1720,15 @@ export const sprintWrites = (
   mutationFn: async (write: SprintWrite) => {
     // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
     const changed = endsSprint(write) ? inEnded(queryClient, org, write) : () => false
-    const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
-      sendTo(queryClient, write, () => sendSprint(write, sends)),
-    )
+    const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, async () => {
+      try {
+        return await sendTo(queryClient, write, () => sendSprint(write, sends))
+      } catch (error) {
+        // Before the reads that follow, so each counts as sent since.
+        keepLostStart(queryClient, write, error)
+        throw error
+      }
+    })
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
       await readBoardsAgain(queryClient, org, reads, changed)
     }

@@ -40,7 +40,8 @@ const sameQueue = (a: OrgQueue, b: OrgQueue) =>
   }) &&
   sameItems([...a.failed].flat(), [...b.failed].flat()) &&
   sameItems(a.unplaced, b.unplaced) &&
-  sameItems([...a.created].flat(), [...b.created].flat())
+  sameItems([...a.created].flat(), [...b.created].flat()) &&
+  a.lostStarts === b.lostStarts
 
 /**
  * Subscribes to every change of the query cache and the mutation cache, which change the reads,

@@ -92,6 +92,13 @@ export type OrgQueue = {
    * server's answer, which names the issues it moved, once it saved it, or why it did not.
    */
   readonly endings: ReadonlyMap<SprintEnd, Error | SprintEnded>
+  /**
+   * By board id, when the answer to the member's latest start or change of a sprint of the board
+   * (`movesWindow`) was lost this session (`failedRequestAs`), on the clock that dates reads: the
+   * server may have saved it, so only a read of the board or its plan sent since tells the board's
+   * active sprint.
+   */
+  readonly lostStarts: ReadonlyMap<string, number>
 }
 
 /** The key and repository id each saved new issue got, by the key it showed under before. */
@@ -1075,6 +1082,13 @@ export type SprintEnd = SprintDelete | SprintClose
 
 export const endsSprint = (write: SprintWrite): write is SprintEnd =>
   write._tag === "SprintDelete" || write._tag === "SprintClose"
+
+/**
+ * Whether `write` starts a sprint or changes one, which may give its board another active sprint or
+ * move that sprint's first day, and with them which closed issues Done and the plan's sprints hold.
+ */
+export const movesWindow = (write: SprintWrite) =>
+  write._tag === "SprintStart" || write._tag === "SprintUpdate"
 
 /** The server's answer to a saved deletion or close. */
 export type SprintEnded = SprintDeleted | CloseSprintResult
