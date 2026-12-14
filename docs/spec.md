@@ -351,6 +351,7 @@ the board.
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server
     first, and two plans of the same revision are the same plan: the page keeps the one it has.
+    A plan in a sprint the page knows ended since is where that end sent it (**Failures**).
     An issue shows under one name, the one the newest read that lists it, by its repository id and
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
@@ -546,10 +547,13 @@ the board.
     board while it lists fewer than 12, and never a deleted one, so a sprint that ended before it
     was sent and that it does not list was deleted; in the rollover of the member's saved close, or
     the backlog for a close without one, since its answer names every issue it finished, so it
-    rolled over each the answer leaves out; and otherwise in the backlog or in any open sprint of
-    that board, since the page can tell neither a deletion from a close nor a close's rollover. A
-    placement on its way that names none of those lists, as one from that sprint alone, shows
-    nowhere, since the server refuses it.
+    rolled over each the answer leaves out. There every board and plan shows it, at its rank, one
+    list change on for each such end, so on again through a rollover deleted since, and every end
+    of a list, neighbour, count, and placement takes it there. Otherwise it is in the backlog or in
+    any open sprint of that board, since the page can tell neither a deletion from a close, nor a
+    close's rollover, nor how many list changes a rollover that ended since added. A placement on
+    its way that names none of those lists, as one from that sprint alone, shows nowhere, since the
+    server refuses it.
     Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one

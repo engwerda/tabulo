@@ -549,7 +549,11 @@ describe("every source the session has that a sprint ended, which every reader o
 
       expect(shownSprints(client)).toEqual([rollover])
       expect(sprintItems(client, rollover)).toEqual([])
-      expect(backlog(client)).toEqual([])
+      // Only History tells a deletion, which returned api#4 to the backlog, where its placement out
+      // of the sprint alone leaves it; any other source tells no list it went to.
+      expect(backlog(client)).toEqual(
+        source === "History, read after the plan, lists it no more" ? ["api#4"] : [],
+      )
       expect(client.retry(refused)).toBeNull()
       expect(counted(client, rollover)).toBe(
         source === "History, read after the plan, lists it no more" ? 0 : null,

@@ -356,11 +356,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`Projecting.named` on its way, `UnsettledPlacement.sent` unsettled, `sameList`), and a
     deletion or close an issue in its sprint. One rule says where the end of a sprint sends an issue
     of it (`endingSends`, of an `Ending`), which every reader that moves an issue out of an ended
-    sprint calls (`afterChange`, `unsettledFrom`, `projectPlacement`, `projectSprint`'s `movedTo`,
-    `project`'s `planOf`, `withOpenSprints`): a deletion to the backlog; a close an open issue to its
-    rollover, and a closed one also to the backlog where its board may read the issue's repository at
-    the close's turn, as the server finishes, to the backlog, only a closed issue of a repository
-    the board reads, once its own read answers it closed (`confirmIssue`), and rolls every other
+    sprint calls (`afterEndings`, `afterChange`, `unsettledFrom`, `projectPlacement`,
+    `projectSprint`'s `movedTo`, `project`'s `planOf`, `withOpenSprints`): a deletion to the
+    backlog; a close an open issue to its rollover, and a closed one also to the backlog where its
+    board may read the issue's repository at the close's turn, as the server finishes, to the
+    backlog, only a closed issue of a repository the board reads, once its own read answers it
+    closed (`confirmIssue`), and rolls every other
     over; and an end whose kind or rollover the page cannot tell to the backlog or any open sprint of
     its board. In each place the issue
     is in its column, and its sprint or the backlog, and of a closed issue no backlog, Done only as a
@@ -450,17 +451,22 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     whether a Retry's sprint is there (`sprintNow`) all take them (`showByFacts`), and after each
     sprint write on its way the active sprint it leaves the plan with (`showActiveOf`). An issue
     whose plan has it in an ended sprint, which no read lists since, is where its end sent it, as
-    the facts tell how it ended (`knownEndings`, `Projecting.ended`, `endingSends`): a deletion's
-    to the backlog, a saved close's to its rollover, since its answer names every issue it
-    finished, and any other end's to the backlog or any open sprint of the board, since the page
-    tells neither a deletion from a close nor a close's rollover: `unsettledFrom` counts it in each,
+    the facts tell how it ended (`knownEndings`, `endingSends`). A deletion's is in the backlog and
+    a saved close's in its rollover, since its answer names every issue it finished, at its rank,
+    one list change and one revision on, and on again once that list's sprint ended so too, as a
+    rollover deleted since: `afterEndings` in `resolveListings` puts each newest plan there once,
+    before any reader takes it, so every board and plan, every end, neighbour, and count, and the
+    writes ahead (`Ahead.read`) have it there. Any other end's is in the backlog or any open sprint
+    of the board, since the page tells neither a deletion from a close nor a close's rollover, nor
+    how many list changes a rollover that ended since added, so its plan stays as read and the
+    readers that move it take each list (`Projecting.ended`): `unsettledFrom` counts it in each,
     a placement on its way that names none of those, as one from that sprint alone, shows nowhere
-    (`projectPlacement`), and the plan counts the issues of no sprint such an end may have sent one
-    to while an ended sprint that may have ended after its read was answered held any
+    (`projectPlacement`). The plan counts the issues of no sprint any end may have sent one to
+    while an ended sprint that may have ended after its read was answered held any
     (`withOpenSprints`: one the read lists, or one the page first knew of only after it sent the
     read): one its plan read counted unlisted, or one a plan the session knows has in it
-    (`newestPlans`: every read's as it lists it, `takenOff`, and answers), never as a view shows
-    it. They decide which issues a list holds, of those any read lists;
+    (`newestPlans`: every read's as it lists it, `takenOff`, and answers, before any end), never as
+    a view shows it. They decide which issues a list holds, of those any read lists;
     whether the reads listed every one is apart: `unloadedColumns` compares the board's read with
     the shown window, and the plan counts a sprint's issues unknown once it lists one its read
     counted unnamed (`countedUnnamed`), and counts those its window leaves out

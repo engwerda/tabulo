@@ -589,11 +589,16 @@ export const withNameClaims = (
  * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), and only
  * while its repository has the name the key names (`OrgReads.owners`), never the name a read from
  * before a rename or transfer of its repository lists it under (`renamedIn`). Its plan is its
- * newest by its identity (`newestPlans`), whatever order the reads reached the server in. Plans are
- * compared by the issue's identity, never by its key, which names another issue once a repository
- * takes the name of one renamed away.
+ * newest by its identity (`newestPlans`, of `known`), whatever order the reads reached the server
+ * in, once each sprint end the boards' facts tell sent it on (`afterEndings`, of `endings`), which
+ * every reader of a plan takes (`plans`). Plans are compared by the issue's identity, never by its
+ * key, which names another issue once a repository takes the name of one renamed away.
  */
-export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => {
+export const resolveListings = (
+  reads: OrgReads,
+  known = newestPlans(reads),
+  endings = knownEndings(everyBoardFacts(reads)),
+) => {
   const listings: Array<NewestCard> = []
   const take = (cards: ReadonlyArray<BoardCard>, from: ReadRef, read: Read<unknown>) => {
     const { readAt, landedAt = readAt } = read
@@ -602,6 +607,7 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
   const { byIssue: asRead, byKey, shown } = newestListings(listings, reads.owners)
+  const plans = afterEndings(known, endings, asRead)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
   const byIssue = new Map(asRead)
   for (const [id, seen] of asRead) {
@@ -609,12 +615,53 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
     if (plan !== seen.data.plan) byIssue.set(id, { ...seen, data: { ...seen.data, plan } })
   }
   for (const [key, seen] of shown) shown.set(key, byIssue.get(identityOf(seen.data)) ?? seen)
-  return { byIssue, asRead, byKey, shown }
+  return { byIssue, asRead, byKey, shown, plans }
 }
 
 /** Each issue as `resolveListings` shows it, by the one key it shows under. */
-export const newestCards = (reads: OrgReads, plans = newestPlans(reads)) =>
-  resolveListings(reads, plans).shown
+export const newestCards = (reads: OrgReads) => resolveListings(reads).shown
+
+/**
+ * `plans`, each issue's newest plan by its identity (`newestPlans`), as the server has it once each
+ * sprint the boards' facts show ended, and tell how, sent its issues on (`endings`, `knownEndings`):
+ * a plan in such a sprint, whose ending sends the issue to one list (`endingSends`) by its card as
+ * its newest listing has it (`cards`), is in that list, at its rank, with its points and epic, one
+ * list change and one revision later, as the server's statement left it, and on again should that
+ * list's sprint have ended so too, as a rollover deleted since. Every reader of an issue's plan
+ * takes it from here, never from a read, so none sees the issue in a sprint whose end the page
+ * knows. A plan the newest read or answer has elsewhere, at a later revision, is past the ending
+ * already, so no ending applies twice. An ending whose kind or rollover the page cannot tell leaves
+ * the plan as the reads have it, even with one list it may have sent the issue to, since a rollover
+ * added and ended between reads may have sent it on, a list change later: the readers that move an
+ * issue out of an ended sprint take every list it may be in (`Projecting.ended`). An issue no read
+ * lists has no card, and counts as open, since an ending the page can tell sends a closed issue
+ * nowhere it does not send an open one: a saved close's answer named each issue it finished
+ * (`READS_NONE`).
+ */
+const afterEndings = (
+  plans: ReadonlyMap<string, CardPlan | null>,
+  endings: ReadonlyMap<number, Ending>,
+  cards: ReadonlyMap<string, SeenCard>,
+): ReadonlyMap<string, CardPlan | null> => {
+  let moved: Map<string, CardPlan | null> | undefined
+  for (const [id, plan] of plans) {
+    let now = plan
+    // Each step goes to another sprint, which ended later, so the steps end; at most one per end.
+    for (let step = 0; now !== null && now.sprint !== null && step < endings.size; step += 1) {
+      const ending = endings.get(now.sprint)
+      if (ending === undefined || ending._tag === "Unknown") break
+      const [only, ...more] = endingSends(ending, cards.get(id)?.data ?? OPEN_ISSUE)
+      if (only === undefined || more.length > 0 || !only.needs.some((term) => term.length === 0)) {
+        break
+      }
+      now = { ...now, ...listMoved(planList(now), only.to), revision: now.revision + 1 }
+    }
+    if (now === plan) continue
+    moved ??= new Map(plans)
+    moved.set(id, now)
+  }
+  return moved ?? plans
+}
 
 /**
  * Each issue's plan of the highest revision that any read that lists it has (`laterPlan`), or a
@@ -1355,7 +1402,12 @@ type Projecting = {
    * (`closesAt`). Without a clock, no time.
    */
   readonly closesFrom: number
-  /** How each sprint the boards' facts show ended sent its issues, as they tell (`knownEndings`). */
+  /**
+   * How each sprint the boards' facts show ended sent its issues, as they tell (`knownEndings`).
+   * Every plan is past each deletion or saved close already (`afterEndings`), so the readers that
+   * move an issue out of an ended sprint take from here the lists of an ending the facts do not
+   * tell, and of a place a write that may have been saved put in such a sprint.
+   */
   readonly ended: ReadonlyMap<number, Ending>
   /**
    * Whether the board of each close of a sprint on its way reads a repository at the close's turn,
@@ -2898,14 +2950,14 @@ const endingOf = (write: SprintEnd, reads: (repo: string) => Maybe): Ending =>
 
 /**
  * The lists `ending` may send an issue of its sprint to, the one rule every reader that moves an
- * issue out of an ended sprint keeps (`afterChange`, `unsettledFrom`, `projectPlacement`,
- * `projectSprint`, `project`'s `planOf`, `withOpenSprints`), each with what it needs to (`Maybe`),
- * by the issue's card as the ending finds it (`card`): a deletion sends it to the backlog; a close
- * sends it to its rollover, and a closed one also to the backlog where its board may read the
- * issue's repository at its turn (`reads`), since the server finishes, to the backlog, only an issue
- * of a repository the board reads that its own read answers closed, and rolls every other over; and
- * an ending the page cannot tell may have sent it to the backlog or any of `sprints`, any of which
- * a close may have rolled it over to.
+ * issue out of an ended sprint keeps (`afterEndings`, `afterChange`, `unsettledFrom`,
+ * `projectPlacement`, `projectSprint`, `project`'s `planOf`, `withOpenSprints`), each with what it
+ * needs to (`Maybe`), by the issue's card as the ending finds it (`card`): a deletion sends it to
+ * the backlog; a close sends it to its rollover, and a closed one also to the backlog where its
+ * board may read the issue's repository at its turn (`reads`), since the server finishes, to the
+ * backlog, only an issue of a repository the board reads that its own read answers closed, and
+ * rolls every other over; and an ending the page cannot tell may have sent it to the backlog or any
+ * of `sprints`, any of which a close may have rolled it over to.
  */
 const endingSends = (
   ending: Ending,
@@ -2932,7 +2984,9 @@ const OPEN_ISSUE: Pick<ShownCard, "state" | "repo"> = { state: "open", repo: "" 
  * issue it finished, so it sent each other to the rollover, wherever its repository; and an ending
  * whose kind or rollover the facts do not tell to the backlog or any open sprint of the board, any of
  * which may have been planned then and taken them over. An issue whose plan has it in the sprint,
- * which no read since lists, is in one of those.
+ * which no read since lists, is in one of those: every plan is in the one list a deletion or saved
+ * close sends it to (`afterEndings`), and the readers that move an issue take each list of any
+ * other ending (`Projecting.ended`).
  */
 const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
   const endings = new Map<number, Ending>()
@@ -3169,8 +3223,13 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * decide no end of a list that a later write goes to.
  */
 export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
-  const newestPlanned = newestPlans(reads)
-  const listings = resolveListings(reads, newestPlanned)
+  const facts = everyBoardFacts(reads)
+  const endedLists = knownEndings(facts)
+  // Each issue's newest plan as the reads and answers have it, and as the server has it once the
+  // sprint ends the facts tell sent it on (`afterEndings`), which every other reader takes.
+  const asRead = newestPlans(reads)
+  const listings = resolveListings(reads, asRead, endedLists)
+  const newestPlanned = listings.plans
   const newest = listings.shown
   const keptBy = keptNeighbours(
     queue,
@@ -3194,13 +3253,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const items = onlyShown(data.items, shown)
     lists.set(id, planWith(items === data.items ? data : { ...data, items }, settings.get(id)))
   }
-  const facts = everyBoardFacts(reads)
-  const endedLists = knownEndings(facts)
   for (const [id, each] of facts) {
     const read = reads.plans.get(id)
     const plan = lists.get(id)
     if (read !== undefined && plan !== undefined) {
-      lists.set(id, withOpenSprints(plan, read, each, endedLists, newestPlanned))
+      lists.set(id, withOpenSprints(plan, read, each, endedLists, asRead))
     }
     showByFacts({ boards, lists }, id, each, shown)
   }
@@ -3402,10 +3459,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const renamed = renamedIn(newest)
   const ends = [...ending.keys()]
   // An issue under a key has its plan as the writes on their way leave it; one under none, its
-  // newest, which only the deletions and closes of sprints on their way change, since they move
-  // every issue of their sprint (`endingSends`), the board reading none of its names, since the
-  // issue is under none of them, and the server finishes only the closed issues of the
-  // repositories it reads under them.
+  // newest, past each sprint end the facts tell (`afterEndings`), which only the deletions and
+  // closes of sprints on their way change further, since they move every issue of their sprint
+  // (`endingSends`), the board reading none of its names, since the issue is under none of them,
+  // and the server finishes only the closed issues of the repositories it reads under them.
   const planOf = (card: BoardCard) => {
     if (renamed(card) !== undefined) return plans.get(rankRef(card))?.plan
     let plan = newestPlanned.get(identityOf(card))
