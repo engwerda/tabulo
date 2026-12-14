@@ -289,7 +289,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
     `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
-    its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
+    its board names, whatever the plan's read of it did, `movedTo`, and rolls every other over, one under no key among them, as the
     server does; each write's kept copy by its own state and name, never by another repository's
     issue a read lists under its key), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,

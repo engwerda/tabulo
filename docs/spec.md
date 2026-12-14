@@ -1283,7 +1283,9 @@ under a name the board reads off the plan and every other in the sprint they rol
 closed as the member's moves on their way before it leave them, since the server reads
 Forgejo after those, and otherwise as the newest read has them. The server finishes only the closed
 issues of the repositories it reads under the board's names, so a closed issue whose repository took
-a name the board does not read rolls over, and so does one the page shows under no name. A new sprint shows at once, marked Saving, and takes no issues until
+a name the board does not read rolls over, and so does one the page shows under no name. It reads
+each of them again as it closes, so a closed issue of a repository the board names whose read on
+the plan failed is finished too: a close whose read of it fails again changes nothing. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the

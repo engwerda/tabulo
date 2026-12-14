@@ -4991,3 +4991,82 @@ describe("sprintFailedNotice", () => {
     })
   })
 })
+
+describe("a sprint close on its way", () => {
+  it("finishes a closed issue of a repository its board names, though the plan's read of it failed", () => {
+    // Round 156: the default board reads api and web, and its plan's read of api failed. Another
+    // board lists api#7 closed in Sprint 7. A close of Sprint 7 into Sprint 8 reads api again: it
+    // finishes api#7 to the backlog once that read lists it closed, and changes nothing otherwise.
+    const active: Sprint = {
+      id: 7,
+      board: "default",
+      name: "Sprint 7",
+      startsOn: "2026-11-02",
+      endsOn: "2026-11-13",
+      state: "active",
+      version: 1,
+      done: null,
+    }
+    const next: Sprint = {
+      ...active,
+      id: 8,
+      name: "Sprint 8",
+      startsOn: "2026-11-16",
+      state: "planned",
+    }
+    const base = planOf([])
+    const plan: Plan = {
+      ...base,
+      board: { ...base.board, repos: ["api", "web"] },
+      sprints: [active, next],
+      failedRepos: [{ repo: "api", message: "Forgejo failed" }],
+      readRepos: testReadRepos(["web"]),
+    }
+    const closed: BoardCard = {
+      ...item(7, planned("a1", { sprint: 7 })),
+      state: "closed",
+      closedAt: "2026-11-05T08:00:00Z",
+      column: "done",
+    }
+    const side: Board = {
+      org: "acme",
+      board: { ...base.board, id: "side", repos: ["api"] },
+      viewerCanArrange: true,
+      columns: base.columns,
+      allColumns: base.columns,
+      cards: [closed],
+      failedRepos: [],
+      readRepos: testReadRepos(["api"]),
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 7,
+      version: 1,
+      rollover: 8,
+    }
+
+    const views = project(
+      {
+        boards: new Map([["side", { data: side, readAt: 2 }]]),
+        plans: new Map([["default", { data: plan, readAt: 1 }]]),
+        saved: new Map(),
+        known: new Map(),
+        seen: new Map(),
+        dead: new Map(),
+        archived: new Map(),
+        owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, changing: [{ _tag: "Sprint", write: close, after: -1 }] },
+    )
+
+    const shown = views.boards.get("side")?.cards.find((card) => card.key === "acme/api#7")
+    expect(shown?.plan?.sprint).toBeNull()
+  })
+})

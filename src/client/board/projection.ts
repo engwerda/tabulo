@@ -1935,11 +1935,12 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   /**
    * Where the write moves an issue of the sprint: a deletion, and a close without a rollover, to
    * the backlog. A close finishes, to the backlog, only an issue closed under a name the board
-   * reads (`readsRepo`), as the server finishes only the closed issues of the repositories it reads
-   * under the board's names, and rolls every other over, closed or not.
+   * names (`namesRepo`), as the server finishes only the closed issues of the repositories it reads
+   * under the board's names, and rolls every other over, closed or not. It reads each of them
+   * again, so one whose read the plan failed is finished too, or the server changes nothing.
    */
   const movedTo = (issue: Pick<ShownCard, "state" | "repo"> | undefined) => {
-    const finished = issue?.state === "closed" && readsRepo(plan, issue.repo)
+    const finished = issue?.state === "closed" && namesRepo(plan.board, issue.repo)
     return rollover !== null && !finished ? rollover : null
   }
   // A write's own copy is newer than any read and than the card the pages show, since a move of the
