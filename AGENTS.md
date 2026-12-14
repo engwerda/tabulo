@@ -171,7 +171,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   cards without a plan, and the top at the top of a column with no planned card below the drop or
   directly above its first planned card with nothing filtered above it. The card menu and new issues
   go to the top, and Undo of a card without a plan to the bottom. `creatableRepos` decides the
-  repositories the composer offers, each with the id the organization's listing names it by, which
+  repositories the composer offers, each with the id the organization's listing names it by,
+  whatever the case, which
   a new issue sends (`CreateWrite.repoId`); `composerRepo` decides where a new
   issue goes, by name, whatever the case, and id together (`CreatableRepo`): the repository the member chose on the page
   or the composer showed when it opened, while the board takes it, and none once it leaves or the

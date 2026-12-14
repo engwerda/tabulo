@@ -409,7 +409,7 @@ the board.
     the member's save of the settings is on its way, the board and its plan show by the settings it
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories that the organization's repository listing
-    names, not archived, each with the Forgejo id the listing names it by, which the new issue
+    names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
     sends; while the listing loads it offers none. It holds the repository the member chose, or
     the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
     together: when that one leaves the board, or the listing names it under another id or its id
