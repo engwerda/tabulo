@@ -18,6 +18,7 @@ import {
   editOnBoard,
   keepCreateFailure,
   listingRead,
+  newIssueRepos,
   offeredRepos,
   refuseRepo,
   rememberedComposerRepo,
@@ -550,6 +551,40 @@ describe("a repository a new issue was refused for", () => {
     expect(composerHolds(at, offeredRepos("acme", listing, 90), null, null)).toBeUndefined()
     discardTitle(at)
     queryClient.clear()
+  })
+})
+
+describe("the repositories a board takes new issues of", () => {
+  it("leave out a refused one until a listing read since answers, so Edit waits while it is the only one", async () => {
+    // Round 114: the board counted the refused repository as one it takes, so Edit opened a
+    // composer that offered none while the listing was read again.
+    const listed = (repoId: number): OrgRepo => ({
+      name: "solo",
+      fullName: "acme/solo",
+      repoId,
+      private: true,
+      archived: false,
+    })
+    const board = boardShowing([TODO, BLOCKED, DONE], ["solo"])
+    const replaced = new RequestFailed("acme/solo is now another repository", 409, "repo_replaced")
+    await refuseRepo(new QueryClient(), "acme", replaced, { repo: "solo", repoId: 31 }, 200)
+    const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
+    const page = (repos: ReadonlyArray<unknown>, listingRead: boolean) => ({
+      board,
+      canCreate: repos.length > 0,
+      filteredOut: false,
+      listingRead,
+    })
+
+    const cached = newIssueRepos("acme", board, { data: [listed(31)], dataUpdatedAt: 150 })
+    expect(cached).toEqual([])
+    expect(editOnBoard(asked, page(cached, false))).toEqual({ _tag: "Waiting" })
+    // The read since failed, and the cached answer stands: the board takes no issues.
+    expect(editOnBoard(asked, page(cached, true))).toEqual({ _tag: "TakesNoIssues" })
+    // The read since answers that the repository 32 has the name now.
+    const now = newIssueRepos("acme", board, { data: [listed(32)], dataUpdatedAt: 250 })
+    expect(now).toEqual([{ name: "solo", repoId: 32 }])
+    expect(editOnBoard(asked, page(now, true))).toEqual({ _tag: "Open", column: "Status/Blocked" })
   })
 })
 

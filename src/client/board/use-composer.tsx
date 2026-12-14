@@ -25,7 +25,6 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
-  offeredRepos,
   refuseRepo,
   rememberedComposerRepo,
   showingBoard,
@@ -43,12 +42,13 @@ export type ComposerPage = {
   readonly canCreate: boolean
   /** Whether the filters hide every card, so the board shows no columns. */
   readonly filteredOut: boolean
-  /** The repositories a new issue can go to, each with its id (`creatableRepos`). */
+  /**
+   * The repositories a new issue can go to, each with its id (`creatableRepos`), but one a new
+   * issue was refused for until a listing read since answers (`offeredRepos`).
+   */
   readonly repos: ReadonlyArray<CreatableRepo>
   /** The organization's repositories as its listing names them, each with its id. */
   readonly listed: ReadonlyArray<CreatableRepo>
-  /** When the listing answered (`Date.now()`), or 0 while it has not. */
-  readonly listedAt: number
   /** Whether the page can say which repositories the board takes (`listingRead`). */
   readonly listingRead: boolean
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
@@ -102,7 +102,7 @@ export const useComposer = (org: string, board: string) => {
     setOpenedRepo(
       composerHolds(
         at(column),
-        offeredRepos(org, page.current?.repos ?? [], page.current?.listedAt ?? 0),
+        page.current?.repos ?? [],
         null,
         rememberedRepo,
         page.current?.listed,
@@ -215,11 +215,9 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
-    // A repository a new issue was refused for waits for a listing read since (`refuseRepo`).
-    const offered = offeredRepos(org, shown.repos, shown.listedAt)
     const repo = composerHolds(
       here,
-      offered,
+      shown.repos,
       chosenRepo ?? openedRepo,
       rememberedRepo,
       shown.listed,
@@ -246,12 +244,12 @@ export const useComposer = (org: string, board: string) => {
           if (repo !== undefined) draftRepos.keep(here, repo)
         }}
         sending={sendingFrom(shown.pending, board, column)}
-        repos={offered.map(({ name }) => name)}
+        repos={shown.repos.map(({ name }) => name)}
         sprint={shown.sprint?.name ?? null}
         repo={repo?.name}
         onRepoChange={(name) => {
           // The member picked a name among those the composer shows now, each with its id.
-          const picked = offered.find((each) => each.name === name)
+          const picked = shown.repos.find((each) => each.name === name)
           if (picked === undefined) return
           setChosenRepo(picked)
           draftRepos.keep(here, picked)

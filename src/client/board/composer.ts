@@ -1,9 +1,9 @@
 import type { QueryClient, QueryObserverResult } from "@tanstack/react-query"
-import type { CreateCardResult, Sprint } from "../../shared/api.ts"
+import type { CreateCardResult, OrgRepo, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
-import { type CreatableRepo, composerRepo, type ShownBoard } from "./board-view.ts"
+import { type CreatableRepo, composerRepo, creatableRepos, type ShownBoard } from "./board-view.ts"
 import { columnDraftKey, drafts, newIssueDraftKey, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
@@ -331,6 +331,17 @@ export const refuseRepo = (
   const stopped = queryClient.cancelQueries(listings)
   return stopped.then(() => queryClient.invalidateQueries({ ...listings, refetchType: "all" }))
 }
+
+/**
+ * The repositories of `board` a new issue can go to now, each with its id: those the listing
+ * offers (`creatableRepos`), but one a new issue was refused for until a listing read since
+ * answers (`offeredRepos`), so the board takes no issues, and Edit waits, while it is the only one.
+ */
+export const newIssueRepos = (
+  org: string,
+  board: Pick<ShownBoard, "board" | "failedRepos">,
+  listing: Pick<QueryObserverResult<ReadonlyArray<OrgRepo>>, "data" | "dataUpdatedAt">,
+) => offeredRepos(org, creatableRepos(board, listing.data), listing.dataUpdatedAt)
 
 /**
  * Whether the organization's repository listing says which repositories the board takes, as the

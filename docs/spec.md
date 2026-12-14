@@ -418,8 +418,8 @@ the board.
     composer and the palette offer no repository a listing names so, and take the whole listing as
     telling which name or id another repository has. Once the server refuses a new issue as its
     repository has another name now or another repository has its name, the page reads the
-    listing again, and no composer offers that repository under that name until a read sent since
-    answers. A title it keeps, which the tab keeps together
+    listing again, and the board takes no new issue of that repository under that name until a
+    read sent since answers, so while it is the board's only one, the board takes no new issues. A title it keeps, which the tab keeps together
     with its repository, goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
     and the composer asks for one when the title has none, as one typed before composers kept it,
