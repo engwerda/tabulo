@@ -1,13 +1,6 @@
 import type { BoardCard, DashboardItem } from "../../shared/api.ts"
-import { isAnswered, orgKey, type ShownBoard } from "../board/board-view.ts"
-import { type NameOwners, ownerIds } from "../board/projection.ts"
-import {
-  type ForgejoPage,
-  forgejoPage,
-  type NameTaken,
-  nameTaken,
-  takenAmong,
-} from "../issue/preview.ts"
+import { isAnswered, type ShownBoard } from "../board/board-view.ts"
+import { type ForgejoPage, forgejoPage } from "../issue/preview.ts"
 import type { PaletteItem } from "./item.ts"
 
 /** Opens a Forgejo address in a new tab. */
@@ -117,24 +110,3 @@ export const cardItems = (
       run: ({ navigate }) => navigate(href),
     }
   })
-
-/**
- * Whether the palette takes the name `repo`, an `owner/name`, as another repository's than the
- * repository `repoId` (`NameTaken`): what it lists names another repository by it (`takenAmong`:
- * the organization's repository listing, the board's cards, your work, and search results), or the
- * newest claim of the name this session, in its organization (`claims`, `keepNameOwners`), names
- * another, as the board and the Plan page take it (`ownerIds`), whatever a listing that is stale or
- * failed says.
- */
-export const paletteTaken = (
-  listed: Iterable<{ readonly repo: string; readonly repoId: number }>,
-  claims: ReadonlyMap<string, NameOwners>,
-): NameTaken => {
-  const listedTaken = takenAmong(listed)
-  const claimed = nameTaken((repo) => {
-    const org = repo.slice(0, repo.indexOf("/"))
-    const owners = claims.get(orgKey(org))
-    return owners === undefined ? [] : ownerIds(org, owners, repo)
-  })
-  return (repo, repoId) => listedTaken(repo, repoId) || claimed(repo, repoId)
-}

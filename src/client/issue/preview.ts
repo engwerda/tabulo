@@ -1,4 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query"
+import { claimedOwnerIds } from "../board/board-sync.ts"
 import { nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 import { repoIdsByName } from "./repo-ids.ts"
 
@@ -143,6 +144,15 @@ export const issueNameTaken = (issue: PanelIssue, taken: NameTaken) =>
   taken(`${issue.owner}/${issue.repo}`, issue.repoId)
 
 /**
+ * Whether the newest claim this session of the name `repo`, in the organization its owner names,
+ * whatever the spelling, gives it to another repository than `repoId` (`claimedOwnerIds`): a board
+ * or plan read of that organization read it so, or a write's answer named an issue under it, also
+ * once no read the cache holds reads the name (`keepNameOwners`).
+ */
+export const claimedTaken = (queryClient: QueryClient): NameTaken =>
+  nameTaken((repo) => claimedOwnerIds(queryClient, repo))
+
+/**
  * `nameTaken` over `listed`, the issues a page lists, each by its repository's `owner/name`,
  * whatever the case, and id.
  */
@@ -176,9 +186,10 @@ const NOTHING_TAKEN: NameTaken = () => false
  * The address of the Forgejo page `page`, or null once the page knows that another repository took
  * the name it names the repository by, so it would open that repository's page: a panel's read of
  * any issue of the repository under that name answered so (`nameReplaced`), or of this issue
- * (`readAsReplaced`), or what the page lists says so (`taken`). Every link to an issue or pull
- * request in Forgejo, and every copy or opening of its address, takes it from here, through
- * `useForgejoLinks`.
+ * (`readAsReplaced`), or the newest claim of the name this session, in the organization the
+ * address names, says so (`claimedTaken`), whichever organization the page shows, or what the page
+ * lists says so (`taken`). Every link to an issue or pull request in Forgejo, and every copy or
+ * opening of its address, takes it from here, through `useForgejoLinks`.
  */
 export const forgejoUrl = (
   queryClient: QueryClient,
@@ -190,7 +201,11 @@ export const forgejoUrl = (
   const replaced =
     nameReplaced(queryClient, fullName, page.repoId) ||
     (number !== null && readAsReplaced(queryClient, { ...page, number }))
-  return replaced || taken(fullName, page.repoId) ? null : page.url
+  return replaced ||
+    claimedTaken(queryClient)(fullName, page.repoId) ||
+    taken(fullName, page.repoId)
+    ? null
+    : page.url
 }
 
 /** The notice that closes a preview the page does not list. */

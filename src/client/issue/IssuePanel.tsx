@@ -542,7 +542,8 @@ type IssuePanelProps = {
    * the name `issue` was read under makes its Forgejo address open that repository's issue: the
    * panel links nothing to Forgejo and says why, as it does once its own read answers so
    * (`readAsReplaced`). One that has a referencing pull request's repository's name leaves that
-   * pull request unlinked.
+   * pull request unlinked. The session's claims of each name, of the organization the address
+   * names, do the same whatever the page lists (`forgejoUrl`).
    */
   readonly nameTaken?: NameTaken
 }

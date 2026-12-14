@@ -1,16 +1,17 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { sentRead, sentWrite } from "../src/client/api.ts"
-import { orgViews, sessionNameOwners, storeBoardCard } from "../src/client/board/board-sync.ts"
+import { orgViews, storeBoardCard } from "../src/client/board/board-sync.ts"
 import { boardQueryKey } from "../src/client/board/board-view.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
 import {
+  claimedTaken,
   type ForgejoPage,
   forgejoPage,
   forgejoUrl,
-  nameTaken,
+  takenAmong,
 } from "../src/client/issue/preview.ts"
-import { cardItems, cardRepo, issueItem, paletteTaken } from "../src/client/palette/issues.ts"
+import { cardItems, cardRepo, issueItem } from "../src/client/palette/issues.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
 import {
   Board,
@@ -145,23 +146,21 @@ type Listed = {
 
 /**
  * The palette's Forgejo address of `page`, as the palette takes names: by what it lists, the board
- * on screen's cards among them, and by the session's claims of which repository has each name.
+ * on screen's cards among them, besides the session's claims of which repository has each name,
+ * which `forgejoUrl` reads itself.
  */
 const paletteLinks =
   (client: OrgClient, listed: Listed, board?: string, org = "acme") =>
   (page: ForgejoPage): string | null => {
     const shown =
       board === undefined ? undefined : orgViews(client.queryClient, org).boards.get(board)
-    const taken = paletteTaken(
-      [
-        ...(listed.repos ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
-        ...(shown?.cards ?? []).flatMap((card) =>
-          card.repoId === null ? [] : [{ repo: cardRepo(card), repoId: card.repoId }],
-        ),
-        ...(listed.work ?? []),
-      ],
-      sessionNameOwners(client.queryClient),
-    )
+    const taken = takenAmong([
+      ...(listed.repos ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
+      ...(shown?.cards ?? []).flatMap((card) =>
+        card.repoId === null ? [] : [{ repo: cardRepo(card), repoId: card.repoId }],
+      ),
+      ...(listed.work ?? []),
+    ])
     return forgejoUrl(client.queryClient, page, taken)
   }
 
@@ -245,7 +244,7 @@ describe("the palette, once an edit's answer names a repository under another or
     const fresh: Listed = { repos: await client.readRepos() }
     expect(paletteCards(client, every, fresh)).toEqual([[`card:${SERVICE}#2`, true]])
     // A name of another organization takes nothing from acme's claims.
-    const taken = paletteTaken([], sessionNameOwners(client.queryClient))
+    const taken = claimedTaken(client.queryClient)
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("ACME/API", SERVICE)).toBe(false)
     expect(taken("globex/api", API)).toBe(false)
@@ -307,18 +306,14 @@ describe("the organization an edit's answer names a repository under", () => {
     })
     for (const listed of [stale, {}]) {
       expect(paletteLinks(client, listed)(legacyIssue)).toBeNull()
-      const taken = paletteTaken(
-        (listed.repos ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
-        sessionNameOwners(client.queryClient),
-      )
-      expect(taken("globex/api", GLOBEX_API)).toBe(true)
     }
-    // By the claims alone, the name is api's, which came from acme.
-    expect(paletteTaken([], sessionNameOwners(client.queryClient))("globex/api", API)).toBe(false)
-    // The board takes the name as globex's claims have it (`ownerIds`), as a held Ops would.
+    // By the claims, the name is api's, which came from acme.
+    expect(claimedTaken(client.queryClient)("globex/api", GLOBEX_API)).toBe(true)
+    expect(claimedTaken(client.queryClient)("globex/api", API)).toBe(false)
+    // The board takes the name as globex's claims have it (`ownerIds`), as a held Ops would, and
+    // links the issue by it no longer.
     expect(ownerIds("globex", views.owners, "globex/api")).toEqual([API])
-    const boardTaken = nameTaken((repo) => ownerIds("globex", views.owners, repo))
-    expect(forgejoUrl(client.queryClient, legacyIssue, boardTaken)).toBeNull()
+    expect(forgejoUrl(client.queryClient, legacyIssue)).toBeNull()
     // The read sent before the answer came, however late it lands, gives the name back to none.
     landGlobexBoard(ops, late)
     expect(orgViews(client.queryClient, "globex").boards.get(ops)?.cards).toEqual([])

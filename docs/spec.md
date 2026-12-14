@@ -91,9 +91,10 @@ browser; a tab whose session changes to another user reloads.
   another repository: a board or plan read that read the name, whatever issues or columns it
   shows (`readRepos`), as of when the read was sent, or the answer to a write that names an issue
   under the name, as of when that answer came, also once no read the page keeps reads the name.
-  The board, the Plan page, and the command palette follow it, the palette by the newest word of
-  the name's own organization, whatever its repository listing says, also when that listing is
-  stale or failed; while the dashboard's sections or the Epics page's issues
+  Every page follows it, by the newest word of the organization the address names, whichever
+  organization the page shows, as for a pull request of another organization that references an
+  issue, whatever a listing the page holds says, also when that listing is stale or failed; while
+  the dashboard's sections or the Epics page's issues
   list another repository's issue, of any number, under the name; or while the command palette's
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
@@ -201,13 +202,14 @@ others. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays
 on that issue when another repository takes the name, and a preview whose issue a refresh no
 longer lists keeps showing it. When the page lists an issue of another repository, of any
-number, under the repository name of the issue a preview shows, in any of its sections, or, on the
-Plan page, the newest board or plan read that read the name read it as another repository's
-(**Forgejo links**), that issue's Forgejo address may open the other
+number, under the repository name of the issue a preview shows, in any of its sections, or the
+newest word of the server on which repository has the name, in its organization, names another
+repository (**Forgejo links**), that issue's Forgejo address may open the other
 one, so the preview links neither it nor its pull requests to Forgejo, nor the links of its
 description and comments to pages of its repository by that name, `O` does nothing, and the
 preview says why. A pull request that references the issue links nothing either while the page
-lists another repository under its own repository's name. Every issue panel, the board's included, does the same once its read of the
+lists another repository under its own repository's name, or the newest word of the pull request's
+own organization names another repository by it, whichever organization the page shows. Every issue panel, the board's included, does the same once its read of the
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
 of the description, the comments, and the comment box, with Retry for that read, until a read
 sent after that answer came answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel

@@ -354,8 +354,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
   and lands late, gives no name back, to a repository or a repository's older name.
   `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`);
-  `sessionNameOwners` answers every organization's, a new map whenever one changes, which the
-  palette follows (`useNameClaims` in `use-org-views.ts`). A panel's
+  `sessionNameOwners` answers every organization's, a new map whenever one changes, which every
+  Forgejo link follows (`claimedOwnerIds`, `forgejoUrl`; `useNameClaims` in `use-org-views.ts`,
+  by which `useForgejoLinks` renders again). A panel's
   `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links, by full
   name and id of any owner, and says only which repository does not have a name.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `epicWrites`, `settingsWrites`,
@@ -458,9 +459,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
   adds the status menu, the pickers, `PlanProperties` as the plan now lists the issue, under any
   name by its identity (`cardPlan`: another board's sprint by `otherSprints`, else unavailable),
-  previous and next, and the organization's `nameTaken` (`ownerIds` of `OrgViews.owners`), for a
-  held board that shows the card under a name a newer read read as another repository's, which the
-  card's Forgejo links follow too (`forgejoUrl`, `SortableCardProps.linked`); the
+  previous and next, and links to Forgejo as the card does (`SortableCardProps.linked`), by
+  `forgejoUrl` alone, whose claims take a name from a held board's card that a newer read read as
+  another repository's; the
   dashboard's `DashboardPanel` read-only properties and Mark read; the Epics page's `EpicPanel`
   read-only properties, Epic, Describes, and Open on board; the Plan page's `PlanPanel` the issue's
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
@@ -481,23 +482,27 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `keepReplacedReads` keeps by the name and repository id until a panel read under them, sent after
   that answer came, answers an issue (`nameReplaced`; a read sent before answers the server as it
   was, however late it comes; an answer the cache is given, `manual`, as a stored comment's, neither
-  keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the page's `NameTaken`
-  says another repository has the name. Components ask through `useForgejoLinks(taken)` in
-  `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf`, so the page
-  renders again when a panel answers and the function is a new one, which a memo follows. Every
-  Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board
-  (`ownerIds`), the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
+  keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the newest claim of the
+  name this session, in the organization the address names, whatever its spelling and whichever
+  organization the page shows (`claimedTaken`: `claimedOwnerIds`, `ownerIds` of
+  `sessionNameOwners` by `orgKey`), gives it to another repository, as for a pull request of
+  another organization or a transferred repository's issue, or the page's `NameTaken` says another
+  repository has the name. Components ask through `useForgejoLinks(taken)` in
+  `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf` and the claims
+  (`useNameClaims`), so the page renders again when a panel answers or a claim changes and the
+  function is a new one, which a memo follows. Every
+  Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board,
+  the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
   item's `fullName`, no `taken`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
   no number) and milestones (`milestonePage`, by `MilestoneInsight.fullName`, no number), and the
-  palette (`paletteTaken` in `src/client/palette/issues.ts`: `takenAmong` its repositories, by
-  `OrgRepo.repoId`, cards, work, and search results, or `ownerIds` of the name's own organization's
-  claims, `sessionNameOwners`, whatever a stale or failed listing says), its repository commands
+  palette (`takenAmong` its repositories, by `OrgRepo.repoId`, cards, work, and search results,
+  besides the claims, whatever a stale or failed listing says), its repository commands
   included (`repositoryLinks` in
   `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
-  the address as a `string | null` prop, never the function. The board and the Plan page take a
-  name as taken when the projection's owner of it is another repository (`ownerIds` of
-  `OrgViews.owners`, `keepNameOwners`), whatever issues or columns the reads show. The dashboard's
+  the address as a `string | null` prop, never the function. The board and the Plan page pass no
+  `NameTaken`: their reads claim every name they list (`keepNameOwners`), so the claims decide,
+  whatever issues or columns the reads show. The dashboard's
   and the Epics page's `NameTaken`, each of one answer, look a name up in an index of the listing's
   repository ids by name, each id once (`repoIdsByName` in `src/client/issue/repo-ids.ts`), which
   `listedRepoIds` and `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the
@@ -511,7 +516,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository id through renames and shows it when a refresh no longer lists the issue, and whether
   another repository has the shown issue's repository name (`nameTaken`, a `NameTaken` of a
   repository name and id, by the page's `listed`: `listedRepoIds` and `epicRepoIds`, of any
-  number the dashboard or Epics page lists under the name, and the Plan page's `ownerIds`), which `PreviewControls` passes to `IssuePanel`
+  number the dashboard or Epics page lists under the name; the Plan page has none, its reads'
+  claims deciding in `forgejoUrl`), which `PreviewControls` passes to `IssuePanel`
   and the page's rows take their Forgejo address by (`forgejoLink`, `forgejoUrl`),
   which then links nothing to Forgejo, nor a referencing pull request of a taken name, the notice for an address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever
