@@ -22,6 +22,7 @@ import {
   NeighbourNotSaved,
   NOTHING_AHEAD,
   notSavedBeside,
+  type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
@@ -1115,6 +1116,109 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     const views = viewsWith([created, placed])
     expect(views.placedBy.get("acme/api#1")).toBeUndefined()
     expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  /** The default board's read of `read`'s issues, which reads api and web. */
+  const boardOf = (read: { data: Plan }): Board => ({
+    org: "acme",
+    board: read.data.board,
+    viewerCanArrange: true,
+    columns: read.data.columns,
+    allColumns: read.data.columns,
+    cards: read.data.items,
+    failedRepos: [],
+    readRepos: testReadRepos(["api", "web"]),
+    closedSince: "2026-10-24T09:00:00.000Z",
+    sprint: null,
+    sprintSince: null,
+    sprintLimit: "2026-08-09T09:00:00.000Z",
+  })
+  const webInto7 = madeCreate(
+    { org: "acme", board: "default" },
+    { repo: "web", repoId: testRepoId("web"), title: "New", column: "todo", sprint: 7 },
+    "2026-11-03T08:00:00Z",
+  )
+  const viewsWithChanges = (
+    read: { data: Plan; readAt: number },
+    pending: ReadonlyArray<OrgWrite>,
+    changing: OrgQueue["changing"] = [],
+  ) =>
+    project(
+      {
+        boards: new Map([["default", { data: boardOf(read), readAt: 0 }]]),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+        owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending, changing },
+    )
+
+  it("counts a new issue on its way in its sprint once a save takes its repository off the board", () => {
+    // Round 131: the new issue of web joins Sprint 7, which then holds 200 issues. A save then
+    // takes web off the board, so the plan lists the new issue nowhere, but the server still
+    // counts it in Sprint 7, and refuses api#1 (400 sprint_full).
+    const read = readOf([backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 1)], {})
+    const webOff: OrgQueue["changing"] = [
+      {
+        _tag: "Settings",
+        after: 1,
+        request: {
+          org: "acme",
+          board: "default",
+          version: read.data.board.version,
+          name: read.data.board.name,
+          repos: ["api"],
+          columns: read.data.board.columns,
+          hidden: [],
+          dropUnreadable: false,
+        },
+      },
+    ]
+    const placed = intoSprint([read], { writes: [webInto7] })
+    const views = viewsWithChanges(read, [webInto7, placed], webOff)
+
+    expect(views.plans.get("default")?.items.map((each) => each.key)).not.toContain(webInto7.key)
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  describe("a new issue on its way into a sprint already full", () => {
+    // Round 131: Sprint 7 holds 200 issues when the new issue of web goes in, so the server
+    // saves it in the backlog, though the page shows it in Sprint 7 until the answer comes.
+    const full = readOf([backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES)], {})
+    const [first] = apiInSprint(1)
+    const out = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: first as PlanItem,
+        sprints: [],
+        from: [{ sprint: 7, listChanges: 1 }],
+        placement: { key: "acme/api#100", toSprint: null, target: { _tag: "End", end: "top" } },
+      },
+      { ...NOTHING_AHEAD, read: seenOf([full]) },
+    )
+    const newIssueIn = (views: ReturnType<typeof viewsWithChanges>) =>
+      views.plans.get("default")?.items.find((each) => each.key === webInto7.key)?.plan?.sprint
+
+    it("leaves room for an issue placed once another left the sprint", () => {
+      // api#100 leaves Sprint 7, so it holds 199 issues, and the server takes api#1.
+      const placed = intoSprint([full], { writes: [webInto7, out] })
+      const views = viewsWithChanges(full, [webInto7, out, placed])
+
+      expect(views.placedBy.get("acme/api#1")?.rank).toBe(placed)
+      expect(newIssueIn(views)).toBe(7)
+    })
+
+    it("leaves no room while the sprint is still full", () => {
+      const placed = intoSprint([full], { writes: [webInto7] })
+      const views = viewsWithChanges(full, [webInto7, placed])
+
+      expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+      expect(newIssueIn(views)).toBe(7)
+    })
   })
 
   it("shows nowhere one into a sprint that still holds the unnamed issue", () => {

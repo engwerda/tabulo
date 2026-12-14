@@ -302,11 +302,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     far, `Projecting.counted`; not one on a board or plan no read shows, nor of an issue no read
     shows once the settings name its repository; a plan whose read of the repository failed takes
     the issue as other reads show it), and every write that rests on any of them. A plan counts
-    each issue its read counted without naming it (its repository not in `readRepos`, the issue
-    named nowhere), and a new issue on its way of such a repository, in the sprint its plan has it
-    in now and out of the one the read counted it in: the one an answer stored since found it in
-    (`CachedPlan.unnamed`), else its newest plan's before the writes on their way
-    (`withUnnamedMoved`).
+    each issue its read counted without naming it (its repository not in `readRepos`, or closed
+    before its window, the issue named nowhere), in the sprint its plan has it in now and out of
+    the one the read counted it in: the one an answer stored since found it in
+    (`CachedPlan.unnamed`), else its newest plan's before the writes on their way; and each issue
+    it names nowhere that came since, a new issue on its way among them, in its sprint
+    (`withUnnamedMoved`). A new issue on its way into a sprint full at its turn shows there, and
+    the writes after it count it in the backlog, where the server saves it
+    (`Projecting.backlogged`, `counted`'s `saved`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

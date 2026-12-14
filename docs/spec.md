@@ -354,7 +354,9 @@ the board.
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
     A plan whose read of an issue's repository failed counts the issue without naming it, so a
     write on its way or saved since that moves it to another list counts it there instead, and a
-    new issue of that repository counts in the sprint it joins, until the plan's next read.
+    new issue of that repository counts in the sprint it joins, until the plan's next read. So
+    does a new issue on its way that the plan lists nowhere, as once a settings save takes its
+    repository off the board.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no
@@ -1439,7 +1441,9 @@ gives no advice on closing a sprint until a read answers.
   is full, the issues it lists and those it leaves out together, or those it lists alone while it
   cannot count the others, says so where issues drop into
   it, "Sprint A is full: a sprint holds at most 200 issues, so an issue must leave it before
-  another can join.", and its own issues still move within it. An issue whose
+  another can join.", and its own issues still move within it. A new issue made into a sprint
+  the page knows is full shows there until its answer comes, while every write after it counts it
+  in the backlog, where the server saves it. An issue whose
   repository later leaves the board stays in the sprint, counts in `unlisted`, and shows again
   when the repository is back on the board. On an unchanged default board of an organization
   with more than 20 repositories, which lists none, a sprint can be added but takes no issues.
