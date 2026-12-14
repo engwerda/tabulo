@@ -5,9 +5,11 @@ import {
   type ItemSection,
   itemRef,
   listedRepoIds,
+  notificationPage,
   notificationRef,
   notificationState,
   type Preview,
+  withNotificationNow,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
@@ -100,6 +102,63 @@ describe("notificationRef", () => {
   ])("names nothing for %s", (_, subjectType, url) => {
     expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBeNull()
   })
+
+  it.each([
+    ["a pull request's files", "Pull", "https://forgejo.example/acme/web/pulls/9/files"],
+    ["a pull request's commits", "Pull", "https://forgejo.example/acme/web/pulls/9/commits"],
+    ["a pull request's diff", "Pull", "https://forgejo.example/acme/web/pulls/9.diff"],
+  ])("names nothing for %s, which the preview does not show", (_, subjectType, url) => {
+    expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBeNull()
+  })
+})
+
+describe("notificationPage", () => {
+  it.each([
+    ["an issue", "https://forgejo.example/acme/web/issues/9", 9],
+    ["an issue's comment", "https://forgejo.example/acme/web/issues/9#issuecomment-2", 9],
+    ["a pull request's files", "https://forgejo.example/acme/web/pulls/9/files", 9],
+    ["a pull request's diff", "https://forgejo.example/acme/web/pulls/9.diff", 9],
+    ["an issue under a path", "https://forgejo.example/issues/41/acme/web/issues/9", 9],
+    [
+      "a pull request's files under a path",
+      "https://forgejo.example/forgejo/acme/web/pulls/9/files",
+      9,
+    ],
+    [
+      "an issue, whose query holds another's path",
+      "https://forgejo.example/acme/web/issues/9?to=/issues/8",
+      9,
+    ],
+    ["a commit", "https://forgejo.example/acme/web/commit/a1b2c3", null],
+    [
+      "a commit, whose query holds an issue's path",
+      "https://forgejo.example/acme/web/commit/a1?to=/issues/8",
+      null,
+    ],
+    [
+      "a commit, whose fragment holds an issue's path",
+      "https://forgejo.example/acme/web/commit/a1#/issues/8",
+      null,
+    ],
+    ["the repository", "https://forgejo.example/acme/web", null],
+    [
+      "a file named like an issue",
+      "https://forgejo.example/acme/web/src/branch/main/issues/9",
+      null,
+    ],
+    ["an empty address", "", null],
+  ])(
+    "links %s by the number of the issue or pull request whose page it opens",
+    (_, url, number) => {
+      expect(notificationPage(notification(1, "Pull", "acme/web", url))).toEqual({
+        owner: "acme",
+        repo: "web",
+        repoId: testRepoId("acme/web"),
+        number,
+        url,
+      })
+    },
+  )
 })
 
 describe("findPreview", () => {
@@ -288,13 +347,15 @@ describe("findPreview", () => {
           findPreview(data, wanted, repoId),
         )
         held = now.held
+        // The panel shows the notification the read lists about the issue, as `Dashboard` does.
+        const shown = now.shown && withNotificationNow(data, now.shown)
         const taken =
-          now.shown !== undefined &&
+          shown !== undefined &&
           issueNameTaken(
-            now.shown.issue,
+            shown.issue,
             nameTaken((wanted) => listedRepoIds(data, wanted)),
           )
-        return { ...now, nameTaken: taken }
+        return { ...now, shown, nameTaken: taken }
       })
     }
     const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) =>
@@ -304,6 +365,29 @@ describe("findPreview", () => {
     const web = item("acme/web", 9)
     const renamed = { ...item("acme/site", 9), repoId: web.repoId }
     const replacement = { ...item("acme/web", 9, { title: "New" }), repoId: web.repoId + 1 }
+
+    it("offers Mark read for a notification that came since a refresh stopped listing the issue", () => {
+      const pull = item("acme/web", 9, { kind: "pull" })
+      const files = notification(
+        62,
+        "Pull",
+        "acme/web",
+        "https://forgejo.example/acme/web/pulls/9/files",
+      )
+      const reads = [
+        dashboard({ reviewRequests: loaded([pull]) }),
+        dashboard({ notifications: loaded([files]) }),
+        dashboard(),
+      ]
+
+      const shown = previewsOver("acme/web#9", pull.repoId, reads).map((now) => now.shown)
+
+      expect(shown.map((preview) => preview?.item)).toEqual([pull, pull, pull])
+      expect(shown.map((preview) => preview?.notification)).toEqual([null, files, null])
+      expect(notificationState(shown[1]?.notification ?? null, null)).toBe("unread")
+      // The files notification still opens no preview of its own.
+      expect(findPreview(reads[1] as Dashboard, "acme/web#9", pull.repoId)).toBeUndefined()
+    })
 
     it("keeps a shared link's issue once its repository is renamed and another takes the name", () => {
       expect(
@@ -421,6 +505,40 @@ describe("findPreview", () => {
 
     expect(preview?.item).toBe(pull)
     expect(preview?.notification).toBe(about)
+  })
+
+  it("attaches a notification about a page under the item's, which opens no preview itself", () => {
+    const pull = item("acme/web", 9, { kind: "pull" })
+    const files = notification(
+      59,
+      "Pull",
+      "acme/web",
+      "https://forgejo.example/acme/web/pulls/9/files",
+    )
+    const commit = notification(
+      60,
+      "Commit",
+      "acme/web",
+      "https://forgejo.example/acme/web/pulls/9",
+    )
+    const elsewhere = notification(
+      61,
+      "Pull",
+      "acme/api",
+      "https://forgejo.example/acme/api/pulls/9/files",
+    )
+    const data = dashboard({
+      assigned: loaded([pull]),
+      notifications: loaded([commit, elsewhere, files]),
+    })
+
+    const preview = findPreview(data, "acme/web#9", pull.repoId)
+
+    expect(preview?.item).toBe(pull)
+    expect(preview?.notification).toBe(files)
+    expect(notificationState(preview?.notification ?? null, null)).toBe("unread")
+    expect(notificationRef(files)).toBeNull()
+    expect(findPreview(dashboard({ notifications: loaded([files]) }), "acme/web#9")).toBeUndefined()
   })
 
   it.each([

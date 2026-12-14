@@ -533,11 +533,24 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link by that
   name and id and the page it opens alone, whichever name the panel shows: an issue's or pull
   request's by its number (`/issues/12`, `/pulls/12`, and the pages under them), else a page of
-  the repository with no number (`linkedRepoPage`). Once `forgejoUrl` links nothing to that page,
+  the repository with no number, on the Forgejo the panel issue's address names its repository on
+  (`linkedRepoPage`). Once `forgejoUrl` links nothing to that page,
   as for any other link to it, the link shows as text. A saved comment shows on every detail read
   of the issue, whatever name it was read under, with the name it was rendered under, a read of one
   on its way going again after it (`storeDetailComment`), and empties every box of the issue that
   still shows its text (`clearSentDraft`, `onDraftSent`).
+- `src/client/issue/forgejo-address.ts` alone reads a Forgejo address, by its path alone, never
+  its query or fragment: Forgejo's own origin and path, before the first place the address of a
+  page of a known repository names that repository (`forgejoBase`), and after them a repository's
+  `owner/name` and the page it opens (`forgejoAddress`): an issue's or pull request's by its number,
+  its own page or one under it (`IssuePage.own`), else another page of the repository. Every
+  repository or number taken out of an address comes from it: a rendered link's
+  (`linkedRepoPage`, on the panel issue's Forgejo), a notification's (`notificationPage`,
+  `notificationRef`, `NotificationRow`), and an attention item's by its `fullName`
+  (`attentionPage`, `AttentionList`), through `repoAddress` and `issueNumberIn`. A link goes by the
+  number of every page under an issue, since each opens that issue's of whichever repository has
+  the name; a notification opens a preview only for an issue's or pull request's own page, the one
+  the preview shows.
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, which
@@ -594,7 +607,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   what `?item=` names in the loaded sections, in page order (`SECTION_ORDER`, which the page's
   columns take too), of that repository id when the entry has one, under
   any name by that id and number when no section lists it under the address's name, and
-  its item and notification by that issue's repository id and number, `notificationRef` decides which notifications open a preview, `notificationState` says
+  its item and notification by that issue's repository id and number (a notification about its
+  own page or a page under it, `isAbout`, so Mark read applies; a preview the page holds takes
+  the newest read's, `withNotificationNow`), `notificationRef` decides
+  which notifications open a preview, `notificationPage` the page a notification's row links,
+  `notificationState` says
   whether Mark read applies, and `homeSections` which section shows an item in full, by its
   repository's id and number. `findEpicPreview` (of the row's repository id, by its number under
   any name when the answer has the address's name nowhere), `epicPreviewMiss`, and

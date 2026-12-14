@@ -9,9 +9,10 @@ import {
   type ItemSection,
   itemRef,
   listedRepoIds,
-  numberIn,
+  notificationPage,
   SECTION_ORDER,
   type SectionKey,
+  withNotificationNow,
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
@@ -219,7 +220,7 @@ export const DashboardView = () => {
     render: (shown, { close, restoreFocus, nameTaken }) => (
       <DashboardPanel
         key={panelMountKey(shown.issue)}
-        preview={shown}
+        preview={data === undefined ? shown : withNotificationNow(data, shown)}
         onMarkedRead={(id) => {
           void queryClient.cancelQueries({ queryKey: DASHBOARD }).then(() => {
             queryClient.setQueryData<Dashboard>(DASHBOARD, (current) =>
@@ -249,13 +250,7 @@ export const DashboardView = () => {
           renderItem={(notification) => (
             <NotificationRow
               notification={notification}
-              url={preview.forgejoLink(
-                forgejoPage(notification.repo, {
-                  repoId: notification.repoId,
-                  number: numberIn(notification.url),
-                  url: notification.url,
-                }),
-              )}
+              url={preview.forgejoLink(notificationPage(notification))}
               onPreview={preview.open}
             />
           )}

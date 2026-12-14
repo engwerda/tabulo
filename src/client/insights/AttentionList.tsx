@@ -2,6 +2,7 @@ import { useState } from "react"
 import { Link } from "wouter"
 import type { AttentionItem, AttentionKind } from "../../shared/api.ts"
 import { ShowAll } from "../charts/ShowAll.tsx"
+import { issueNumberIn } from "../issue/forgejo-address.ts"
 import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon } from "../ui/icons.tsx"
@@ -72,33 +73,30 @@ export const AllClear = () => (
   </section>
 )
 
-// Idle issues and pull requests link to them, and their detail starts with "#12".
-const ISSUE_URL = /\/(?:issues|pulls)\/(\d+)$/
-
 /**
  * The title and detail lines of an item. An issue or pull request names its repository in its
  * reference; a milestone or workflow names it in the title, since "v1.4" or "ci on main" can be
  * in several repositories.
  */
 const ItemText = ({ item }: { readonly item: AttentionItem }) => {
-  const number = item.url.match(ISSUE_URL)?.[1]
+  // Idle issues and pull requests link to them, and their detail starts with "#12".
+  const number = issueNumberIn(item.url, item.fullName)
   return (
     <span className="min-w-0 flex-1">
       <span className="line-clamp-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
         {item.title}
-        {number === undefined && (
+        {number === null && (
           <span className="font-normal text-zinc-500 dark:text-zinc-400"> · {item.repo}</span>
         )}
       </span>
       <span className="line-clamp-2 text-xs text-zinc-500 dark:text-zinc-400">
         <span className="text-zinc-700 dark:text-zinc-300">{ATTENTION_LABELS[item.kind]}</span>
         {" · "}
-        {number === undefined ? (
+        {number === null ? (
           item.detail
         ) : (
           <>
-            <IssueRef repo={item.repo} number={Number(number)} /> ·{" "}
-            {item.detail.replace(/^#\d+,?\s*/, "")}
+            <IssueRef repo={item.repo} number={number} /> · {item.detail.replace(/^#\d+,?\s*/, "")}
           </>
         )}
       </span>
@@ -140,10 +138,10 @@ const Row = ({
   readonly url: string | null
   readonly boardHref: BoardHref
 }) => {
-  const number = item.url.match(ISSUE_URL)?.[1]
+  const number = issueNumberIn(item.url, item.fullName)
   const onBoard =
-    item.kind === "stale_issue" && number !== undefined
-      ? boardHref({ repo: item.repo, repoId: item.repoId, number: Number(number) })
+    item.kind === "stale_issue" && number !== null
+      ? boardHref({ repo: item.repo, repoId: item.repoId, number })
       : null
   if (onBoard === null) {
     if (url === null) {

@@ -506,7 +506,71 @@ describe("linkedRepoPage", () => {
     expect(linkedRepoPage("https://example.com/acme/site/pulls/1", "acme/site", pull)).toBeNull()
   })
 
-  it("counts every link as a page of the repository with no number for an address of another form", () => {
+  it.each([
+    ["a query", "https://forgejo.example/acme/web/issues/10?next=/issues/9"],
+    ["a fragment", "https://forgejo.example/acme/web/issues/10#/issues/9"],
+    [
+      "a query and a fragment",
+      "https://forgejo.example/acme/web/issues/10?to=/a/b/issues/2#/c/d/pulls/3",
+    ],
+  ])(
+    "finds the Forgejo by the issue's address's path alone, with an issue's path in %s",
+    (_, url) => {
+      const ten = panelIssue("acme/web", 12, 10, {
+        kind: "issue",
+        title: "Fix it",
+        url,
+        closed: false,
+      })
+
+      expect(linkedRepoPage("https://forgejo.example/acme/web/issues/9", "acme/web", ten)).toEqual(
+        page(9),
+      )
+      expect(
+        linkedRepoPage("https://forgejo.example/acme/web/pulls/9/files", "acme/web", ten),
+      ).toEqual(page(9))
+      expect(
+        linkedRepoPage("https://forgejo.example/acme/web/milestone/2", "acme/web", ten),
+      ).toEqual(page(null))
+      expect(
+        linkedRepoPage("https://forgejo.example/acme/api/issues/9", "acme/web", ten),
+      ).toBeNull()
+    },
+  )
+
+  it("finds the path a Forgejo is served under by the issue's address's path alone", () => {
+    const pull = panelIssue("acme/web", 12, 3, {
+      kind: "pull",
+      title: "Fix it",
+      url: "https://example.com/forgejo/acme/web/pulls/3?from=/other/acme/web/pulls/1#/pulls/2",
+      closed: false,
+    })
+
+    expect(
+      linkedRepoPage("https://example.com/forgejo/acme/web/issues/9", "acme/web", pull),
+    ).toEqual(page(9))
+    expect(
+      linkedRepoPage("https://example.com/forgejo/acme/web/pulls/9/files", "acme/web", pull),
+    ).toEqual(page(9))
+    expect(
+      linkedRepoPage("https://example.com/other/acme/web/issues/9", "acme/web", pull),
+    ).toBeNull()
+  })
+
+  it("counts every link as a page of the repository with no number while the issue's address does not name it", () => {
+    const odd = panelIssue("acme/web", 12, 9, {
+      kind: "issue",
+      title: "Fix it",
+      url: "https://forgejo.example/i/9?repo=/acme/web/issues/9",
+      closed: false,
+    })
+
+    expect(linkedRepoPage("https://example.com/acme/api/issues/9", "acme/web", odd)).toEqual(
+      page(null),
+    )
+  })
+
+  it("finds the Forgejo where the issue's address first names its repository, in any form under it", () => {
     const odd = panelIssue("acme/web", 12, 9, {
       kind: "issue",
       title: "Fix it",
@@ -514,8 +578,9 @@ describe("linkedRepoPage", () => {
       closed: false,
     })
 
-    expect(linkedRepoPage("https://example.com/acme/api/issues/9", "acme/web", odd)).toEqual(
-      page(null),
+    expect(linkedRepoPage("https://forgejo.example/acme/web/issues/10", "acme/web", odd)).toEqual(
+      page(10),
     )
+    expect(linkedRepoPage("https://example.com/acme/api/issues/9", "acme/web", odd)).toBeNull()
   })
 })
