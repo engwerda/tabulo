@@ -2062,8 +2062,10 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * sprint the close moved has at least revision 2. So the issue reached the closed sprint by none
  * or at least two changes from a plan in it, at least one from one elsewhere, and from none by at
  * least one, which made its plan; the close moved it once more; and it reached `seen` from the
- * rollover by none or at least two changes, or from it by at least one. A count of list changes
- * that no such path gives rules the issue out, and so does a revision lower than any gives.
+ * rollover by none or at least two changes, or from it by at least one. A close keeps the rank,
+ * points, and epic, so each that `seen` has otherwise than `knew` takes a revision more (`rewrites`).
+ * A count of list changes that no such path gives rules the issue out, and so does a revision lower
+ * than any gives.
  */
 const mayHaveRolled = (
   close: RolledUnnamed,
@@ -2071,7 +2073,7 @@ const mayHaveRolled = (
   seen: CardPlan | null,
 ): boolean => {
   if (seen === null) return false
-  const from = knew === null ? { sprint: null, listChanges: 0, revision: 0 } : knew
+  const from = knew === null ? NO_PLAN : knew
   for (let changes = 1; changes <= seen.listChanges; changes += 1) {
     const before = from === undefined ? 0 : changes - 1 - from.listChanges
     const reached =
@@ -2079,11 +2081,38 @@ const mayHaveRolled = (
     const after = seen.listChanges - changes
     const left = seen.sprint === close.sprint ? after !== 1 : after >= 1
     const revision =
-      from === undefined ? Math.max(2, changes) : from.revision + changes - from.listChanges
+      from === undefined
+        ? Math.max(2, changes)
+        : from.revision + changes - from.listChanges + rewrites(from, seen, before + after > 0)
     if (before >= 0 && reached && left && seen.revision >= revision + after) return true
   }
   return false
 }
+
+/** An issue without a plan, as a path's start: the write that makes its plan gives it a rank. */
+const NO_PLAN = {
+  sprint: null,
+  listChanges: 0,
+  revision: 0,
+  rank: null,
+  points: null,
+  epic: null,
+} as const
+
+/**
+ * How many writes besides changes of list a path from `from` to `seen` takes at least, `placed`
+ * when it changes lists besides the close, which a placement may do: of a plan, a placement alone
+ * changes the rank, an estimate the points, and a choice, clearing, deletion, or rename of an epic
+ * the epic, and a close or deletion of a sprint keeps all three.
+ */
+const rewrites = (
+  from: Pick<CardPlan, "points" | "epic"> & { readonly rank: string | null },
+  seen: CardPlan,
+  placed: boolean,
+) =>
+  Number(!placed && from.rank !== null && from.rank !== seen.rank) +
+  Number(from.points !== seen.points) +
+  Number(from.epic?.id !== seen.epic?.id || from.epic?.title !== seen.epic?.title)
 
 /**
  * How many of the issues (`mayBe`: each with the closes it may be one of the issues of) can each be

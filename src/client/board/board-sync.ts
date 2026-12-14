@@ -435,6 +435,26 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
   newestPlans.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS
 
 /**
+ * What the page knew of each issue of an organization at a moment: its newest plan and every plan
+ * it learned of it (`keepNewestPlans`), whose maps are replaced, never changed.
+ */
+type KnownPlans = {
+  readonly plans: ReadonlyMap<string, CardPlan>
+  readonly seen: ReadonlyMap<string, ReadonlyArray<PlanSeen>>
+}
+
+/**
+ * By a deletion's or close's answer, what the page knew of each issue when it was sent
+ * (`sprintWrites`), which `storeSprintEnded` takes as what it knew before the close.
+ */
+const knownWhenSent = new WeakMap<object, KnownPlans>()
+
+const knownNow = (queryClient: QueryClient, org: string): KnownPlans => ({
+  plans: knownPlans(queryClient, org),
+  seen: plansSeenOf(queryClient, org),
+})
+
+/**
  * Keeps, for the session, the newest plan the server answered of each issue of every organization,
  * by its identity: the plan of the highest revision, as every view orders plans (`laterPlan`); of
  * one revision it keeps the one it has, since every write of a plan raises it. It only grows:
@@ -1300,17 +1320,17 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
-  // What the page knew of each issue before the close, which the answer has not taught it yet: its
-  // newest plan, or none when it saw it only without one.
-  const knownBefore = knownPlans(queryClient, org)
-  const seenBefore = plansSeenOf(queryClient, org)
+  // What the page knew of each issue when the close was sent, before the reads it made since
+  // (`readBoardsAgain`) and its answer taught it more; an answer no close sent is stored as it came.
+  const known =
+    (answer === undefined ? undefined : knownWhenSent.get(answer)) ?? knownNow(queryClient, org)
   let knew: Record<string, CardPlan | null> | undefined
   const knewBefore = () => {
     knew ??= Object.fromEntries([
-      ...[...seenBefore].flatMap(([id, seen]) =>
+      ...[...known.seen].flatMap(([id, seen]) =>
         seen.some((each) => each.plan === null) ? [[id, null] as const] : [],
       ),
-      ...knownBefore,
+      ...known.plans,
     ])
     return knew
   }
@@ -2117,9 +2137,11 @@ export const sprintWrites = (
   mutationFn: async (write: SprintWrite) => {
     // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
     const changed = endsSprint(write) ? inEnded(queryClient, org, write) : () => false
+    const known = knownNow(queryClient, org)
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),
     )
+    if (endsSprint(write)) knownWhenSent.set(answer, known)
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
       await readBoardsAgain(queryClient, org, reads, changed)
     }

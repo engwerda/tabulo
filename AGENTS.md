@@ -371,12 +371,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   of a repository its read failed to list with the closed sprint, one that came since with none
   (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
   keeping, of each close apart, how many, the issues it named, when its answer came, and what the
-  page knew of each issue before it: its newest plan, or none for one the session saw only without
-  one (`CachedPlan.rolledUnnamed`, `RolledUnnamed.knew`). An issue may be one of them only when the
+  page knew of each issue when the close was sent, before the reads it made since: its newest plan,
+  or none for one the session saw only without one (`CachedPlan.rolledUnnamed`,
+  `RolledUnnamed.knew`, `knownWhenSent`). An issue may be one of them only when the
   session learned its plan from a read sent, or an answer that came, after the close's answer
   came (`OrgReads.history`, `PlanSeen`), and each such plan, and none, is one a path of list
   changes gives from what the page knew, through the closed sprint and the close's move, each
-  change adding one list change and one revision (`mayHaveRolled`); the views count it there one
+  change adding one list change and one revision, and each rank, points, or epic the close kept
+  that the plan has otherwise one write more (`mayHaveRolled`, `rewrites`); the views count it there one
   by one or elsewhere, and count the sprint as many fewer as the closes' counts can hold of them,
   only at least (`withUnnamedMoved`, `assigned`).
   The
