@@ -316,10 +316,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write plans the issue whatever key shows it, or none, and later writes
     rank around and keep that plan (`projectedRank`, `projectField`). It starts from every
-    plan the client knows (`everyPlan`): the issues the views show, every write's kept neighbour
+    plan the client knows (`everyPlan`), each issue's of the highest revision (`laterPlan`, as
+    `keepNewestPlans` keeps it) among the issues the views show, every write's kept neighbour
     whether or not the drop may still name it (eligibility is `lost`'s alone), and the newest plan
-    a read or answer had of an issue under no key (`newestPlans`), so an issue that lost its name
-    to another repository keeps its rank; `rankedBy` starts from the same.
+    a read or answer had (`newestPlans`), an issue under no key's too, so an issue that lost its
+    name to another repository keeps its rank; `rankedBy` is its issues with a plan. Which plan an
+    issue has now is `plans`'s alone, which `projectedRank` ranks among; a drop's own copy
+    (`Projecting.kept`) only says which issue and list it names (`neighbourOf`), and an estimate
+    or epic choice gives a copy without a plan the issue's one plan.
   - `Projecting.rankedBy` alone says whether an issue has a plan so far and which write gave it the
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session

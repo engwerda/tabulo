@@ -922,15 +922,15 @@ const onlyShown = (cards: ReadonlyArray<BoardCard>, shown: ReadonlyMap<string, B
 /**
  * The rank the server gives `moving` once a write names `place` for it, worked out as
  * `placementRank` does among every plan the client knows: the plans so far, one per issue by its
- * identity, whatever name it is under or whether a drop may name it (`everyPlan`), and each drop's
- * own copies (`kept`), which a write may have planned apart from them.
- * Each issue counts once at each rank, under the name `place` gives it, though its plan so far or
- * a drop's copy has it under the name it had before its repository was renamed. Undefined when the
- * server answers 409 instead, as when a neighbour or the named rank shares its rank with another
- * plan.
+ * identity, whatever name it is under or whether a drop may name it (`everyPlan`). A drop's own
+ * copy of an issue (`kept`) names a neighbour and never ranks here, since the server keeps one plan
+ * per issue, whatever plan a drop saw it with. Each issue counts under the name `place` gives it,
+ * though its plan so far has it under the name it had before its repository was renamed. Undefined
+ * when the server answers 409 instead, as when a neighbour or the named rank shares its rank with
+ * another plan.
  */
 const projectedRank = (
-  { plans, kept, cards, identities }: Pick<Projecting, "plans" | "kept" | "cards" | "identities">,
+  { plans, cards, identities }: Pick<Projecting, "plans" | "cards" | "identities">,
   moving: { readonly key: string } & Partial<IssueIdentity>,
   place: MovePlacement,
   current: string | null = plans.get(movingRef(moving))?.plan?.rank ?? null,
@@ -941,22 +941,12 @@ const projectedRank = (
     const issue = key === undefined ? undefined : (cards.get(key) ?? identities.get(key))
     if (key !== undefined && issue !== undefined) named.set(rankRef(issue), key)
   }
-  const names = new Set(named.values())
   const ref = movingRef(moving)
-  const known = new Map<string, RankedKey>()
-  const add = (at: string, key: string, plan: CardPlan | null) => {
-    if (plan === null || at === ref) return
-    const id = JSON.stringify([at, plan.rank])
-    const had = known.get(id)
-    if (had === undefined || (names.has(key) && !names.has(had.key))) {
-      known.set(id, { key, rank: plan.rank })
-    }
-  }
-  for (const [at, { key, plan }] of plans) add(at, named.get(at) ?? key, plan)
-  for (const each of kept.values()) {
-    for (const [key, copy] of each) add(rankRef(copy), key, copy.plan)
-  }
-  return optimisticRank(rankOrder([...known.values()]), { ...place, current })
+  const ranked = [...plans].flatMap(
+    ([at, { key, plan }]): Array<RankedKey> =>
+      plan === null || at === ref ? [] : [{ key: named.get(at) ?? key, rank: plan.rank }],
+  )
+  return optimisticRank(rankOrder(ranked), { ...place, current })
 }
 
 /**
@@ -966,14 +956,18 @@ const projectedRank = (
 type PlannedAs = { readonly key: string; readonly plan: CardPlan | null }
 
 /**
- * Every plan the client knows, one per issue by its identity (`rankRef`), the first source's of
- * each: an issue the views show (`shown`), under the key it shows under; then a write's copy of an
- * issue it was dropped beside, the newest of each key first (`kept`, `keptBy`), whether or not the
- * drop may still name it (`renamedFrom`, `keptGone`, `accessLost`); then a plan a read lists or the
- * server answered this session that none of those has (`newestPlans`), as of an issue under no
- * key now, under the issue's identity, which names no card. The server ranks among every plan of
- * the organization, whatever name its issue has and whether a drop may name it, so an issue that
- * loses its name, as once another repository took it, keeps its rank (`projectedRank`).
+ * Every plan the client knows, one per issue by its identity (`rankRef`): of all its sources, the
+ * plan of the highest revision (`laterPlan`), as `keepNewestPlans` keeps it, the first source's
+ * of one revision, since the server keeps one plan per issue and no statement lowers its revision.
+ * The sources are an issue the views show (`shown`); a write's copy of an issue it was dropped
+ * beside, the newest of each key first (`kept`, `keptBy`), whether or not the drop may still name
+ * it (`renamedFrom`, `keptGone`, `accessLost`); and a plan a read lists or the server answered this
+ * session (`newestPlans`), also of an issue under no key now. The issue keeps the key of its first
+ * source, which names it in the order of plans: the key it shows under, else a copy's, else its
+ * identity, which names no card. A drop's copy stays as the drop saw it (`Projecting.kept`), which
+ * names its neighbours. The server ranks among every plan of the organization, whatever name its
+ * issue has and whether a drop may name it, so an issue that loses its name, as once another
+ * repository took it, keeps its rank (`projectedRank`).
  */
 const everyPlan = (
   shown: ReadonlyMap<string, SeenCard>,
@@ -982,30 +976,35 @@ const everyPlan = (
   newestPlanned: ReadonlyMap<string, CardPlan | null>,
 ) => {
   const plans = new Map<string, PlannedAs>()
-  const take = (key: string, { data }: SeenCard) => {
-    if (!plans.has(rankRef(data))) plans.set(rankRef(data), { key, plan: data.plan })
+  const take = (ref: string, key: string, plan: CardPlan | null) => {
+    const known = plans.get(ref)
+    if (known === undefined) plans.set(ref, { key, plan })
+    else if (laterPlan(plan, known.plan)) plans.set(ref, { key: known.key, plan })
   }
-  for (const [key, seen] of shown) take(key, seen)
-  for (const [key, seen] of kept) take(key, seen)
-  for (const copies of keptBy.values()) for (const [key, seen] of copies) take(key, seen)
-  for (const [id, plan] of newestPlanned) if (!plans.has(id)) plans.set(id, { key: id, plan })
+  const takeCard = (key: string, { data }: SeenCard) => take(rankRef(data), key, data.plan)
+  for (const [key, seen] of shown) takeCard(key, seen)
+  for (const [key, seen] of kept) takeCard(key, seen)
+  for (const copies of keptBy.values()) for (const [key, seen] of copies) takeCard(key, seen)
+  for (const [id, plan] of newestPlanned) take(id, id, plan)
   return plans
 }
 
 type Projecting = {
   /**
    * Each issue's plan as the writes so far leave it, by `rankRef`, whatever name a read, a write, or
-   * a drop's copy has it under, or whether any page shows it or a drop may still name it
-   * (`everyPlan`): a write that plans the issue under one name, as before its repository was
-   * renamed, gives the plan a write under another name ranks around and keeps, as the server keeps
-   * one plan per issue, and an issue that lost its name to another repository keeps its rank.
+   * a drop's copy has it under, or whether any page shows it or a drop may still name it: the
+   * highest revision the client knows (`everyPlan`), then each write's. A write that plans the
+   * issue under one name, as before its repository was renamed, gives the plan a write under
+   * another name ranks around and keeps, as the server keeps one plan per issue, and an issue that
+   * lost its name to another repository keeps its rank.
    */
   readonly plans: Map<string, PlannedAs>
   /** Every issue that shows, as the writes so far leave it. */
   readonly cards: Map<string, ShownCard>
   /**
    * The issues each write was dropped beside as it kept them (`keptNeighbours`), as the writes so
-   * far leave them, which show nowhere.
+   * far leave them, which show nowhere: which issue and list the drop names (`neighbourOf`), never
+   * the plan an issue has now (`plans`), which may be newer than the drop's copy.
    */
   readonly kept: ReadonlyMap<OrgWrite, Map<string, BoardCard>>
   /**
@@ -1045,9 +1044,9 @@ type Projecting = {
   /**
    * Each issue with a plan so far, by `rankRef`, whatever name a board, plan, or write's kept
    * neighbour shows it under, or whether any does, with the write so far that gave it the rank it
-   * has, or null when a read or an answer of the server's did: each issue with a plan the client
-   * knows (`everyPlan`), any write's kept neighbour too, whether or not the drop may still name it,
-   * and each the server answered with one this session, also once no read lists it
+   * has, or null when a read or an answer of the server's did: each issue with a plan in `plans`
+   * (`everyPlan`), which has any write's kept neighbour with one too, whether or not the drop may
+   * still name it, and each the server answered with one this session, also once no read lists it
    * (`OrgReads.known`). A write that shows and ranks the issue gives it its rank (`givesRank`),
    * and so does each that will be sent and gives an issue without one its first plan
    * (`plannedBy`), whether or not the projection could show it; any other leaves the rank to the
@@ -1420,7 +1419,9 @@ const plannedBy = (write: OrgWrite) => {
  * chosen epic, or for an issue without a plan, a plan in the backlog ranked after every plan the
  * client knows, as the server ranks it after every plan of the organization. It shows where a page
  * shows the issue (`writtenShown`); one that no page shows still keeps that plan, which later writes
- * rank around and keep. Clearing the field of an issue without a plan changes nothing.
+ * rank around and keep. A drop's copy that saw the issue without a plan takes that one plan too,
+ * whatever list another drop's copy saw the issue in. Clearing the field of an issue without a plan
+ * changes nothing.
  */
 const projectField = (projecting: Projecting, write: FieldWrite): boolean => {
   const { plans } = projecting
@@ -1431,38 +1432,32 @@ const projectField = (projecting: Projecting, write: FieldWrite): boolean => {
   const plan = plans.get(ref)?.plan ?? null
   const value = fieldValue(write)
   if (plan === null && value === null) return false
-  const withField = (on: CardPlan | null, at: string): CardPlan => ({
-    rank: at,
-    ...planList(on),
-    points: write._tag === "Points" ? write.points : (on?.points ?? null),
-    epic: write._tag === "Epic" ? write.epic : (on?.epic ?? null),
-    revision: (on?.revision ?? 0) + 1,
-  })
-  // A copy without a plan gets the issue's first one, whatever another copy says: in the backlog,
-  // after every plan the client knows.
-  const firstRank = projectedRank(projecting, write, NOWHERE, null)
-  const first = value === null || firstRank === undefined ? undefined : withField(null, firstRank)
-  const rank = plan === null ? firstRank : projectedRank(projecting, write, NOWHERE)
-  if (rank !== undefined) {
-    const fields = withField(plan, rank)
-    if (card !== undefined) {
-      placePlan(projecting, card, fields, write, givesRank(projecting, write, NOWHERE), false)
-    } else {
-      // It shows nowhere still; later writes rank around its plan.
-      plans.set(ref, { key: write.key, plan: fields })
-    }
+  // The issue keeps its rank, or without a plan gets its first, after every plan the client knows.
+  const rank = projectedRank(projecting, write, NOWHERE)
+  if (rank === undefined) return false
+  const fields: CardPlan = {
+    rank,
+    ...planList(plan),
+    points: write._tag === "Points" ? write.points : (plan?.points ?? null),
+    epic: write._tag === "Epic" ? write.epic : (plan?.epic ?? null),
+    revision: (plan?.revision ?? 0) + 1,
   }
-  const placed = card !== undefined && rank !== undefined
-  if (first === undefined) return placed
-  // A copy with a plan stays in its list at its rank.
+  if (card !== undefined) {
+    placePlan(projecting, card, fields, write, givesRank(projecting, write, NOWHERE), false)
+  } else {
+    // It shows nowhere still; later writes rank around its plan.
+    plans.set(ref, { key: write.key, plan: fields })
+  }
+  // A drop's copy that saw the issue without a plan finds it where the issue's one plan is now, as
+  // the server does; a copy with a plan stays in its list at its rank.
   for (const each of projecting.kept.values()) {
     for (const [at, keptCard] of each) {
       if (keptCard.plan === null && sameIssue(keptCard, write)) {
-        each.set(at, { ...keptCard, plan: first })
+        each.set(at, { ...keptCard, plan: fields })
       }
     }
   }
-  return placed
+  return card !== undefined
 }
 
 /**
@@ -1834,14 +1829,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     showing,
     ending,
     identities,
-    rankedBy: new Map<string, OrgWrite | null>([
-      ...[...plans].flatMap(([ref, { plan }]) => (plan === null ? [] : [[ref, null] as const])),
-      ...[...keptBy.values()]
-        .flatMap((copies) => [...copies.values()])
-        .filter(({ data }) => data.plan !== null)
-        .map(({ data }) => [identityOf(data), null] as const),
-      ...[...reads.known.keys()].map((id) => [id, null] as const),
-    ]),
+    rankedBy: new Map<string, OrgWrite | null>(
+      [...plans].flatMap(([ref, { plan }]) => (plan === null ? [] : [[ref, null] as const])),
+    ),
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }

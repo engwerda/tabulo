@@ -2968,6 +2968,194 @@ describe("a write on its way that names its issue by a name its repository no lo
   )
 })
 
+describe("a drop's copy of an issue older than the plan the page knows of it", () => {
+  const rankOf = (plan: Plan | ShownPlan | undefined, key: string) =>
+    plan?.items.find((item) => item.key === key)?.plan?.rank
+  /** The keys of the plans of `server` that sort below `rank`, but `key`'s own. */
+  const below = (server: Plan, key: string, rank: string | undefined) =>
+    server.items
+      .filter((item) => item.key !== key && item.plan !== null)
+      .filter((item) => rank !== undefined && (item.plan?.rank ?? "") < rank)
+      .map((item) => short(item.key))
+
+  it("ranks an estimate of the issue that took its name after the newer plan, as the server does", async () => {
+    const { client, seed, forgejo, boardOver } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+      repo("next", NEXT, [issue("next", 9)]),
+    ])
+    await seed(API, 1, "a1")
+    await seed(WEB, 9, "a3")
+    const shown = () => client.views().plans.get("default")
+    expect(backlogOf(await client.readPlan("default"))).toEqual(["api#1", "web#9"])
+    // Offline, on the Plan page, ada drops api#2 between api#1 and web#9, which the drop keeps at
+    // a3.
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+    })
+    // Someone moves web#9 to a9, and the page reads the plan at that newer revision.
+    await seed(WEB, 9, "a9")
+    expect(rankOf(await client.readPlan("default"), "acme/web#9")).toBe("a9")
+    // web is renamed legacy, which the board does not read, and next takes the name web; the
+    // plan's next read replaces that one and lists next's issue as web#9, New, so only the drop's
+    // copy at a3 and the session's newest plans, at a9, have web's issue.
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const replaced = await client.readPlan("default")
+    expect(replaced.items.find((item) => item.key === "acme/web#9")).toMatchObject({
+      repoId: NEXT,
+      plan: null,
+    })
+    expect(replaced.items.filter((item) => item.repoId === WEB)).toEqual([])
+    // ada estimates the replacement, which the server plans after every plan of the organization.
+    client.estimate("default", "acme/web#9", 3)
+    expect(backlogOf(shown())).toEqual(["api#1", "web#9"])
+    const projected = rankOf(shown(), "acme/web#9")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "neighbour_moved" },
+    })
+    expect(await client.step()).toMatchObject(fulfilled)
+    const server = await client.fetchPlan(await boardOver("All", ["api", "legacy", "web"]))
+    expect(rankOf(server, "acme/legacy#9")).toBe("a9")
+    const saved = rankOf(server, "acme/web#9")
+    expect(below(server, "acme/web#9", saved)).toEqual(["api#1", "legacy#9"])
+    expect(below(server, "acme/web#9", projected)).toEqual(below(server, "acme/web#9", saved))
+  })
+
+  it("puts a drop at the end of a list after an issue that took the copy's rank since, as the server does", async () => {
+    const { client, seed, ok, boardOver } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+    ])
+    await seed(API, 1, "a1")
+    await seed(WEB, 9, "a3")
+    const shown = () => client.views().plans.get("default")
+    const read = await client.readPlan("default")
+    expect(backlogOf(read)).toEqual(["api#1", "web#9"])
+    // Offline, on the Plan page, ada drops api#2 between api#1 and web#9, which the drop keeps at
+    // a3.
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+    })
+    // Someone moves web#9 to a9 and api#3 to a3, and the page reads the plan.
+    await seed(WEB, 9, "a9")
+    await seed(API, 3, "a3")
+    expect(backlogOf(await client.readPlan("default"))).toEqual(["api#1", "api#3", "web#9"])
+    expect(backlogOf(shown())).toEqual(["api#1", "api#2", "api#3", "web#9"])
+    // Someone takes web off the board, and the page reads the plan again, which lists no issue of
+    // web: the drop keeps web#9 as it saw it, at a3, though the page knows it at a9.
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: read.board.version,
+      name: read.board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan("default")
+    expect(backlogOf(shown())).toEqual(["api#1", "api#2", "api#3"])
+    // ada drags the New api#4 to the bottom of the backlog: the server puts it after api#3, before
+    // web#9 at a9, the next plan of the organization.
+    client.place("default", { key: "acme/api#4", toSprint: null, target: BOTTOM_END })
+    expect(backlogOf(shown())).toEqual(["api#1", "api#2", "api#3", "api#4"])
+    const projected = rankOf(shown(), "acme/api#4")
+
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlogOf(shown()))
+    const server = await client.fetchPlan(await boardOver("All", ["api", "web"]))
+    const saved = rankOf(server, "acme/api#4")
+    expect(below(server, "acme/api#4", saved)).toEqual(["api#1", "api#2", "api#3"])
+    expect(below(server, "acme/api#4", projected)).toEqual(below(server, "acme/api#4", saved))
+  })
+
+  it("shows nowhere a drop into the backlog beside an issue an estimate on its way was to plan, once the page knows someone put the issue in a sprint, as the server refuses it", async () => {
+    const { client, seed, ok, boardOver } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+    ])
+    await seed(API, 1, "a1")
+    const { sprint } = (await ok("/api/sprints", {
+      org: "acme",
+      board: "default",
+      ...FIELDS,
+    })) as unknown as { sprint: Sprint }
+    const shown = () => client.views().plans.get("default")
+    const read = await client.readPlan("default")
+    expect(backlogOf(read)).toEqual(["api#1"])
+    // Offline, on the Plan page, ada estimates the New web#9, which the server plans after every
+    // other, and drops api#2 between api#1 and web#9, which the drop keeps New, as the read had it.
+    const estimate = client.estimate("default", "acme/web#9", 3)
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
+    })
+    expect(backlogOf(shown())).toEqual(["api#1", "api#2", "web#9"])
+    // Someone puts web#9 in the sprint, and the page reads the plan; then someone takes web off the
+    // board, and the page reads it again, which lists no issue of web.
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "web",
+      number: 9,
+      repoId: WEB,
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: sprint.id,
+      place: BOTTOM_END,
+    })
+    const inSprint = await client.readPlan("default")
+    expect(inSprint.items.find((item) => item.key === "acme/web#9")?.plan?.sprint).toBe(sprint.id)
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: read.board.version,
+      name: read.board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan("default")
+    // The server keeps web#9's one plan, in the sprint, and the estimate only sets its points, so
+    // the drop into the backlog beside it shows nowhere.
+    const views = client.views()
+    expect(backlogOf(views.plans.get("default"))).toEqual(["api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+    expect(views.movesNone.has(estimate)).toBe(true)
+
+    expect(await client.settle()).toMatchObject([
+      fulfilled,
+      { status: "rejected", reason: { code: "neighbour_moved" } },
+    ])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlogOf(shown()))
+    const server = await client.fetchPlan(await boardOver("All", ["api", "web"]))
+    expect(server.items.find((item) => item.key === "acme/web#9")?.plan).toMatchObject({
+      sprint: sprint.id,
+      points: 3,
+    })
+  })
+})
+
 describe("Undo of a move", () => {
   const setUp = async () => {
     const all = await session([

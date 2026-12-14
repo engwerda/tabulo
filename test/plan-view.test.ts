@@ -2279,10 +2279,12 @@ describe("a drop beside an issue that no read lists any more", () => {
   }
 
   for (const nextNew of [false, true]) {
-    it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
-      // The first drop saw web#9 in New, and put api#2 after web#9, which the estimate ranks in the
-      // backlog: before api#5, which the next estimate ranks there, or else after api#1. The second
-      // drop saw web#9 in Sprint 7 since. No read lists web#9.
+    it(`shows nowhere a drop into the backlog beside an issue its copy saw New, once another drop's newer copy has the issue in a sprint, which an estimate leaves it in${nextNew ? ", and ranks the next New issue an estimate plans after every plan" : ""}`, () => {
+      // The first drop saw web#9 in New, and put api#2 in the backlog beside it: before api#5, which
+      // the next estimate ranks there, or else after api#1. The second drop saw web#9 in Sprint 7
+      // since, so the issue has a plan there, which the estimate keeps, as the server keeps one plan
+      // per issue and deletes none: it refuses the first drop (neighbour_moved), and api#2 stays in
+      // Sprint 7. No read lists web#9.
       const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
       const next = madeEstimate(itemEstimate("acme", item(5, null), 3))
       const first = madePlacement(
@@ -2346,10 +2348,11 @@ describe("a drop beside an issue that no read lists any more", () => {
       )
 
       expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual(
-        nextNew ? ["acme/api#1", "acme/api#2", "acme/api#5"] : ["acme/api#1", "acme/api#2"],
+        nextNew ? ["acme/api#1", "acme/api#5"] : ["acme/api#1"],
       )
-      expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#4"])
-      expect(views.placedBy.get("acme/api#2")?.rank).toBe(first)
+      expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#3", "acme/api#4"])
+      expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
     })
   }
 

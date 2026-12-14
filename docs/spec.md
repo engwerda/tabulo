@@ -1334,8 +1334,9 @@ as those reads have it, or nowhere when none lists it. Each drop's copies place 
 so one drop's copy never moves another, a close on its way moves a copy as it moves the issue, by
 the copy's own state and name, never by another repository's issue an older read lists under its
 key, an estimate or epic choice leaves a copy in its list or gives a copy
-without a plan the issue's first one, in the backlog, whatever another drop's copy says, though no
-read lists the issue, a board move of the issue gives a copy its column, state, and rank and leaves
+without a plan the one plan it gives the issue, though no read lists the issue: the issue's plan
+of the highest revision the page knows, in its list, or for an issue without one its first, in the
+backlog, whatever list another drop's copy saw it in, a board move of the issue gives a copy its column, state, and rank and leaves
 it in its own sprint, and the server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. Each of these finds a copy by the issue's repository id and number, and a
@@ -1358,9 +1359,12 @@ the drop's copy came from came, since one on its way with that read may have rea
 first: it leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when
 it lists no issue of that repository id and number, under whatever name. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another
-repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
-drop's copies' included, each issue once at each rank whatever name a copy has it under, and
-whatever name the issue is under now, or whether any page shows it or a drop may still name it: an
+repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, one per
+issue, of the highest revision any read, answer, or drop's copy has of it, as the server keeps one
+plan per issue and never lowers its revision. A drop's copy says which issue, in which list, the
+drop names beside it, never the rank the issue has now, so a copy older than the plan the page knows
+of the issue counts only in that plan's place. Each issue counts so whatever name it is under now,
+or whether any page shows it or a drop may still name it: an
 issue whose repository was renamed away, as once another repository took its name, keeps the rank
 the server keeps of it, as a read listed it, a drop kept it beside it, or an answer named it this
 session, so an estimate of the issue that took the name ranks after it as the server does. The page
