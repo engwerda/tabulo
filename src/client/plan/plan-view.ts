@@ -26,7 +26,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
-import { failedRequestAs, type ReadTimes, RequestFailed } from "../api.ts"
+import { mayHaveSaved, type ReadTimes, RequestFailed } from "../api.ts"
 import {
   boardWriteKey,
   everyBoardQueryKey,
@@ -1078,7 +1078,7 @@ export type SprintChange = Exclude<SprintWrite, SprintEnd>
 
 /**
  * Whether a read of the plan made after a sprint write failed without saying it was not saved
- * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
+ * (`mayHaveSaved`) shows that the server saved it: it lists a sprint the add was saved as
  * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
  * active, or the changed one with the change's name and days at a later version than the change
  * named. A deletion or close takes the board's history too (`sprintEndAsRead`).
@@ -1089,7 +1089,7 @@ export const savedAsRead = (
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
 ) => {
-  if (failedRequestAs(error) !== "unknown") return false
+  if (!mayHaveSaved(error)) return false
   if (write._tag === "SprintCreate") return addedAs(sprints, write, taken) !== undefined
   const read = sprints.find((sprint) => sprint.id === write.sprint)
   switch (write._tag) {
@@ -1258,12 +1258,12 @@ export const sprintClosedNotice = (
 }
 
 /**
- * The add `write` was, when its failure says nothing of how it went (`failedRequestAs`), as offline
+ * The add `write` was, when its failure says nothing of how it went (`mayHaveSaved`), as offline
  * or on an error of 500 and above: the server may have saved it and lost its answer, so the page
  * cannot tell whether the sprint exists.
  */
 export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate | undefined =>
-  write._tag === "SprintCreate" && failedRequestAs(error) === "unknown" ? write : undefined
+  write._tag === "SprintCreate" && mayHaveSaved(error) ? write : undefined
 
 /** What a sprint write did, as its notices name it. */
 const sprintVerb = (write: SprintWrite) => {
@@ -1284,8 +1284,10 @@ const sprintVerb = (write: SprintWrite) => {
 /**
  * What the plan says about a sprint write that ended without being saved, naming the sprint as the
  * page showed it when the member made the write (`name`). None offers Retry. The server refuses a
- * write it refused once again. A write that failed any other way may have been saved with its
- * answer lost (`failedRequestAs`), and sending it again could make a second sprint or undo another
+ * write it refused once again, and one the page did not send, at a version it knew the server
+ * passed (`SprintVersionPassed`), says so in its own words. A write that failed any other way may
+ * have been saved with its
+ * answer lost (`mayHaveSaved`), and sending it again could make a second sprint or undo another
  * member's change since, so its notice says it could not be confirmed, and the plan, which reads
  * itself again as the write ends, shows how it went. When the plan lists a sprint with an add's
  * name and days that another add of the member's was saved as (`another`, `listedForAnotherAdd`),
@@ -1300,7 +1302,7 @@ export const sprintFailedNotice = (
 ): SprintNotice => {
   const key = `sprint:${write.sprint}`
   const { doing, done } = sprintVerb(write)
-  if (failedRequestAs(error) === "unknown") {
+  if (mayHaveSaved(error)) {
     if (write._tag === "SprintCreate" && another) {
       return {
         tone: "warning",

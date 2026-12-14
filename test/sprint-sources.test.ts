@@ -20,15 +20,17 @@ import { clearPlanTables, stay } from "./plan-session.ts"
 
 /**
  * What a source can say of a sprint it names: that it is open on its board (`open`); that it
- * started (`started`); that it is planned, so it was answered before the sprint started, and once
- * the page knows by any source that it started, the source's record of it is behind the server's
- * and every sprint the source names active beside it ended (`planned`); that it is its board's
- * active sprint, so every other the page knew started before the source was sent ended (`active`);
- * that it lists every open sprint of the board, so every other the page knew of before it was sent
- * ended (`every`); that it ended (`ended`); and its whole record at a version (`record`), which
- * every reader takes once it is the newest the session knows.
+ * started (`started`), as one that closed did, since only an active sprint closes; that it is
+ * planned, so it was answered before the sprint started, and once the page knows by any source that
+ * it started, the source's record of it is behind the server's and every sprint the source names
+ * active beside it ended (`planned`); that it is its board's active sprint, so every other the page
+ * knew started before the source was sent ended (`active`); that its board has none active, so
+ * every sprint the page knew started before the source was sent ended (`none`); that it lists every
+ * open sprint of the board, so every other the page knew of before it was sent ended (`every`);
+ * that it ended (`ended`); and its whole record at a version (`record`), which every reader takes
+ * once it is the newest the session knows.
  */
-type Fact = "open" | "started" | "planned" | "active" | "every" | "ended" | "record"
+type Fact = "open" | "started" | "planned" | "active" | "none" | "every" | "ended" | "record"
 
 /** A plan names the sprint its issue is in, but not the sprint's board. */
 const NO_BOARD = "an issue's plan, which names no board"
@@ -38,29 +40,31 @@ const PART = "a part of the answers"
 /** Each field of an answer that names a sprint, by path, and what it says of the sprints it names. */
 const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> = {
   // The board's active sprint, or that it has none; never a planned one.
-  "Board.sprint": ["open", "started", "active", "record"],
+  "Board.sprint": ["open", "started", "active", "none", "record"],
   "Board.cards[].plan.sprint": NO_BOARD,
   // Every open sprint of the board, of one statement, and its active one or that it has none.
-  "Plan.sprints": ["open", "started", "planned", "active", "every", "record"],
+  "Plan.sprints": ["open", "started", "planned", "active", "none", "every", "record"],
   "Plan.items[].plan.sprint": NO_BOARD,
   // Other boards' open sprints that its issues are in, each on its own board, of one statement:
   // never every one of a board, nor that one has none active, but its active one when it names one
   // so. No days or version, so no record.
   "Plan.otherSprints": ["open", "started", "planned", "active"],
-  "BoardSprintList.sprints": ["open", "started", "planned", "active", "every", "record"],
-  "BoardSprintList.closed[]": ["ended", "record"],
+  "BoardSprintList.sprints": ["open", "started", "planned", "active", "none", "every", "record"],
+  // A sprint closes only while active (`sprint-close-2.sql`), so a closed one started.
+  "BoardSprintList.closed[]": ["started", "ended", "record"],
   // A sprint write's answer: the sprint as saved, its board's active sprint once it is active.
   "SprintResult.sprint": ["open", "started", "planned", "active", "record"],
   "SprintDeleted.returned[].plan.sprint": NO_BOARD,
-  // A saved close. No reader takes an ended sprint's record.
-  "CloseSprintResult.sprint": ["ended"],
+  // A saved close, of a sprint that was active. No reader takes an ended sprint's record.
+  "CloseSprintResult.sprint": ["started", "ended"],
   "CloseSprintResult.moved[].plan.sprint": NO_BOARD,
   // The sprint a new issue joined and its state as the write of its plan read it, and the board's
-  // active sprint then, of one batch; null says nothing, since no write of the plan may have
+  // active sprint then, of one batch (`PlanStore.create`); null says the board had none once the
+  // plan was saved (`orderSaved`), and nothing otherwise, since no write of the plan may have
   // answered.
   "CreateCardResult.card.plan.sprint": ["open", "started", "planned", "active"],
   "CreateCardResult.sprintState": ["open", "started", "planned", "active"],
-  "CreateCardResult.activeSprint": ["open", "started", "active"],
+  "CreateCardResult.activeSprint": ["open", "started", "active", "none"],
   "MoveCardResult.card.plan.sprint": NO_BOARD,
   "CardUpdateResult.card.plan.sprint": NO_BOARD,
   "PlanResult.plan.sprint": NO_BOARD,
@@ -70,6 +74,20 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
   "PlanItem.plan.sprint": PART,
   "MovedIssue.plan.sprint": PART,
   "InList.sprint": PART,
+}
+
+/**
+ * Each refusal of a write that names a sprint, by the write and the answer's status and code
+ * (`errorResponse`), and what it says of that sprint, or why it tells nothing of a board's sprints.
+ * A sprint closes only while active, so one that closed started; one that is gone was deleted,
+ * started or not.
+ */
+const REFUSED: Record<string, ReadonlyArray<Fact> | string> = {
+  "placement 409 sprint_closed": ["started", "ended"],
+  "placement 409 sprint_not_found": ["ended"],
+  "placement 400 sprint_full": "open, as the plan the placement was made on listed it",
+  "sprint write 404 sprint_not_found": ["ended"],
+  "board deletion 409 board_has_sprints": "a planned or active sprint of the board, by no id",
 }
 
 /** Whether `ast` is a sprint as an answer names it: a record with a sprint's state. */
@@ -253,6 +271,9 @@ const inFacts = (client: OrgClient, board: string, id: number) => {
 const OPEN = { started: null, ended: false }
 const STARTED = { started: expect.any(Number), ended: false }
 const ENDED = { ended: true }
+const CLOSED = { started: expect.any(Number), ended: true }
+const GONE = { started: null, ended: true }
+const BOTTOM = { _tag: "End", end: "bottom" } as const
 const fulfilled = { status: "fulfilled" }
 
 type Read = (client: OrgClient) => Promise<unknown>
@@ -291,6 +312,21 @@ const replacesBy =
     await read(client)
     expect(known(client, "default", s.id)).toMatchObject(ENDED)
     expect(inFacts(client, "default", s.id).ended).toBe(true)
+  }
+
+/**
+ * The board's read shows `s` active; someone closes it, and `read` shows the board with no active
+ * sprint, so `s` ended.
+ */
+const noneBy =
+  (read: Read) =>
+  async ({ client, s, start, close }: Setting) => {
+    const active = await start(s)
+    await client.readBoard("default")
+    await close(active)
+    await read(client)
+    expect(known(client, "default", s.id)).toMatchObject(ENDED)
+    expect(inFacts(client, "default", s.id)).toMatchObject({ active: undefined, ended: true })
   }
 
 /** The plan's read lists `s`; someone deletes it, and `read` lists it no more, so it ended. */
@@ -335,6 +371,49 @@ const outlivedBy =
   }
 
 /**
+ * The plan's read lists the default board's sprint `a` active and `s` planned. Someone deletes `a`,
+ * then starts `s` and closes it; `ended` is a source sent since that says `s` closed. It says `s`
+ * started too, so `a` ended, as the plan listed `s` planned beside it, though no read since names
+ * `a`.
+ */
+const closedAfter =
+  (ended: (client: OrgClient, s: Sprint) => Promise<void>) =>
+  async ({ client, s, sprint, start, remove, close }: Setting) => {
+    const a = await start(await sprint("default"))
+    await client.readPlan("default")
+    await remove(a)
+    await close(await start(s))
+    await ended(client, s)
+    expect(known(client, "default", s.id)).toMatchObject(CLOSED)
+    expect(known(client, "default", a.id)).toMatchObject(ENDED)
+    expect(inFacts(client, "default", a.id)).toMatchObject({ active: undefined, ended: true })
+  }
+
+/** The member's placement of api#2 into `s`, which the server refuses as closed. */
+const placementRefusedClosed = closedAfter(async (client, s) => {
+  client.place("default", { key: "acme/api#2", toSprint: s.id, target: BOTTOM })
+  expect(await client.step()).toMatchObject({
+    status: "rejected",
+    reason: { status: 409, code: "sprint_closed" },
+  })
+})
+
+/**
+ * The plan's read lists `s` planned; the member puts api#2 in it, someone deletes it, and the
+ * server refuses the placement as gone, which says nothing of whether `s` started.
+ */
+const placementRefusedGone = async ({ client, s, remove }: Setting) => {
+  await client.readPlan("default")
+  client.place("default", { key: "acme/api#2", toSprint: s.id, target: BOTTOM })
+  await remove(s)
+  expect(await client.step()).toMatchObject({
+    status: "rejected",
+    reason: { status: 409, code: "sprint_not_found" },
+  })
+  expect(known(client, "default", s.id)).toMatchObject(GONE)
+}
+
+/**
  * Each fact each field says, by path, and a scenario that shows the store takes it; a record, as
  * the newest version the session knows, also in the facts every reader takes.
  */
@@ -343,6 +422,7 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
     open: startsBy(boardRead),
     started: startsBy(boardRead),
     active: replacesBy(boardRead),
+    none: noneBy(boardRead),
     // The plan read lists `s` active; someone moves its days, and the board's read shows that.
     record: async ({ client, s, start, moveOn }) => {
       const active = await start(s)
@@ -359,6 +439,7 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
     started: startsBy(planRead),
     planned: outlivedBy(planRead),
     active: replacesBy(planRead),
+    none: noneBy(planRead),
     every: leavesOutBy(planRead),
     // The board's read shows `s` active; someone moves its days, and the plan's read lists that.
     record: async ({ client, s, start, moveOn }) => {
@@ -433,6 +514,7 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
     started: startsBy(historyRead),
     planned: outlivedBy(historyRead),
     active: replacesBy(historyRead),
+    none: noneBy(historyRead),
     every: leavesOutBy(historyRead),
     // The plan's read lists `s` planned; someone moves its days, and History lists that.
     record: async ({ client, s, moveOn }) => {
@@ -445,6 +527,9 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
     },
   },
   "BoardSprintList.closed[]": {
+    started: closedAfter(async (client) => {
+      await client.readHistory("default")
+    }),
     ended: async ({ client, s, start, close }) => {
       await client.readPlan("default")
       await close(await start(s))
@@ -514,6 +599,14 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
     },
   },
   "CloseSprintResult.sprint": {
+    // Someone starts `s`, which the plan's read lists active; the member closes it.
+    started: async ({ client, s, start }) => {
+      await start(s)
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, { rollover: null })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(known(client, "default", s.id)).toMatchObject(CLOSED)
+    },
     ended: async ({ client, s }) => {
       await client.readPlan("default")
       client.changeSprint("default", s.id, "SprintStart")
@@ -521,6 +614,25 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
       client.changeSprint("default", s.id, { rollover: null })
       expect(await client.step()).toMatchObject(fulfilled)
       expect(known(client, "default", s.id)).toMatchObject(ENDED)
+    },
+  },
+  "placement 409 sprint_closed": {
+    started: placementRefusedClosed,
+    ended: placementRefusedClosed,
+  },
+  "placement 409 sprint_not_found": { ended: placementRefusedGone },
+  // The plan's read lists `s` planned; the member starts it, someone deletes it, and the server
+  // answers the start 404.
+  "sprint write 404 sprint_not_found": {
+    ended: async ({ client, s, remove }) => {
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, "SprintStart")
+      await remove(s)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: 404, code: "sprint_not_found" },
+      })
+      expect(known(client, "default", s.id)).toMatchObject(GONE)
     },
   },
 }
@@ -576,6 +688,24 @@ const createdPlanned = async ({ client, s, sprint, start, close, holdListing }: 
   expect(known(client, "default", other.id)).toMatchObject(ENDED)
 }
 
+/**
+ * The board's read shows `s` active; someone closes it, and the member adds an issue on the board,
+ * which joins `s` as the board shows it. The server saves its plan in the backlog, and the batch
+ * that saved it found the board with no active sprint, so `s` ended.
+ */
+const createdWithNone = async ({ client, s, start, close }: Setting) => {
+  const active = await start(s)
+  await client.readBoard("default")
+  await close(active)
+  client.create("default", { repo: "api", repoId: API, title: "New", column: "todo" })
+  expect(await client.step()).toMatchObject({
+    status: "fulfilled",
+    value: { orderSaved: true, sprintState: null, activeSprint: null },
+  })
+  expect(known(client, "default", s.id)).toMatchObject(ENDED)
+  expect(inFacts(client, "default", s.id)).toMatchObject({ active: undefined, ended: true })
+}
+
 for (const path of [
   "CreateCardResult.card.plan.sprint",
   "CreateCardResult.sprintState",
@@ -585,12 +715,14 @@ for (const path of [
     open: createdWith(false),
     started: createdWith(false),
     active: createdWith(true),
-    ...(path === "CreateCardResult.activeSprint" ? {} : { planned: createdPlanned }),
+    ...(path === "CreateCardResult.activeSprint"
+      ? { none: createdWithNone }
+      : { planned: createdPlanned }),
   }
 }
 
 describe("the session's store of each board's sprints", () => {
-  const claims = Object.entries(SAYS).flatMap(([path, says]) =>
+  const claims = Object.entries({ ...SAYS, ...REFUSED }).flatMap(([path, says]) =>
     typeof says === "string" ? [] : says.map((fact) => [path, fact] as const),
   )
 

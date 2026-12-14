@@ -26,6 +26,7 @@ import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "reac
 import { type BoardCard, type BoardColumn, sameIssue } from "../../shared/api.ts"
 import { cardMountKey, isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { useDragReport } from "../board/use-drag-report.ts"
+import type { SprintWait } from "../board/writes.ts"
 import type { ForgejoPage } from "../issue/preview.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
@@ -90,8 +91,8 @@ type PlanSectionsProps = {
   readonly today: string
   /** Issues whose placement the server has not confirmed yet. */
   readonly saving: ReadonlySet<string>
-  /** The sprints with a write on its way, which take no other until it ends. */
-  readonly sprintsSaving: ReadonlySet<number>
+  /** Why each sprint takes no write now, if it waits (`sprintWait`). */
+  readonly sprintWaitOf: (sprint: number) => SprintWait | undefined
   /** The issue a menu just moved, by `cardMountKey`, which shows where it went. */
   readonly landed: string | null
   /** The issue whose preview is open. */
@@ -176,7 +177,7 @@ export const PlanSections = ({
   lists,
   today,
   saving,
-  sprintsSaving,
+  sprintWaitOf,
   landed,
   selectedKey,
   actions,
@@ -575,9 +576,7 @@ export const PlanSections = ({
                 activeSprint={lists.active?.sprint ?? null}
                 today={today}
                 arrangeable={arrangeable}
-                saving={
-                  isNewSprint(sprintList.sprint.id) || sprintsSaving.has(sprintList.sprint.id)
-                }
+                waiting={sprintWaitOf(sprintList.sprint.id)}
                 over={over(list)}
                 actions={sprintActions}
               >

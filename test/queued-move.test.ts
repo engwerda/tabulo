@@ -33,6 +33,7 @@ import {
   NeighbourNotSaved,
   notSavedBeside,
   type PlaceWrite,
+  SprintVersionPassed,
   sendingFrom,
   undoMove,
 } from "../src/client/board/writes.ts"
@@ -1618,7 +1619,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   it.each(["Done", "the sprint"] as const)(
-    "is sent beside an issue at the bottom of %s once a reorder failed, and lands where the server puts it, when History lists the sprint moved past the issue's close since a start on its way named it, which the server refuses",
+    "is sent beside an issue at the bottom of %s once a reorder failed, and lands where the server puts it, when History lists the sprint moved past the issue's close since a start on its way named it, which is not sent, as the server would refuse it",
     async (list) => {
       const read = await readBeforeWindow()
       const { client, ok, other, sprint, version } = read
@@ -1643,11 +1644,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(shown).toEqual(SHOWN[list])
 
       expect(await client.refuse()).toMatchObject({ status: "rejected" })
-      expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: expect.any(SprintVersionPassed),
+      })
       expect(await client.step()).toMatchObject(fulfilled)
       expect(await client.step()).toMatchObject(fulfilled)
       expect(client.sent.map(({ path }) => path)).toEqual([
-        "/api/sprints/start",
         list === "Done" ? "/api/board/move" : "/api/plan/place",
         list === "Done" ? "/api/board/move" : "/api/plan/place",
       ])

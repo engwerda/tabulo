@@ -5,10 +5,10 @@ import {
   closeSprint,
   createSprint,
   deleteSprint,
-  failedRequestAs,
   fetchBoard,
   fetchPlan,
   fetchSprints,
+  mayHaveSaved,
   startSprint,
   updateSprint,
 } from "../api.ts"
@@ -21,7 +21,9 @@ import {
   type SprintEnd,
   type SprintEnded,
   type SprintFields,
+  type SprintWait,
   type SprintWrite,
+  sprintWait,
 } from "../board/writes.ts"
 import { useToast } from "../ui/toast.tsx"
 import { CloseSprintDialog } from "./CloseSprintDialog.tsx"
@@ -82,7 +84,7 @@ const addKey = (org: string, board: string) => `${org}/${board}`
 
 /**
  * By board, the notices of adds, saves, and starts that failed without saying whether they were
- * saved (`failedRequestAs`), each with its write, why it failed, and what dismisses it once a read
+ * saved (`mayHaveSaved`), each with its write, why it failed, and what dismisses it once a read
  * of the board's plan shows it saved (`settledAsRead`), or the member adds the same sprint again
  * (`addsAgain`). A notice outlives the add dialog's draft, which the member's next add or cancel
  * forgets.
@@ -160,6 +162,8 @@ export type SprintPage = {
   readonly lists: PlanLists | undefined
   /** The board changes on their way (`OrgQueue.changing`). */
   readonly changing: ReadonlyArray<BoardChange>
+  /** The sprints whose record the page shows is behind the server's (`OrgViews.behind`). */
+  readonly behind: ReadonlySet<number>
   /** The browser's date, which a new sprint's days start from. */
   readonly today: string
   readonly offlineNotice: (detail: string) => void
@@ -172,8 +176,9 @@ export type SprintPage = {
  * the sprint's menu after a start or a save, or the New sprint button after an add, goes to the
  * list below a deleted sprint, and to the list a closed sprint's unfinished issues went to. A
  * deletion or close whose answer was lost waits until the plan no longer lists the sprint and a
- * read of the board's history made since decides how it ended (`lostSprintEnds`). `dialogs`
- * renders the open dialog each time the page renders.
+ * read of the board's history made since decides how it ended (`lostSprintEnds`). A sprint takes
+ * no write while one of it is on its way or its record is behind the server's (`sprintWait`), and
+ * the close dialog leaves once it is. `dialogs` renders the open dialog each time the page renders.
  */
 export const useSprintWrites = (
   org: string,
@@ -181,13 +186,13 @@ export const useSprintWrites = (
   page: SprintPage,
 ): {
   readonly actions: SprintActions
-  /** The sprints with a write on its way, which take no other until it ends. */
-  readonly saving: ReadonlySet<number>
+  /** Why each sprint takes no write now, if it waits (`sprintWait`). */
+  readonly waitOf: (sprint: number) => SprintWait | undefined
   readonly dialogs: ReactNode
 } => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  const { read, plan, lists, changing, today, offlineNotice } = page
+  const { read, plan, lists, changing, behind, today, offlineNotice } = page
   const focusFallback = useFocusFallback()
   /** What the page says once reads decide how a deletion or close whose answer was lost went. */
   const tellEnded = (write: SprintEnd, outcome: SprintEndOutcome) =>
@@ -273,7 +278,7 @@ export const useSprintWrites = (
     onError: async (error, write) => {
       const name = sprintNames.get(write) ?? ""
       if (endsSprint(write)) {
-        if (failedRequestAs(error) !== "unknown") {
+        if (!mayHaveSaved(error)) {
           toast(sprintFailedNotice(error, write, name))
           return
         }
@@ -297,7 +302,7 @@ export const useSprintWrites = (
       const dismiss = toast(sprintFailedNotice(error, write, name, another))
       const add = unconfirmedAdd(error, write)
       if (add !== undefined) unconfirmedAdds.set(addKey(add.org, add.board), add)
-      if (failedRequestAs(error) === "unknown") {
+      if (mayHaveSaved(error)) {
         unconfirmedNotices.set(key, [
           ...(unconfirmedNotices.get(key) ?? []),
           { write, error, dismiss },
@@ -320,13 +325,14 @@ export const useSprintWrites = (
   const [closingSprint, setClosingSprint] = useState<Sprint | null>(null)
   /**
    * The active sprint the close dialog asks about, while the plan shows it as the member opened the
-   * dialog on it; a close of it at another version, or of a sprint no longer active, the server
-   * refuses.
+   * dialog on it and its record is the server's; a close of it at another version, or of a sprint
+   * no longer active, the server refuses.
    */
   const closing =
     closingSprint !== null &&
     lists?.active?.sprint.id === closingSprint.id &&
-    lists.active.sprint.version === closingSprint.version
+    lists.active.sprint.version === closingSprint.version &&
+    !behind.has(closingSprint.id)
       ? lists.active
       : undefined
   // The dialog leaves once the sprint changes, and focus goes to the sprint's menu, as it does
@@ -495,9 +501,7 @@ export const useSprintWrites = (
 
   return {
     actions,
-    saving: new Set(
-      changing.flatMap((change) => (change._tag === "Sprint" ? [change.write.sprint] : [])),
-    ),
+    waitOf: (sprint) => sprintWait(sprint, changing, behind),
     dialogs,
   }
 }

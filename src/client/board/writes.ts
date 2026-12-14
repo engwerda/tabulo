@@ -21,9 +21,10 @@ import {
   sameIssue,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
-import { failedRequestAs } from "../api.ts"
+import { mayHaveSaved, NotSent } from "../api.ts"
 import {
   type BacklogEnd,
+  isNewSprint,
   moveEnd,
   type PickedIssue,
   type Placement,
@@ -955,17 +956,6 @@ const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
 /**
- * Whether a failed placement, deletion, or close surely changed nothing: never sent (`NeighbourNotSaved`,
- * `NeighbourUnknown`), or refused below 500 (`failedRequestAs`). Any other failure may follow a
- * saved write. The one rule for a failed write's end (`endedAs`), its notice, and its Retry
- * (`placementOutcome`).
- */
-export const changedNothing = (error: Error) =>
-  error instanceof NeighbourNotSaved ||
-  error instanceof NeighbourUnknown ||
-  failedRequestAs(error) === "notSaved"
-
-/**
  * How the member's write `earlier`, a placement or a deletion or close of a sprint, ended for
  * `issue` as `queue` has it. A saved placement answered the issue's plan, and a saved deletion or
  * close each issue it moved that the member can read and the server checked, by its identity
@@ -974,7 +964,7 @@ export const changedNothing = (error: Error) =>
  * repository past the deletion's budget or off the close's board: its end for that issue is
  * unknown, as one's that may have been saved. A deletion or close the server refused because
  * someone else changed the sprint moved nothing. A write the client keeps no end of may have been
- * saved, and so may one that failed any other way than `changedNothing` says.
+ * saved, and so may one that failed and `mayHaveSaved` says may have been.
  */
 export const endedAs =
   ({ answers, failed, endings }: Pick<OrgQueue, "answers" | "failed" | "endings">) =>
@@ -985,7 +975,7 @@ export const endedAs =
         return "plan" in answer ? { _tag: "saved", list: planList(answer.plan) } : UNKNOWN
       }
       const error = failed.get(earlier)
-      return error !== undefined && changedNothing(error) ? NOT_SAVED : UNKNOWN
+      return error !== undefined && !mayHaveSaved(error) ? NOT_SAVED : UNKNOWN
     }
     const ended = endings.get(earlier)
     if (ended === undefined) return UNKNOWN
@@ -993,7 +983,7 @@ export const endedAs =
       const moved = movedBy(ended).find((each) => sameIssue(each, issue))
       return moved === undefined ? UNKNOWN : { _tag: "saved", list: planList(moved.plan) }
     }
-    return changedNothing(ended) ? NOT_SAVED : UNKNOWN
+    return mayHaveSaved(ended) ? UNKNOWN : NOT_SAVED
   }
 
 /**
@@ -1049,10 +1039,12 @@ export type SprintFields = Pick<Sprint, "name" | "startsOn" | "endsOn">
  * close.
  * Each names the board of the sprint, whose plan shows it, and a change names the version the
  * member saw, which the server compares: the page makes no write of a sprint while another of it
- * is on its way (`sprintSaving`), so the version is the one the server last answered. A new sprint
- * shows under an id below 0 (`isNewSprint`) until the server gives it one, and takes no write
- * until then. The server answers a stale version, a second active sprint of a board, or a sprint
- * that is gone with 409, which the page shows and never sends again.
+ * is on its way, nor while its record is behind the server's (`sprintWait`), so the version is the
+ * one the server last answered, and sends none at a version it knows the server passed
+ * (`SprintVersionPassed`). A new sprint shows under an id below 0 (`isNewSprint`) until the server
+ * gives it one, and takes no write until then. The server answers a stale version, a second active
+ * sprint of a board, or a sprint that is gone with 409, which the page shows and never sends
+ * again.
  */
 export type SprintWrite =
   | {
@@ -1168,9 +1160,41 @@ export const madeSprint = (
   }
 }
 
-/** Whether a write of the sprint `id` is on its way, so the page offers no other until it ends. */
-export const sprintSaving = (changing: ReadonlyArray<BoardChange>, id: number) =>
+/**
+ * Why a sprint takes no write the member makes now: one of it is on its way (`saving`), or the page
+ * reads it again (`reading`).
+ */
+export type SprintWait = "saving" | "reading"
+
+/**
+ * Why the page offers no write of the sprint `id` now (`SprintWait`), or undefined when it offers
+ * them: a new sprint until the server answers its add, and one with a write on its way among
+ * `changing`, wait for that write, so a change names the version the server last answered; one
+ * whose record the views show is behind the server's (`OrgViews.behind`) waits for a read that
+ * answers it as the server has it, since the server refuses a write at the version it shows.
+ */
+export const sprintWait = (
+  id: number,
+  changing: ReadonlyArray<BoardChange>,
+  behind: ReadonlySet<number>,
+): SprintWait | undefined =>
+  isNewSprint(id) ||
   changing.some((change) => change._tag === "Sprint" && change.write.sprint === id)
+    ? "saving"
+    : behind.has(id)
+      ? "reading"
+      : undefined
+
+/**
+ * A change of a sprint that was not sent because the page knew, when its turn came, that the
+ * server had passed the version it names (`versionPassed`), as after someone changed, started, or
+ * ended the sprint, so the server would refuse it.
+ */
+export class SprintVersionPassed extends NotSent {
+  constructor() {
+    super("Someone changed it meanwhile. The plan shows it as it is now.")
+  }
+}
 
 /**
  * An estimate on its way to the server, as the member set it in an issue's preview. It names no
@@ -1382,17 +1406,6 @@ export const notSavedBeside = ({ neighbour, outcome, end, own }: NeighbourNotSav
 }
 
 /**
- * Whether a write of the member's that failed with `error` may have been saved: it was sent, and
- * its answer does not say the server refused it (`failedRequestAs`). One not sent, beside a write
- * not saved or an issue never created, or after a move of its card not saved, was not.
- */
-export const mayHaveSaved = (error: Error) =>
-  !(error instanceof NeighbourNotSaved) &&
-  !(error instanceof NeighbourUnknown) &&
-  !(error instanceof MoveSkipped) &&
-  failedRequestAs(error) === "unknown"
-
-/**
  * Why `write` is not sent when its turn comes, or undefined when it is sent, from how the writes
  * made before it ended. A move made on the board is not sent after an earlier move of its card
  * failed, since the board showed the card where that move put it (`MoveSkipped`), naming one that
@@ -1443,7 +1456,7 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
  * id of: a new issue whose creation failed, which only a Retry of a write made beside it names
  * (`namedBetween`).
  */
-export class NeighbourUnknown extends Error {
+export class NeighbourUnknown extends NotSent {
   /** The key the neighbour showed under. */
   readonly key: string
 
@@ -1458,7 +1471,7 @@ export class NeighbourUnknown extends Error {
  * made before it, was not saved or could not be confirmed, or whose write to an end of a list came
  * after such a write, so the page may have shown that issue where it is not.
  */
-export class NeighbourNotSaved extends Error {
+export class NeighbourNotSaved extends NotSent {
   /**
    * The write that failed, could not be confirmed, or was saved without its place: the
    * neighbour's own, or with `end` one made before the neighbour's write to an end, which may be
@@ -1497,7 +1510,7 @@ export class NeighbourNotSaved extends Error {
  * after, was not saved or could not be confirmed. A move skipped in turn names the move that
  * failed first.
  */
-export class MoveSkipped extends Error {
+export class MoveSkipped extends NotSent {
   /** The earlier move that failed or could not be confirmed. */
   readonly after: MoveWrite
   /** How it failed: a refusal, a failure that leaves it unconfirmed, or why it was not sent. */

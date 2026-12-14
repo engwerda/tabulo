@@ -240,6 +240,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     plan: data,
     lists,
     changing: queue.changing,
+    behind: views.behind,
     today,
     offlineNotice,
   })
@@ -391,7 +392,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       activeSprint={lists.active?.sprint ?? null}
       today={today}
       arrangeable={data.viewerCanArrange}
-      saving={sprintPage.saving}
+      waitOf={sprintPage.waitOf}
       actions={sprintPage.actions}
     />
   )
@@ -573,7 +574,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                 lists={lists}
                 today={today}
                 saving={saving}
-                sprintsSaving={sprintPage.saving}
+                sprintWaitOf={sprintPage.waitOf}
                 landed={landed}
                 selectedKey={selectedKey}
                 actions={actions}

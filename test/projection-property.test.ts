@@ -36,7 +36,7 @@ import {
   type PlaceWrite,
   type SprintWrite,
   sentPlacement,
-  sprintSaving,
+  sprintWait,
   undoMove,
   writtenKey,
 } from "../src/client/board/writes.ts"
@@ -2316,7 +2316,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
             owners: NO_NAME_CLAIMS,
-            knownSprints: new Map(),
+            behind: new Set<number>(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
@@ -2325,7 +2325,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
             owners: NO_NAME_CLAIMS,
-            knownSprints: new Map(),
+            behind: new Set<number>(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),
@@ -2989,15 +2989,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   }
 
   /**
-   * The member adds a sprint to the plan of `board`, or changes one the server has saved and no
-   * write of which is on its way: redates or starts it, or deletes it. Answers what it did.
+   * The member adds a sprint to the plan of `board`, or changes one the server has saved whose menu
+   * waits on nothing (`sprintWait`): redates or starts it, or deletes it. Answers what it did.
    */
   const sprintWriteOn = (board: string, roll: number) => {
-    const plan = client.views().plans.get(board)
+    const views = client.views()
+    const plan = views.plans.get(board)
     if (plan === undefined || deleted.has(board)) return undefined
     const { changing } = orgQueue(client.queryClient, "acme")
     const free = plan.sprints.filter(
-      (sprint) => !isNewSprint(sprint.id) && !sprintSaving(changing, sprint.id),
+      (sprint) => sprintWait(sprint.id, changing, views.behind) === undefined,
     )
     const sprint = pick(random, free)
     if (roll < 189 || sprint === undefined) {
@@ -3027,10 +3028,12 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   /**
    * The member closes the active sprint of the plan of `wanted`, or of the default board when the
    * pages hold no sprint of it, into one of the board's planned sprints or the backlog; without an active
-   * sprint that no write is on its way of, they start a planned one. Answers what they did.
+   * sprint whose menu waits on nothing (`sprintWait`), they start a planned one. Answers what they
+   * did.
    */
   const sprintCloseOn = (wanted: string) => {
-    const plans = client.views().plans
+    const views = client.views()
+    const { plans } = views
     const board = [wanted, "default"].find(
       (each) => !deleted.has(each) && (plans.get(each)?.sprints.length ?? 0) > 0,
     )
@@ -3038,7 +3041,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     if (board === undefined || plan === undefined) return undefined
     const { changing } = orgQueue(client.queryClient, "acme")
     const free = plan.sprints.filter(
-      (sprint) => !isNewSprint(sprint.id) && !sprintSaving(changing, sprint.id),
+      (sprint) => sprintWait(sprint.id, changing, views.behind) === undefined,
     )
     const active = free.find((sprint) => sprint.state === "active")
     if (active === undefined) {

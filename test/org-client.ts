@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { failedRequestAs, RequestFailed, sentRead, sentWrite } from "../src/client/api.ts"
+import { mayHaveSaved, RequestFailed, sentRead, sentWrite } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -96,6 +96,7 @@ import {
   type SprintFields,
   type SprintWrite,
   seenFrom,
+  sprintWait,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
@@ -721,7 +722,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
     },
     onError: async (error: Error, write: SprintWrite) => {
-      if (endsSprint(write) && failedRequestAs(error) === "unknown") {
+      if (endsSprint(write) && mayHaveSaved(error)) {
         await lostEnds.failed(queryClient, write, fetchHistory, () => write, tellEnded)
       }
     },
@@ -1134,6 +1135,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     deleteBoard,
     addSprint,
     changeSprint,
+    /**
+     * Why the Plan page's menu of the sprint `id` offers no write of it now, if it waits
+     * (`sprintWait`): a write of it on its way, or its record behind the server's.
+     */
+    sprintWait: (id: number) => sprintWait(id, orgQueue(queryClient, org).changing, views().behind),
     settles,
     /** The deletions and closes whose answer was lost that wait for reads to decide them. */
     lostEnds: () => lostEnds.waiting(),

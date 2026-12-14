@@ -1,7 +1,6 @@
-import { failedRequestAs, RequestFailed } from "../api.ts"
+import { failedRequestAs, mayHaveSaved, RequestFailed } from "../api.ts"
 import { namedLists, placedFrom } from "./placed-from.ts"
 import {
-  changedNothing,
   endedAs,
   type IssuePlacement,
   type OrgQueue,
@@ -80,7 +79,7 @@ export const placementOutcome = (
       : {
           write: write.earlier,
           error: earlierError,
-          notSaved: changedNothing(earlierError),
+          notSaved: !mayHaveSaved(earlierError),
         }
   const code = error instanceof RequestFailed ? error.code : undefined
   const saved = savedPlacement(write, queue.created)

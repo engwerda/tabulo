@@ -132,7 +132,8 @@ export type OrgReads = {
  * sprints of its board a source named planned while it named this one active (`plannedBeside`). It
  * ended once the server said so, as History listing it closed, a refusal of a placement into it as
  * closed or gone, or a saved deletion or close of it, and once a source says otherwise of it than
- * one the server answered before (`withSprintsSeen`).
+ * one the server answered before (`withSprintsSeen`). One that closed started, since only an active
+ * sprint closes; one that is gone may never have.
  */
 export type KnownSprint = {
   readonly since: number
@@ -145,20 +146,23 @@ export type KnownSprint = {
 /**
  * What a read of a board's sprints, or an answer about one, says of them (`withSprintsSeen`): when
  * the page learned it (`at`); the ids of the sprints it names open, those of them it names active
- * (`started`) and planned (`planned`), each as the server had them at one time, those it says ended
+ * (`started`) and planned (`planned`), each as the server had them at one time, those it says closed
+ * (`closed`), which started before, those it says ended without saying how, as deleted or gone
  * (`ended`), and those it answers whole (`whole`); and when it was sent, of a read of every open
  * sprint of the board, its plan's or its History's (`listedAll`), and of a read or write that names
  * the board's active sprint (`namedActive`): its board's, its plan's, or its History's read, which
  * also say when it has none, and a plan read's other sprints (`Plan.otherSprints`), a sprint
- * write's answer, or a new issue's that names one active. The other sprints name only the sprints
- * the plan's issues are in, so of their boards never every open sprint, nor that one has none
- * active.
+ * write's answer, or a new issue's that names one active, or says the board has none once the
+ * write of its plan was saved (`CreateCardResult.orderSaved`), as that write's batch read the
+ * board's active sprint. The other sprints name only the sprints the plan's issues are in, so of
+ * their boards never every open sprint, nor that one has none active.
  */
 export type SprintsSeen = {
   readonly at: number
   readonly open: ReadonlyArray<number>
   readonly started: ReadonlyArray<number>
   readonly planned?: ReadonlyArray<number> | undefined
+  readonly closed?: ReadonlyArray<number> | undefined
   readonly ended: ReadonlyArray<number>
   readonly whole?: ReadonlyArray<Sprint> | undefined
   readonly listedAll?: number | undefined
@@ -166,17 +170,26 @@ export type SprintsSeen = {
 }
 
 /**
- * Whether the newest record the session has of a sprint (`KnownSprint.sprint`) is older than the
- * sprint's start, which the session knows of: a sprint never goes back to planned once it started,
- * and its start moved it to a later version, whatever version the record has.
+ * Whether a record of a sprint (`sprint`, as `KnownSprint.sprint`) is older than a step of the
+ * sprint's life the session knows of: its start while the record has it planned, or its end while
+ * the record has it open. A sprint only moves forward, planned, active, then ended, and each step
+ * moved it to a later version, whatever version the record has, so the server refuses every write
+ * of it at that version.
  */
-export const recordBehind = ({ started, sprint }: Pick<KnownSprint, "started" | "sprint">) =>
-  started !== null && sprint?.state === "planned"
+export const recordBehind = ({
+  started,
+  ended,
+  sprint,
+}: Pick<KnownSprint, "started" | "ended" | "sprint">) =>
+  sprint != null &&
+  sprint.state !== "closed" &&
+  (ended || (started !== null && sprint.state === "planned"))
 
 /**
  * `known`, what the session knows of a board's sprints (`KnownSprint`), with what `seen` says of
  * them; `known` itself when it says nothing new. A sprint only moves forward, planned, active, then
- * ended, and its board has at most one active, so two facts order the sources that state them,
+ * ended, and only an active one closes, so a source that says it closed says it started; and its
+ * board has at most one active, so two facts order the sources that state them,
  * whenever each was sent or came, and a source that says otherwise of a sprint than one the server
  * answered before was answered after the sprint ended:
  * - A read or write sent after the page learned a fact of a sprint was answered after the server
@@ -190,7 +203,17 @@ export const recordBehind = ({ started, sprint }: Pick<KnownSprint, "started" | 
  */
 export const withSprintsSeen = (
   known: ReadonlyMap<number, KnownSprint>,
-  { at, open, started, planned = [], ended, whole = [], listedAll, namedActive }: SprintsSeen,
+  {
+    at,
+    open,
+    started,
+    planned = [],
+    closed = [],
+    ended,
+    whole = [],
+    listedAll,
+    namedActive,
+  }: SprintsSeen,
 ): ReadonlyMap<number, KnownSprint> => {
   const next = new Map(known)
   let changed = false
@@ -234,6 +257,7 @@ export const withSprintsSeen = (
   for (const sprint of whole) learn(sprint.id, { sprint })
   for (const id of open) learn(id, {})
   for (const id of started) learn(id, { started: true, plannedBeside: planned })
+  for (const id of closed) learn(id, { started: true, ended: true })
   for (const id of ended) learn(id, { ended: true })
   for (const [id, sprint] of next) {
     const unlisted = listedAll !== undefined && sprint.since < listedAll && !open.includes(id)
@@ -280,6 +304,13 @@ export type OrgViews = {
    */
   readonly listedIn: ReadonlyMap<OrgWrite, ListedIn>
   readonly owners: NameOwners
+  /**
+   * Each sprint whose record the views show is behind the server's (`BoardFacts.behind`), as one
+   * the session knows started while the plan's read lists it planned: it shows as the session knows
+   * it, at a version the server has passed, so the Plan page offers no write of it (`sprintWait`)
+   * until a read answers it as the server has it.
+   */
+  readonly behind: ReadonlySet<number>
 }
 
 /** The issue `key` as the boards and plans show it, which agree on it; undefined when none does. */
@@ -1865,9 +1896,9 @@ const doneMayShow = (
 /**
  * Whether `write`, a write of the member's on its way or whose outcome no read may tell yet, may
  * still apply, as the server decides it when it comes. A write of an existing sprint applies only
- * while the sprint is open at the version it names, so not once its board's facts (`facts`) have
- * the sprint at a later one or ended, whichever read says so, or know their record of it at that
- * version or a later one is behind the server's (`BoardFacts.behind`). A placement applies only
+ * while the sprint is open at the version it names, so not once its board's facts (`facts`) show it
+ * ended, whichever read says so, or the server passed that version (`versionPassed`). A placement
+ * applies only
  * while its issue is in one of the lists it names, each with its count of list changes, which
  * never goes down, so not once the newest plan the page knows of the issue (`plans`,
  * `newestPlans`) counts more. A move applies whenever the card is in the column it names, which
@@ -1884,13 +1915,25 @@ const mayStillApply = (
     return write.sent.some((list) => list.listChanges >= now)
   }
   const board = facts.get(write.board)
-  const record = board?.sprints.find((sprint) => sprint.id === write.sprint)
   return !(
     board !== undefined &&
-    (board.ended.has(write.sprint) ||
-      (record !== undefined &&
-        (record.version > write.version ||
-          (board.behind.has(record.id) && record.version >= write.version))))
+    (board.ended.has(write.sprint) || versionPassed(board, write.sprint, write.version))
+  )
+}
+
+/**
+ * Whether the server has passed the version `version` of the sprint `id`, as its board's facts
+ * know (`facts`): their record of it (`BoardFacts.records`) is at a later version, or at that
+ * version or a later one and behind the server's (`BoardFacts.behind`). The server refuses every
+ * write of the sprint that names that version, so the page sends none (`SprintVersionPassed`), and
+ * none whose answer was lost may still apply (`mayStillApply`).
+ */
+export const versionPassed = (facts: BoardFacts | undefined, id: number, version: number) => {
+  const record = facts?.records.get(id)
+  return (
+    facts !== undefined &&
+    record !== undefined &&
+    (record.version > version || (facts.behind.has(id) && record.version >= version))
   )
 }
 
@@ -2062,9 +2105,11 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * (`Board.closedSince` and `Plan.doneSince`, with their `sprintLimit`), so either read alone tells
  * every window, since the server's windows only shrink as time passes; each sprint at the newest
  * version a read or the session has of it (`KnownSprint.sprint`), whichever source answered it, as
- * History's of a sprint its plan's read lists at an older one, and active, at a version the page
- * does not have, once the session knows it started while that record has it planned (`behind`,
- * `recordBehind`), so no write at that version shows, as the server refuses it; the active
+ * History's of a sprint its plan's read lists at an older one, any state (`records`), and active,
+ * at a version the page does not have, once the session knows it started while that record has it
+ * planned; each whose record is so behind the server's, or open while the session knows it ended
+ * (`behind`, `recordBehind`), so no write at that version shows or is sent (`versionPassed`), as
+ * the server refuses it; the active
  * sprint, of those that have not ended: the one the read sent later shows, else the other's, else
  * the one the session knew started latest, as History's; each sprint that ended, closed or
  * deleted, with when the page first knew of it (`ended`): each the session knows ended
@@ -2084,6 +2129,7 @@ export type BoardFacts = {
   readonly clock: WindowClock | undefined
   readonly active: Sprint | null
   readonly sprints: ReadonlyArray<Sprint>
+  readonly records: ReadonlyMap<number, Sprint>
   readonly behind: ReadonlySet<number>
   readonly ended: ReadonlyMap<number, number>
 }
@@ -2114,13 +2160,14 @@ const boardFacts = (
     }
   }
   // A planned record of a sprint the session knows started is older than its start: the sprint is
-  // active, at a later version than any the page has.
+  // active, at a later version than any the page has. An open record of one it knows ended is
+  // older than its end.
   const behind = new Set<number>()
   for (const [id, sprint] of records) {
-    if (recordBehind({ started: known.get(id)?.started ?? null, sprint })) {
-      records.set(id, { ...sprint, state: "active" })
-      behind.add(id)
-    }
+    const { started = null, ended = false } = known.get(id) ?? {}
+    if (!recordBehind({ started, ended, sprint })) continue
+    behind.add(id)
+    if (sprint.state === "planned") records.set(id, { ...sprint, state: "active" })
   }
   const newest = (sprint: Sprint) => records.get(sprint.id) ?? sprint
   const read = plan?.data.sprints ?? []
@@ -2167,6 +2214,7 @@ const boardFacts = (
     active,
     sprints:
       plan === undefined ? (active === null ? [] : [active]) : openSprints(listed, active, ended),
+    records,
     behind,
     ended,
   }
@@ -2625,5 +2673,6 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     movesNone: projecting.movesNone,
     listedIn: projecting.listedIn,
     owners: reads.owners,
+    behind: projecting.behind,
   }
 }

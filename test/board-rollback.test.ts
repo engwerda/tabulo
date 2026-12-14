@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { mayHaveSaved, RequestFailed } from "../src/client/api.ts"
 import { withColumnOrder } from "../src/client/board/board-settings.ts"
 import {
   type CardMove,
@@ -20,7 +20,6 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
-  mayHaveSaved,
   movedAgain,
   NeighbourUnknown,
   NOTHING_AHEAD,

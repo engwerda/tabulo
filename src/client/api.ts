@@ -83,6 +83,22 @@ export const isNotFound = (error: unknown) => error instanceof RequestFailed && 
 export const failedRequestAs = (error: unknown): "notSaved" | "unknown" =>
   error instanceof RequestFailed && error.status < 500 ? "notSaved" : "unknown"
 
+/**
+ * A write of the member's that the page did not send when its turn came, since it knew the server
+ * would not save it as the member made it: beside a write not saved or an issue never created,
+ * after a move of its card not saved, or of a sprint at a version the server passed.
+ */
+export class NotSent extends Error {}
+
+/**
+ * Whether a write of the member's that failed with `error` may have been saved: it was sent, and
+ * its answer does not say the server refused it (`failedRequestAs`). One not sent (`NotSent`) was
+ * not. The one rule for a failed write's notice, its Retry, and its end, which the member's later
+ * writes rest on (`endedAs`, `placementOutcome`).
+ */
+export const mayHaveSaved = (error: Error) =>
+  !(error instanceof NotSent) && failedRequestAs(error) === "unknown"
+
 const decodeUser = Schema.decodeUnknownPromise(User)
 const decodeDashboard = Schema.decodeUnknownPromise(Dashboard)
 const decodeOrgs = Schema.decodeUnknownPromise(Schema.Array(Org))
