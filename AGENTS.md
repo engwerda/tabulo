@@ -369,7 +369,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`CachedPlan.unnamed`, `withUnnamed` in `storePlan` and `storeBoardCard`); a plan read before a
   saved close keeps so each issue the close names in its rollover that the plan names nowhere, one
   of a repository its read failed to list with the closed sprint, one that came since with none
-  (`storeSprintEnded`). The
+  (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed but as
+  many as it has in the sprint that the answer does not name, which then counts at least
+  (`CachedPlan.undercounted`). The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates. No store lowers a

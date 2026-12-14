@@ -162,6 +162,8 @@ export type UnnamedIssue = {
 export type CachedPlan = Plan & {
   readonly takenOff?: ReadonlyArray<BoardCard>
   readonly unnamed?: ReadonlyArray<UnnamedIssue>
+  /** The sprints a saved close left counted only at least (`ShownPlan.undercounted`). */
+  readonly undercounted?: ReadonlyArray<number>
 }
 
 /** An issue with a plan, which has a place in the organization's one order. */

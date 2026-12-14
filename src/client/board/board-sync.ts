@@ -1233,7 +1233,9 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
- * them already. Such a plan keeps each issue the answer names in the rollover that it names
+ * them already. As many of them as such a plan has issues in the sprint that the answer does not
+ * name may be those, which the views count where their newest plans have them, so it counts only
+ * the others, and the rollover at least (`CachedPlan.undercounted`). Such a plan keeps each issue the answer names in the rollover that it names
  * nowhere (`CachedPlan.unnamed`): one of a repository its read failed to list, which it counted in
  * the closed sprint, and one that came since, which it counted in none, so the views count it in
  * the rollover. An
@@ -1275,12 +1277,29 @@ export const storeSprintEnded = (
     const before = plan.sprints.some(
       (known) => known.id === sprint && known.version === ended.version,
     )
+    const counts = before && rollover !== null && rest[rollover] !== undefined
+    // An issue the plan has in the sprint that the answer does not name may be one it rolled over
+    // without naming it, as once its repository took another name, which the views count where
+    // its newest plan has it, so the rollover counts only the others, and holds at least them
+    // (`undercounted`) until the plan reads itself again.
+    const unanswered = (issue: IssueIdentity) => !answers.has(identityOf(issue))
+    const held =
+      [...plan.items, ...(plan.takenOff ?? [])].filter(
+        (issue) => issue.plan?.sprint === sprint && unanswered(issue),
+      ).length +
+      (plan.unnamed ?? []).filter((issue) => issue.sprint === sprint && unanswered(issue)).length
+    const unsure = counts ? Math.min(unnamed, held) : 0
     const unlisted =
-      before && rollover !== null && rest[rollover] !== undefined
-        ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed }
+      counts && rollover !== null
+        ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed - unsure }
         : rest
+    const kept = (plan.undercounted ?? []).filter((id) => id !== sprint)
+    const undercounted =
+      unsure > 0 && rollover !== null && !kept.includes(rollover) ? [...kept, rollover] : kept
+    const { undercounted: _before, ...counted } = plan
     const without = {
-      ...plan,
+      ...counted,
+      ...(undercounted.length === 0 ? {} : { undercounted }),
       sprints: plan.sprints.filter((known) => known.id !== sprint),
       unlisted,
     }

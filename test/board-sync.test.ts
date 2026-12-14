@@ -51,10 +51,12 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  knownFull,
   placeMutationKey,
   placeScope,
   planLists,
   planQueryKey,
+  sprintIssues,
 } from "../src/client/plan/plan-view.ts"
 import type {
   Board,
@@ -63,6 +65,7 @@ import type {
   CreateCardRequest,
   MoveCardRequest,
   MoveCardResult,
+  MovedIssue,
   Plan,
   PlanItem,
   Sprint,
@@ -604,6 +607,31 @@ describe("a confirmed card move or new issue", () => {
     expect(plan?.unlisted).toEqual({ 5: 0 })
   })
 
+  /** Sprint `id` of the board, in `state`. */
+  const sprintOf = (id: number, state: Sprint["state"]): Sprint => ({
+    id,
+    board: "default",
+    name: `Sprint ${id}`,
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-13",
+    state,
+    version: 1,
+    done: null,
+  })
+  /** A close of Sprint 5 into Sprint 6, which rolled `rolledOver` issues over, naming `moved`. */
+  const closeInto6 = (queryClient: QueryClient, rolledOver: number, moved: Array<MovedIssue>) =>
+    storeSprintEnded(
+      queryClient,
+      "acme",
+      { _tag: "SprintClose", org: "acme", board: "default", sprint: 5, version: 1, rollover: 6 },
+      {
+        sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
+        rolledOver,
+        kept: 0,
+        moved,
+      },
+    )
+
   /** A plan of api's issue #1 in sprint 5 of the board, at `revision`. */
   const inSprint = (revision: number): CardPlan => ({
     rank: "a1",
@@ -691,16 +719,6 @@ describe("a confirmed card move or new issue", () => {
     // issues and web#7, and the server refuses another (400 sprint_full).
     const queryClient = new QueryClient()
     keepNewestPlans(queryClient)
-    const sprintOf = (id: number, state: Sprint["state"]): Sprint => ({
-      id,
-      board: "default",
-      name: `Sprint ${id}`,
-      startsOn: "2026-11-02",
-      endsOn: "2026-11-13",
-      state,
-      version: 1,
-      done: null,
-    })
     queryClient.setQueryData(planQueryKey("acme", "default"), {
       ...planOf([]),
       board: { ...SAVED, repos: ["api", "web"] },
@@ -716,20 +734,43 @@ describe("a confirmed card move or new issue", () => {
       plan: { ...inSprint(2), sprint: 6, listChanges: 2 },
     }
 
-    storeSprintEnded(
-      queryClient,
-      "acme",
-      { _tag: "SprintClose", org: "acme", board: "default", sprint: 5, version: 1, rollover: 6 },
-      {
-        sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
-        rolledOver: 1,
-        kept: 0,
-        moved: [rolled],
-      },
-    )
+    closeInto6(queryClient, 1, [rolled])
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
     expect(shown?.unlisted).toEqual({ 6: 200 })
+  })
+
+  it("counts in its rollover at least the issues a close moved unnamed that the plan may list", () => {
+    // Round 164: the plan lists api#7 in Sprint 5, and Sprint 6 holds 198 issues it leaves out. A
+    // close of Sprint 5 into Sprint 6 rolls one issue over without naming it, which may be api#7,
+    // as once api took another name. A newer read of another board shows api#7 in Sprint 6, so
+    // Sprint 6 holds 199 issues, and the server takes another.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const held = { ...issue(7, null), plan: inSprint(1) }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([held]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 0, 6: 198 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 1, [])
+    const rolled = { ...held, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    queryClient.setQueryData(
+      boardQueryKey("acme", "other"),
+      { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
+      { updatedAt: 2 },
+    )
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#7"])
+    expect(sprintIssues(lists, 6)).toBeNull()
+    expect(knownFull(lists, 6)).toBe(false)
   })
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
