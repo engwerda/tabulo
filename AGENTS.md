@@ -295,8 +295,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     it no longer has (`namedBy`, `holdsName`: the claims and the refusals) is refused there, and so
     is a drop beside an issue the server reads under its key as another repository's
     (`replacedBeside`), and so is a move or placement the projection shows nowhere because the
-    server refuses it (`Refused`, which `projectMove` and `projectPlacement` answer; not one of a
-    card or plan no read shows), and every write that rests on any of them.
+    server refuses it (`Refused`, which `projectMove` and `projectPlacement` answer: a board's
+    settings that do not name the repository, `namesRepo`, whatever its read did, or a card not in
+    the column the move goes from, `sentFrom`; not one of a card or plan no read shows), and every
+    write that rests on any of them.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

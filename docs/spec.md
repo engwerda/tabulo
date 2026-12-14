@@ -457,7 +457,10 @@ the board.
     repository the board no longer reads, or to a column it no longer shows, changes nothing, and a
     notice says what the board no longer shows. A move or new issue to such a column shows nowhere
     while it waits. A move from a column the board hides since it was made goes, and shows where it
-    will land, and so does a move beside an issue of a repository the board no longer reads. One on
+    will land, and so does a move beside an issue of a repository the board no longer reads, and a
+    move of a card whose repository the board's newest read failed to list, on every other board
+    that shows the card. A placement of an issue of a repository its board no longer reads shows
+    nowhere either. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board
     missing, and the deleted board's other pages let go of what they had read.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
@@ -521,9 +524,9 @@ the board.
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
-    While an Undo or Retry waits, the boards and plans show it only when they have the card in the
-    column it goes from, as the newest read and the member's earlier writes leave it; otherwise the
-    card stays where it is until the server answers.
+    While any move waits, an Undo or Retry among them, the boards and plans show it only when they
+    have the card in the column it goes from, as the newest read and the member's earlier writes
+    leave it; otherwise the card stays where it is until the server answers.
     A new issue whose answer was lost, offline or of 500 and above, whatever its code, may have
     been created: its notice says it could not be confirmed and that the member should check the
     board before adding it again, quotes no message, since a gateway can send any code and text,

@@ -478,7 +478,7 @@ const savedMove = (write: MoveWrite, created: Created): MoveWrite => {
  * The column a move goes from when its turn comes: the one the member's last earlier move of the
  * card put it in, or else the one it names.
  */
-const sentFrom = (write: MoveWrite) =>
+export const sentFrom = (write: MoveWrite) =>
   earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn
 
 /**

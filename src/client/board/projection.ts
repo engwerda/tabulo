@@ -36,6 +36,7 @@ import {
   movedCard,
   moveNeighbours,
   type NewIssueCard,
+  namesRepo,
   orgKey,
   plannedEnd,
   readsRepo,
@@ -65,6 +66,7 @@ import {
   type SeenCard,
   type SprintEnd,
   type SprintWrite,
+  sentFrom,
   withSavedKeys,
 } from "./writes.ts"
 
@@ -1142,26 +1144,28 @@ const showsColumn = (board: ShownBoard, column: string) =>
 /**
  * A move, with its neighbours as the pages show them so far, ranked among every plan, and its
  * card placed on every board and plan: its column and plan from the move, the rest as the newest
- * read of it has it. The server checks only that the board reads the card's repository and shows
- * the column it goes to, and that each neighbour is in that column, so a move from a column the
- * board hides since it was made goes too, and so does one beside an issue of a repository the
- * board no longer reads, which the move keeps when no read lists it (`neighbourOf`). An Undo or
- * Retry goes from the column its notice names, so one from another column than the card is in so
- * far shows nowhere: the server refuses it, as when someone closed the card since. `made` is the
- * move as the member made it, which put the card there. Answers whether the server refuses it
- * (`Refused`), so that no write that rests on it shows either; one of a card or on a board no read
- * shows says nothing, since the page cannot tell.
+ * read of it has it. The server checks only that the board's settings name the card's repository
+ * and show the column it goes to, that the card is in the column the move goes from (`sentFrom`),
+ * and that each neighbour is in the column it goes to, so a move from a column the board hides
+ * since it was made goes too, and so does one beside an issue of a repository the board no longer
+ * reads, which the move keeps when no read lists it (`neighbourOf`), and one of a repository whose
+ * read on the page failed, which shows on every other board that reads it (`withCard`). A move
+ * from another column than the card is in so far shows nowhere: the server refuses it, as when
+ * someone moved or closed the card since. `made` is the move as the member made it, which put the
+ * card there. Answers whether the server refuses it (`Refused`), so that no write that rests on it
+ * shows either; one of a card or on a board no read shows says nothing, since the page cannot
+ * tell.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): Refused => {
   const { plans, boards, cards } = projecting
   const madeOn = boards.get(write.board)
   const card = cards.get(write.cardMove.key)
   if (madeOn === undefined || card === undefined) return false
-  if (!readsRepo(madeOn, card.repo)) return true
+  if (!namesRepo(madeOn.board, card.repo)) return true
   // An issue of another repository that took the name since: the server refuses the move.
   if (isAnswered(card) && card.repoId !== write.repoId) return true
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return true
-  if (write.origin !== "board" && write.fromColumn !== card.column) return true
+  if (sentFrom(write) !== card.column) return true
   const { target } = write.cardMove
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
     neighbourOf(projecting, made, target, key),
@@ -1184,12 +1188,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
 const projectCreate = (projecting: Projecting, write: CreateWrite) => {
   const madeOn = projecting.boards.get(write.board)
   const { column, repo, title } = write
-  const name = repo.toLowerCase()
-  if (
-    madeOn === undefined ||
-    !madeOn.board.repos.some((each) => each.toLowerCase() === name) ||
-    !showsColumn(madeOn, column)
-  ) {
+  if (madeOn === undefined || !namesRepo(madeOn.board, repo) || !showsColumn(madeOn, column)) {
     return
   }
   // The server puts it in the sprint the board showed while that sprint is not closed, and in the
@@ -1267,7 +1266,8 @@ const placePlan = (
  * names (`namedLists`), so one from another list than the issue is in so far on the plan it was
  * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so
  * far, which a Retry may still name. Answers whether the server refuses it (`Refused`); one on a
- * plan no read shows, or of an issue its plan does not list as the member placed it, says nothing.
+ * plan no read shows, or of an issue its plan does not list as the member placed it while its
+ * settings name its repository, says nothing.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite): Refused => {
   const { plans, cards, lists } = projecting
@@ -1277,7 +1277,10 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const item = madeOn?.items.find(
     (each) => each.key === write.placement.key && sameIssue(each, write.shown),
   )
-  if (madeOn === undefined || item === undefined) return false
+  if (madeOn === undefined) return false
+  // A plan whose read of the issue's repository failed lists none of its issues, which the server
+  // still places; one whose settings no longer name it, the server refuses (409 off_board).
+  if (item === undefined) return !namesRepo(madeOn.board, write.shown.repo)
   const place = resolvePlace(madeOn, write.placement, (key) =>
     neighbourOf(projecting, made, write.placement.target, key),
   )

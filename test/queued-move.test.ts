@@ -1751,6 +1751,33 @@ describe("Retry of a write whose issue no page shows", () => {
     expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(["web#57"])
   })
 
+  it("shows an Undo on another board that reads the card while the board it was made on failed to read its repository", async () => {
+    // Round 127: the board's read of web failed after the move was saved; the projection took the
+    // Undo for one of a repository the board no longer reads, though the server takes it once web
+    // reads again, and showed it nowhere.
+    const { client, outage, order, boardOver } = await outageSession()
+    await order(["acme/web#57"])
+    const web = await boardOver("Web", ["web"])
+    await client.readBoard("default")
+    await client.readBoard(web)
+    client.move("default", toTop("acme/web#57", REVIEW))
+    const [moved] = await client.settle()
+    const { card, was } = (moved as { value: MoveCardResult }).value
+    outage(true)
+    await client.readBoard("default")
+    outage(false)
+    expect(column(client.views().boards.get(web), REVIEW)).toEqual(["web#57"])
+
+    expect(
+      client.undo(issueMove({ org: "acme", board: "default" }, card, undoMove(card.key, was))),
+    ).toBeDefined()
+
+    expect(column(client.views().boards.get(web))).toEqual(["web#57"])
+    expect(column(client.views().boards.get(web), REVIEW)).toEqual([])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(column(await client.fetchBoard(web))).toEqual(["web#57"])
+  })
+
   it("offers no Retry of a placement Tabulo answered 503, which a gateway may answer after a save", async () => {
     const { client, outage } = await outageSession()
     await client.readPlan("default")
@@ -3111,6 +3138,82 @@ describe("a move beside an issue that another board's read shows in another colu
     expect(await client.step()).toMatchObject({
       status: "rejected",
       reason: expect.any(MoveSkipped),
+    })
+  })
+})
+
+describe("a move of a card someone moved since, which a newer read shows", () => {
+  it("shows no later move of the card", async () => {
+    // Round 127: a move of api#1 from Todo to Review, and a move of it on to In Progress, waited
+    // while someone closed api#1, which a board opened since read. The server refuses the first
+    // move, since the card is no longer in Todo, and the page then does not send the second, though
+    // the board showed api#1 in In Progress.
+    const { client, forgejo, boardOver } = await session([repo("api", API, [issue("api", 1)])])
+    await client.readBoard("default")
+    client.move("default", toTop("acme/api#1", REVIEW))
+    client.move("default", toTop("acme/api#1", inProgress.name))
+    expect(column(client.views().boards.get("default"), inProgress.name)).toEqual(["api#1"])
+    Object.assign(forgejo.issue("acme", "api", 1) ?? {}, {
+      state: "closed",
+      closed_at: "2026-11-05T00:00:00Z",
+    })
+    await client.readBoard(await boardOver("API", ["api"]))
+
+    expect(column(client.views().boards.get("default"), inProgress.name)).toEqual([])
+    expect(column(client.views().boards.get("default"), "done")).toEqual(["api#1"])
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "board_changed" },
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(MoveSkipped),
+    })
+  })
+})
+
+describe("a move beside an issue whose placement on its way a newer read of its board's settings refuses", () => {
+  it("shows the move nowhere", async () => {
+    // Round 127: a placement of web#9 at the top of a board's backlog, and a move of api#2 on
+    // another board beside web#9, which rests on the placement's rank, waited while someone took
+    // web off the first board, which a plan read since shows. The server refuses the placement
+    // (off_board), and the page then does not send the move, though the other board showed it.
+    const { client, ok, order, boardOver } = await session([
+      repo("api", API, [issue("api", 2, "done")]),
+      repo("web", WEB, [issue("web", 8), issue("web", 9)]),
+    ])
+    await order(["acme/web#8", "acme/web#9"])
+    const scope = await boardOver("Delivery scope", ["api", "web"])
+    const { board } = await client.readBoard(scope)
+    await client.readPlan(scope)
+    await client.readBoard("default")
+    client.place(scope, { key: "acme/web#9", toSprint: null, target: { _tag: "End", end: "top" } })
+    client.move("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: null },
+    })
+    expect(column(client.views().boards.get("default"))).toEqual(["web#9", "api#2", "web#8"])
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: scope,
+      version: board.version,
+      name: board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan(scope)
+
+    expect(column(client.views().boards.get("default"))).toEqual(["web#8", "web#9"])
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "off_board" },
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(NeighbourNotSaved),
     })
   })
 })
