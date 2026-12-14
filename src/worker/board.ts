@@ -810,6 +810,17 @@ const refuseReplaced = (repoId: number, request: IssueRequest) =>
         }),
       )
 
+/**
+ * The repository named `repo` now, failing with `replaced` unless it is `repoId`. A read by the name
+ * whose answer carries no repository id of its own reads it before and after, so another
+ * repository's answer goes unseen only when the name moved away and back between the two.
+ */
+const namedNow = <E>(token: AccessToken, repo: RepoRef, repoId: number, replaced: E) =>
+  Effect.gen(function* () {
+    const now = yield* (yield* ForgejoClient).repo(token, repo)
+    return now.id === repoId ? now : yield* Effect.fail(replaced)
+  })
+
 /** Refuses a write to an archived repository, which Forgejo answers 423 to. */
 export const refuseArchived = (repo: ForgejoRepo) =>
   repo.archived
@@ -1028,8 +1039,8 @@ export const addComment = (token: AccessToken, _login: string, request: AddComme
     } satisfies AddCommentResult
   })
 
-// Each comment costs a render request; with the issue and its comments a detail stays at 23
-// Forgejo requests, under the Workers Free plan's 50 subrequests per request.
+// Each comment costs a render request; with the repository, the issue, and its comments a detail
+// stays at 24 Forgejo requests, under the Workers Free plan's 50 subrequests per request.
 const MAX_DETAIL_COMMENTS = 20
 // Workers allow six open connections; renders leave two free.
 const RENDER_CONCURRENCY = 4
@@ -1044,16 +1055,18 @@ export const cardDetail = (token: AccessToken, query: CardQuery) =>
     const forgejo = yield* ForgejoClient
     const key = cardKey(query.repo.owner, query.repo.name, query.number)
     // Forgejo reads an issue by its repository's name, which another repository may have taken
-    // since the member saw the issue. The issue is read after its comments, so its repository's id
-    // tells that both are of `repoId`, unless the name moved away and back between the two. When
-    // the issue read fails, as when the repository that took the name has no such issue, the
-    // repository's own read tells. The reads' failures wait for that answer.
+    // since the member saw the issue. The repository is read before the comments and the issue
+    // after them, so their ids tell that the comments are of `repoId` (`namedNow`). When the issue
+    // read fails, as when the repository that took the name has no such issue, the repository's
+    // own read tells. The reads' failures wait for that answer.
+    const replaced = new IssueReplaced({ issue: key })
+    yield* namedNow(token, query.repo, query.repoId, replaced)
     const commentsRead = yield* Effect.exit(forgejo.issueComments(token, query.repo, query.number))
     const issueRead = yield* Effect.exit(forgejo.issueBody(token, query.repo, query.number))
     const repoId = Exit.isSuccess(issueRead)
       ? issueRead.value.repository.id
       : (yield* forgejo.repo(token, query.repo)).id
-    if (repoId !== query.repoId) return yield* new IssueReplaced({ issue: key })
+    if (repoId !== query.repoId) return yield* replaced
     const comments = yield* commentsRead
     const body = (yield* issueRead).body
     const latest = comments.slice(-MAX_DETAIL_COMMENTS)
@@ -1211,8 +1224,8 @@ const withNamesNow = (
 
 /**
  * The pull requests that reference the issue, as the user who owns `token` can read them. Forgejo
- * reads the timeline by the repository's name, so the repository is read after it, and its id
- * tells that the timeline is of `repoId`, unless the name moved away and back between the two. The
+ * reads the timeline by the repository's name, so the repository is read before and after it, and
+ * its id tells that the timeline is of `repoId` (`namedNow`). The
  * timeline's pages and the reads of repositories by id share TIMELINE_PAGES reads of `pool` on each
  * attempt, which gives back those it does not use.
  */
@@ -1223,13 +1236,14 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, pool: Pag
     return Effect.gen(function* () {
       const forgejo = yield* ForgejoClient
       const key = cardKey(query.repo.owner, query.repo.name, query.number)
+      const replaced = new IssueReplaced({ issue: key })
+      yield* namedNow(token, query.repo, query.repoId, replaced)
       // The timeline's failure, as when the repository that took the name has no such issue, waits
       // for the repository's id.
       const referencesRead = yield* Effect.exit(
         forgejo.referencingPulls(token, query.repo, query.number, reads),
       )
-      const repo = yield* forgejo.repo(token, query.repo)
-      if (repo.id !== query.repoId) return yield* new IssueReplaced({ issue: key })
+      const repo = yield* namedNow(token, query.repo, query.repoId, replaced)
       return yield* withNamesNow(token, toCardPullRequests(key, yield* referencesRead), repo, reads)
     }).pipe(
       Effect.ensuring(
@@ -1244,14 +1258,16 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, pool: Pag
  * What a card's labels, milestone, and assignees can be set to in the repository: its labels
  * and the organization's except status column labels and archived labels, its open
  * milestones, and the users Forgejo lets be assigned. Forgejo reads them by the repository's name,
- * so the repository is read after them, and its id tells that they are of `repoId`, unless the
- * name moved away and back meanwhile.
+ * so the repository is read before and after them, and its id tells that they are of `repoId`
+ * (`namedNow`).
  */
 export const issueOptions = (token: AccessToken, query: RepoQuery) =>
   Effect.gen(function* () {
     const { repo } = query
     const settings = yield* BoardConfig
     const forgejo = yield* ForgejoClient
+    const replaced = new RepoReplaced({ repo: `${repo.owner}/${repo.name}` })
+    yield* namedNow(token, repo, query.repoId, replaced)
     // The reads' failures wait for the repository's id: the repository that took the name may
     // refuse one of them.
     const reads = yield* Effect.exit(
@@ -1265,10 +1281,7 @@ export const issueOptions = (token: AccessToken, query: RepoQuery) =>
         { concurrency: "unbounded" },
       ),
     )
-    const now = yield* forgejo.repo(token, repo)
-    if (now.id !== query.repoId) {
-      return yield* new RepoReplaced({ repo: `${repo.owner}/${repo.name}` })
-    }
+    yield* namedNow(token, repo, query.repoId, replaced)
     const [orgLabels, repoLabels, milestones, assignees] = yield* reads
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     return {
