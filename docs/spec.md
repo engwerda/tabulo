@@ -852,8 +852,10 @@ server makes every check, and reads the column's top, before Forgejo creates the
    for a status column. Forgejo drops the label without an error when the user cannot write the
    repository's issues; the card then lands in Todo. A Forgejo refusal answers with its status.
    Forgejo follows a rename or transfer of the repository since that read to its new name and
-   creates the issue there. The answer's card then names the issue there, which the board does not
-   show, and the issue gets no plan, with `orderSaved: false`; the page puts a card of another
+   creates the issue there. The answer's card then names the issue there, which the board shows
+   only when it reads that name too, as once another of its repositories was renamed away and this
+   one took its name, and the issue gets no plan, with `orderSaved: false`; the notice names where
+   it is and claims nothing of the board; the page puts a card of another
    organization on none of its boards and plans, as for a card edit. An issue Forgejo answers in
    another repository than `repoId`, one that took the name in that moment, gets no plan either;
    the answer's card names it under that repository's id, and the notice says it went to another
