@@ -211,11 +211,15 @@ preview says why. A pull request that references the issue links nothing either 
 lists another repository under its own repository's name, or the newest word of the pull request's
 own organization names another repository by it, whichever organization the page shows. Forgejo
 renders a description or comment under the name the read or the comment named the repository by,
-and its links into the repository, such as a `#12` reference's, keep that name, so each text is
-decided by its own name and repository id, whichever name the panel shows the issue under: a
-comment saved from a panel that showed the repository's old name shows on every panel of the
-issue, and once another repository has that name links nothing into it, also on a panel of the
-new name, until a read renders it again under the new one. Every issue panel, the board's included, does the same once its read of the
+and its links into the repository, such as a `#12` reference's, keep that name, so each link is
+decided as that page's Forgejo address is anywhere on the page, by its text's own name and
+repository id, whichever name the panel shows the issue under, and the page it opens: an issue's
+or pull request's (`/issues/12`, `/pulls/12`, and the pages under them) by its number too, so a
+link to an issue whose own read answered 409 `issue_replaced` shows as text while the text's other
+links into the repository stay, and another page of the repository by the name alone. A comment
+saved from a panel that showed the repository's old name shows on every panel of the issue, and
+once another repository has that name links nothing into it, also on a panel of the new name,
+until a read renders it again under the new one. Every issue panel, the board's included, does the same once its read of the
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
 of the description, the comments, and the comment box, with Retry for that read, until a read
 sent after that answer came answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel

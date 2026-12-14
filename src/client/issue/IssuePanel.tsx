@@ -48,7 +48,7 @@ const FORM_ATTRIBUTES = ["action", "formaction", "popover", "popovertarget"]
  * Forgejo already sanitizes rendered Markdown; this keeps Tabulo safe if it ever does not. A link
  * `unlinked` names keeps its text and links nothing.
  */
-const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefined) => {
+const sanitize = (html: string, unlinked: (href: string) => boolean) => {
   const content = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [...FORM_TAGS, "style"],
@@ -58,7 +58,7 @@ const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefine
   for (const link of content.querySelectorAll("a[href]")) {
     const href = link.getAttribute("href") ?? ""
     if (href.startsWith("#")) continue
-    if (unlinked?.(href)) {
+    if (unlinked(href)) {
       const text = document.createElement("span")
       text.append(...link.childNodes)
       link.replaceWith(text)
@@ -95,13 +95,7 @@ const sanitize = (html: string, unlinked: ((href: string) => boolean) | undefine
 }
 
 /** Forgejo-rendered Markdown; a link `unlinked` names shows as text (`sanitize`). */
-const Rendered = ({
-  html,
-  unlinked,
-}: {
-  html: string
-  unlinked: ((href: string) => boolean) | undefined
-}) => (
+const Rendered = ({ html, unlinked }: { html: string; unlinked: (href: string) => boolean }) => (
   <div
     className="prose-forgejo"
     // biome-ignore lint/security/noDangerouslySetInnerHtml: Forgejo-rendered Markdown, sanitized again with DOMPurify
@@ -589,7 +583,8 @@ export const IssuePanel = ({
   const url = linkOf(issue)
   // Each text's links into the repository carry the name Forgejo rendered it under: the
   // description the name the panel reads the issue by, and a comment its own, which a comment
-  // saved under another name keeps (`storeDetailComment`). Each is decided by that name and id.
+  // saved under another name keeps (`storeDetailComment`). Each link is decided by that name and
+  // id and the issue or pull request it opens, as any other link to that page.
   const unlinked = (rendered: RenderedUnder) => unlinkedIn(linkOf, issue, rendered)
   const readUnder = { repo: `${issue.owner}/${issue.repo}`, repoId: issue.repoId }
   // The description and comments as the last read answered them, while it answered the issue.

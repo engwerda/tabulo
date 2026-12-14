@@ -5,7 +5,7 @@ import {
   isReplaced,
   issueQueryKey,
   keepReplacedReads,
-  linksIntoRepo,
+  linkedRepoPage,
   panelIssue,
   panelQuery,
   panelRead,
@@ -417,37 +417,66 @@ describe("an issue's Forgejo address", () => {
   })
 })
 
-describe("linksIntoRepo", () => {
+describe("linkedRepoPage", () => {
   const web = issue("acme/web", 12, 9)
+  const page = (number: number | null) => ({ number })
 
   it.each([
-    ["another issue of the repository", "https://forgejo.example/acme/web/issues/10", true],
-    ["its pull request, whatever the case", "https://forgejo.example/Acme/Web/pulls/3", true],
-    ["the repository itself", "https://forgejo.example/acme/web", true],
-    ["a file, by a path", "/acme/web/src/branch/main/README.md", true],
-    ["a repository whose name starts with its name", "https://forgejo.example/acme/website", false],
-    ["another repository", "https://forgejo.example/acme/api/issues/1", false],
-    ["another host", "https://example.com/acme/web/issues/9", false],
-    ["it under an escaped name", "https://forgejo.example/acme/%77eb/issues/10", true],
-    ["another repository under an escaped name", "https://forgejo.example/acme/%61pi", false],
-    ["a path on its host that does not decode", "https://forgejo.example/acme/%E0%A4%A", true],
-  ])("tells whether a link to %s opens a page of the repository", (_, href, into) => {
-    expect(linksIntoRepo(href, "acme/web", web)).toBe(into)
+    ["another issue of the repository", "https://forgejo.example/acme/web/issues/10", page(10)],
+    ["its pull request, whatever the case", "https://forgejo.example/Acme/Web/pulls/3", page(3)],
+    [
+      "an issue's comment, by its anchor",
+      "https://forgejo.example/acme/web/issues/10#issuecomment-55",
+      page(10),
+    ],
+    ["an issue, with a query", "https://forgejo.example/acme/web/issues/10?tab=timeline", page(10)],
+    ["an issue, with a slash after it", "https://forgejo.example/acme/web/issues/10/", page(10)],
+    ["a pull request's files", "https://forgejo.example/acme/web/pulls/3/files", page(3)],
+    ["a pull request's diff", "https://forgejo.example/acme/web/pulls/3.diff", page(3)],
+    ["a pull request's patch", "https://forgejo.example/acme/web/pulls/3.patch", page(3)],
+    [
+      "a number with a plus, as Forgejo reads it",
+      "https://forgejo.example/acme/web/issues/+10",
+      page(10),
+    ],
+    ["a number with a zero first", "https://forgejo.example/acme/web/issues/010", page(10)],
+    ["an escaped number", "https://forgejo.example/acme/web/issues/%31%30", page(10)],
+    ["an issue, by a path", "/acme/web/issues/10", page(10)],
+    ["the repository itself", "https://forgejo.example/acme/web", page(null)],
+    ["its issue list", "https://forgejo.example/acme/web/issues?state=closed", page(null)],
+    ["a new issue", "https://forgejo.example/acme/web/issues/new", page(null)],
+    ["a milestone", "https://forgejo.example/acme/web/milestone/3", page(null)],
+    ["a commit", "https://forgejo.example/acme/web/commit/a1b2c3", page(null)],
+    ["a file, by a path", "/acme/web/src/branch/main/README.md", page(null)],
+    ["a repository whose name starts with its name", "https://forgejo.example/acme/website", null],
+    ["another repository's issue", "https://forgejo.example/acme/api/issues/1", null],
+    ["another host", "https://example.com/acme/web/issues/9", null],
+    ["it under an escaped name", "https://forgejo.example/acme/%77eb/issues/10", page(10)],
+    ["another repository under an escaped name", "https://forgejo.example/acme/%61pi", null],
+    [
+      "a path on its host that does not decode",
+      "https://forgejo.example/acme/%E0%A4%A",
+      page(null),
+    ],
+  ])("finds the page of the repository a link to %s opens", (_, href, opened) => {
+    expect(linkedRepoPage(href, "acme/web", web)).toEqual(opened)
   })
 
   it("finds the repository by the name the text was rendered under, whatever name the issue has", () => {
     const frontend = issue("acme/frontend", 12, 9)
 
-    expect(linksIntoRepo("https://forgejo.example/acme/web/issues/10", "acme/web", frontend)).toBe(
-      true,
-    )
-    expect(linksIntoRepo("https://forgejo.example/Acme/WEB", "ACME/web", frontend)).toBe(true)
     expect(
-      linksIntoRepo("https://forgejo.example/acme/frontend/issues/10", "acme/web", frontend),
-    ).toBe(false)
-    expect(linksIntoRepo("https://example.com/acme/web/issues/10", "acme/web", frontend)).toBe(
-      false,
+      linkedRepoPage("https://forgejo.example/acme/web/issues/10", "acme/web", frontend),
+    ).toEqual(page(10))
+    expect(linkedRepoPage("https://forgejo.example/Acme/WEB", "ACME/web", frontend)).toEqual(
+      page(null),
     )
+    expect(
+      linkedRepoPage("https://forgejo.example/acme/frontend/issues/10", "acme/web", frontend),
+    ).toBeNull()
+    expect(
+      linkedRepoPage("https://example.com/acme/web/issues/10", "acme/web", frontend),
+    ).toBeNull()
   })
 
   it("finds the repository of a Forgejo under a path, and of a pull request", () => {
@@ -458,12 +487,35 @@ describe("linksIntoRepo", () => {
       closed: false,
     })
 
-    expect(linksIntoRepo("https://example.com/forgejo/acme/web/wiki", "acme/web", pull)).toBe(true)
-    expect(linksIntoRepo("https://example.com/forgejo/acme/webx", "acme/web", pull)).toBe(false)
-    expect(linksIntoRepo("https://example.com/acme/web", "acme/web", pull)).toBe(false)
-    expect(linksIntoRepo("https://example.com/forgejo/acme/site/pulls/1", "acme/site", pull)).toBe(
-      true,
+    expect(linkedRepoPage("https://example.com/forgejo/acme/web/wiki", "acme/web", pull)).toEqual(
+      page(null),
     )
-    expect(linksIntoRepo("https://example.com/acme/site/pulls/1", "acme/site", pull)).toBe(false)
+    expect(
+      linkedRepoPage(
+        "https://example.com/forgejo/acme/web/issues/4#issuecomment-1",
+        "acme/web",
+        pull,
+      ),
+    ).toEqual(page(4))
+    expect(linkedRepoPage("https://example.com/forgejo/acme/webx", "acme/web", pull)).toBeNull()
+    expect(linkedRepoPage("https://example.com/acme/web", "acme/web", pull)).toBeNull()
+    expect(linkedRepoPage("https://example.com/acme/web/issues/4", "acme/web", pull)).toBeNull()
+    expect(
+      linkedRepoPage("https://example.com/forgejo/acme/site/pulls/1", "acme/site", pull),
+    ).toEqual(page(1))
+    expect(linkedRepoPage("https://example.com/acme/site/pulls/1", "acme/site", pull)).toBeNull()
+  })
+
+  it("counts every link as a page of the repository with no number for an address of another form", () => {
+    const odd = panelIssue("acme/web", 12, 9, {
+      kind: "issue",
+      title: "Fix it",
+      url: "https://forgejo.example/acme/web/i/9",
+      closed: false,
+    })
+
+    expect(linkedRepoPage("https://example.com/acme/api/issues/9", "acme/web", odd)).toEqual(
+      page(null),
+    )
   })
 })

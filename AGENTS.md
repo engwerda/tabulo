@@ -475,12 +475,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   Forgejo; and the comment draft, kept by the issue's repository id and number
   (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
   rendered it under, the description the name the panel reads the issue by and a comment its own
-  (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides them by that name
-  and id alone, whichever name the panel shows: once `forgejoUrl` links nothing by it, they show
-  as text (`linksIntoRepo`). A saved comment shows on every detail read of the issue, whatever name
-  it was read under, with the name it was rendered under, a read of one on its way going again
-  after it (`storeDetailComment`), and empties every box of the issue that still shows its text
-  (`clearSentDraft`, `onDraftSent`).
+  (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link by that
+  name and id and the page it opens alone, whichever name the panel shows: an issue's or pull
+  request's by its number (`/issues/12`, `/pulls/12`, and the pages under them), else a page of
+  the repository with no number (`linkedRepoPage`). Once `forgejoUrl` links nothing to that page,
+  as for any other link to it, the link shows as text. A saved comment shows on every detail read
+  of the issue, whatever name it was read under, with the name it was rendered under, a read of one
+  on its way going again after it (`storeDetailComment`), and empties every box of the issue that
+  still shows its text (`clearSentDraft`, `onDraftSent`).
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, which

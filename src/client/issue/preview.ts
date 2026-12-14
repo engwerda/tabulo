@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { claimedOwnerIds } from "../board/board-sync.ts"
-import { linksIntoRepo, nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import { linkedRepoPage, nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 import { repoIdsByName } from "./repo-ids.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
@@ -217,25 +217,29 @@ export const forgejoUrl = (
 export type RenderedUnder = { readonly repo: string; readonly repoId: number }
 
 /**
- * Which links of `issue`'s HTML that Forgejo rendered under `rendered` an issue panel shows as
- * text: once `linkOf` links nothing by that name for that repository (`forgejoUrl`), every link
- * into a page by that name (`linksIntoRepo`), which opens another repository's page, whichever
- * name the panel shows the issue under now; none while it links the name (undefined).
+ * Whether an issue panel shows `href`, a link of HTML that Forgejo rendered under `rendered`, as
+ * text: a link into a page of the repository by that name (`linkedRepoPage`), whichever name the
+ * panel shows `issue` under now, once `linkOf` links nothing to that page (`forgejoUrl`), by that
+ * name, that repository's id, and the number of the issue or pull request the link opens, or none
+ * for another page of the repository, as for any other link to it. A link elsewhere stays: Tabulo
+ * cannot tell which repository its author meant. `issue`'s address finds the Forgejo.
  */
-export const unlinkedIn = (
-  linkOf: (page: ForgejoPage) => string | null,
-  issue: PanelIssue,
-  rendered: RenderedUnder,
-) => {
-  const page = forgejoPage(rendered.repo, {
-    repoId: rendered.repoId,
-    number: issue.number,
-    url: issue.url,
-  })
-  return linkOf(page) === null
-    ? (href: string) => linksIntoRepo(href, rendered.repo, issue)
-    : undefined
-}
+export const unlinkedIn =
+  (
+    linkOf: (page: ForgejoPage) => string | null,
+    issue: Pick<PanelIssue, "kind" | "url">,
+    rendered: RenderedUnder,
+  ) =>
+  (href: string) => {
+    const linked = linkedRepoPage(href, rendered.repo, issue)
+    if (linked === null) return false
+    const page = forgejoPage(rendered.repo, {
+      repoId: rendered.repoId,
+      number: linked.number,
+      url: href,
+    })
+    return linkOf(page) === null
+  }
 
 /** The notice that closes a preview the page does not list. */
 export type MissNotice = { readonly title: string; readonly detail: string }
