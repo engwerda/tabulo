@@ -159,7 +159,8 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * `sprints`, and each other board's sprint a plan read's items are in that it found active
  * (`Plan.otherSprints`); and each sprint it found planned, with its board (`planned`): a plan read's
  * own board's by its `sprints`, which it read at another moment than its items, and each other
- * board's of `Plan.otherSprints`.
+ * board's of `Plan.otherSprints`; and the board whose every open sprint it found (`openOf`), a plan
+ * read's own by its `sprints`, so each other sprint of that board was not made yet or had ended.
  */
 export type SprintsSeen = {
   readonly sentAt: number
@@ -167,6 +168,7 @@ export type SprintsSeen = {
   readonly open: ReadonlyArray<number>
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
   readonly planned: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
+  readonly openOf?: string
   /**
    * What the same read found of sprints at an earlier moment of the server's, as a plan read's own
    * board's open sprints, which `loadPlan` reads before its items' plans.
@@ -2184,19 +2186,23 @@ type CloseOrder = {
 }
 
 /**
- * Where a sprint is in its life at one moment of the server's, which only goes forward: planned,
- * active, or ended, closed or deleted (`PLANNED`, `ACTIVE`, `ENDED`). A close is the last moment
- * its sprint was active (`CLOSING`): after every other moment it was, and before every moment it
- * had ended. Sprint ids are never used again (sprints' `AUTOINCREMENT`), and a sprint stays on its
- * board.
+ * Where a sprint is in its life at one moment of the server's, which only goes forward: not made
+ * yet, planned, active, or ended, closed or deleted (`UNMADE`, `PLANNED`, `ACTIVE`, `ENDED`). A
+ * sprint is made planned. A close is the last moment its sprint was active (`CLOSING`): after every
+ * other moment it was, and before every moment it had ended. Sprint ids are never used again
+ * (sprints' `AUTOINCREMENT`), and a sprint stays on its board.
  */
+const UNMADE = -1
 const PLANNED = 0
 const ACTIVE = 1
 const CLOSING = 1.5
 const ENDED = 2
 
 /** A sprint of a board whose one active sprint was another, or that had none. */
-const NOT_ACTIVE = [PLANNED, ENDED]
+const NOT_ACTIVE = [UNMADE, PLANNED, ENDED]
+
+/** A sprint of a board whose every open sprint was another (`SprintsSeen.openOf`). */
+const NOT_OPEN = [UNMADE, ENDED]
 
 /** A sprint a plan named, which no plan names once it ended. */
 const OPEN = [PLANNED, ACTIVE]
@@ -2223,11 +2229,13 @@ type Moment = {
  *   board's open sprints come before its items' plans;
  * - one found a sprint at an earlier phase of its life than the other (`Moment.phases`): a batch,
  *   or any read this session (`OrgReads.sprintsSeen`), found it open as a plan's sprint
- *   (`SprintsSeen.open`), planned (`SprintsSeen.planned`), or active (`SprintsSeen.active`), and
- *   every other sprint of a board it found the active sprint of, or none, not active; a close found
- *   its sprint closing, and every other sprint of its board not active; and the read the page took
- *   a close's version from, answered before the close was sent, found its sprint active, since a
- *   start raises the version. A moment between two that found a sprint active found it active,
+ *   (`SprintsSeen.open`), planned (`SprintsSeen.planned`), or active (`SprintsSeen.active`), every
+ *   other sprint of a board it found the active sprint of, or none, not active, and every other
+ *   sprint of a board it found every open sprint of (`SprintsSeen.openOf`) not made yet or ended,
+ *   which once another moment before found it made had ended; a close found its sprint closing,
+ *   and every other sprint of its board not active; and the read the page took a close's version
+ *   from, answered before the close was sent, found its sprint active, since a start raises the
+ *   version. A moment between two that found a sprint active found it active,
  *   and a sprint not active at a moment after one that found it active, or at the close, had
  *   ended, and before one, had not started; so each order the page learns narrows the phases, and
  *   those order more, until neither changes;
@@ -2274,10 +2282,13 @@ const closeOrder = (
     return moment
   }
   /** A moment that found what `found` found of sprints. */
-  const momentFound = ({ sentAt, landedAt, active, planned, open }: SprintsSeen) => {
+  const momentFound = ({ sentAt, landedAt, active, planned, open, openOf }: SprintsSeen) => {
     const moment = momentOf(sentAt, landedAt, active)
     for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
     for (const sprint of open) narrow(moment, sprint, OPEN)
+    for (const [each, its] of boardOf) {
+      if (its === openOf && !open.includes(each)) narrow(moment, each, NOT_OPEN)
+    }
     return moment
   }
   // The moments: the closes, then the batches, at `first` on, then every read's sprints, each once,

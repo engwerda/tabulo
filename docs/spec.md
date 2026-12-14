@@ -1307,11 +1307,12 @@ its plans, and a board read its active sprint, at one moment, which came before 
 read had an issue the close named before the revision the close gave it, or had an issue before
 the page knew it when the close was sent, and after the close when it had an issue the close named
 at that revision or later; a read whose answer came before another was sent, or that had an issue
-before another read had it, came before it; and a sprint goes from planned to active to ended and
-never back, a board has one active sprint, and a close is its sprint's last active moment, after
+before another read had it, came before it; and a sprint is made planned and goes on to active and
+to ended, never back, a board has one active sprint, and a close is its sprint's last active moment, after
 the read the page took the close's version from, so a read that found a sprint at an earlier point
 of its life than another moment, any read of a board or plan this session among them (a plan read
-finds its own board's open sprints at a moment before its issues' plans), came before it, as one that found the closed sprint still open came before the
+finds every open sprint of its own board at a moment before its issues' plans, so a sprint of that
+board it leaves out had not been made yet or had ended), came before it, as one that found the closed sprint still open came before the
 close, and one that found another sprint of the closing board active, or none, after a moment that
 found the closed sprint active came after the close; a read the page cannot place came on one side of the close for every issue it shows,
 so the close could have rolled over only the issues of one way the reads came), the page counts

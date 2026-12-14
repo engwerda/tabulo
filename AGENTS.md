@@ -386,11 +386,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   one, and the plan of each read the server read after it, and a plan learned between may be from
   either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
-  came before the other was sent; one found a sprint at an earlier phase of its life, planned,
-  active, or ended, which only goes forward, than the other (`Moment.phases`: a plan's sprint is
-  open, a board read's own active sprint and a plan read's `otherSprints` and own `sprints` say
-  which is active or planned, the own `sprints` at a moment before its items' plans,
-  `SprintsSeen.earlier`, of every read this session, `OrgReads.sprintsSeen`, a board has one
+  came before the other was sent; one found a sprint at an earlier phase of its life, not made
+  yet, planned, active, or ended, which only goes forward, than the other (`Moment.phases`: a
+  plan's sprint is open, a board read's own active sprint and a plan read's `otherSprints` and own
+  `sprints` say which is active or planned, the own `sprints` every open sprint of its board, so
+  one they leave out was not made yet or had ended, `SprintsSeen.openOf`, at a moment before its
+  items' plans, `SprintsSeen.earlier`, of every read this session, `OrgReads.sprintsSeen`, a board has one
   active sprint, and a close is its sprint's last active moment, after the read the page took its
   version from), each order narrowing the phases a moment between, before, or after others may
   have had, until neither changes; a read had an issue the close named before or
