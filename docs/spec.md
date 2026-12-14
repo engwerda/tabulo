@@ -479,13 +479,21 @@ the board.
     keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever a
     window the server may have when the write to the end comes shows it, and always when the page
     holds no read of the board or of its plan: by the clock of the board's newest read and its
-    plan's read's window, since a window only shrinks as time passes, whichever sprint may then be
-    the board's active one, the one the page has active (**Sprint**) or one that a start or change
-    of the member's on its way, or whose answer was lost, makes active or moves. An issue of a
-    sprint that a deletion or close of the member's whose answer was lost ended is also in each
-    list that ending sends it to. Such a write may reach the server after any read sent since, so
-    it counts until a read of the board's plan lists its sprint at a later version, since the
-    server applies a sprint write only at the version it names. Ranks are shared by every list, so a placement or an estimate of an issue
+    plan's read's window and limit (`sprintLimit`), since a window only shrinks as time passes,
+    whichever sprint may then be the board's active one, the one the page has active (**Sprint**)
+    or one that a start or change of the member's makes active or moves, whose answer was lost, or
+    that is on its way and was made before that end, since one made after it comes after it. A
+    write of the member's whose answer was lost may reach the server after any read sent since, so
+    an issue is also where such a write may still put it, whatever list a read shows it in: in the
+    column of a move of its card, for the session, since the server applies the move whenever the
+    card is in the column it names; in the sprint or backlog of a placement of it, until a plan of
+    the issue shows it changed lists more times than in every list the placement named, since the
+    server places it only from one of those; and, while the page has it in a sprint, in each list
+    a deletion or close of that sprint sends it to, until a read of the board's plan lists the
+    sprint at a later version, since the server applies a sprint write only at the version it
+    names. So does a saved deletion or close whose answer left out an issue the page had in its
+    sprint, until a plan of the issue shows it in another list.
+    Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
@@ -1518,7 +1526,7 @@ gives no advice on closing a sprint until a read answers.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, and `closedSince`. |
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, `closedSince`, and `sprintLimit`. |
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
@@ -1545,7 +1553,8 @@ counts as a write of each of its plans. An item is a board card: its `plan`, or 
 issue. `columns` holds every column in the board's order, hidden ones included. `sprints` holds the
 board's active sprint first, then its planned sprints by first day. `items` holds the open issues of
 the board's repositories that the user can read, and those of the board's planned and active sprints
-that closed since `closedSince`, the start of the plan's window as an ISO time. An item in another
+that closed since `closedSince`, the start of the plan's window as an ISO time, which reaches back
+no further than `sprintLimit`, 90 days before the read, as for `GET /api/board`. An item in another
 board's sprint names that sprint, which `sprints` does not
 hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
 plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,

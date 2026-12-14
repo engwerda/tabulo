@@ -806,6 +806,11 @@ export const Plan = Schema.Struct({
    * window's start and the active sprint's first day, and at most 90 days back.
    */
   closedSince: Schema.String,
+  /**
+   * How far back the read's window reaches at most, as an ISO time: 90 days before the read, as for
+   * a board (`Board.sprintLimit`), which no sprint's first day takes it past (`planWindowStart`).
+   */
+  sprintLimit: Schema.String,
 })
 export type Plan = typeof Plan.Type
 

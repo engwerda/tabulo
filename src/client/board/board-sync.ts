@@ -128,6 +128,7 @@ import {
   sentEstimate,
   sentMove,
   sentPlacement,
+  type UnsettledWrite,
 } from "./writes.ts"
 
 const [BOARD_READ] = everyBoardQueryKey("")
@@ -1091,28 +1092,24 @@ const isOrgWrite = (variables: unknown): variables is OrgWrite => {
 }
 
 /**
- * By query client and organization (`orgKey`), the member's writes of existing sprints whose answer
- * was lost this session (`OrgQueue.lostSprints`): a new array for the organization each time one is.
+ * By query client and organization (`orgKey`), the member's writes this session whose outcome no
+ * read may tell yet (`OrgQueue.unsettled`): a new array for the organization each time one is.
  */
-const lostSprints = new WeakMap<QueryClient, Map<string, ReadonlyArray<SprintWrite>>>()
+const unsettledWrites = new WeakMap<QueryClient, Map<string, ReadonlyArray<UnsettledWrite>>>()
 
-const NO_LOST_SPRINTS: ReadonlyArray<SprintWrite> = []
+const NO_UNSETTLED: ReadonlyArray<UnsettledWrite> = []
 
-/**
- * Keeps `write` for the session when it starts, changes, deletes, or closes a sprint and `error`
- * may follow a save (`failedRequestAs`): its request may still reach the server, however late.
- */
-const keepLostSprint = (queryClient: QueryClient, write: SprintWrite, error: unknown) => {
-  if (write._tag === "SprintCreate" || failedRequestAs(error) !== "unknown") return
-  const byOrg = lostSprints.get(queryClient) ?? new Map<string, ReadonlyArray<SprintWrite>>()
-  lostSprints.set(queryClient, byOrg)
+/** Keeps `write` for the session, whose outcome no read may tell yet (`UnsettledWrite`). */
+const keepUnsettled = (queryClient: QueryClient, write: UnsettledWrite) => {
+  const byOrg = unsettledWrites.get(queryClient) ?? new Map<string, ReadonlyArray<UnsettledWrite>>()
+  unsettledWrites.set(queryClient, byOrg)
   const org = orgKey(write.org)
   byOrg.set(org, [...(byOrg.get(org) ?? []), write])
 }
 
 /**
- * The organization's writes as the mutation cache holds them, in the order made, and its writes of
- * sprints whose answer was lost this session.
+ * The organization's writes as the mutation cache holds them, in the order made, and its writes
+ * this session whose outcome no read may tell yet.
  */
 export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const pending: Array<OrgWrite> = []
@@ -1154,8 +1151,8 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (answer.orderSaved === false) unplaced.push(write)
     if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card)
   }
-  const lost = lostSprints.get(queryClient)?.get(orgKey(org)) ?? NO_LOST_SPRINTS
-  return { pending, changing, failed, unplaced, created, answers, endings, lostSprints: lost }
+  const unsettled = unsettledWrites.get(queryClient)?.get(orgKey(org)) ?? NO_UNSETTLED
+  return { pending, changing, failed, unplaced, created, answers, endings, unsettled }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -1438,7 +1435,8 @@ const inEnded = (queryClient: QueryClient, org: string, ended: SprintEnd) => (ca
  * that Forgejo applied only in part changed the issue in ways the client cannot tell, and one that
  * failed any other way but a refusal below 500 may have been saved (`failedRequestAs`), so every
  * cached board and plan of the organization that a page shows or a write on its way was made on is
- * read again with `reads` before the write queued behind it starts.
+ * read again with `reads` before the write queued behind it starts, and kept for the session
+ * (`keepUnsettled`), since its request may still reach the server after those reads.
  */
 export const moveWrites = (
   queryClient: QueryClient,
@@ -1459,8 +1457,10 @@ export const moveWrites = (
       return keepAnswerTime(answer, { ...answer, request })
     } catch (error) {
       // Forgejo changed the issue under the name the move sent, or may have, which a read since may
-      // list under its repository's new name, or another repository's issue may hold.
+      // list under its repository's new name, or another repository's issue may hold. Its request
+      // may still reach the server after those reads.
       if (failedRequestAs(error) === "unknown") {
+        keepUnsettled(queryClient, write)
         await readBoardsAgain(
           queryClient,
           org,
@@ -1482,7 +1482,9 @@ export const moveWrites = (
  * it by how each ended (`placedFrom`), so the server refuses it only once someone else moved the issue since
  * or a neighbour is in another list. It is not sent when it was dropped beside an issue whose move
  * or placement made before it was not saved (`NeighbourNotSaved`). One that may have been saved is
- * read again with `reads` before the write queued behind it starts (`readAgainUnlessNotSaved`). As
+ * read again with `reads` before the write queued behind it starts (`readAgainUnlessNotSaved`), and
+ * kept for the session with the lists it named (`keepUnsettled`), since its request may still reach
+ * the server after those reads. As
  * the member makes it, it decides where its issue ends, so it closes the notice about the issue
  * (`notices`, `placementNotices`), whose Retry would name the lists the issue was in before.
  */
@@ -1507,7 +1509,17 @@ export const placeWrites = (
       org,
       reads,
       (card) => sameIssue(card, write.shown),
-      () => sendTo(queryClient, write, () => send(sentPlacement(write, queue))),
+      async () => {
+        const request = sentPlacement(write, queue)
+        try {
+          return await sendTo(queryClient, write, () => send(request))
+        } catch (error) {
+          if (failedRequestAs(error) === "unknown") {
+            keepUnsettled(queryClient, { ...write, sent: request.from })
+          }
+          throw error
+        }
+      },
     )
   },
 })
@@ -1703,9 +1715,10 @@ const leftOut = (queryClient: QueryClient, org: string, ended: SprintEnd, answer
  * One that may have been saved is read again with `reads` before the next write starts
  * (`readAgainUnlessNotSaved`), and so is a saved deletion or close whose answer leaves out an issue a cache
  * has in its sprint (`leftOut`), so a placement the member makes once it ended names where the
- * issue is; one made while it waits names both lists (`endedAs`). One of an existing sprint that
- * may have been saved is kept for the session (`keepLostSprint`), since it may still apply after
- * any read.
+ * issue is; one made while it waits names both lists (`endedAs`). Each is kept for the session
+ * (`keepUnsettled`): one of an existing sprint that may have been saved, which may still apply
+ * after any read, and such a deletion or close, which may have moved that issue where no read
+ * since shows it.
  */
 export const sprintWrites = (
   queryClient: QueryClient,
@@ -1723,11 +1736,14 @@ export const sprintWrites = (
       try {
         return await sendTo(queryClient, write, () => sendSprint(write, sends))
       } catch (error) {
-        keepLostSprint(queryClient, write, error)
+        if (write._tag !== "SprintCreate" && failedRequestAs(error) === "unknown") {
+          keepUnsettled(queryClient, write)
+        }
         throw error
       }
     })
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
+      keepUnsettled(queryClient, write)
       await readBoardsAgain(queryClient, org, reads, changed)
     }
     return answer

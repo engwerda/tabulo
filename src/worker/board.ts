@@ -206,7 +206,7 @@ const oldestForSprint = Effect.map(
 )
 
 /** The starts of the windows of closed issues by the clock now (`WindowClock`). */
-const windowClock = Effect.gen(function* () {
+export const windowClock = Effect.gen(function* () {
   return { doneSince: yield* doneWindowStart, sprintLimit: yield* oldestForSprint }
 })
 

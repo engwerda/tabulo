@@ -700,6 +700,7 @@ describe("a card the server answers, or a move on its way places", () => {
       failedRepos: failed.failedRepos,
       readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
     expect(withBoardCard({ ...plan, failedRepos: [] }, web).items).toEqual([web])
@@ -725,6 +726,7 @@ describe("two reads that disagree on a card's plan", () => {
       failedRepos: [],
       readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
     const reads = (board: Board, boardReadAt: number) => ({
       boards: new Map([[loaded.board.id, { data: board, readAt: boardReadAt }]]),
@@ -770,6 +772,7 @@ describe("two reads that disagree on a card's plan", () => {
       failedRepos: [],
       readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
     const reads = {
       boards: new Map([[loaded.board.id, { data: loaded, readAt: 1 }]]),

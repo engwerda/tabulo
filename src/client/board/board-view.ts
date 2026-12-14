@@ -550,24 +550,29 @@ export const moveNeighbours = (
 }
 
 /**
- * `card` as the server answers a move that puts it in `toColumn` at `rank`: closed in Done, since
- * `madeAt`, the time the move was made, unless it was closed already, and open elsewhere.
+ * `card` in `toColumn` as a move made at `madeAt` puts it there: closed in Done, since `madeAt`,
+ * unless it was closed already, and open elsewhere.
  */
+export const inColumn = <C extends ShownCard>(card: C, toColumn: string, madeAt: string): C => {
+  const closed = toColumn === "done"
+  return {
+    ...card,
+    column: toColumn,
+    state: closed ? "closed" : "open",
+    closedAt: closed ? (card.closedAt ?? madeAt) : null,
+  }
+}
+
+/** `card` as the server answers a move that puts it in `toColumn` at `rank` (`inColumn`). */
 export const movedCard = (
   card: ShownCard,
   toColumn: string,
   rank: string,
   madeAt: string,
-): ShownCard & { readonly plan: CardPlan } => {
-  const closed = toColumn === "done"
-  return {
-    ...card,
-    column: toColumn,
-    plan: rankedPlan(card.plan, rank),
-    state: closed ? "closed" : "open",
-    closedAt: closed ? (card.closedAt ?? madeAt) : null,
-  }
-}
+): ShownCard & { readonly plan: CardPlan } => ({
+  ...inColumn(card, toColumn, madeAt),
+  plan: rankedPlan(card.plan, rank),
+})
 
 /** The planned cards among `cards` in order, leaving out `key`, the card that moves. */
 const rankedOthers = (cards: ReadonlyArray<ShownCard>, key: string) =>

@@ -8,6 +8,7 @@ import type {
   SetPointsRequest,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
+import { planWindowStart } from "../shared/closed-window.ts"
 import {
   answersAs,
   boardRepos,
@@ -24,6 +25,7 @@ import {
   shownSince,
   sprintWindowStart,
   toSprint,
+  windowClock,
 } from "./board.ts"
 import { readBoardRepos } from "./board-read.ts"
 import type { BoardId } from "./board-store.ts"
@@ -60,7 +62,8 @@ import {
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, and the closed issues of its planned and active sprints closed since
- * `sprintWindowStart`, each with its plan or null. The board's open sprints, and how many issues of
+ * `planWindowStart` by the clock now (`windowClock`), whose limit the answer names
+ * (`Plan.sprintLimit`), each with its plan or null. The board's open sprints, and how many issues of
  * each the answer leaves out (`unlisted`), which it never names. The other boards' open sprints its
  * items are in (`otherSprints`), which anyone who sees the organization may read on those boards'
  * plans. Reads the board as `loadBoard` does and writes nothing.
@@ -79,7 +82,9 @@ export const loadPlan = (
       { concurrency: "unbounded" },
     )
     // Closed issues show only in a sprint, so a board without one reads only open issues.
-    const windowStart = yield* sprintWindowStart(
+    const clock = yield* windowClock
+    const windowStart = planWindowStart(
+      clock,
       sprints.find((sprint) => sprint.state === "active"),
     )
     const closedSince = sprints.length === 0 ? null : new Date(windowStart).toISOString()
@@ -134,6 +139,7 @@ export const loadPlan = (
         .sort((a, b) => a.id - b.id),
       unlisted,
       closedSince: new Date(windowStart).toISOString(),
+      sprintLimit: new Date(clock.sprintLimit).toISOString(),
     } satisfies Plan
   })
 

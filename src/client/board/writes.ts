@@ -92,14 +92,35 @@ export type OrgQueue = {
    * server's answer, which names the issues it moved, once it saved it, or why it did not.
    */
   readonly endings: ReadonlyMap<SprintEnd, Error | SprintEnded>
-  /**
-   * The member's starts, changes, deletions, and closes of sprints whose answer was lost this session
-   * (`failedRequestAs`), in the order they ended. Each may still reach the server after any read,
-   * however late, until a read of its board's plan lists its sprint at a later version than it
-   * names, since the server applies each only at that version (`mayStillApply`).
-   */
-  readonly lostSprints: ReadonlyArray<SprintWrite>
+  /** The member's writes this session whose outcome no read may tell yet (`UnsettledWrite`). */
+  readonly unsettled: ReadonlyArray<UnsettledWrite>
 }
+
+/**
+ * A write of the member's this session whose outcome no read may tell yet, kept in the order it
+ * ended: a move, a placement, or a start, change, deletion, or close of a sprint whose answer was
+ * lost (`failedRequestAs`), whose request may still reach the server after any read, however late;
+ * and a saved deletion or close whose answer left out an issue a cache has in its sprint, which it
+ * may have moved where no read since shows (`leftOut`). Each may have put its issues in the lists
+ * it sends them to while it may still apply (`mayStillApply`), whatever list a read shows them in.
+ */
+export type UnsettledWrite =
+  | MoveWrite
+  | UnsettledPlacement
+  | Exclude<SprintWrite, { readonly _tag: "SprintCreate" }>
+
+/**
+ * A placement whose answer was lost, with the lists its request named its issue in (`sent`, as
+ * `PlaceIssueRequest.from`), which the server places it from only while the issue is in one of them.
+ */
+export type UnsettledPlacement = PlaceWrite & { readonly sent: ReadonlyArray<InList> }
+
+/**
+ * The lists an issue may be in when a later write comes, by `listOn`, each with what must come
+ * before that write for the issue to be there: any of the starts and changes of sprints on their
+ * way that it names, which may widen a window, or nothing, as null.
+ */
+export type ListedIn = ReadonlyMap<string, ReadonlyArray<SprintWrite | null>>
 
 /** The key and repository id each saved new issue got, by the key it showed under before. */
 export type Created = ReadonlyMap<string, Pick<BoardCard, "key" | "repoId">>
@@ -160,11 +181,11 @@ export type Ahead = {
    */
   readonly movesNone: ReadonlySet<OrgWrite>
   /**
-   * The lists each write among `writes` on its way had its issue in just before or just after it,
-   * as the projection showed it (`OrgViews.listedIn`); none for one it could not show, or that
-   * ended, which may have had its issue in any list.
+   * The lists each write among `writes` on its way may have had its issue in just before or just
+   * after it, as the projection showed it (`OrgViews.listedIn`); none for one it could not show, or
+   * that ended, which may have had its issue in any list.
    */
-  readonly listedIn: ReadonlyMap<OrgWrite, ReadonlySet<string>>
+  readonly listedIn: ReadonlyMap<OrgWrite, ListedIn>
   readonly read: ReadonlyMap<string, SeenCard>
   /** Each board's settings as the pages show them, by board id. */
   readonly settings: ReadonlyMap<string, SeenSettings>
@@ -291,7 +312,8 @@ const sameWritten = (a: OrgWrite, b: OrgWrite) => {
  * where that end was, in the order made. The server finds the end among the other planned issues of
  * the list when the write comes, by their ranks, which every list shares, so a write may have
  * decided it only when its issue may be in that list then: the projection had its issue there just
- * before or just after it (`Ahead.listedIn`), or could not tell, as for a write it could not show.
+ * before or just after it (`Ahead.listedIn`), by a window only a start or change of a sprint made
+ * before that end may give, or could not tell, as for a write it could not show.
  * The issue's own writes decide none of it (`sameWritten`), and neither does a write that moves no
  * issue (`movesNone`): one that will not be sent, since a write it rests on already ended without
  * being saved, and an estimate or epic choice that moves none as the writes before it leave it,
@@ -314,24 +336,38 @@ const decidedEnd = (
     (change) =>
       change.after <= before.length && (change._tag === "Settings" || endsSprint(change.write)),
   )
-  const endOf = (write: OrgWrite) => ({
+  // A write to an end, with its list and how many of `before` come before it.
+  type End = { readonly write: OrgWrite; readonly at: number; readonly list: string | undefined }
+  const endOf = (write: OrgWrite, at: number): End => ({
     write,
+    at,
     list: listsChange ? undefined : endList(write, settings),
   })
-  // `end` and the writes to an end found to decide it so far, each with its list: a write may have
-  // decided the end of every one of their issues but its own.
-  const ends = [endOf(end)]
-  const inList = (write: OrgWrite, list: string | undefined) =>
-    list === undefined || (listedIn.get(write)?.has(list) ?? true)
+  // `end` and the writes to an end found to decide it so far: a write may have decided the end of
+  // every one of their issues but its own.
+  const ends = [endOf(end, before.length)]
+  // Whether `write`'s issue may be in the list of `each` when it comes, after the sprint writes
+  // made before it, which alone may have widened that list's window by then.
+  const inList = (write: OrgWrite, each: End) => {
+    const listed = listedIn.get(write)
+    if (each.list === undefined || listed === undefined) return true
+    return (listed.get(each.list) ?? []).some(
+      (by) =>
+        by === null ||
+        changing.some(
+          (change) => change._tag === "Sprint" && change.write === by && change.after <= each.at,
+        ),
+    )
+  }
   const decided: Array<OrgWrite> = []
-  for (const earlier of before.toReversed()) {
+  for (const [at, earlier] of [...before.entries()].toReversed()) {
     if (movesNone.has(earlier)) continue
     const decides =
-      ends.some((each) => !sameWritten(each.write, earlier) && inList(earlier, each.list)) ||
+      ends.some((each) => !sameWritten(each.write, earlier) && inList(earlier, each)) ||
       decided.some((later) => sameWritten(later, earlier))
     if (!decides) continue
     decided.push(earlier)
-    if (toEnd(earlier)) ends.push(endOf(earlier))
+    if (toEnd(earlier)) ends.push(endOf(earlier, at))
   }
   return decided.toReversed().map((write) => ({ write, own: sameWritten(end, write) }))
 }
