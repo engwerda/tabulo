@@ -98,7 +98,7 @@ const pullsOf = async (orgs: Array<FakeOrg>, overrides: Partial<FakeForgejoFixtu
   expect(response.status, "the pull requests request succeeds").toBe(200)
   const body = (await response.json()) as {
     key: string
-    pullRequests: Array<{ key: string; state: PullState; reference: string }>
+    pullRequests: Array<{ key: string; state: PullState; reference: string; url: string }>
     complete: boolean
   }
   return { body, forgejo }
@@ -584,6 +584,25 @@ describe("GET /api/board/issue-pulls", () => {
       expect(
         forgejo.requests.filter(({ path }) => path.startsWith("/api/v1/repositories/")),
       ).toEqual([expect.objectContaining({ path: `/api/v1/repositories/${testRepoId("web")}` })])
+    })
+  }
+
+  for (const index of ["+9", "009"]) {
+    it(`keeps a pull request whose link writes its number as ${index}, as Forgejo reads it, and links it by its number`, async () => {
+      const spelled = {
+        ...pull("web", 9, "open"),
+        html_url: `${FORGEJO_URL}/acme/web/pulls/${index}`,
+      }
+      const own = pull("api", 2, "open")
+      const { body } = await pullsOf(
+        cardOrgs([reference(spelled), reference(own)], [own], { web: [spelled] }),
+      )
+
+      expect(summary(body)).toEqual(["acme/api#2 open mentions", "acme/web#9 open mentions"])
+      expect(body.pullRequests.find(({ key }) => key === "acme/web#9")?.url).toBe(
+        `${FORGEJO_URL}/acme/web/pulls/9`,
+      )
+      expect(body.complete).toBe(true)
     })
   }
 
