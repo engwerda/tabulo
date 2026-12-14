@@ -303,10 +303,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `archivedRepos`), or a sprint the page knows is full, `knownFull` of the counts so
     far, `Projecting.counted`; not one on a board or plan no read shows; a move or placement of
     an issue no read shows is checked as one of an issue that shows, by the issue as the page
-    knows it, where a write so far put it, else as the drops kept it, else as the member saw it
-    when they made the write (`shown` of a move, placement, estimate, or epic choice), with its
-    newest plan and rank (`Projecting.hidden`), as an estimate or epic choice of it leaves its
-    plan, its first among them, though it shows nowhere (`Projecting.unseen`); every end of a column or list counts each issue the
+    knows it, where a write so far put it, else as the newest of the drops' copies and the
+    newest read or answer this session that had it has it (`OrgReads.seen`), unless a read since
+    left it out where it would show it (`keptGone`), with its newest plan and rank
+    (`Projecting.hidden`), as an estimate or epic choice of it leaves its plan, its first among
+    them, though it shows nowhere (`Projecting.unseen`); every end of a column or list counts each issue the
     server lists there that the view does not show, one no read shows or one other reads show of
     a repository whose read on the view failed (`unshownCards`, `unshownItems`); a plan whose read
     of the repository failed takes the issue as other reads show it), and every write that rests
@@ -369,7 +370,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   keeps for the session each issue's plan of the highest revision the server answered, by identity
   (`identityOf`), the first of one revision; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
-  it.
+  it. `keepLastSeen`, installed beside it, keeps each issue as the newest board or plan read, by
+  when it was sent, or answer to a move, new issue, or card edit, by when it came
+  (`storeBoardCard`), had it, by identity, so a read that no longer lists the issue, as once its
+  repository's listing failed, does not take away where the server has it; `orgReads` answers it
+  (`seen`), and `project` finds there each issue no read shows (`Projecting.hidden`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,

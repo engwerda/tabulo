@@ -111,6 +111,11 @@ export type OrgReads = {
   readonly plans: ReadonlyMap<string, Read<CachedPlan>>
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
+  /**
+   * Each issue as the newest read or answer this session had it, by identity (`keepLastSeen`),
+   * which a read that no longer lists it does not take away.
+   */
+  readonly seen: ReadonlyMap<string, SeenCard>
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
@@ -762,25 +767,31 @@ const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
 }
 
 /**
- * Whether a read sent after the answer of the read that `kept` came from came leaves out its issue
- * although it would show it as the copy has it, or lists another repository's issue under its name,
- * as once its repository was renamed and another took the name: someone moved or closed it since,
- * and no read has shown where it went (`goneIssues`). One on its way with that read may have reached
- * the server first. A read lists the issue by its identity, under whatever name the drop kept it.
+ * Whether a read sent after the answer of the read that a copy of an issue came from came, or after
+ * the answer that gave it, leaves out its issue although it would show it as the copy has it, or
+ * lists another repository's issue under its name, as once its repository was renamed and another
+ * took the name: someone moved or closed it since, and no read has shown where it went
+ * (`goneIssues`). One on its way with that read may have reached the server first. A read lists the
+ * issue by its identity, under whatever name the copy has it. Each read is indexed once.
  */
-const keptGone = (reads: OrgReads, { data, readAt, landedAt = readAt }: KeptCard) => {
+const keptGone = (reads: OrgReads) => {
   const omits = <A>(
     read: Read<A>,
     cards: ReadonlyArray<BoardCard>,
     shows: (data: A, card: BoardCard) => boolean,
-  ) =>
-    read.readAt > landedAt &&
-    !cards.some((card) => sameIssue(card, data)) &&
-    (shows(read.data, data) || cards.some((card) => card.key === data.key))
-  return (
-    [...reads.boards.values()].some((read) => omits(read, read.data.cards, showsCard)) ||
-    [...reads.plans.values()].some((read) => omits(read, read.data.items, listsCard))
-  )
+  ) => {
+    const issues = new Set(cards.map(identityOf))
+    const keys = new Set(cards.map((card) => card.key))
+    return ({ data, readAt, landedAt = readAt }: SeenCard) =>
+      read.readAt > landedAt &&
+      !issues.has(identityOf(data)) &&
+      (shows(read.data, data) || keys.has(data.key))
+  }
+  const each = [
+    ...[...reads.boards.values()].map((read) => omits(read, read.data.cards, showsCard)),
+    ...[...reads.plans.values()].map((read) => omits(read, read.data.items, listsCard)),
+  ]
+  return (copy: SeenCard) => each.some((omitted) => omitted(copy))
 }
 
 /**
@@ -1039,10 +1050,12 @@ type Projecting = {
   readonly unseen: Map<string, BoardCard>
   /**
    * The issue `issue` names when no read shows it, as the page knows it: as a write so far put it
-   * (`unseen`), else as the drops beside it kept it (`kept`), else as the write that names it
-   * showed it to the member (`otherwise`), with its plan as the writes so far leave it (`planOf`).
-   * The server finds it where it is, so a move or placement of it is checked by it, and each end
-   * of its column or list counts it (`unshownCards`, `unshownItems`), though it shows nowhere.
+   * (`unseen`), else as the newest of the drops' copies of it (`kept`) and the newest read or answer
+   * this session that had it (`OrgReads.seen`) has it, unless a read since left it out where it
+   * would show it (`keptGone`), else as `otherwise`, the placement that names it, showed it to the
+   * member, with its plan as the writes so far leave it (`planOf`). The server finds it where it
+   * is, so a write of it is checked by it, and each end of its column or list counts it
+   * (`unshownCards`, `unshownItems`), though it shows nowhere.
    */
   readonly hidden: (issue: IssueIdentity, otherwise?: BoardCard) => BoardCard | undefined
   /**
@@ -1227,9 +1240,9 @@ const showsColumn = (board: ShownBoard, column: string) =>
  * card there. Answers whether the server refuses it (`Refused`), so that no write that rests on it
  * shows either; one on a board no read shows says nothing. A card no read shows, as when its
  * repository's listing failed, shows nowhere, but the server finds it where it is, so the move is
- * checked by the issue as the page knows it, else as the member saw it (`Projecting.hidden`,
- * `MoveWrite.shown`), and by the neighbours and the column the page shows, and puts the issue where it goes for the writes after
- * it (`Projecting.unseen`), in the drops' copies of it, and in the counts, so a drop beside it or
+ * checked by the issue as the page knows it (`Projecting.hidden`), and by the neighbours and the
+ * column the page shows, and puts the issue where it goes for the writes after it
+ * (`Projecting.unseen`), in the drops' copies of it, and in the counts, so a drop beside it or
  * at an end of its column rests on it.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): Refused => {
@@ -1245,7 +1258,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   if (projecting.archived({ repoId: write.repoId, readOnlyReason })) return true
   // An issue of another repository that took the name since: the server refuses the move.
   if (card !== undefined && isAnswered(card) && card.repoId !== write.repoId) return true
-  const unseen = card === undefined ? projecting.hidden(write, write.shown) : undefined
+  const unseen = card === undefined ? projecting.hidden(write) : undefined
   const moving = card ?? unseen
   if (moving !== undefined && sentFrom(write) !== moving.column) return true
   // The server finds an end of the column among every issue it lists there, one the board does not
@@ -1427,7 +1440,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   // issue it puts in the backlog is there, though it shows in its sprint (`asSaved`), and among
   // every issue it lists, one the plan does not show too.
   const saved = projecting.counted(write.board, madeOn, true)
-  const hidden = projecting.unshownItems(saved)
+  const hidden = projecting.unshownItems(saved).map(projecting.asSaved)
   const beside = (neighbour: string) => {
     const card =
       neighbourOf(projecting, made, target, neighbour) ??
@@ -1500,10 +1513,10 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
  * for an issue without a plan, a plan in the backlog ranked after every plan the client knows, as
  * the server ranks it after every plan of the organization. Clearing the field of an issue without
  * a plan changes nothing, and an issue that shows nowhere shows nowhere still, but one no read
- * shows takes the field where the page knows it to be, else where the member saw it
- * (`Projecting.hidden`, `shown`), for the writes after it (`Projecting.unseen`), so one that gives
- * it its first plan puts it at the bottom of the backlog for them. Answers whether the server refuses it (`Refused`), as for an issue the
- * newest read shows archived.
+ * shows takes the field where the page knows it to be (`Projecting.hidden`), for the writes after
+ * it (`Projecting.unseen`), so one that gives it its first plan puts it at the bottom of the
+ * backlog for them. Answers whether the server refuses it (`Refused`), as for an issue the newest
+ * read shows archived.
  */
 const projectField = (projecting: Projecting, write: FieldWrite): Refused => {
   const { plans, cards, identities } = projecting
@@ -1517,9 +1530,7 @@ const projectField = (projecting: Projecting, write: FieldWrite): Refused => {
   // An issue no read shows, as the page knows it, with its plan as the writes so far leave it.
   const listed = cards.get(write.key)
   const unseen =
-    listed !== undefined && sameIssue(listed, write)
-      ? undefined
-      : projecting.hidden(write, write.shown)
+    listed !== undefined && sameIssue(listed, write) ? undefined : projecting.hidden(write)
   const plan = unseen !== undefined ? unseen.plan : shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
   if (plan === null && value === null) return false
@@ -1914,6 +1925,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ),
   )
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
+  const leftOut = keptGone(reads)
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
   // or whose copy a newer read left out, whatever read supplies them now.
   const lost = new Map<OrgWrite, Set<string>>()
@@ -1934,7 +1946,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       ),
     )
     for (const [key, card] of keptBy.get(by) ?? []) {
-      if (keptGone(reads, card) || accessLost(reads, card)) gone.add(key)
+      if (leftOut(card) || accessLost(reads, card)) gone.add(key)
       else own.set(key, card.data)
     }
     kept.set(by, own)
@@ -1982,20 +1994,29 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       const plan = plans.get(key)
       return saved && plan != null ? asSaved({ key, plan }).plan : plan
     }
-    const issues = [...cards.values(), ...unseen.values()]
+    const known = [...lastKnown].flatMap(([id, { data }]) => (unseen.has(id) ? [] : [data]))
+    const issues = [...cards.values(), ...unseen.values(), ...known]
     return withUnnamedMoved(off, read, issues, planOf, planned, before)
   }
-  // Each issue no read shows that the drops kept, by identity, as the newest of their copies has it.
+  // Each issue no read shows that the drops kept or a read or answer this session had, by identity,
+  // as the newest of them has it, unless a read since left it out where it would show it.
   const shownIssues = new Set([...cards.values()].filter(isAnswered).map(identityOf))
-  const copies = new Map<string, KeptCard>()
+  const copies = new Map<string, SeenCard>()
+  const newer = (copy: SeenCard) => {
+    const id = identityOf(copy.data)
+    const known = copies.get(id)
+    if (known === undefined || known.readAt < copy.readAt) copies.set(id, copy)
+  }
   for (const [by, each] of keptBy) {
     for (const [key, copy] of each) {
-      const id = identityOf(copy.data)
-      const known = copies.get(id)
-      if (shownIssues.has(id) || lost.get(by)?.has(key) === true) continue
-      if (known === undefined || known.readAt < copy.readAt) copies.set(id, copy)
+      if (!shownIssues.has(identityOf(copy.data)) && lost.get(by)?.has(key) !== true) newer(copy)
     }
   }
+  const lastKnown = new Map<string, SeenCard>()
+  for (const [id, seen] of reads.seen) {
+    if (!shownIssues.has(id) && !leftOut(seen)) lastKnown.set(id, seen)
+  }
+  for (const seen of lastKnown.values()) newer(seen)
   const hidden = (issue: IssueIdentity, otherwise?: BoardCard) => {
     const id = identityOf(issue)
     if (shownIssues.has(id)) return undefined

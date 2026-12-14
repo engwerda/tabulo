@@ -22,39 +22,21 @@ const TITLES: Record<string, string> = {
 const columnTitle = (key: string) => TITLES[key] ?? key
 const retry = { label: "Retry", run: () => {} }
 const issue = { repo: "web", number: 68 }
-
-/** web#`number` in `column`, as the board shows it. */
-const webCard = (number: number, column: string): BoardCard => ({
-  key: `acme/web#${number}`,
-  repo: "web",
-  repoId: testRepoId("web"),
-  number,
-  title: "Fix the login",
-  url: `https://forgejo.example/acme/web/issues/${number}`,
-  state: "open",
-  labels: [],
-  assignees: [],
-  milestone: null,
-  author: { login: "ada", avatarUrl: "" },
-  comments: 0,
-  createdAt: "2026-10-01T00:00:00Z",
-  updatedAt: "2026-11-09T12:00:00Z",
-  closedAt: null,
-  column,
-  plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
-  readOnlyReason: null,
-})
 /** The notices' key: web#68 by its repository's id, so one about another repository's web#68 differs. */
 const WEB_68 = `card:${testRepoId("web")}#68`
 
 /** A move of web#68 from `from` to the top of `to`, made by `origin`. */
 const moveOf = (from: string, to: string, origin: MoveOrigin = "board") =>
   madeMove(
-    issueMove({ org: "acme", board: "default" }, webCard(68, from), {
-      key: "acme/web#68",
-      toColumn: to,
-      target: { _tag: "End", end: "top" },
-    }),
+    issueMove(
+      { org: "acme", board: "default" },
+      { ...issue, repoId: testRepoId("web"), column: from },
+      {
+        key: "acme/web#68",
+        toColumn: to,
+        target: { _tag: "End", end: "top" },
+      },
+    ),
     { ahead: NOTHING_AHEAD, origin, madeAt: "2026-11-09T12:00:00Z" },
   )
 
@@ -239,11 +221,11 @@ describe("a move that was not sent after an earlier move of its card", () => {
 
   it("says neither was sent, without Retry, when the earlier one was dropped beside an issue whose write failed", () => {
     const neighbour = madeMove(
-      issueMove({ org: "acme", board: "default" }, webCard(70, "todo"), {
-        key: "acme/web#70",
-        toColumn: "Status/Review",
-        target: { _tag: "End", end: "top" },
-      }),
+      issueMove(
+        { org: "acme", board: "default" },
+        { repo: "web", repoId: testRepoId("web"), number: 70, column: "todo" },
+        { key: "acme/web#70", toColumn: "Status/Review", target: { _tag: "End", end: "top" } },
+      ),
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
     const skipped = new MoveSkipped(earlier, new NeighbourNotSaved(neighbour, "failed"))
@@ -289,7 +271,26 @@ describe("a move that was not sent after an earlier move of its card", () => {
 })
 
 describe("a saved move's notice", () => {
-  const card = webCard(68, "todo")
+  const card: BoardCard = {
+    key: "acme/web#68",
+    repo: "web",
+    repoId: testRepoId("web"),
+    number: 68,
+    title: "Fix the login",
+    url: "https://forgejo.example/acme/web/issues/68",
+    state: "open",
+    labels: [],
+    assignees: [],
+    milestone: null,
+    author: { login: "ada", avatarUrl: "" },
+    comments: 0,
+    createdAt: "2026-10-01T00:00:00Z",
+    updatedAt: "2026-11-09T12:00:00Z",
+    closedAt: null,
+    column: "todo",
+    plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
+    readOnlyReason: null,
+  }
   const request = (fromColumn: string, toColumn: string) => ({
     org: "acme",
     board: "default",

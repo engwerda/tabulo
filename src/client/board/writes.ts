@@ -332,13 +332,6 @@ export type MoveWrite = {
   /** The column the member saw the card in, which the server checks Forgejo still has. */
   readonly fromColumn: string
   readonly cardMove: CardMove
-  /**
-   * The issue as the page showed it when the member made the move, with the writes on their way
-   * then, or for Undo as the server answered it: the issue of `repoId` and `number`. The page finds
-   * the issue so where no read shows it (`Projecting.hidden`), as once its repository's listing
-   * failed, since the server still moves it.
-   */
-  readonly shown: BoardCard
   /** When it was made, which a move to Done shows as the card's close until the server answers. */
   readonly madeAt: string
   /** How it was made. An Undo offers no Undo of its own. */
@@ -368,13 +361,13 @@ export type MoveWrite = {
  */
 export type IssueMove = Pick<
   MoveWrite,
-  "org" | "board" | "repo" | "repoId" | "number" | "fromColumn" | "cardMove" | "shown"
+  "org" | "board" | "repo" | "repoId" | "number" | "fromColumn" | "cardMove"
 >
 
 /** The move `cardMove` of `card` on the board `on`, from the column `card` is in. */
 export const issueMove = (
   on: { readonly org: string; readonly board: string },
-  card: BoardCard,
+  card: Pick<BoardCard, "repo" | "repoId" | "number" | "column">,
   cardMove: CardMove,
 ): IssueMove => ({
   org: on.org,
@@ -384,7 +377,6 @@ export const issueMove = (
   number: card.number,
   fromColumn: card.column,
   cardMove,
-  shown: card,
 })
 
 /**
@@ -411,7 +403,7 @@ export const boardMove = (board: ShownBoard, cardMove: CardMove): IssueMove | un
 export const seenFrom = (
   move: IssueMove,
   shown: ShownBoard | undefined,
-  picked?: BoardCard,
+  picked?: Pick<BoardCard, "repoId" | "column">,
 ): IssueMove => {
   const seen =
     shown === undefined
@@ -422,17 +414,11 @@ export const seenFrom = (
         }
   const card = shown?.cards.find((each) => each.key === move.cardMove.key)
   if (picked !== undefined && (card === undefined || card.repoId !== picked.repoId)) {
-    return { ...seen, repoId: picked.repoId, fromColumn: picked.column, shown: picked }
+    return { ...seen, repoId: picked.repoId, fromColumn: picked.column }
   }
   if (card === undefined) return seen
-  // The issue it moves is the one the member sees, as the newest views have it when they show it.
   return isAnswered(card)
-    ? {
-        ...seen,
-        repoId: card.repoId,
-        fromColumn: card.column,
-        shown: sameIssue(card, move.shown) ? move.shown : card,
-      }
+    ? { ...seen, repoId: card.repoId, fromColumn: card.column }
     : { ...seen, fromColumn: card.column }
 }
 
@@ -867,9 +853,9 @@ export const sentPlacement = (
  * card. Made as the move fails, since the queue lets go of those keys once no write is pending.
  */
 export const retryMove = (write: MoveWrite, error: Error, created: Created): IssueMove => {
-  const { org, board, repo, repoId, number, cardMove, shown } = savedMove(write, created)
+  const { org, board, repo, repoId, number, cardMove } = savedMove(write, created)
   const from = sentFrom(error instanceof MoveSkipped ? error.after : write)
-  return { org, board, repo, repoId, number, fromColumn: from, cardMove, shown }
+  return { org, board, repo, repoId, number, fromColumn: from, cardMove }
 }
 
 /** A sprint's name and days. */
@@ -1012,11 +998,6 @@ export type PointsWrite = {
   readonly points: number | null
   /** Whether the member saw the issue without a plan, so the estimate puts it in the backlog. */
   readonly fromNew: boolean
-  /**
-   * The issue as the page showed it when the member set the estimate, by which the page finds it
-   * where no read shows it (`Projecting.hidden`), as once its repository's listing failed.
-   */
-  readonly shown: PlanItem
 }
 
 /** What an estimate names: the issue as the member saw it, and its points. */
@@ -1028,7 +1009,7 @@ export type IssueEstimate = Omit<PointsWrite, "_tag">
  */
 export const itemEstimate = (
   org: string,
-  item: PlanItem,
+  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
   points: number | null,
 ): IssueEstimate => ({
   org,
@@ -1038,7 +1019,6 @@ export const itemEstimate = (
   repoId: item.repoId,
   points,
   fromNew: item.plan === null,
-  shown: item,
 })
 
 /** The estimate a member makes, which goes in the organization's queue. */
@@ -1088,15 +1068,17 @@ export type EpicWrite = {
   readonly epic: ChosenEpic | null
   /** Whether the member saw the issue without a plan, so the epic puts it in the backlog. */
   readonly fromNew: boolean
-  /** The issue as the page showed it when the member chose the epic, as for an estimate. */
-  readonly shown: PlanItem
 }
 
 /** What an epic choice names: the issue as the member saw it, and the epic. */
 export type IssueEpic = Omit<EpicWrite, "_tag">
 
 /** The epic a member chooses for `item`, an issue a plan of `org` shows. */
-export const itemEpic = (org: string, item: PlanItem, epic: ChosenEpic | null): IssueEpic => ({
+export const itemEpic = (
+  org: string,
+  item: Pick<PlanItem, "key" | "repo" | "repoId" | "number" | "plan">,
+  epic: ChosenEpic | null,
+): IssueEpic => ({
   org,
   key: item.key,
   repo: item.repo,
@@ -1104,7 +1086,6 @@ export const itemEpic = (org: string, item: PlanItem, epic: ChosenEpic | null): 
   repoId: item.repoId,
   epic,
   fromNew: item.plan === null,
-  shown: item,
 })
 
 /** The epic choice a member makes, which goes in the organization's queue. */

@@ -65,7 +65,7 @@ export const epicSavedNotice = (
  * another member's choice since.
  */
 export const epicFailedNotice = (
-  write: Pick<EpicWrite, "repo" | "number" | "epic">,
+  write: EpicWrite,
   error: Error,
   outcome: "failed" | "unknown",
 ): Omit<MoveNotice, "key"> => {

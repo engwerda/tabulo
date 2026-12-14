@@ -4078,9 +4078,73 @@ describe("a write of an issue whose repository's newest read failed", () => {
     })
 
     expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+    // Round 138: no read can take the first move's answer, which the page still knows.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.readPlan("default")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "web#1", "api#2"])
+  })
+
+  // Round 138: the server finds web#1 where the newest read or answer that had it had it, though no
+  // read shows it now and no write before names it.
+  it("shows a move to the top of its column above it while only a later write names it", async () => {
+    // The order is web#1, api#2, api#1, with web#1 in Todo: api#1 goes to the top of Todo, above
+    // it, and then web#1 gets an estimate.
+    const { client, order, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW), issue("api", 2, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#2", "acme/api#1"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.move("default", toTop("acme/api#1", "todo"))
+    client.estimate("default", "acme/web#1", 3)
+    await readFailing(async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    })
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
     await saved(client)
     await client.readPlan("default")
     expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "web#1", "api#2"])
+  })
+
+  it("finds the top of a sprint without a new issue the server put in the backlog, which the plan does not list", async () => {
+    // S holds api#1, api#2, and 198 issues of a repository no board reads, so a new issue of web
+    // made in it goes to the backlog, though it shows there first until its answer comes. The plan's
+    // read of web failed, and api#2 goes to the top of S, above api#1.
+    const { client, ok, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+      repo("web", WEB, []),
+    ])
+    const s = await sprintNamed(ok, "S", "2026-11-09", "2026-11-20")
+    await into(ok, "api", 1, API, s)
+    await into(ok, "api", 2, API, s)
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 198).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+        ).bind(index + 1, rank, s),
+      ),
+    )
+    await ok("/api/sprints/start", { org: "acme", sprint: s, version: 1 })
+    await client.readBoard("default")
+    await readFailing(() => client.readPlan("default"))
+    client.create("default", { repo: "web", title: "New", column: "todo" })
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: s,
+      target: { _tag: "End", end: "top" },
+    })
+
+    expect(sprintOf(client.views().plans.get("default"), s)).toEqual(["api#2", "api#1"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.readPlan("default")
+    expect(sprintOf(client.views().plans.get("default"), s)).toEqual(["api#2", "api#1"])
   })
 
   it("shows a placement at the bottom of the backlog below it once an estimate gave it its first plan", async () => {

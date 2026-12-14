@@ -121,6 +121,7 @@ import {
   type PointsWrite,
   refusal,
   type SavedAnswer,
+  type SeenCard,
   type SprintEnd,
   type SprintEnded,
   type SprintWrite,
@@ -409,6 +410,73 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       learnPlans(queryClient, org, (state.data as Board).cards)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       learnPlans(queryClient, org, (state.data as Plan).items)
+    }
+  })
+}
+
+/**
+ * By query client, organization, and issue identity (`identityOf`), the issue as the newest read or
+ * answer this session had it, with when (`keepLastSeen`). Each organization's map is replaced,
+ * never changed, as the newest plans are.
+ */
+const lastSeen = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, SeenCard>>>()
+
+/**
+ * Keeps each of `cards`, as a read sent `at.readAt` or an answer that came then had it, unless a
+ * read sent later had its issue (`keepLastSeen`).
+ */
+const learnSeen = (
+  queryClient: QueryClient,
+  org: string,
+  cards: Iterable<BoardCard>,
+  at: { readonly readAt: number; readonly landedAt: number },
+) => {
+  const orgs = lastSeen.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const kept = orgs.get(name) ?? new Map<string, SeenCard>()
+  let learnt: Map<string, SeenCard> | undefined
+  for (const data of cards) {
+    const id = identityOf(data)
+    const known = (learnt ?? kept).get(id)
+    if (known !== undefined && (known.readAt > at.readAt || known.data === data)) continue
+    learnt ??= new Map(kept)
+    learnt.set(id, { data, ...at })
+  }
+  if (learnt !== undefined) orgs.set(name, learnt)
+}
+
+const NOTHING_SEEN: ReadonlyMap<string, SeenCard> = new Map()
+
+/** Each issue of `org` as the newest read or answer this session had it (`keepLastSeen`). */
+const seenIssues = (queryClient: QueryClient, org: string): ReadonlyMap<string, SeenCard> =>
+  lastSeen.get(queryClient)?.get(orgKey(org)) ?? NOTHING_SEEN
+
+/**
+ * Keeps, for the session, each issue of every organization as the newest read or answer that had
+ * it had it, by its identity: a board's or plan's read, dated by when it was sent, and the answer
+ * to a move, new issue, or card edit (`storeBoardCard`), dated by when it came. A read that no
+ * longer lists the issue, as once its repository's listing failed, does not take it away, so the
+ * page still knows where the server has it (`OrgReads.seen`), which only a read sent since that
+ * leaves it out where it would show it says it left. It lives as long as `queryClient`.
+ */
+export const keepLastSeen = (queryClient: QueryClient) => {
+  if (!lastSeen.has(queryClient)) lastSeen.set(queryClient, new Map())
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const { queryKey, queryHash, state } = event.query
+    const [scope, org] = queryKey
+    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    const times = readTimesOf(state.data)
+    const at = {
+      readAt: times?.sentAt ?? state.dataUpdatedAt,
+      landedAt: times?.landedAt ?? state.dataUpdatedAt,
+    }
+    const id = String(queryKey.at(-1))
+    if (queryHash === hashKey(boardQueryKey(org, id))) {
+      learnSeen(queryClient, org, (state.data as Board).cards, at)
+    } else if (queryHash === hashKey(planQueryKey(org, id))) {
+      learnSeen(queryClient, org, (state.data as Plan).items, at)
     }
   })
 }
@@ -746,6 +814,9 @@ export const storeBoardCard = (
   // The server read the plan in `org`, whatever organization has the issue now.
   learnPlans(queryClient, org, [card])
   learnAnsweredNames(queryClient, org, answer, [card])
+  // The issue is where the answer says, whatever read lists it, also when none can take it.
+  const came = answeredAt(answer) ?? readClock()
+  if (ours) learnSeen(queryClient, org, [card], { readAt: came, landedAt: came })
   /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
     const cached = cards.find((each) => sameIssue(each, card))
@@ -1056,6 +1127,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     plans,
     saved,
     known: knownPlans(queryClient, org),
+    seen: seenIssues(queryClient, org),
     owners: knownOwners(queryClient, org),
     replaced: replacedReadsOf(queryClient).names,
   }
