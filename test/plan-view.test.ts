@@ -910,6 +910,7 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     plans: ReadonlyArray<readonly [string, { data: Plan; readAt: number }]>,
     pending: ReadonlyArray<PlaceWrite>,
     owners: NameOwners = NO_NAME_CLAIMS,
+    changing: OrgQueue["changing"] = [],
   ) =>
     project(
       {
@@ -923,7 +924,7 @@ describe("a placement into a sprint whose count holds an issue the plan does not
         owners,
         replaced: new Map(),
       },
-      { ...NO_WRITES, pending },
+      { ...NO_WRITES, pending, changing },
     )
   /** The newest claims say web's repository is named site. */
   const renamed: NameOwners = {
@@ -1063,6 +1064,45 @@ describe("a placement into a sprint whose count holds an issue the plan does not
 
     expect(views.placedBy.get("acme/api#1")).toBeUndefined()
     expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  it("knows a sprint full of the issues the page knows in it, once a save leaves its count unknown", () => {
+    // Round 160: Sprint 7 lists 199 issues of api, and the read counted web#1 there without naming
+    // it, since its read of web failed; another board's plan shows web#1 in Sprint 7. A save on its
+    // way adds docs to the board, so the page cannot tell Sprint 7's count, but it knows the 200
+    // issues there, and the server refuses api#1 (400 sprint_full).
+    const docsOn: OrgQueue["changing"] = [
+      {
+        _tag: "Settings",
+        after: 0,
+        request: {
+          org: "acme",
+          board: "default",
+          version: failedWeb.data.board.version,
+          name: failedWeb.data.board.name,
+          repos: ["api", "web", "docs"],
+          columns: failedWeb.data.board.columns,
+          hidden: [],
+          dropUnreadable: false,
+        },
+      },
+    ]
+    const views = viewsOf(
+      [
+        ["default", failedWeb],
+        ["other", other],
+      ],
+      [intoSprint([failedWeb, other])],
+      NO_NAME_CLAIMS,
+      docsOn,
+    )
+    const lists = planLists(views.plans.get("default") as Plan)
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(sprintIssues(lists, 7)).toBeNull()
+    expect(lists.planned[0] && sprintFullNote(lists.planned[0])).toBe(
+      "Sprint 7 is full: a sprint holds at most 200 issues, so an issue must leave it before another can join.",
+    )
   })
 
   it("counts once an issue a newer read shows in the sprint that the read counted there unnamed", () => {

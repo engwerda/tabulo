@@ -2040,7 +2040,8 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * the read lists (`withLeftCounted`), and those the page knows only by their newest plan
  * (`plannedIssues`), as once every listing of one was left out, since the read may have counted
  * one in none that came since, as another member's placement a newer read shows. The server counts every issue of a
- * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
+ * sprint that is no item. A count the page cannot tell, which `view` leaves out, stays out, and
+ * that number of issues is its least count (`ShownPlan.leastUnlisted`).
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2110,14 +2111,28 @@ const withUnnamedMoved = (
     if (!inView.has(id)) holds(planOf(issue)?.sprint, id)
   }
   // A sprint holds at least each of them, also one the read counted in none though its newest plan
-  // has it there now, as one another member put there after the read, which a newer read shows.
+  // has it there now, as one another member put there after the read, which a newer read shows; and
+  // so does one whose count the page cannot tell.
+  const board = new Set(view.sprints.map((each) => each.id))
+  let least: Record<string, number> | undefined
   for (const [sprint, ids] of inSprint) {
     const counts = unlisted ?? view.unlisted
-    if (!Object.hasOwn(counts, sprint) || (counts[sprint] ?? 0) >= ids.size) continue
-    unlisted ??= { ...view.unlisted }
-    unlisted[sprint] = ids.size
+    if (!Object.hasOwn(counts, sprint)) {
+      if (board.has(sprint)) {
+        least ??= {}
+        least[sprint] = ids.size
+      }
+    } else if ((counts[sprint] ?? 0) < ids.size) {
+      unlisted ??= { ...view.unlisted }
+      unlisted[sprint] = ids.size
+    }
   }
-  return unlisted === undefined ? view : { ...view, unlisted }
+  if (unlisted === undefined && least === undefined) return view
+  return {
+    ...view,
+    ...(unlisted === undefined ? {} : { unlisted }),
+    ...(least === undefined ? {} : { leastUnlisted: least }),
+  }
 }
 
 /**

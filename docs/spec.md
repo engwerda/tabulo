@@ -373,7 +373,8 @@ the board.
     page knows in it now, one the plan's read listed among them, as one another member put there after the plan's read, which a newer read
     of another board shows, since that read may have counted it in no sprint, also once no read
     lists it any more and the page knows it only by its newest plan, since no statement deletes a
-    plan.
+    plan. That holds also while the page cannot count the sprint's other issues, as once a settings
+    save on its way reads another repository, so a sprint it knows that many issues in is full.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no
@@ -1482,8 +1483,8 @@ gives no advice on closing a sprint until a read answers.
   `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
   board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
   at most 200 issues, and takes only issues of its board's repositories. A sprint the page knows
-  is full, the issues it lists and those it leaves out together, or those it lists alone while it
-  cannot count the others, says so where issues drop into
+  is full, the issues it lists and those it leaves out together, or those it lists and those it
+  knows it leaves out while it cannot count the others, says so where issues drop into
   it, "Sprint A is full: a sprint holds at most 200 issues, so an issue must leave it before
   another can join.", and its own issues still move within it. A new issue made into a sprint
   the page knows is full shows there until its answer comes, while every write after it counts it

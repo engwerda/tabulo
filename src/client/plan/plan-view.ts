@@ -129,7 +129,14 @@ export const sprintMutationKey = (org: string) => [...boardWriteKey(org), "sprin
 export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
 /** A plan as a page shows it, with the new issues on their way among its items. */
-export type ShownPlan = Omit<Plan, "items"> & { readonly items: ReadonlyArray<ShownCard> }
+export type ShownPlan = Omit<Plan, "items"> & {
+  readonly items: ReadonlyArray<ShownCard>
+  /**
+   * Of each sprint `unlisted` leaves out, how many of its issues the plan leaves out at least: those
+   * the page knows in it that it does not list, as `project` counts them.
+   */
+  readonly leastUnlisted?: Readonly<Record<string, number>>
+}
 
 /**
  * An issue a plan's read counted without naming it, or did not count since it had no plan then,
@@ -168,6 +175,11 @@ export type SprintList = {
    * the sprint out of `unlisted`.
    */
   readonly unlisted: number | null
+  /**
+   * How many of its issues the plan leaves out at least: `unlisted` when the page counts them, else
+   * those the page knows in it (`ShownPlan.leastUnlisted`).
+   */
+  readonly leastUnlisted: number
 }
 
 /** The Plan page's lists. */
@@ -222,12 +234,15 @@ const listOf = (items: ReadonlyArray<ShownCard>, sprint: number | null) =>
  * board in that sprint's list, and one in a sprint of another board in none, which `elsewhere`
  * counts.
  */
-export const planLists = (plan: Pick<ShownPlan, "items" | "sprints" | "unlisted">): PlanLists => {
+export const planLists = (
+  plan: Pick<ShownPlan, "items" | "sprints" | "unlisted" | "leastUnlisted">,
+): PlanLists => {
   const sprints = [...plan.sprints].sort(compareSprints).map(
     (sprint): SprintList => ({
       sprint,
       items: listOf(plan.items, sprint.id),
       unlisted: plan.unlisted[sprint.id] ?? null,
+      leastUnlisted: plan.unlisted[sprint.id] ?? plan.leastUnlisted?.[sprint.id] ?? 0,
     }),
   )
   const shown = new Set(plan.sprints.map((sprint) => sprint.id))
@@ -258,11 +273,11 @@ export const sprintIssues = (lists: PlanLists | undefined, id: number) => {
 }
 
 /**
- * How many issues a sprint holds at least, as the page shows it: those it lists, and those the plan
- * leaves out when it can count them (`SprintList.unlisted`).
+ * How many issues a sprint holds at least, as the page shows it: those it lists, and those it knows
+ * the plan leaves out (`SprintList.leastUnlisted`).
  */
-const holdsAtLeast = ({ items, unlisted }: Pick<SprintList, "items" | "unlisted">) =>
-  items.length + (unlisted ?? 0)
+const holdsAtLeast = ({ items, leastUnlisted }: Pick<SprintList, "items" | "leastUnlisted">) =>
+  items.length + leastUnlisted
 
 /** Whether the page knows the sprint `id` is full (`holdsAtLeast`); false when it lists none. */
 export const knownFull = (lists: PlanLists, id: number) => {
@@ -272,12 +287,15 @@ export const knownFull = (lists: PlanLists, id: number) => {
 
 /**
  * What a sprint the page knows is full says in its drop area: the issues it lists, and those it
- * leaves out when it can count them, reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an
- * issue must leave before another can join. Its own issues still move within it. Undefined for
- * any other sprint.
+ * knows it leaves out, reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an issue must leave
+ * before another can join. Its own issues still move within it. Undefined for any other sprint.
  */
-export const sprintFullNote = ({ sprint, items, unlisted }: SprintList) =>
-  holdsAtLeast({ items, unlisted }) >= MAX_SPRINT_ISSUES
+export const sprintFullNote = ({
+  sprint,
+  items,
+  leastUnlisted,
+}: Pick<SprintList, "sprint" | "items" | "leastUnlisted">) =>
+  holdsAtLeast({ items, leastUnlisted }) >= MAX_SPRINT_ISSUES
     ? `${sprint.name} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues, so an issue must leave it before another can join.`
     : undefined
 
