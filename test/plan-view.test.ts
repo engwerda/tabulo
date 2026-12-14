@@ -974,6 +974,48 @@ describe("a drop beside an issue that no read lists any more", () => {
     url: "https://forgejo.example/acme/site/issues/9",
   })
 
+  it("shows it nowhere once a newer read lists another repository's issue under the name the drop kept, though it lists the issue under its repository's new name", () => {
+    // The merge with #58: web was renamed site and another repository took web. The drop names
+    // web#9, which the server reads as the other repository's issue and refuses, so the drop's own
+    // copy of the issue, site#9 now, does not stand in for it.
+    const taken = { ...web(planned("a0")), repoId: testRepoId("next") }
+    const site = siteOf(planned("a1", { sprint: 7 }))
+    // As the page makes it, the drop names each neighbour's repository id (`namedBetween`).
+    const named = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: {
+            _tag: "Between",
+            afterKey: "acme/web#9",
+            beforeKey: "acme/api#1",
+            afterRepoId: web(null).repoId,
+            beforeRepoId: item(1, inSprint).repoId,
+          },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map(
+          seen.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
+        ),
+      },
+    )
+    const views = viewsOf(
+      readOf(["api", "site", "web"], [taken, site, item(1, inSprint), item(2, planned("a3"))], 2),
+      named,
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/site#9", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
   it("takes the issue as a newer read lists it under its repository's new name over the answer to the write the drop rests on", () => {
     // The drop rests on the member's move of web#9, saved in Sprint 7 at revision 2. web was renamed
     // site since, and a newer read lists the issue back in the backlog at revision 3.

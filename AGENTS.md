@@ -202,7 +202,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   a cache, board, or plan; a drop names each neighbour's repository id as the board or plan the
   member saw showed it (`seenBeside`, by `seenFrom` and `planPlacement`), or the new issue's
   answer had it (`savedNeighbours`), and the projection shows it nowhere beside another
-  repository's issue under the key (`neighbourOf`).
+  repository's issue under the key, whatever copy of the issue the write kept (`neighbourOf`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry
   beside a new issue whose creation failed, which fails unsent as its request is built, since a
   request names every neighbour's repository id (`namedBetween`, `NeighbourUnknown`). A move names where

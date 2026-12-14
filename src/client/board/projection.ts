@@ -939,9 +939,10 @@ type Projecting = {
 /**
  * An issue `by` names as a neighbour, by its `target`: as `by` kept it (`keptNeighbours`), which
  * is newer than any read that lists it, or else as it shows, as the writes so far leave it; none
- * once `by` lost it (`lost`), whatever older read lists it. None either when it is of another
- * repository than the one the drop showed it with, which took the key since: the server refuses a
- * drop beside that issue (`readShownIssue`).
+ * once `by` lost it (`lost`), whatever older read lists it. None either while the page shows
+ * another repository's issue than the one the drop showed under `key`, which took the key since,
+ * whatever copy `by` kept: the server reads the neighbour by `key` and refuses a drop beside
+ * another repository's issue (`readShownIssue`).
  */
 const neighbourOf = (
   { cards, kept, lost }: Projecting,
@@ -958,7 +959,10 @@ const neighbourOf = (
       : key === target.beforeKey
         ? target.beforeRepoId
         : undefined
-  return seen === undefined || seen === card.repoId ? card : undefined
+  if (seen === undefined) return card
+  const listed = cards.get(key)
+  if (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) return undefined
+  return seen === card.repoId ? card : undefined
 }
 
 /**
