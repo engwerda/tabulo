@@ -14,6 +14,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import { onceListed } from "../issue/repo-ids.ts"
 import type { NameOwners } from "./projection.ts"
 
 /**
@@ -860,14 +861,14 @@ export type CreatableRepo = Pick<OrgRepo, "name" | "repoId">
  * The repositories of `board` a new issue can go to, each with its id as `listed`, the
  * organization's repository listing, has it, so the server creates nothing once another
  * repository took the name: none that is archived, whose read failed, or that `listed` does not
- * name, as while it loads, since the page cannot say which repository the member chose. Names
- * match whatever the case, as Forgejo's do.
+ * name once (`onceListed`), as while it loads, since the page cannot say which repository the
+ * member chose. Names match whatever the case, as Forgejo's do.
  */
 export const creatableRepos = (
   board: Pick<ShownBoard, "board" | "failedRepos">,
   listed: ReadonlyArray<OrgRepo> | undefined,
 ): ReadonlyArray<CreatableRepo> => {
-  const byName = new Map((listed ?? []).map((repo) => [repo.name.toLowerCase(), repo]))
+  const byName = new Map(onceListed(listed ?? []).map((repo) => [repo.name.toLowerCase(), repo]))
   const failed = new Set(board.failedRepos.map((failure) => failure.repo.toLowerCase()))
   return board.board.repos.flatMap((name) => {
     const repo = byName.get(name.toLowerCase())

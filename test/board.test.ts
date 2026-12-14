@@ -1,9 +1,16 @@
 import { env } from "cloudflare:workers"
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { Board, type CardPlan, type Plan } from "../src/shared/api.ts"
+import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
+import { repositoryLinks } from "../src/client/palette/repositories.ts"
+import { Board, type CardPlan, OrgRepo, type Plan } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo, type FakeForgejoFixtures, type FakeRepo } from "./fake-forgejo.ts"
+import {
+  createFakeForgejo,
+  type FakeForgejoFixtures,
+  type FakeRepo,
+  FORGEJO_URL,
+} from "./fake-forgejo.ts"
 import {
   acme,
   ada,
@@ -918,18 +925,50 @@ describe("GET /api/orgs/:org/repos", () => {
     ],
     [
       "one name for two repositories",
-      (repos: Array<ListedRepo>) => ({ ...named(repos, "web"), id: 99, name: "API" }),
+      (repos: Array<ListedRepo>) => ({
+        ...named(repos, "web"),
+        id: 99,
+        name: "API",
+        full_name: "acme/API",
+      }),
     ],
-  ])("leaves out each repository of %s, as a read across a rename lists", async (_, extra) => {
+  ])("answers every repository of %s, and no page offers one so named", async (_, extra) => {
+    // Round 111: an answer that left them out gave the pages no sign that api's name or id was
+    // another's, so the composer sent a remembered api's new issue to web, and the palette linked
+    // api under a name another repository has.
     const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
     const call = tabulo(acrossRename(forgejo, extra))
     const cookie = await signIn(call, forgejo)
 
     const repos = await call("/api/orgs/acme/repos", { headers: { cookie } })
 
-    expect(await repos.json()).toEqual([
-      expect.objectContaining({ name: "web", repoId: forgejo.repoId("acme", "web") }),
-    ])
+    const listing = Schema.decodeUnknownSync(Schema.Array(OrgRepo))(await repos.json())
+    expect(listing).toHaveLength(3)
+    const listed = (name: string) => {
+      const repoId = forgejo.repoId("acme", name)
+      if (repoId === undefined) throw new Error(`no ${name}`)
+      return { name, repoId }
+    }
+    const [api, web] = [listed("api"), listed("web")]
+    const board = {
+      board: {
+        id: "k3x9q2m7",
+        name: "Design",
+        repos: ["api", "web"],
+        unreadableRepos: 0,
+        columns: [],
+        hidden: [],
+        version: 1,
+      },
+      failedRepos: [],
+    }
+    const creatable = creatableRepos(board, listing)
+    expect(creatable).toEqual([web])
+    expect(composerRepo(creatable, api, null, listing)).toBeUndefined()
+    expect(composerRepo(creatable, null, api, listing)).toBeUndefined()
+    expect(composerRepo(creatable, null, null, listing)).toEqual(web)
+    const commands = repositoryLinks(listing, FORGEJO_URL, (page) => page.url)
+    expect(commands.map(({ repo }) => repo.name)).toEqual(["web"])
   })
 })
 

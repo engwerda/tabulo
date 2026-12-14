@@ -566,33 +566,10 @@ export const listOrgs = (token: AccessToken) =>
     ),
   )
 
-/**
- * The organization's repositories the user can read, each once. Forgejo pages the listing, so one
- * read across a rename can name a repository under its old name and its new, or give a name to two
- * repositories; neither is then trusted, and the answer leaves each such repository out until a
- * listing names it once, so no page offers a new issue, a command, or a link under a name the
- * repository may no longer have. Names compare whatever the case, as Forgejo's do.
- */
 export const listOrgRepos = (token: AccessToken, org: string) =>
   ForgejoClient.use((forgejo) => forgejo.orgRepos(token, org)).pipe(
-    Effect.map((repos) => {
-      const namesOf = new Map<number, Set<string>>()
-      const idsOf = new Map<string, Set<number>>()
-      for (const repo of repos) {
-        const name = repo.name.toLowerCase()
-        namesOf.set(repo.id, (namesOf.get(repo.id) ?? new Set()).add(name))
-        idsOf.set(name, (idsOf.get(name) ?? new Set()).add(repo.id))
-      }
-      const listed = new Set<number>()
-      return repos
-        .filter((repo) => {
-          const once =
-            namesOf.get(repo.id)?.size === 1 &&
-            idsOf.get(repo.name.toLowerCase())?.size === 1 &&
-            !listed.has(repo.id)
-          listed.add(repo.id)
-          return once
-        })
+    Effect.map((repos) =>
+      repos
         .map(
           (repo): OrgRepo => ({
             name: repo.name,
@@ -602,8 +579,8 @@ export const listOrgRepos = (token: AccessToken, org: string) =>
             archived: repo.archived,
           }),
         )
-        .sort((a, b) => byName(a.name, b.name))
-    }),
+        .sort((a, b) => byName(a.name, b.name)),
+    ),
   )
 
 /**

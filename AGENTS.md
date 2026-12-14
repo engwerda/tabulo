@@ -393,8 +393,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none,
   and one the organization's listing renamed, on the board or not, asks, held or remembered
   (`composerRepo`'s `listed`). A title kept alone stays in storage until its draft is kept
-  (`takenFrom`). The listing (`listOrgRepos` in `src/worker/board.ts`) names each repository
-  once, and leaves out one a read across a rename names under two names or under another's name.
+  (`takenFrom`). The organization's listing comes whole, as Forgejo paged it; the composer and
+  the palette offer only the repositories it names once (`onceListed` in
+  `src/client/issue/repo-ids.ts`), and judge names and ids by all of it.
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen, opened, and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and Plan page share around them: notices,
