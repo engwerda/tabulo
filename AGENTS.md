@@ -378,9 +378,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/board/move-notices.ts` words a saved or failed move, and offers Retry only after a
   refusal below 500 (`failedRequestAs`); `card-notices.tsx` toasts it.
 - `src/client/board/composer.ts` owns the new-issue composer's state that outlives the board page:
-  the titles typed, by board and column (`composerTitles`, `columnDraftKey`), and the repository
+  the titles typed, by board and column (`composerTitles`, `newIssueDraftKey`), and the repository
   each was typed for or chosen in its composer, kept with its title in one draft, the only one a
-  kept title goes to, and none, so the composer asks, when it has none (`draftRepos`,
+  kept title goes to, and none, so the composer asks, when it has none, as a title kept alone
+  before (`titleDraftKey`, `columnDraftKey`), whatever its text (`draftRepos`,
   `composerHolds`; the composer opens holding it, `openedRepo`),
   the notices of new
   issues that failed (`createFailedNotice`, `keepCreateFailure`), and Edit, which reopens a failed
@@ -389,7 +390,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `editOnBoard`), or says why
   it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no longer
   takes that one, or another has its name, whatever another composer remembers. The remembered
-  repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none.
+  repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none,
+  and one the organization's listing renamed, on the board or not (`composerRepo`'s `listed`), asks.
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen, opened, and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and Plan page share around them: notices,

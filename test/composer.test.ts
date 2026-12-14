@@ -165,7 +165,7 @@ describe("a title typed before drafts named their board", () => {
       expect(composerTitles.read({ ...at, board: "z1x3c5v7" })).toBe("")
       expect(composerTitles.read(at)).toBe("Fix the login")
       expect(Object.fromEntries(items)).toEqual({
-        "tabulo.board.draft.acme/q8w2e4r6.Status/Blocked": JSON.stringify({
+        "tabulo.board.draft-v2.acme/q8w2e4r6.Status/Blocked": JSON.stringify({
           title: "Fix the login",
           repo: null,
         }),
@@ -177,7 +177,8 @@ describe("a title typed before drafts named their board", () => {
 })
 
 describe("the repository a title keeps across a reload", () => {
-  const key = (column: string) => `tabulo.board.draft.acme/y7u9i1o3.${column}`
+  const key = (column: string) => `tabulo.board.draft-v2.acme/y7u9i1o3.${column}`
+  const titleKey = (column: string) => `tabulo.board.draft.acme/y7u9i1o3.${column}`
 
   it("is none for a title of only spaces, and none for a title kept before composers kept one", () => {
     // Round 106: storage kept no title of only spaces, but kept its repository, which a title
@@ -195,11 +196,32 @@ describe("the repository a title keeps across a reload", () => {
       // A title the tab kept before composers kept a repository: the composer asks for one, also
       // once another repository took web's name.
       const at = { org: "acme", board: "y7u9i1o3", column: "Status/Blocked" }
-      items.set(key("Status/Blocked"), "Fix the login")
+      items.set(titleKey("Status/Blocked"), "Fix the login")
       expect(composerTitles.read(at)).toBe("Fix the login")
       expect(composerHolds(at, [API, { name: "web", repoId: 99 }], WEB, API)).toBeUndefined()
       discardTitle(at)
       discardTitle(spaces)
+    } finally {
+      delete global.sessionStorage
+    }
+  })
+
+  it("is none for a title kept alone that reads as a draft", () => {
+    // Round 108: a title the member typed as text that reads as a draft came back as its title
+    // alone, and went to the repository it named.
+    const typedText = JSON.stringify({ title: "Fix login", repo: { name: "public", repoId: 22 } })
+    const items = new Map([[titleKey("Status/Done"), typedText]])
+    const global = globalThis as { sessionStorage?: KeyValueStorage }
+    global.sessionStorage = storageOf(items)
+    try {
+      const at = { org: "acme", board: "y7u9i1o3", column: "Status/Done" }
+      expect(composerTitles.read(at)).toBe(typedText)
+      expect(draftRepos.read(at)).toBeNull()
+      expect(composerHolds(at, [{ name: "public", repoId: 22 }], null, null)).toBeUndefined()
+      expect(Object.fromEntries(items)).toEqual({
+        [key("Status/Done")]: JSON.stringify({ title: typedText, repo: null }),
+      })
+      discardTitle(at)
     } finally {
       delete global.sessionStorage
     }

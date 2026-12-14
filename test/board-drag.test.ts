@@ -391,6 +391,15 @@ describe("the repository a new issue goes to", () => {
     expect(composerRepo(taken, null, null)).toEqual({ name: "api", repoId: 14 })
   })
 
+  it("asks once the organization's listing renamed the remembered one the board still names so", () => {
+    // Round 108: api was renamed legacy, which the board, still naming api, does not offer, and the
+    // next Add after a reload went to web.
+    const listed = [{ name: "legacy", repoId: 11 }, web]
+    expect(composerRepo([web], null, api, listed)).toBeUndefined()
+    // Remembered from a repository the board does not read: the first it offers.
+    expect(composerRepo([web], null, mobile, [api, web, mobile])).toEqual(web)
+  })
+
   it("asks once another repository has its name in another case, and keeps it through a case rename", () => {
     // Api was renamed away, and the repository 14 took the name as api.
     const remembered = { name: "Api", repoId: 11 }
