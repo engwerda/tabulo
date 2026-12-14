@@ -2026,45 +2026,6 @@ const withUnlistedOff = (
 }
 
 /**
- * `view` without as many of the issues saved closes rolled into a sprint without naming them
- * (`CachedPlan.rolledUnnamed`), which its read counts, as issues the page has there now by their
- * newest plans before the writes on their way (`newest`), that the read did not have there and the
- * closes did not name: one may be such an issue, as one whose repository took another name since,
- * which the views count where its newest plan has it, so the sprint then counts at least
- * (`ShownPlan.undercounted`).
- */
-const withRolledNamed = (
-  view: ShownPlan,
-  read: CachedPlan,
-  newest: ReadonlyMap<string, CardPlan | null>,
-): ShownPlan => {
-  let unlisted: Record<string, number> | undefined
-  const unsure: Array<number> = []
-  for (const { sprint, count, named } of read.rolledUnnamed ?? []) {
-    if (!Object.hasOwn(view.unlisted, sprint)) continue
-    const had = new Set([
-      ...named,
-      ...[...read.items, ...(read.takenOff ?? [])]
-        .filter((issue) => issue.plan?.sprint === sprint)
-        .map((issue) => identityOf(issue)),
-      ...(read.unnamed ?? [])
-        .filter((issue) => issue.sprint === sprint)
-        .map((issue) => identityOf(issue)),
-    ])
-    let came = 0
-    for (const [issue, plan] of newest) if (plan?.sprint === sprint && !had.has(issue)) came += 1
-    if (came === 0) continue
-    unlisted ??= { ...view.unlisted }
-    unlisted[sprint] = Math.max(0, (unlisted[sprint] ?? 0) - Math.min(count, came))
-    unsure.push(sprint)
-  }
-  if (unlisted === undefined) return view
-  return undercountedAs({ ...view, unlisted }, [
-    ...new Set([...(view.undercounted ?? []), ...unsure]),
-  ])
-}
-
-/**
  * Whether the page names an issue with a plan of a repository whose issues `read` did not list
  * (`Plan.readRepos`): one `view` lists, as once that repository took a name the read reads, one the
  * read lists, which an answer stored on it put there, or one an answer took off it since
@@ -2095,6 +2056,13 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * (`plannedIssues`), as once every listing of one was left out, since the read may have counted
  * one in none that came since, as another member's placement a newer read shows. The server counts every issue of a
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
+ *
+ * A close saved since the read rolled issues into a sprint without naming them, which the read's
+ * count of it holds (`CachedPlan.rolledUnnamed`). Each issue the plan did not have there when the
+ * close was stored may be one of them: one the view counts there one by one (an item, one the read
+ * lists that the view does not, or one that moved there), and one the page had there before the
+ * writes on their way, which move it out. So the sprint counts as many fewer, but no fewer than
+ * those it rolled over, and only at least (`ShownPlan.undercounted`).
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2122,11 +2090,14 @@ const withUnnamedMoved = (
     }
     if (now != null && Object.hasOwn(unlisted, now)) unlisted[now] = (unlisted[now] ?? 0) + 1
   }
+  const add = (sets: Map<number, Set<string>>, sprint: number | null | undefined, id: string) => {
+    if (sprint != null) sets.set(sprint, (sets.get(sprint) ?? new Set()).add(id))
+  }
   /** The issues neither names that the page knows in each sprint now, by identity or key. */
   const inSprint = new Map<number, Set<string>>()
-  const holds = (sprint: number | null | undefined, id: string) => {
-    if (sprint != null) inSprint.set(sprint, (inSprint.get(sprint) ?? new Set()).add(id))
-  }
+  const holds = (sprint: number | null | undefined, id: string) => add(inSprint, sprint, id)
+  /** The issues that moved into each sprint's count, by identity. */
+  const entered = new Map<number, Set<string>>()
   /** Whether the read counted `issue`, which it does not name, without naming it. */
   const unnamed = (issue: IssueIdentity & { readonly repoId: number }, known?: ShownCard) =>
     !listed.has(issue.repoId) || (known !== undefined && !listedSince(known, read.closedSince))
@@ -2140,6 +2111,7 @@ const withUnnamedMoved = (
         : before(issue)?.sprint
     const now = planOf(issue)?.sprint
     move(was, now)
+    if (was !== now) add(entered, now, id)
     holds(now, id)
   }
   const seen = new Set<string>()
@@ -2159,9 +2131,30 @@ const withUnnamedMoved = (
   // never moves a count, since the page cannot tell where the read counted it, are in their sprint
   // too, since no statement deletes a plan.
   const inView = new Set(view.items.filter(isAnswered).map((each) => identityOf(each)))
-  for (const issue of [...read.items, ...(read.takenOff ?? []), ...plannedIssues]) {
+  const known = [...plannedIssues]
+  for (const issue of [...read.items, ...(read.takenOff ?? []), ...known]) {
     const id = identityOf(issue)
     if (!inView.has(id)) holds(planOf(issue)?.sprint, id)
+  }
+  const unsure: Array<number> = []
+  for (const { sprint, count, had } of read.rolledUnnamed ?? []) {
+    if (!Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
+    const there = new Set(had)
+    const counted = [
+      ...view.items.filter(isAnswered).filter((each) => each.plan?.sprint === sprint),
+      ...[...read.items, ...(read.takenOff ?? [])].filter(
+        (each) => !inView.has(identityOf(each)) && planOf(each)?.sprint === sprint,
+      ),
+      ...known.filter((each) => before(each)?.sprint === sprint && planOf(each)?.sprint !== sprint),
+    ].map((each) => identityOf(each))
+    const came = new Set(
+      [...counted, ...(entered.get(sprint) ?? [])].filter((id) => !there.has(id)),
+    )
+    const off = Math.min(count, came.size)
+    if (off === 0) continue
+    unlisted ??= { ...view.unlisted }
+    unlisted[sprint] = Math.max(0, (unlisted[sprint] ?? 0) - off)
+    unsure.push(sprint)
   }
   // A sprint holds at least each of them, also one the read counted in none though its newest plan
   // has it there now, as one another member put there after the read, which a newer read shows.
@@ -2171,7 +2164,10 @@ const withUnnamedMoved = (
     unlisted ??= { ...view.unlisted }
     unlisted[sprint] = ids.size
   }
-  return unlisted === undefined ? view : { ...view, unlisted }
+  if (unlisted === undefined) return view
+  return unsure.length === 0
+    ? { ...view, unlisted }
+    : undercountedAs({ ...view, unlisted }, [...new Set([...(view.undercounted ?? []), ...unsure])])
 }
 
 /**
@@ -2342,7 +2338,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     if (read === undefined) return view
     const items = saved ? view.items.map(asSaved) : view.items
     const asWritten = items.some((item, at) => item !== view.items[at]) ? { ...view, items } : view
-    const off = withUnlistedOff(withRolledNamed(asWritten, read, newestPlanned), read, planOf)
+    const off = withUnlistedOff(asWritten, read, planOf)
     const before = (issue: IssueIdentity) => newestPlanned.get(identityOf(issue))
     const planned = (key: string) => {
       const plan = plans.get(key)

@@ -751,9 +751,15 @@ describe("a confirmed card move or new issue", () => {
       case: "elsewhere",
       before: null,
     },
+    {
+      // Round 166: the member saved an estimate of api#7 since, whose answer the plan stores.
+      case: "in the sprint, its estimate saved since,",
+      before: 5,
+      estimated: true,
+    },
   ])(
     "counts in its rollover at least the issues a close moved unnamed, one the plan lists $case among them",
-    ({ before }) => {
+    ({ before, estimated = false }) => {
       // Sprint 6 holds 198 issues the plan leaves out. A close of Sprint 5 into Sprint 6 rolls one
       // issue over without naming it, which may be api#7, as once api took another name. A newer read
       // of another board shows api#7 in Sprint 6, so Sprint 6 holds 199 issues, and the server takes
@@ -778,6 +784,14 @@ describe("a confirmed card move or new issue", () => {
         { ...boardOf([rolled]), board: { ...SAVED, id: "other" } },
         { updatedAt: 2 },
       )
+      if (estimated) {
+        storePlan(queryClient, "acme", {
+          key: "acme/api#7",
+          repoId: testRepoId("api"),
+          number: 7,
+          plan: { ...rolled.plan, points: 3, revision: 4 },
+        })
+      }
 
       const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
       const lists = planLists(shown as Plan)
@@ -805,6 +819,47 @@ describe("a confirmed card move or new issue", () => {
     )
 
     closeInto6(queryClient, 200, [])
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(sprintIssues(lists, 6)).toBe(200)
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover every issue a close moved unnamed when another board shows one there", () => {
+    // Round 166: Sprint 5 holds 200 issues the plan leaves out, and a close of Sprint 5 into Sprint 6
+    // rolls them all over without naming them. Another board, which reads web, shows web#7 in
+    // Sprint 6, which may be one of them: Sprint 6 is full either way, and the server refuses
+    // another (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 200, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 200, [])
+    const web7: BoardCard = {
+      ...issue(7, null),
+      key: "acme/web#7",
+      repo: "web",
+      repoId: testRepoId("web"),
+      plan: { ...inSprint(3), sprint: 6, listChanges: 2 },
+    }
+    queryClient.setQueryData(
+      boardQueryKey("acme", "other"),
+      {
+        ...boardOf([web7]),
+        board: { ...SAVED, id: "other", repos: ["web"] },
+        readRepos: testReadRepos(["web"]),
+      },
+      { updatedAt: 2 },
+    )
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
     const lists = planLists(shown as Plan)

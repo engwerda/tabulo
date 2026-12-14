@@ -370,9 +370,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   saved close keeps so each issue the close names in its rollover that the plan names nowhere, one
   of a repository its read failed to list with the closed sprint, one that came since with none
   (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
-  keeping how many and which issues it named there (`CachedPlan.rolledUnnamed`), so the views count
-  that sprint only at least once an issue the read did not have there and the close did not name
-  comes there, which may be one of them (`withRolledNamed`). The
+  keeping how many, and which issues the plan had there by name and the close named there as it
+  was stored (`CachedPlan.rolledUnnamed`), so the views count that sprint one fewer, only at least,
+  for each other issue they count there one by one or had there before a write on its way moves it
+  out, which may be one of them (`withUnnamedMoved`). The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates. No store lowers a
