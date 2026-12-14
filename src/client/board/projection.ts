@@ -598,7 +598,9 @@ const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
  * and never its name (`sightedAs`), and one that lists only another repository's issue under the
  * name does not. A read a newer read of its view replaced still gives the copy when it is newer
  * than every read that lists the issue now, as the session keeps it (`OrgReads.seen`), as once
- * its repository's listing failed. A copy a read left out since, by the issue's newest plan
+ * its repository's listing failed. A neighbour the drop kept no copy of, as when no read listed it
+ * when the drop was made, is found so too, by the repository id and number the drop names for it
+ * (`namedBeside`). A copy a read left out since, by the issue's newest plan
  * (`goneAt`, `keptGone`), is older than a listing none left out, whenever each was sent, unless
  * that listing was sent no later than the copy and answered before that read was sent, which
  * that read says no more of too (`newerCopy`, `refuted`); so the drop finds the issue as a read on
@@ -634,26 +636,39 @@ const keptNeighbours = (
     const showsAs = shown.get(data.key)
     return showsAs === undefined || !sameIssue(showsAs.data, data)
   }
+  /**
+   * Whether the views do not show `sighting` under `key`, the key a drop names it by: a newer read
+   * lists the issue under the name its repository took since, or a read newer still lists another
+   * repository's issue under its name, or the newest claims put the listing under no key, as once
+   * an answer said the repository took a name no read lists it under yet. The drop then finds the
+   * issue as the newest read has it, which is gone once a read sent after it came leaves it out.
+   */
+  const unshownAt = (key: string, sighting: SeenCard) => {
+    const listed = byKey.get(key)
+    return (
+      sighting.data.key !== key ||
+      hidden(sighting) ||
+      (listed !== undefined && !sameIssue(listed.data, sighting.data))
+    )
+  }
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
     const kept = new Map<string, KeptCard>()
     for (const { key, ...seen } of by.beside) {
       const sighting = sightingOf(identityOf(seen.data))
       const known = kept.get(key) ?? sighting
-      const listed = byKey.get(key)
       if (known === undefined || newerCopy(seen, known)) kept.set(key, { ...seen, by })
-      else if (
-        sighting !== undefined &&
-        !kept.has(key) &&
-        (sighting.data.key !== key ||
-          hidden(sighting) ||
-          (listed !== undefined && !sameIssue(listed.data, sighting.data)))
-      ) {
-        // A newer read lists the issue under the name its repository took since, or a read newer
-        // still lists another repository's issue under its name, or the newest claims put the
-        // listing under no key, as once an answer said the repository took a name no read lists
-        // it under yet; the drop finds the issue as the newest read has it, which is gone once a
-        // read sent after it came leaves it out.
+      else if (sighting !== undefined && !kept.has(key) && unshownAt(key, sighting)) {
+        kept.set(key, { ...sighting, by, sighted: true })
+      }
+    }
+    // A neighbour the drop kept no copy of, as when no read listed it then, is the issue of the
+    // repository id and the key's number it names, as the newest read has it, under the key.
+    for (const { key, repoId } of namedBeside(by)) {
+      if (kept.has(key) || by.beside.some((seen) => seen.key === key)) continue
+      const number = Number(key.slice(key.lastIndexOf("#") + 1))
+      const sighting = sightingOf(identityOf({ repoId, number }))
+      if (sighting !== undefined && unshownAt(key, sighting)) {
         kept.set(key, { ...sighting, by, sighted: true })
       }
     }
@@ -731,6 +746,16 @@ const keptNeighbours = (
     if (kept.size > 0) keptBy.set(by, kept)
   }
   return keptBy
+}
+
+/** The neighbours a move or placement names by key and repository id (`Between`). */
+const namedBeside = (write: MoveWrite | PlaceWrite) => {
+  const target = write._tag === "Move" ? write.cardMove.target : write.placement.target
+  if (target._tag !== "Between") return []
+  return [
+    { key: target.afterKey, repoId: target.afterRepoId },
+    { key: target.beforeKey, repoId: target.beforeRepoId },
+  ].flatMap(({ key, repoId }) => (key === null || repoId === undefined ? [] : [{ key, repoId }]))
 }
 
 /**

@@ -1349,6 +1349,84 @@ describe("a confirmed card move or new issue", () => {
     expect(webWith(retried)).toEqual(fresh)
   })
 
+  it("finds a Retry's neighbour under its repository's new name, though no read listed it when the Retry was made", async () => {
+    // Round 152: the member moves web#2 into Todo below api#1, and the server refuses it. A read
+    // under settings that hide Blocked lists neither, as once api#1 went there, and the member
+    // retries. A newer read lists api#1 in Todo again as backend#1, its repository renamed, whose
+    // old name Forgejo redirects, so the Retry goes below it, as one made now does.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const web = {
+      ...issue(2, "a2"),
+      key: "acme/web#2",
+      repo: "web",
+      repoId: testRepoId("web"),
+      column: BLOCKED.key,
+      labels: [BLOCKED.label],
+    }
+    const read = (cards: ReadonlyArray<BoardCard>, api: string, hidden: ReadonlyArray<string>) => ({
+      ...boardOf(cards),
+      board: { ...SAVED, repos: ["api", "web"], hidden },
+      columns: hidden.length === 0 ? [TODO, BLOCKED] : [TODO],
+      readRepos: [
+        { repo: api, repoId: testRepoId("api") },
+        { repo: "web", repoId: testRepoId("web") },
+      ],
+    })
+    const key = boardQueryKey("acme", "default")
+    queryClient.setQueryData(
+      key,
+      await sentRead(async () => read([issue(1, "a1"), web], "api", [])),
+    )
+    const cardMove: CardMove = {
+      key: "acme/web#2",
+      toColumn: "todo",
+      target: {
+        _tag: "Between",
+        afterKey: "acme/api#1",
+        afterRepoId: testRepoId("api"),
+        beforeKey: null,
+      },
+    }
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("default")
+    const move = shown === undefined ? undefined : boardMove(shown, cardMove)
+    if (move === undefined) throw new Error("no card acme/web#2")
+    const made = madeMove(move, {
+      ahead: writesAhead(queryClient, "acme"),
+      origin: "board",
+      madeAt: "2026-11-09T12:00:00Z",
+    })
+    const refused = new RequestFailed("Forbidden", 403, "forbidden")
+    const retryNow = () =>
+      madeMove(retryMove(made, refused, new Map()), {
+        ahead: writesAhead(queryClient, "acme"),
+        origin: "retry",
+        madeAt: "2026-11-09T12:01:00Z",
+      })
+    queryClient.setQueryData(key, await sentRead(async () => read([], "api", [BLOCKED.key])))
+    const retried = retryNow()
+    const renamed = {
+      ...issue(1, "a1"),
+      key: "acme/backend#1",
+      repo: "backend",
+      title: "Renamed",
+    }
+
+    queryClient.setQueryData(key, await sentRead(async () => read([renamed, web], "backend", [])))
+
+    const webWith = (retry: MoveWrite) => {
+      const card = project(orgReads(queryClient, "acme"), { ...NO_WRITES, pending: [retry] })
+        .boards.get("default")
+        ?.cards.find(({ key }) => key === "acme/web#2")
+      return { column: card?.column, rank: card?.plan?.rank }
+    }
+    const fresh = webWith(retryNow())
+    expect(fresh.column).toBe("todo")
+    expect(webWith(retried)).toEqual(fresh)
+  })
+
   it("counts a comment on each listing the session keeps of the issue", async () => {
     // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then Z's, which hides
     // Todo, was sent, and R's answered api#1 in Todo, and R's next read failed to list api. The member

@@ -1393,7 +1393,7 @@ its repository was renamed and no other took the name, its copy stands in, as fo
 the read's copy that lists the issue under its old name once the page learnt the new one. A drop,
 a Retry among them, made after a read lists the issue under its repository's new name finds it
 there by the repository id it names and the key's number, with the newest plan the page knows of
-it. A drop made while a read lists another repository's issue under the key keeps no copy of that
+it, and so does one made while no read listed the issue, once a read lists it so. A drop made while a read lists another repository's issue under the key keeps no copy of that
 issue, only of the one of the repository id it names, as the newest read that lists it has it,
 if any. A drop keeps what the page knew of the
 issues it was dropped beside when the member made it, and what the

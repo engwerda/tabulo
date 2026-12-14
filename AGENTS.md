@@ -294,7 +294,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     issue a read lists under its key), a placement by `placedFrom` and `endsAs` (once
     per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `keptGone`, `lost`; a copy a read left out
-    since is older than a listing that read does not refute, `newerCopy`), and `placedBy` with
+    since is older than a listing that read does not refute, `newerCopy`; a neighbour it kept no
+    copy of is found by the repository id and number it names, `namedBeside`), and `placedBy` with
     `givesRank`. A write whose request names its issue's repository by a name the newest word says
     it no longer has (`namedBy`, `holdsName`: the claims and the refusals) is refused there, and so
     is a drop beside an issue the server reads under its key as another repository's
