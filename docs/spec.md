@@ -325,7 +325,9 @@ the board.
     same order on every board and plan: a moved card in its column on a board that shows that column
     and its repository, also one that did not show the card before, and off a board that hides the
     column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
-    moves, or changes it until the server answers with its number; a card dropped beside it lands
+    moves, or changes it until the server answers with its number; when no rank fits above the
+    column's first planned issue, it shows among the cards without a plan, as the server creates it
+    then with none; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
     until a read succeeds. A write whose request names its issue's repository by a name the newest
     word the page has says that repository no longer has (**Newest reads**) shows nowhere, since
@@ -1415,7 +1417,9 @@ by the issue's identity too: the drop finds the issue as a newer read lists it u
 repository took since, or under its name when a read newer still lists another repository's issue
 there, and the answer to a write the drop rests on changes what that read says of it only with a
 later plan than that read lists, whatever plan the page has learnt since, and keeps the name that
-read lists it under; the copy then takes the newest plan the page knows. A drop beside a new issue on its way, which no read showed it, finds the saved issue so
+read lists it under; the copy then takes the newest plan the page knows, as every copy does once
+the answers decided, since the server finds the issue at its newest plan, whatever plan the drop
+saw it with. A drop beside a new issue on its way, which no read showed it, finds the saved issue so
 too, and otherwise as the server answered it; a newer read that lists only another repository's issue under the name leaves the
 issue out, whatever columns it shows. So does a newer read that would show the issue with its newest plan, one sent after the answer of the read
 the drop's copy came from came, since one on its way with that read may have reached the server

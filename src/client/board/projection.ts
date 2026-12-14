@@ -736,10 +736,11 @@ const keptNeighbours = (
       }
     }
     // A read since the drop gives its copy as that read has it, plan and all, for the answers to
-    // decide by; only then does it take the newest plan any read or answer has.
+    // decide by; only then does each copy take the newest plan any read or answer has, which the
+    // server finds the issue at, whatever plan the drop saw it with.
     for (const [at, known] of kept) {
       const plan = plans.get(identityOf(known.data)) ?? null
-      if (known.sighted === true && laterPlan(plan, known.data.plan)) {
+      if (laterPlan(plan, known.data.plan)) {
         kept.set(at, { ...known, data: { ...known.data, plan } })
       }
     }
@@ -1540,12 +1541,14 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
 
 /**
  * A new issue, first in its column on the board it was made on as that board shows it so far,
- * ranked among every plan, in the sprint it was made in while the board shows that sprint active
- * so far or its plan lists it planned, as when the member's start of it was refused, since the
- * server puts it in a sprint that is not closed, and placed on every board and plan under the key
- * it shows with until the server answers. Answers whether the server refuses it (`Refused`): in a
- * repository the board's settings do not name or a column they hide (409), or in a repository
- * archived as the newest read says (403); one on a board no read shows says nothing.
+ * ranked among every plan, or without a plan when no rank fits above the column's first planned
+ * issue, as the server creates it then (`orderSaved: false`); in the sprint it was made in while
+ * the board shows that sprint active so far or its plan lists it planned, as when the member's
+ * start of it was refused, since the server puts it in a sprint that is not closed; and placed on
+ * every board and plan under the key it shows with until the server answers. Answers whether the
+ * server refuses it (`Refused`): in a repository the board's settings do not name or a column they
+ * hide (409), or in a repository archived as the newest read says (403); one on a board no read
+ * shows says nothing.
  */
 const projectCreate = (projecting: Projecting, write: CreateWrite): Refused => {
   const madeOn = projecting.boards.get(write.board)
@@ -1582,7 +1585,19 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Refused => {
     before === undefined
       ? undefined
       : projectedRank(projecting, { key: write.key }, { after: null, before, at: null })
-  if (rank === undefined) return false
+  // With no rank above the column's first planned issue, the server still creates the issue, with
+  // no plan (`orderSaved: false`).
+  const plan: CardPlan | null =
+    rank === undefined
+      ? null
+      : {
+          rank,
+          sprint,
+          points: null,
+          epic: null,
+          listChanges: sprint === null ? 0 : 1,
+          revision: 1,
+        }
   const card: NewIssueCard = {
     key: write.key,
     repo,
@@ -1600,14 +1615,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Refused => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    plan: {
-      rank,
-      sprint,
-      points: null,
-      epic: null,
-      listChanges: sprint === null ? 0 : 1,
-      revision: 1,
-    },
+    plan,
     readOnlyReason: null,
   }
   placeCard(projecting, card, write, true)

@@ -296,8 +296,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `keptGone`, `lost`; a copy a read left out
     since is older than a listing that read does not refute, `newerCopy`; a neighbour it kept no
     copy of is found by the repository id and number it names, `namedBeside`, and lost as a copy
-    is, by the name the drop names it by too; a copy of an issue that shows under another key is
-    no plan of its own, which only `moveCopies` moves), and `placedBy` with
+    is, by the name the drop names it by too; each copy takes the issue's newest plan once the
+    answers decided, since the server finds the issue there; a copy of an issue that shows under
+    another key is no plan of its own, which only `moveCopies` moves), and `placedBy` with
     `givesRank`. A write whose request names its issue's repository by a name the newest word says
     it no longer has (`namedBy`, `holdsName`: the claims and the refusals) is refused there, and so
     is a drop beside an issue the server reads under its key as another repository's
@@ -330,7 +331,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     it names nowhere that came since, a new issue on its way among them, in its sprint
     (`withUnnamedMoved`). A new issue on its way into a sprint full at its turn shows there, and
     the writes after it count it and find it as a neighbour or end in the backlog, where the
-    server saves it (`Projecting.backlogged`, `asSaved`, `counted`'s `saved`).
+    server saves it (`Projecting.backlogged`, `asSaved`, `counted`'s `saved`); one that no rank
+    fits above its column's first planned issue shows without a plan, as the server creates it
+    (`projectCreate`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

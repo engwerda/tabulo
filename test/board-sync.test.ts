@@ -1639,6 +1639,88 @@ describe("a confirmed card move or new issue", () => {
     expect(cards?.find((card) => card.key === "acme/web#4")?.column).toBe(BLOCKED.key)
   })
 
+  it("ranks a move among a kept neighbour's newest plan, not the one the drop saw", async () => {
+    // Round 155: api#1 at a2 and api#2 at a1 in Todo, api#3 and api#4 in Blocked. The member moves
+    // api#3 below api#1 and api#4 to the top of Todo. A read then lists api#1 at a1, and another,
+    // once api#1 is closed, leaves it out. The server finds api#1 at a1 beside api#2 at the top of
+    // Todo, and refuses api#4 (409 `rank_tie`).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const blocked = (number: number, rank: string) => ({
+      ...issue(number, rank),
+      column: BLOCKED.key,
+      labels: [BLOCKED.label],
+    })
+    const others = [issue(2, "a1"), blocked(3, "a3"), blocked(4, "a4")]
+    const key = boardQueryKey("acme", "default")
+    queryClient.setQueryData(key, await sentRead(async () => boardOf([issue(1, "a2"), ...others])))
+    const moveOf = (cardMove: CardMove) => {
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("default")
+      const move = shown === undefined ? undefined : boardMove(shown, cardMove)
+      if (move === undefined) throw new Error(`no card ${cardMove.key}`)
+      return madeMove(move, {
+        ahead: writesAhead(queryClient, "acme"),
+        origin: "board",
+        madeAt: "2026-11-09T12:00:00Z",
+      })
+    }
+    const below = moveOf({
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: {
+        _tag: "Between",
+        afterKey: "acme/api#1",
+        afterRepoId: testRepoId("api"),
+        beforeKey: null,
+      },
+    })
+    const top = moveOf({ key: "acme/api#4", toColumn: "todo", target: { _tag: "End", end: "top" } })
+    const first = issue(1, "a1")
+    const reranked = { ...first, plan: first.plan === null ? null : { ...first.plan, revision: 2 } }
+    queryClient.setQueryData(key, await sentRead(async () => boardOf([reranked, ...others])))
+    queryClient.setQueryData(key, await sentRead(async () => boardOf(others)))
+
+    const cards = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [below, top],
+    }).boards.get("default")?.cards
+
+    expect(cards?.find((card) => card.key === "acme/api#4")?.column).toBe(BLOCKED.key)
+  })
+
+  it("shows a new issue without a plan when no rank fits above its column's first card", async () => {
+    // Round 155: api#1 and api#2 share rank a1 in Todo. api#1 is closed, and the board, which has
+    // no Done, reads again without it. A new issue in Todo finds no rank above api#2, so the server
+    // creates it with no plan (`orderSaved: false`).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const key = boardQueryKey("acme", "default")
+    queryClient.setQueryData(
+      key,
+      await sentRead(async () => boardOf([issue(1, "a1"), issue(2, "a1")])),
+    )
+    queryClient.setQueryData(key, await sentRead(async () => boardOf([issue(2, "a1")])))
+    const created = madeCreate(
+      { org: "acme", board: "default" },
+      { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" },
+      "2026-11-09T12:00:00Z",
+    )
+
+    const cards = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [created],
+    }).boards.get("default")?.cards
+
+    expect(cards?.map(({ key, plan }) => [key, plan?.rank ?? null])).toEqual([
+      ["acme/api#2", "a1"],
+      [created.key, null],
+    ])
+  })
+
   it("counts a comment on each listing the session keeps of the issue", async () => {
     // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then Z's, which hides
     // Todo, was sent, and R's answered api#1 in Todo, and R's next read failed to list api. The member
