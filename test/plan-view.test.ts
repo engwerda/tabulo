@@ -838,6 +838,213 @@ describe("a placement into a sprint the page counts full", () => {
   })
 })
 
+describe("a placement into a sprint whose count holds an issue the plan does not list", () => {
+  const SPRINT: Sprint = {
+    id: 7,
+    board: "default",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-13",
+    state: "planned",
+    version: 1,
+    done: null,
+  }
+  /** `count` issues of api in Sprint 7, api#100 and on, in rank order. */
+  const apiInSprint = (count: number) => {
+    const ranks: Array<string> = []
+    for (let index = 0; index < count; index++) {
+      ranks.push(rankBetween(ranks.at(-1) ?? "a3", null, "V") ?? "")
+    }
+    return ranks.map((rank, index) => item(100 + index, planned(rank, { sprint: 7 })))
+  }
+  const webIssue = (plan: CardPlan | null): PlanItem => ({
+    ...item(1, plan),
+    key: "acme/web#1",
+    repo: "web",
+    repoId: testRepoId("web"),
+    url: "https://forgejo.example/acme/web/issues/1",
+  })
+  const backlogApi = item(1, planned("a1"))
+  /** The default board's plan over api and web, listing `items`, with `rest` of its own. */
+  const readOf = (items: ReadonlyArray<PlanItem>, rest: Partial<Plan>) => {
+    const base = planOf(items)
+    return {
+      data: {
+        ...base,
+        board: { ...base.board, repos: ["api", "web"] },
+        sprints: [SPRINT],
+        readRepos: testReadRepos(["api", "web"]),
+        unlisted: { 7: 0 },
+        ...rest,
+      },
+      readAt: 1,
+    }
+  }
+  const seenOf = (reads: ReadonlyArray<{ data: Plan }>) =>
+    new Map(
+      reads.flatMap(({ data }) =>
+        data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }] as const),
+      ),
+    )
+  /** api#1 placed from the backlog to the bottom of Sprint 7, as the member saw `reads`. */
+  const intoSprint = (reads: ReadonlyArray<{ data: Plan }>, ahead: Partial<Ahead> = {}) =>
+    madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: backlogApi,
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: { key: "acme/api#1", toSprint: 7, target: { _tag: "End", end: "bottom" } },
+      },
+      { ...NOTHING_AHEAD, read: seenOf(reads), ...ahead },
+    )
+  const viewsOf = (
+    plans: ReadonlyArray<readonly [string, { data: Plan; readAt: number }]>,
+    pending: ReadonlyArray<PlaceWrite>,
+    owners: NameOwners = NO_NAME_CLAIMS,
+  ) =>
+    project(
+      {
+        boards: new Map(),
+        plans: new Map(plans),
+        saved: new Map(),
+        known: new Map(),
+        owners,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending },
+    )
+  /** The newest claims say web's repository is named site. */
+  const renamed: NameOwners = {
+    byName: new Map([["site", { name: "site", repoId: testRepoId("web"), at: 2 }]]),
+    byRepo: new Map([[testRepoId("web"), { name: "site", repoId: testRepoId("web"), at: 2 }]]),
+  }
+  const heldIn = (views: ReturnType<typeof viewsOf>) =>
+    sprintIssues(planLists(views.plans.get("default") as Plan), 7)
+
+  it("shows nowhere one that a renamed repository's issue the sprint holds makes overflow", () => {
+    // Round 129: Sprint 7 holds 199 issues of api and web#1, which shows under no key once the
+    // claims rename web to site. The page counts it among the issues the plan leaves out, so the
+    // sprint is full and the server refuses the placement (400 sprint_full).
+    const read = readOf(
+      [backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 1), webIssue(planned("a0", { sprint: 7 }))],
+      {},
+    )
+    const views = viewsOf([["default", read]], [intoSprint([read])], renamed)
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  it("shows one that a renamed repository's issue the sprint holds leaves room for", () => {
+    const read = readOf(
+      [backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 2), webIssue(planned("a0", { sprint: 7 }))],
+      {},
+    )
+    const placed = intoSprint([read])
+    const views = viewsOf([["default", read]], [placed], renamed)
+
+    expect(views.placedBy.get("acme/api#1")?.rank).toBe(placed)
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  // The default board's read of web failed, so it counts web#1, in Sprint 7, without naming it;
+  // another board's plan reads web and lists web#1.
+  const failedWeb = readOf([backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 1)], {
+    failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+    readRepos: testReadRepos(["api"]),
+    unlisted: { 7: 1 },
+  })
+  const otherBase = planOf([webIssue(planned("a0", { sprint: 7 }))])
+  const other = {
+    data: {
+      ...otherBase,
+      board: { ...otherBase.board, id: "other", repos: ["web"] },
+      readRepos: testReadRepos(["web"]),
+    },
+    readAt: 1,
+  }
+
+  it("shows one into a sprint that a placement before it takes the unnamed issue out of", () => {
+    // Round 129: web#1 goes from Sprint 7 to the backlog, as the other board's plan shows it, so
+    // Sprint 7 holds 199 issues when api#1 goes in, which the server takes.
+    const out = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: webIssue(planned("a0", { sprint: 7 })),
+        sprints: [],
+        from: [{ sprint: 7, listChanges: 1 }],
+        placement: { key: "acme/web#1", toSprint: null, target: { _tag: "End", end: "top" } },
+      },
+      { ...NOTHING_AHEAD, read: seenOf([failedWeb, other]) },
+    )
+    const placed = intoSprint([failedWeb, other], { writes: [out] })
+    const views = viewsOf(
+      [
+        ["default", failedWeb],
+        ["other", other],
+      ],
+      [out, placed],
+    )
+
+    expect(views.placedBy.get("acme/web#1")?.rank).toBe(out)
+    expect(views.placedBy.get("acme/api#1")?.rank).toBe(placed)
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
+  it("counts the unnamed issue in the sprint a placement takes it to, while the read's other counts are unknown", () => {
+    // An answer stored on the read lists web#2, of the repository the read counted without naming,
+    // so the page cannot tell Sprint 7's count, which counted web#1 when the read was made. Sprint 8
+    // counted none, and holds api#100 and web#1 once web#1 goes there.
+    const eight: Sprint = { ...SPRINT, id: 8, name: "Sprint 8" }
+    const stored = { ...webIssue(planned("a1")), key: "acme/web#2", number: 2 }
+    const read = readOf([backlogApi, stored, item(100, planned("a2", { sprint: 8 }))], {
+      sprints: [SPRINT, eight],
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+      readRepos: testReadRepos(["api"]),
+      unlisted: { 7: 1, 8: 0 },
+    })
+    const to8 = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: webIssue(planned("a0", { sprint: 7 })),
+        sprints: [],
+        from: [{ sprint: 7, listChanges: 1 }],
+        placement: { key: "acme/web#1", toSprint: 8, target: { _tag: "End", end: "top" } },
+      },
+      { ...NOTHING_AHEAD, read: seenOf([read, other]) },
+    )
+    const views = viewsOf(
+      [
+        ["default", read],
+        ["other", other],
+      ],
+      [to8],
+    )
+    const lists = planLists(views.plans.get("default") as Plan)
+
+    expect(views.placedBy.get("acme/web#1")?.rank).toBe(to8)
+    expect(sprintIssues(lists, 7)).toBeNull()
+    expect(sprintIssues(lists, 8)).toBe(2)
+  })
+
+  it("shows nowhere one into a sprint that still holds the unnamed issue", () => {
+    const views = viewsOf(
+      [
+        ["default", failedWeb],
+        ["other", other],
+      ],
+      [intoSprint([failedWeb, other])],
+    )
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+})
+
 describe("a drop beside an issue that no read lists any more", () => {
   const SPRINT: Sprint = {
     id: 7,

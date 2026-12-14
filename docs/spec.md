@@ -352,6 +352,8 @@ the board.
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
+    A plan whose read of an issue's repository failed counts the issue without naming it, so a
+    write on its way that moves it to another list counts it there instead.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no
@@ -461,7 +463,9 @@ the board.
     move of a card whose repository the board's newest read failed to list, on every other board
     that shows the card, and so does a placement of such an issue. A move or placement of an issue
     of a repository its board no longer reads shows nowhere, also once no read lists the issue, and
-    so does a placement from another list into a sprint the page counts full. A repository the
+    so does a placement from another list into a sprint the page counts full, by its counts as the
+    writes before it leave them, and a move, placement, or estimate of an issue whose repository a
+    newer read shows archived. A repository the
     organization renamed since stays on its board under its new name, so a drop beside its issue
     still shows. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board

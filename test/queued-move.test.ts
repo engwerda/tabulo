@@ -3324,3 +3324,84 @@ describe("a move of an issue whose repository's name a refusal said another repo
     })
   })
 })
+
+describe("a write of an issue whose repository a newer read shows archived", () => {
+  // Round 129: each write waited while someone archived web, which a read since shows. The server
+  // refuses a move, placement, or estimate of an archived repository's issue (403), and the page
+  // then does not send the drop that rests on it, though the projection showed both.
+  const setUp = async () => {
+    const all = await session([
+      repo("api", API, [issue("api", 1), issue("api", 2)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    const archive = () => {
+      all.forgejo.repo("acme", "web").archived = true
+    }
+    return { ...all, archive }
+  }
+  const refusedThenResting = async (client: Awaited<ReturnType<typeof setUp>>["client"]) => {
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 403 } })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(NeighbourNotSaved),
+    })
+  }
+
+  it("shows no move of it, nor a move that rests on it", async () => {
+    const { client, order, archive } = await setUp()
+    await order(["acme/web#1", "acme/api#1"])
+    await client.readBoard("default")
+    client.move("default", toTop("acme/web#1", REVIEW))
+    client.move("default", {
+      key: "acme/api#1",
+      toColumn: REVIEW,
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: null },
+    })
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual(["web#1", "api#1"])
+    archive()
+    await client.readBoard("default")
+
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual([])
+    await refusedThenResting(client)
+  })
+
+  it("shows no placement of it, nor a placement that rests on it", async () => {
+    const { client, order, archive } = await setUp()
+    await order(["acme/api#1", "acme/api#2", "acme/web#1"])
+    await client.readPlan("default")
+    client.place("default", {
+      key: "acme/web#1",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/api#1" },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["web#1", "api#2", "api#1"])
+    archive()
+    await client.readPlan("default")
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2", "web#1"])
+    await refusedThenResting(client)
+  })
+
+  it("shows no estimate of it, nor a placement beside the plan the estimate would give it", async () => {
+    const { client, order, archive } = await setUp()
+    await order(["acme/api#1"])
+    await client.readPlan("default")
+    client.estimate("default", "acme/web#1", 3)
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: null },
+    })
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "web#1", "api#2"])
+    archive()
+    await client.readPlan("default")
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1"])
+    await refusedThenResting(client)
+  })
+})
