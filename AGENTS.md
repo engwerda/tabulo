@@ -385,7 +385,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   read does not bring it back: every listing of the issue sent no later than that listing and
   answered before that read was sent says no more of where it is (`refutedBy`, `deadIn`), and the
   issue shows as its newest listing that is not so (`newestListings`' `leftOut`), an answer's among
-  them.
+  them. It keeps, of each card a listing of the issue had, the listing sent last that had it, also
+  once it let go of that listing (`places`), so every later read that leaves the issue out where
+  it would show that card says so again.
   A newer read dates the issue anew, also when the cache kept the card it had, and an edit keeps
   its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),

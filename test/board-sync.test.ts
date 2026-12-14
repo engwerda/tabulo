@@ -864,6 +864,89 @@ describe("a confirmed card move or new issue", () => {
     expect(shown()).toEqual([[], []])
   })
 
+  it.each([
+    ["the first", ["z1", "z2"]],
+    ["the second", ["z2", "z1"]],
+  ])(
+    "shows an issue nowhere once two reads on their way together left out its newest listing, %s answering first",
+    async (_, order) => {
+      // Round 146: R's read was sent, then C's, which answered api#1 in Blocked; then Z1's was sent,
+      // R's answered api#1 in Todo, and Z2's was sent. Both Zs hide Todo and list nothing. Z2's was
+      // sent after R's answer came, so R's listing, sent before C's, is older than the one Z2 left
+      // out, whichever Z answers first.
+      const queryClient = new QueryClient()
+      keepLastSeen(queryClient)
+      keepBoardReads(queryClient)
+      const answerR = deferred<Board>()
+      const r = sentRead(() => answerR.promise)
+      const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+      queryClient.setQueryData(
+        boardQueryKey("acme", "c"),
+        await sentRead(async () => boardOf([blocked])),
+      )
+      const answers = { z1: deferred<Board>(), z2: deferred<Board>() }
+      const z1 = sentRead(() => answers.z1.promise)
+      answerR.resolve(boardOf([issue(1, "a1")]))
+      queryClient.setQueryData(boardQueryKey("acme", "r"), await r)
+      const z2 = sentRead(() => answers.z2.promise)
+      const blockedOnly = {
+        ...boardOf([]),
+        board: { ...SAVED, hidden: ["todo"] },
+        columns: [BLOCKED],
+      }
+      const reads = { z1, z2 }
+
+      for (const z of order as Array<"z1" | "z2">) {
+        answers[z].resolve(blockedOnly)
+        queryClient.setQueryData(boardQueryKey("acme", z), await reads[z])
+      }
+
+      const views = project(orgReads(queryClient, "acme"), NO_WRITES)
+      expect(["c", "r"].map((board) => views.boards.get(board)?.cards)).toEqual([[], []])
+    },
+  )
+
+  it("shows an issue nowhere once a read leaves out a card a listing had, though one sent later had another", async () => {
+    // Round 146: K's read was sent, then C's, which answered api#1 in Blocked, then Y's, which
+    // answered it in Todo. W's read, which shows only Todo, was sent; K's answered api#1 in Todo;
+    // Z's read, which shows only Blocked, was sent. W lists nothing, which leaves K's listing, on
+    // its way with W's; then Z lists nothing: K's listing, sent before C's, is older than C's.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const answerK = deferred<Board>()
+    const k = sentRead(() => answerK.promise)
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    queryClient.setQueryData(
+      boardQueryKey("acme", "c"),
+      await sentRead(async () => boardOf([blocked])),
+    )
+    queryClient.setQueryData(
+      boardQueryKey("acme", "y"),
+      await sentRead(async () => boardOf([issue(1, "a1")])),
+    )
+    const answerW = deferred<Board>()
+    const w = sentRead(() => answerW.promise)
+    answerK.resolve(boardOf([issue(1, "a1")]))
+    queryClient.setQueryData(boardQueryKey("acme", "k"), await k)
+    const answerZ = deferred<Board>()
+    const z = sentRead(() => answerZ.promise)
+    const shown = () => {
+      const views = project(orgReads(queryClient, "acme"), NO_WRITES)
+      return ["c", "y", "k"].map((board) =>
+        views.boards.get(board)?.cards.map(({ column }) => column),
+      )
+    }
+    answerW.resolve({ ...boardOf([]), board: { ...SAVED, hidden: [BLOCKED.key] }, columns: [TODO] })
+    queryClient.setQueryData(boardQueryKey("acme", "w"), await w)
+    expect(shown()).toEqual([["todo"], ["todo"], ["todo"]])
+    answerZ.resolve({ ...boardOf([]), board: { ...SAVED, hidden: ["todo"] }, columns: [BLOCKED] })
+
+    queryClient.setQueryData(boardQueryKey("acme", "z"), await z)
+
+    expect(shown()).toEqual([[], [], []])
+  })
+
   it("counts a comment on each listing the session keeps of the issue", async () => {
     // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then Z's, which hides
     // Todo, was sent, and R's answered api#1 in Todo, and R's next read failed to list api. The member
