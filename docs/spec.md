@@ -530,9 +530,14 @@ the board.
     and so may every write when the page does not show the board of that end, or should a save of a
     board's settings or a deletion or close of a sprint that the member made before that end change
     a list, since those put issues in a list or take them out with no write of theirs. The drop rests
-    on such a write as the page knows when the drop is sent, which may be only after the drop was
-    made: a deletion or close that ended without being saved, as one not sent since the server
-    passed the version it names (**Sprint**), changed no list. Of those, it rests
+    on such a write only by those changes of the member's as they ended by the time the drop is
+    sent, which the page may learn only after the drop was made: a save of settings or a write of a
+    sprint that ended without being saved, refused below 500 or not sent, as one at a version the
+    server passed (**Sprint**), changed no list and gave no window, and one that may have been saved
+    may have. A window that only starts and changes on their way give, as a change of a sprint's
+    days and the start that makes it active, shows a closed issue only should each of them come and
+    be saved. A write that decided the end of another write to an end, which decided the drop's,
+    decided the drop's only should both hold. Of those, it rests
     on none of the issue's
     own, whatever name its repository had for each, and an estimate or epic that moves no issue: one
     that clears it, or one of an issue that has a plan as the writes before it leave it, however the

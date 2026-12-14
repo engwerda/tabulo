@@ -121,6 +121,7 @@ import {
   type EpicWrite,
   endsSprint,
   isFieldWrite,
+  type ListsChange,
   type MoveWrite,
   movedBy,
   type OrgQueue,
@@ -1362,9 +1363,10 @@ export const sprintNow = (queryClient: QueryClient, org: string) => {
 }
 
 /**
- * How long a card move, new issue, placement, or estimate stays in the mutation cache once it ends:
- * until the organization's last pending write ends (`syncBoardsWithWrites`). A write on its way
- * rests on how each write made before it ended (`orgQueue`), however long it waits, as offline.
+ * How long a card move, new issue, placement, estimate, epic choice, settings save, or sprint write
+ * stays in the mutation cache once it ends: until the organization's last pending write ends
+ * (`syncBoardsWithWrites`). A write on its way rests on how each write made before it ended
+ * (`orgQueue`), however long it waits, as offline.
  */
 const KEPT_WRITES = { gcTime: Number.POSITIVE_INFINITY } as const
 
@@ -1401,6 +1403,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const created = new Map<string, BoardCard>()
   const answers = new Map<OrgWrite, SavedAnswer>()
   const endings = new Map<SprintEnd, Error | SprintEnded>()
+  const changedNothing = new Set<ListsChange>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -1408,12 +1411,11 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     .findAll({ mutationKey: boardWriteKey(org) })) {
     const { variables: write, status, error } = state
     const key = options.mutationKey
-    if (status === "pending" && key !== undefined && hashKey(key) === settings) {
-      changing.push({
-        _tag: "Settings",
-        request: write as UpdateBoardRequest,
-        after: pending.length,
-      })
+    const unsaved = status === "error" && error !== null && !mayHaveSaved(error)
+    if (key !== undefined && hashKey(key) === settings) {
+      const request = write as UpdateBoardRequest
+      if (status === "pending") changing.push({ _tag: "Settings", request, after: pending.length })
+      else if (unsaved) changedNothing.add(request)
     }
     // A mutation the cache has just added is idle, and has no write yet.
     if (key !== undefined && hashKey(key) === sprints && status !== "idle") {
@@ -1423,6 +1425,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       else if (endsSprint(sprint) && status === "success") {
         endings.set(sprint, state.data as SprintEnded)
       } else if (endsSprint(sprint) && error !== null) endings.set(sprint, error)
+      if (unsaved) changedNothing.add(sprint)
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -1434,7 +1437,17 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card)
   }
   const unsettled = unsettledWrites.get(queryClient)?.get(orgKey(org)) ?? NO_UNSETTLED
-  return { pending, changing, failed, unplaced, created, answers, endings, unsettled }
+  return {
+    pending,
+    changing,
+    failed,
+    unplaced,
+    created,
+    answers,
+    endings,
+    changedNothing,
+    unsettled,
+  }
 }
 
 /** The organization's writes on their way, in the order the member made them. */
@@ -1961,6 +1974,7 @@ export const settingsWrites = (
 ) => ({
   mutationKey: settingsMutationKey(org),
   scope: placeScope(org),
+  ...KEPT_WRITES,
   mutationFn: (request: UpdateBoardRequest) => sendTo(queryClient, request, () => send(request)),
 })
 

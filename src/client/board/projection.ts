@@ -55,16 +55,19 @@ import {
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   type CreateWrite,
+  either,
   endedAs,
   endingLists,
   endsSprint,
   type FieldWrite,
   isFieldWrite,
   type ListedIn,
+  type ListsChange,
   listOn,
   type MoveWrite,
   movedBy,
   movesWindow,
+  type Needs,
   type OrgQueue,
   type OrgWrite,
   type PlacedBy,
@@ -1842,16 +1845,16 @@ const writtenShown = ({ cards }: Projecting, write: OrgWrite) => {
 
 /**
  * A sprint that may be a board's active one when a later write comes, or null for none, with the
- * start or change of a sprint on its way that makes it so, which must come before that write, or
- * null when it may be so whatever comes (`ListedIn`).
+ * starts and changes of sprints on their way that together make it so, which must all come before
+ * that write and change it, or none when it may be so whatever comes (`ListedIn`).
  */
-type MayBeActive = { readonly sprint: Sprint | null; readonly by: SprintWrite | null }
+type MayBeActive = { readonly sprint: Sprint | null; readonly by: ReadonlyArray<SprintWrite> }
 
 /**
  * No active sprint: the narrowest windows, which those of every sprint that may be active hold, so
  * no write needs to come first for a list they give.
  */
-const NO_ACTIVE: MayBeActive = { sprint: null, by: null }
+const NO_ACTIVE: MayBeActive = { sprint: null, by: [] }
 
 /**
  * What the page can tell, of a board, of the windows of closed issues the server will find an end
@@ -1971,9 +1974,9 @@ const boardWindows = (
   unsettled: ReadonlyArray<UnsettledWrite>,
 ) => {
   const writes = [
-    ...onTheirWay.map((write) => ({ write, by: write })),
+    ...onTheirWay.map((write) => ({ write, by: [write] })),
     ...unsettled.flatMap((write) =>
-      write._tag === "Move" || write._tag === "Place" ? [] : [{ write, by: null }],
+      write._tag === "Move" || write._tag === "Place" ? [] : [{ write, by: [] }],
     ),
   ]
   const windows = new Map<string, BoardWindows>()
@@ -1987,7 +1990,7 @@ const boardWindows = (
     })
     const made: Array<MayBeActive> = [
       NO_ACTIVE,
-      ...(newest === null ? [] : [{ sprint: newest, by: null }]),
+      ...(newest === null ? [] : [{ sprint: newest, by: [] }]),
       ...moving.flatMap(({ write, by, listed }) =>
         write._tag === "SprintStart" ? [{ sprint: listed, by }] : [],
       ),
@@ -1998,7 +2001,7 @@ const boardWindows = (
         ? []
         : made.flatMap((active) =>
             active.sprint?.id === listed.id
-              ? [{ sprint: { ...active.sprint, ...write.fields }, by: by ?? active.by }]
+              ? [{ sprint: { ...active.sprint, ...write.fields }, by: [...active.by, ...by] }]
               : [],
           ),
     )
@@ -2078,10 +2081,9 @@ const mayBeIn = ({ bySprint, sprintsOf }: Elsewhere, card: ShownCard) => {
  */
 const listedOn = (projecting: Projecting, card: ShownCard): ListedIn => {
   const { settings, windows, elsewhere } = projecting
-  const listed = new Map<string, Array<SprintWrite | null>>()
-  const add = (list: string, by: SprintWrite | null) => {
-    const known = listed.get(list) ?? []
-    if (!known.includes(by)) listed.set(list, [...known, by])
+  const listed = new Map<string, Needs>()
+  const add = (list: string, by: ReadonlyArray<SprintWrite>) => {
+    listed.set(list, either(listed.get(list) ?? [], [by]))
   }
   const repo = card.repo.toLowerCase()
   const sprints = mayBeIn(elsewhere, card)
@@ -2098,8 +2100,8 @@ const listedOn = (projecting: Projecting, card: ShownCard): ListedIn => {
     for (const each of states) {
       const column = listOn(id, { column: each.column })
       if (each.state !== "closed") {
-        add(column, null)
-        for (const sprint of sprints) add(listOn(id, { sprint }), null)
+        add(column, [])
+        for (const sprint of sprints) add(listOn(id, { sprint }), [])
         continue
       }
       for (const { sprint: active, by } of board.actives) {
@@ -2115,7 +2117,7 @@ const listedOn = (projecting: Projecting, card: ShownCard): ListedIn => {
 /** The lists of `a` and `b` together, each with what any of them needs (`ListedIn`). */
 const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
   const both = new Map(a)
-  for (const [list, by] of b) both.set(list, [...new Set([...(both.get(list) ?? []), ...by])])
+  for (const [list, by] of b) both.set(list, either(both.get(list) ?? [], by))
   return both
 }
 
@@ -2524,19 +2526,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
     queue.unsettled,
   )
-  // How each deletion and close of a sprint ended, and each on its way that the page knows it will
-  // not send, since the server passed the version it names (`versionPassed`), which has failed,
-  // unsent, by the turns of the writes after it, so it changes no list (`endedAs`, `refusal`), as
-  // `projectSprint` and `boardWindows` show no write at such a version.
+  // Each write of a sprint on its way that the page knows it will not send, since the server passed
+  // the version it names (`versionPassed`), has failed, unsent, by the turns of the writes after it,
+  // so it changes nothing (`refusal`), as `projectSprint` and `boardWindows` show no write at such a
+  // version, and a deletion or close of it moves no issue (`endedAs`).
   const endings = new Map<SprintEnd, Error | SprintEnded>(queue.endings)
+  const changedNothing = new Set<ListsChange>(queue.changedNothing)
   for (const change of queue.changing) {
-    if (
-      change._tag === "Sprint" &&
-      endsSprint(change.write) &&
-      versionPassed(facts, change.write)
-    ) {
-      endings.set(change.write, VERSION_PASSED)
-    }
+    if (change._tag !== "Sprint" || !versionPassed(facts, change.write)) continue
+    changedNothing.add(change.write)
+    if (endsSprint(change.write)) endings.set(change.write, VERSION_PASSED)
   }
   const plans = everyPlan(newest, keptRead, keptBy, newestPlanned)
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
@@ -2635,7 +2634,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const failed = new Map(queue.failed)
   for (const [index, made] of queue.pending.entries()) {
     changeBefore(index)
-    const refused = refusal(made, { ...queue, failed, endings })
+    const refused = refusal(made, { ...queue, failed, changedNothing })
     if (refused !== undefined) {
       failed.set(made, refused)
       projecting.movesNone.add(made)

@@ -1658,6 +1658,203 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  /** The list `list` of the other board as the page shows it now, Done or the sprint. */
+  const shownNow = (
+    list: "Done" | "the sprint",
+    { client, other, sprint }: Awaited<ReturnType<typeof readBeforeWindow>>,
+  ) =>
+    list === "Done"
+      ? column(client.views().boards.get(other), "done")
+      : sprintItems(client.views().plans.get(other), sprint)
+
+  /** Renames the sprint as someone, at the version History lists, from `startsOn`, as History lists. */
+  const renamedBy = async (
+    { client, ok, other, sprint }: Awaited<ReturnType<typeof readBeforeWindow>>,
+    startsOn: string,
+  ) => {
+    const now = (await client.readHistory(other)).sprints.find((each) => each.id === sprint)
+    if (now === undefined) throw new Error("History lists no sprint")
+    await ok("/api/sprints/update", {
+      org: "acme",
+      sprint,
+      version: now.version,
+      name: "Renamed",
+      startsOn,
+      endsOn: FIELDS.endsOn,
+    })
+    expect((await client.readHistory(other)).sprints).toMatchObject([
+      { id: sprint, version: now.version + 1 },
+    ])
+  }
+
+  /** Moves the planned sprint's first day to 30 October, after api#1's close, as someone. */
+  const movedPast = async ({
+    client,
+    ok,
+    other,
+    sprint,
+    version,
+  }: Awaited<ReturnType<typeof readBeforeWindow>>) => {
+    await ok("/api/sprints/update", {
+      org: "acme",
+      sprint,
+      version,
+      name: FIELDS.name,
+      startsOn: "2026-10-30",
+      endsOn: FIELDS.endsOn,
+    })
+    await client.readBoard(other)
+    await client.readPlan(other)
+  }
+
+  type Turn = "step" | "refuse" | "failAtGateway"
+  const NOT_SENT = { status: "rejected", reason: expect.any(SprintVersionPassed) }
+  const REJECTED = { status: "rejected" }
+  /**
+   * How the changes on their way end: what someone does and the page reads once the drops are
+   * made, before any turn (`learn`); how each change's turn ends, and what it answers (`turns`);
+   * and whether the changes then gave no window and changed no list (`unsaved`).
+   */
+  type ChangeEnding = {
+    readonly learn?: (read: Awaited<ReturnType<typeof readBeforeWindow>>) => Promise<void>
+    readonly turns: ReadonlyArray<readonly [Turn, object]>
+    readonly unsaved: boolean
+  }
+  /**
+   * Changes of the other board the member makes after the reorder of api#1 and before the drops at
+   * the bottom of its lists, which may decide those ends: what is done first (`ready`), the
+   * changes (`make`), whether they widen the windows back to api#1's close (`widens`), and how they
+   * may end (`endings`). A start of the planned sprint, from 28 September, widens them; its version
+   * passes once someone moves the sprint's first day past that close, which History lists. A
+   * change of the sprint someone started from 30 October back to 28 September widens them too;
+   * its version passes once someone renames the sprint, which History lists. A change of the
+   * planned sprint from 30 October back to 28 September and then its start widen them only
+   * together. A save of the board's settings, unchanged, may put any issue in a list.
+   */
+  type ChangeCase = {
+    readonly ready?: (read: Awaited<ReturnType<typeof readBeforeWindow>>) => Promise<void>
+    readonly make: (read: Awaited<ReturnType<typeof readBeforeWindow>>) => void
+    readonly widens: boolean
+    readonly endings: Record<string, ChangeEnding>
+  }
+  const sprintEndings = (startsOn: string): Record<string, ChangeEnding> => ({
+    "not sent, its version passed": {
+      learn: (read) => renamedBy(read, startsOn),
+      turns: [["step", NOT_SENT]],
+      unsaved: true,
+    },
+    "refused below 500": { turns: [["refuse", REJECTED]], unsaved: true },
+    saved: { turns: [["step", fulfilled]], unsaved: false },
+  })
+  const CHANGES: Record<string, ChangeCase> = {
+    "a start": {
+      make: ({ client, other, sprint }) => client.changeSprint(other, sprint, "SprintStart"),
+      widens: true,
+      endings: sprintEndings("2026-11-02"),
+    },
+    "a change of its days": {
+      ready: async (read) => {
+        await movedPast(read)
+        await read.ok("/api/sprints/start", {
+          org: "acme",
+          sprint: read.sprint,
+          version: read.version + 1,
+        })
+        await read.client.readBoard(read.other)
+        await read.client.readPlan(read.other)
+      },
+      make: ({ client, other, sprint }) =>
+        client.changeSprint(other, sprint, { ...FIELDS, startsOn: "2026-09-28" }),
+      widens: true,
+      endings: sprintEndings("2026-10-30"),
+    },
+    "a change of its days and then its start": {
+      ready: movedPast,
+      make: ({ client, other, sprint }) => {
+        client.changeSprint(other, sprint, { ...FIELDS, startsOn: "2026-09-28" })
+        client.changeSprint(other, sprint, "SprintStart")
+      },
+      widens: true,
+      endings: {
+        "the start refused below 500": {
+          turns: [
+            ["step", fulfilled],
+            ["refuse", REJECTED],
+          ],
+          unsaved: true,
+        },
+        saved: {
+          turns: [
+            ["step", fulfilled],
+            ["step", fulfilled],
+          ],
+          unsaved: false,
+        },
+      },
+    },
+    "a settings save": {
+      make: ({ client, other }) => client.saveSettings(other, {}),
+      widens: false,
+      endings: {
+        "refused below 500": { turns: [["refuse", REJECTED]], unsaved: true },
+        saved: { turns: [["step", fulfilled]], unsaved: false },
+        "lost, which may have been saved": {
+          turns: [["failAtGateway", REJECTED]],
+          unsaved: false,
+        },
+      },
+    },
+  }
+  // Where the server has each list once the drop beside its end is refused: below api#1 when the
+  // changes widened the windows to it, and below api#4 otherwise.
+  const REFUSED = {
+    widened: SAVED,
+    unchanged: { Done: ["api#2", "api#4", "api#3"], "the sprint": ["api#7", "api#5"] },
+  }
+
+  describe.each(Object.keys(CHANGES))(
+    "a drop beside an issue at the bottom of a list once a reorder failed made before %s of the other board on its way, made before that end",
+    (kind) => {
+      const change = CHANGES[kind] as ChangeCase
+      const cases = Object.keys(change.endings).flatMap((ended) =>
+        (["Done", "the sprint"] as const).map((list) => [list, ended] as const),
+      )
+      it.each(cases)(
+        "at the bottom of %s shows where the server puts it, and is sent, only once the changes changed nothing: %s",
+        async (list, ended) => {
+          const { learn, turns, unsaved } = change.endings[ended] as ChangeEnding
+          const read = await readBeforeWindow()
+          const { client } = read
+          await change.ready?.(read)
+          const reorder = client.move("default", toTop("acme/api#1", "done"))
+          change.make(read)
+          const { toEnd, shown, saved } = dropAtBottom(list, read)
+          expect(shown).toEqual(change.widens ? STARTED[list] : SHOWN[list])
+          await learn?.(read)
+
+          // Once the reorder failed, the drop shows only while the page knows the changes will
+          // change nothing, since they may otherwise have put api#1 at that end.
+          const refused = change.widens ? REFUSED.widened[list] : REFUSED.unchanged[list]
+          expect(await client.refuse()).toMatchObject(REJECTED)
+          expect(shownNow(list, read)).toEqual(learn === undefined ? refused : SHOWN[list])
+          for (const [turn, answer] of turns) expect(await client[turn]()).toMatchObject(answer)
+          const where = unsaved ? SHOWN[list] : refused
+          expect(shownNow(list, read)).toEqual(where)
+          expect(await client.step()).toMatchObject(fulfilled)
+          expect(await client.step()).toMatchObject(
+            unsaved
+              ? fulfilled
+              : {
+                  status: "rejected",
+                  reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+                },
+          )
+          expect(await saved()).toEqual(where)
+        },
+      )
+    },
+  )
+
   it("is sent beside an issue at the bottom of a sprint once a reorder failed of an issue that only a start made after the write to that end puts there", async () => {
     const read = await readBeforeWindow()
     const { client, other, sprint } = read
@@ -4037,6 +4234,79 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       [REVIEW]: ["api#1", "api#2"],
     })
   })
+
+  it("is sent beside an issue at the top of a column once a placement failed made before a settings save that came before that end, and the server refused the save, however long the drop then waits", async () => {
+    const { client, seen } = await settingsBetweenEnds("first")
+    // The refused save changed no list, and the placement had api#1 in Todo and the sprint alone,
+    // so it could not decide where the top of Review was when api#2 went there.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    client.passTime(10 * 60 * 1000)
+    expect(layout(client.views().boards.get("default"))).toEqual(seen)
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(client.sent.at(-1)?.body).toMatchObject({ number: 3, toColumn: REVIEW })
+    expect(layout(await client.fetchBoard("default"))).toEqual(seen)
+  })
+
+  it("is not sent beside an issue at the top of a column once a placement failed made before a settings save that came before that end, and the save's answer was lost", async () => {
+    const { client, placed, toEnd } = await settingsBetweenEnds("first")
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: placed, outcome: "failed", end: toEnd },
+    })
+  })
+
+  // api#1 to api#4 of Todo, in the backlog in that order, read on the board. Offline, api#1 goes to
+  // the top of Todo, api#2 above it, the board's settings are saved unchanged, api#3 goes to the
+  // empty Review, which keeps its rank, and api#4 below it. The move of api#1 decided where the top
+  // of Todo was, and api#2's move decided where the top of Review was only should the save change a
+  // list, so api#1's move decided it only then too, though it decided Todo's whatever came.
+  it.each([
+    ["refused below 500", "refuse", true],
+    ["saved", "step", false],
+  ] as const)(
+    "is sent beside an issue at the end of a column once a move failed that decided an end before it only through a settings save, only once the save changed nothing: %s",
+    async (_, turn, sent) => {
+      const { client, order } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4].map((n) => issue("api", n)),
+        ),
+      ])
+      await order(backlog(1, 2, 3, 4).map((key) => `acme/${key}`))
+      await client.readBoard("default")
+      const reorder = client.move("default", toTop("acme/api#1", "todo"))
+      client.move("default", toTop("acme/api#2", "todo"))
+      client.saveSettings("default", {})
+      const toEnd = client.move("default", toTop("acme/api#3", REVIEW))
+      client.drop("default", {
+        key: "acme/api#4",
+        toColumn: REVIEW,
+        afterKey: "acme/api#3",
+        beforeKey: null,
+      })
+      const seen = { todo: ["api#2", "api#1"], [REVIEW]: ["api#3", "api#4"] }
+      expect(layout(client.views().boards.get("default"))).toEqual(seen)
+
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client[turn]()).toMatchObject({ status: sent ? "rejected" : "fulfilled" })
+      const where = sent ? seen : { todo: ["api#2", "api#1", "api#4"], [REVIEW]: ["api#3"] }
+      expect(layout(client.views().boards.get("default"))).toEqual(where)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(
+        sent
+          ? fulfilled
+          : { status: "rejected", reason: { neighbour: reorder, outcome: "failed", end: toEnd } },
+      )
+      expect(layout(await client.fetchBoard("default"))).toEqual(where)
+    },
+  )
 
   /**
    * On 14 November, with the 14-day Done window from 31 October, the default board's active sprint

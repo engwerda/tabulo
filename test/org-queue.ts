@@ -9,5 +9,6 @@ export const NO_WRITES: OrgQueue = {
   created: new Map(),
   answers: new Map(),
   endings: new Map(),
+  changedNothing: new Set(),
   unsettled: [],
 }

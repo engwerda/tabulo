@@ -219,16 +219,18 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   kept that rank (`PlacedBy.kept`) that went to an end of a list, on the writes before it that may
   have decided that end (`atEnd`,
   `atEndOf`, `decidedEnd`): each whose issue the projection may have had in that list just before
-  or after it, by a window only a start or change of a sprint made before that end may give
-  (`OrgViews.listedIn`, `ListedIn`, `listOn`, `endList`), each earlier write of the issue of one of
-  those, and, for each of those to an end, the writes that may have decided its own list's end in
-  turn; every write when the projection could not show the write or its issue; and every write
-  while a settings save or sprint deletion or close made before that end (`ListsChange`) may have
-  changed a list, which each such write keeps (`AtEnd`'s `changes`) and `refusal` judges when the
-  drop is sent: a deletion or close that ended unsaved, as one not sent since its version passed,
-  changed none (`changedLists`, `endings`). Each end in the chain counts only the changes of boards
-  made before its own write (`endOf`), the first of all of them, so a write it decided by those
-  alone keeps the first so many. It rests on no write that
+  or after it (`OrgViews.listedIn`, `ListedIn`, `listOn`, `endList`), each earlier write of the
+  issue of one of those, and, for each of those to an end, the writes that may have decided its own
+  list's end in turn; every write when the projection could not show the write or its issue; and
+  every write should a settings save or sprint deletion or close made before that end change a
+  list. Each keeps what the changes of boards on their way (`ListsChange`) must have done for it to
+  decide that end (`AtEnd`'s `needs`, `Needs`): for a window, every start and change of a sprint
+  made before that end that together give it (`ListedIn`'s terms, `MayBeActive.by`); any settings
+  save, deletion, or close made before it; and both conditions for a write that decided the end of
+  a write that decided this one's (`both`, `either`). `refusal` judges them when the drop is sent:
+  a change that ended unsaved, refused below 500 or not sent, as one at a version the server
+  passed, changed nothing (`OrgQueue.changedNothing`). Each end in the chain counts only the
+  changes of boards made before its own write (`endOf`). It rests on no write that
   decided the end of an issue it does not name, which may land on the other side of the drop. It
   rests on none of the issue's own, by its identity where both writes have one (`sameWritten`,
   `writtenIssue`: a move's by the repository id its request names, `MoveWrite.repoId`; a new issue
@@ -331,8 +333,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     them leave it, or that clear their field (`fieldMovesNone`), and `listedIn`: the lists each
     write that shows may have had its issue in, just before and after it, when a later write comes,
     on each board whose settings read its repository (`listedOn`, of the issue `writtenShown` finds
-    under the write's key or by its identity), each with the start or change of a sprint on its way
-    that must come first for the issue to be there, or none (`ListedIn`): its column, and each
+    under the write's key or by its identity), each with the starts and changes of sprints on their
+    way that must all come first and change it for the issue to be there, as any one of its terms,
+    or none (`ListedIn`): its column, and each
     sprint or backlog it may be in (`mayBeIn`), and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
@@ -354,8 +357,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     revision does not tell, since an estimate raises it too; and a write of a sprint until its
     board's facts know its version passed (`versionPassed`) or it ended; `sprintWrites` sends none
     whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
-    deletion or close on its way at such a version as ended so (its `endings`, for `endedAs`,
-    `endsAs`, and `refusal`), as `projectSprint` and `boardWindows` show no write at it.
+    write of a sprint on its way at such a version as ended so: it changed nothing (its
+    `changedNothing`, for `refusal`), and a deletion or close moved no issue (its `endings`, for
+    `endedAs` and `endsAs`), as `projectSprint` and `boardWindows` show no write at it.
     Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
     never from one read, and `everyBoardFacts` builds them for every board the session knows of:
     each it holds a read of, of its plan, or knows a sprint of by any source
@@ -546,12 +550,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `sprintWrites`, `epicRecordWrites`, and `boardDeletes` in `board-sync.ts` share one mutation scope
   per organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
   one at a time, in order. `orgQueue` reads from the mutation cache the settings saves and sprint
-  writes on their way, and each `OrgWrite` and sprint deletion and close, kept with how it ended
-  until no write of the organization is pending (`KEPT_WRITES`), however long a write waits;
-  `syncBoardsWithWrites` then lets them go. A write whose outcome no read may tell yet is kept for
-  the session instead (`keepUnsettled`, `UnsettledWrite`): a move, a placement with the lists its
-  request named, and a start, change, deletion, or close of a sprint, whose answer was lost, and a
-  saved deletion or close whose answer leaves out an issue a cache has in its sprint (`leftOut`).
+  writes on their way, and each `OrgWrite`, settings save, and sprint write, kept with how it ended
+  until no write of the organization is pending (`KEPT_WRITES`), however long a write waits: a
+  deletion or close with its answer (`endings`), and each settings save and sprint write that ended
+  unsaved (`changedNothing`); `syncBoardsWithWrites` then lets them go. A write whose outcome no
+  read may tell yet is kept for the session instead (`keepUnsettled`, `UnsettledWrite`): a move, a
+  placement with the lists its request named, and a start, change, deletion, or close of a sprint,
+  whose answer was lost, and a saved deletion or close whose answer leaves out an issue a cache has
+  in its sprint (`leftOut`).
   Undo and its Retry start only once no write is pending (`undoWhenSaved`). After a move, plan, or
   sprint write that may have been saved (`failedRequestAs`, `readAgainUnlessNotSaved`), a move
   Forgejo applied in part among them, an epic rename or deletion (`changesChips`), or a saved
