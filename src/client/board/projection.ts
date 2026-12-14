@@ -2126,9 +2126,9 @@ const rewrites = (
  * issue over without naming it on one path of its history (`history`, the plans the session learned
  * of it), as their indexes, none a part of another: the most it may have been one of. Its plans are
  * states the server had, in the order of their revisions. A close came after the plan the page
- * knew when it was sent (`RolledUnnamed.knew`), and before every plan a read sent, or an answer
- * that came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), of which there must be one;
- * a plan learned between may be from either side. Each stretch between two plans in a row holds the
+ * knew when it was sent (`RolledUnnamed.knew`) and every plan in its closed sprint, and before every
+ * plan a read sent, or an answer that came, after its answer came (`PlanSeen.at`,
+ * `RolledUnnamed.at`), of which there must be one; a plan learned between may be from either side. Each stretch between two plans in a row holds the
  * moves of the closes that came in it (`holdsCloses`). A record that names the issue rules it out
  * (`noneOf`).
  */
@@ -2146,14 +2146,21 @@ const rolledBy = (
     }
   }
   plans.sort((a, b) => revisionOf(a.plan) - revisionOf(b.plan))
-  /** The stretches each close may have come in: stretch `n` ends at the `n`th plan, from 0. */
+  /**
+   * The stretches each close may have come in: stretch `n` ends at the `n`th plan, from 0. A closed
+   * sprint takes no issue, so the close came after every plan in it too.
+   */
   const between = closes.map((close) => {
     if (close.noneOf.includes(id)) return undefined
     const knew = close.knew[id]
-    const after =
-      knew === undefined
-        ? 0
-        : plans.filter((each) => revisionOf(each.plan) <= revisionOf(knew)).length
+    const after = plans.reduce(
+      (last, each, index) =>
+        each.plan?.sprint === close.closed ||
+        (knew !== undefined && revisionOf(each.plan) <= revisionOf(knew))
+          ? index + 1
+          : last,
+      0,
+    )
     const before = plans.findIndex((each) => each.at > close.at)
     return before === -1 || before < after ? undefined : ([after, before] as const)
   })

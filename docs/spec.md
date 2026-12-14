@@ -1301,7 +1301,8 @@ the answer to a later write, has shown (a later deletion's or close's answer als
 issue had in its sprint right before), and that the close could have rolled over without naming
 it on a path through every plan the page learned of it, in the order the server wrote them, from
 what the page last knew of it on any board or plan when the close was sent (a plan a read on its
-way with the close showed may be from either side of it), the page counts that sprint only at
+way with the close showed may be from either side of it, unless it is in the closed sprint, which
+takes no issue once closed), the page counts that sprint only at
 least until the plan reads itself again. An issue two closes into the sprint could both have
 rolled over on one path counts once for each. A close keeps an issue's rank, points, and epic, so
 a plan that has any of them otherwise takes one write more for each. An issue that could not, as
