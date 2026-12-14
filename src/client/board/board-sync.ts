@@ -1279,7 +1279,18 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
-  // The plans the page knew before the close, which the answer has not taught it yet.
+  // The plans the page knew before the close, which the answer has not taught it yet, and the
+  // issues it knew without one, which the session does not keep (`learnPlans`).
+  const cache = queryClient.getQueryCache()
+  const unplanned = [
+    ...cache
+      .findAll(everyBoardOnly(org))
+      .flatMap((query) => (query.state.data as Board | undefined)?.cards ?? []),
+    ...cache.findAll({ queryKey: everyPlanQueryKey(org) }).flatMap((query) => {
+      const plan = query.state.data as CachedPlan | undefined
+      return [...(plan?.items ?? []), ...(plan?.takenOff ?? [])]
+    }),
+  ].flatMap((card) => (card.plan === null ? [[identityOf(card), null] as const] : []))
   const knownBefore = [...knownPlans(queryClient, org)]
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
@@ -1323,6 +1334,7 @@ export const storeSprintEnded = (
       Object.fromEntries(
         [
           ...new Map<string, CardPlan | null>([
+            ...unplanned,
             ...[...plan.items, ...(plan.takenOff ?? [])].map(
               (item) => [identityOf(item), item.plan] as const,
             ),
@@ -1343,6 +1355,7 @@ export const storeSprintEnded = (
               noneOf: answered.map((each) => identityOf(each)),
               least: least(),
               left: [],
+              outside: [],
             },
           ]
         : kept

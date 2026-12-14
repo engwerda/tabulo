@@ -372,13 +372,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
   keeping, of each close apart, how many, the issues none of them (those it named and the new
   issues the member made since), and how many list changes each issue has at least once the close
-  moved it, by the plans the page knew before, raised by one for each change a saved write of the
-  member's made since, which also says which took it out of the rollover
-  (`CachedPlan.rolledUnnamed`, `RolledUnnamed.least`, `movedByMember`: `storePlan` of a placement,
+  moved it, by the plans the page knew before and the issues any cached read listed without one,
+  raised by one for each change a saved write of the member's made since, which also says which
+  took it out of the rollover and which found it elsewhere (`CachedPlan.rolledUnnamed`,
+  `RolledUnnamed.least`, `left`, `outside`, `movedByMember`: `storePlan` of a placement,
   `storeSprintEnded`). An issue whose plan before the writes on their way has that many changes may
-  be one of them when the views count it in the rollover one by one, and so may one elsewhere with
-  one more, or that many when the member's own write took it out, so the views count the sprint as
-  many fewer as the closes' counts can hold of them, only at least (`withUnnamedMoved`, `assigned`).
+  be one of them when the views count it in the rollover one by one or elsewhere, with one more
+  when someone else took it out: it is elsewhere in that plan and the member's own write did not
+  take it out, or the member's write found it elsewhere. The views count the sprint as many fewer
+  as the closes' counts can hold of them, only at least (`withUnnamedMoved`, `assigned`).
   The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it

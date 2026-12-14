@@ -2092,10 +2092,11 @@ const assigned = (
  * A close saved since the read rolled issues into a sprint without naming them, which the read's
  * count of it holds (`CachedPlan.rolledUnnamed`). An issue no record rules out (`noneOf`), whose
  * plan before the writes on their way (`before`) has at least the list changes being one of them
- * needs (`RolledUnnamed.least`, which counts the member's saved changes), may be one, when the view
- * counts it in that sprint one by one (an item, one the read lists that the view does not, or one
- * whose count moved there); so may one elsewhere now, with one change more unless the member's own
- * took it out, a write on its way or a saved one (`left`), and unless its count moved out already.
+ * needs (`RolledUnnamed.least`, which counts the member's saved changes), and one more when someone
+ * else took it out of the sprint (when that plan has it elsewhere, unless a saved change of the
+ * member's took it out, `left`, or when one found it elsewhere, `outside`), may be one, when the
+ * view counts it in that sprint one by one (an item, one the read lists that the view does not, or
+ * one whose count moved there), or elsewhere now, unless its count moved out already.
  * Each close's issues are at most its count, so the sprint counts as many fewer as the closes'
  * counts can hold of them (`assigned`), and only at least (`ShownPlan.undercounted`).
  */
@@ -2182,15 +2183,20 @@ const withUnnamedMoved = (
     const noneOf = closes.map((close) => new Set(close.noneOf))
     /**
      * The closes `issue` may be one of the issues of: one that `noneOf` does not rule it out of,
-     * since which it changed lists at least as often as being one needs, and `more` times after,
-     * as the page knows its plan before the writes on their way, which are the member's changes.
+     * since which it changed lists at least as often as being one needs, as the page knows its plan
+     * before the writes on their way, which are the member's changes, and once more when someone
+     * else took it out of the sprint: when the page knows it elsewhere, unless the member's own
+     * change did (`left`), or the member's change found it elsewhere (`outside`).
      */
-    const closesOf = (issue: IssueIdentity, more: (close: RolledUnnamed) => number) => {
+    const closesOf = (issue: IssueIdentity) => {
       const id = identityOf(issue)
-      const changes = before(issue)?.listChanges ?? 0
-      return closes.flatMap((close, at) =>
-        !noneOf[at]?.has(id) && changes >= (close.least[id] ?? 1) + more(close) ? [at] : [],
-      )
+      const plan = before(issue)
+      const changes = plan?.listChanges ?? 0
+      return closes.flatMap((close, at) => {
+        const out =
+          close.outside.includes(id) || (plan?.sprint !== sprint && !close.left.includes(id))
+        return !noneOf[at]?.has(id) && changes >= (close.least[id] ?? 1) + (out ? 1 : 0) ? [at] : []
+      })
     }
     const mayBe = new Map<string, ReadonlyArray<number>>()
     const oneByOne = [
@@ -2201,7 +2207,7 @@ const withUnnamedMoved = (
       ...shifted.flatMap(([issue, , now]) => (now === sprint ? [issue] : [])),
     ]
     for (const issue of oneByOne) {
-      const of = closesOf(issue, () => 0)
+      const of = closesOf(issue)
       if (of.length > 0) mayBe.set(identityOf(issue), of)
     }
     // One out of the sprint whose count moved out of it already counts no more there.
@@ -2212,9 +2218,7 @@ const withUnnamedMoved = (
       const id = identityOf(issue)
       const plan = planOf(issue)
       if (plan == null || plan.sprint === sprint || mayBe.has(id) || leftAlready.has(id)) continue
-      // One more change took it out, unless the member's own did, which its count holds.
-      const movedOut = before(issue)?.sprint === sprint
-      const of = closesOf(issue, (close) => (movedOut || close.left.includes(id) ? 0 : 1))
+      const of = closesOf(issue)
       if (of.length > 0) mayBe.set(id, of)
     }
     const off = assigned(
