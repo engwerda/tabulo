@@ -1,4 +1,12 @@
-import type { Board, BoardCard, CardPlan, MovePlace, OrgRepo, Sprint } from "../../shared/api.ts"
+import {
+  type Board,
+  type BoardCard,
+  type CardPlan,
+  type MovePlace,
+  type OrgRepo,
+  type Sprint,
+  sameIssue,
+} from "../../shared/api.ts"
 import {
   compareCardOrder,
   optimisticRank,
@@ -346,8 +354,7 @@ export const panelRepoFailed = (
  * The card the panel of `ref` shows on `board` (`panelCard`). A read that failed to load the card's
  * repository (`panelRepoFailed`) lists none of its cards, so the panel keeps `kept`, the card it
  * last showed, when that is the issue `ref` and `repoId` name: it stays open, focus and all, until
- * a read loads the repository again. `kept` says it shows that card, which the board does not
- * have to move, so its Status does not offer a move.
+ * a read loads the repository again.
  */
 export const panelCardNow = (
   board: ShownBoard,
@@ -363,8 +370,16 @@ export const panelCardNow = (
     kept !== undefined &&
     panelCard([kept], ref, repoId).card !== undefined &&
     panelRepoFailed(board.failedRepos, owners, ref, repoId)
-  return keeps ? { card: kept, replaced: false, kept: true } : { ...found, kept: false }
+  return keeps ? { card: kept, replaced: false } : found
 }
+
+/**
+ * Whether the board as it is now, `live`, has the panel's issue `card`, by its identity. While it
+ * does not, as while a read fails to load its repository, the panel offers no move, previous, or
+ * next, and the columns mark no card as open, whatever a held layout still shows.
+ */
+export const panelOnBoard = (live: ShownBoard | undefined, card: BoardCard) =>
+  live?.cards.some((each) => sameIssue(each, card)) === true
 
 /**
  * The cards the issue panel's previous and next step through for the open card `shown`: its

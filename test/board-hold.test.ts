@@ -19,6 +19,7 @@ import {
   panelCard,
   panelCardNow,
   panelCards,
+  panelOnBoard,
   panelRepoFailed,
   type ShownBoard,
   shownSprint,
@@ -753,8 +754,9 @@ describe("the card the board's panel shows", () => {
     expect(panelCardNow(failed("core"), claims, "api#2", api, renamed)).toEqual({
       card: renamed,
       replaced: false,
-      kept: true,
     })
+    // The board as it is now does not have it, so the panel offers no move, step, or mark.
+    expect(panelOnBoard(failed("core"), renamed)).toBe(false)
     // Another repository's failure, a read that loads the repository without the issue, or an
     // address that names another issue keeps nothing.
     expect(panelCardNow(failed("web"), claims, "api#2", api, renamed).card).toBeUndefined()
@@ -764,23 +766,38 @@ describe("the card the board's panel shows", () => {
     expect(panelCardNow(held, claims, "api#2", api, renamed)).toEqual({
       card: held.cards[1],
       replaced: false,
-      kept: false,
     })
     // The panel steps through no column of a board that lists another repository's issue under
     // its key, while it keeps its own.
     const other = { ...renamed, repoId: 99 }
     const keptOver = { ...failed("lib"), cards: [other, card(3, "todo", "a2")] }
     const libClaims = withNameClaims(claims, [{ repo: "lib", repoId: api }], 2)
-    expect(panelCardNow(keptOver, libClaims, "api#2", api, renamed)).toMatchObject({
-      card: renamed,
-      kept: true,
-    })
+    expect(panelCardNow(keptOver, libClaims, "api#2", api, renamed).card).toBe(renamed)
+    expect(panelOnBoard(keptOver, renamed)).toBe(false)
     expect(panelCards(keptOver.cards, renamed, () => true)).toEqual([])
     expect(panelCards(keptOver.cards, other, () => true)).toEqual(keptOver.cards)
     // A read that lists another repository's issue under the key keeps nothing either.
     expect(
       panelCardNow({ ...failed("core"), cards: [other] }, claims, "core#2", api, renamed),
-    ).toEqual({ card: undefined, replaced: true, kept: false })
+    ).toEqual({ card: undefined, replaced: true })
+  })
+
+  it("offers no move or step for the panel's card while the board as it is now does not have it", () => {
+    // The member holds the board, which shows api#2 with the panel open on it; the board's next
+    // read failed to load api, so the held layout still shows the card the live board lacks.
+    const live: Board = {
+      ...held,
+      cards: [],
+      failedRepos: [{ repo: "api", message: "Forgejo answered 502" }],
+      readRepos: [],
+    }
+    const open = held.cards[1]
+    if (open === undefined) throw new Error("no card to open")
+    const shown = heldBoard(held, live, anyCard)
+
+    expect(shown.cards).toContain(open)
+    expect(panelOnBoard(live, open)).toBe(false)
+    expect(panelOnBoard(held, open)).toBe(true)
   })
 
   it("takes a held card's name as taken once a newer claim names another repository", () => {

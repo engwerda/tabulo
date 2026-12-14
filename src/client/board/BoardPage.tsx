@@ -95,6 +95,7 @@ import {
   panelCard,
   panelCardNow,
   panelCards,
+  panelOnBoard,
   panelRepoFailed,
   readFilters,
   type ShownBoard,
@@ -708,12 +709,12 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // none gets once it shows the card, and stays open while a read fails to load its repository.
   const panelRepoId = cardRepoId(params)
   const keptPanel = useRef<BoardCard | undefined>(undefined)
-  const panelNow =
+  const selectedCard =
     selectedRef === null || data === undefined
       ? undefined
-      : panelCardNow(data, views.owners, selectedRef, panelRepoId, keptPanel.current)
-  const selectedCard = panelNow?.card
+      : panelCardNow(data, views.owners, selectedRef, panelRepoId, keptPanel.current).card
   keptPanel.current = selectedCard
+  const selectedOnBoard = selectedCard !== undefined && panelOnBoard(live, selectedCard)
   const shownRepoId = selectedCard?.repoId
   // A card's Forgejo address (`forgejoUrl`): none once the newest claim of its name, as a held board
   // shows a card under a name a newer read read as another repository's, names another repository;
@@ -746,11 +747,11 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     )
   }, [shownRepoId, panelRepoId, setParams])
   const selectedColumn =
-    selectedCard === undefined || data === undefined
+    selectedCard === undefined || data === undefined || !selectedOnBoard
       ? []
       : panelCards(data.cards, selectedCard, visible)
   // The open card's place among them, and the key the columns mark it by: none when the board does
-  // not have the panel's issue, whatever card it has under its key.
+  // not have the panel's issue, whatever card it has under its key (`panelOnBoard`).
   const selectedIndex =
     selectedCard === undefined
       ? -1
@@ -1465,9 +1466,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
               columns={data.columns}
               viewer={viewer.login}
               movable={
-                data.viewerCanArrange &&
-                selectedCard.readOnlyReason === null &&
-                panelNow?.kept !== true
+                data.viewerCanArrange && selectedCard.readOnlyReason === null && selectedOnBoard
               }
               position={{
                 index: selectedIndex,
