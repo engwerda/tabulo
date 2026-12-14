@@ -490,6 +490,23 @@ const learnSeen = (
   }
 }
 
+/**
+ * Counts a comment the member added to `issue` on the session's sighting of it (`keepLastSeen`),
+ * which keeps its dates and the view it was read from, so a read the cache replaced still shows it
+ * as the newest read of the issue. A cached read of the same time that counts it too replaces the
+ * sighting as it has it, once.
+ */
+const countSeenComment = (queryClient: QueryClient, org: string, issue: IssueIdentity) => {
+  const orgs = lastSeen.get(queryClient)
+  const name = orgKey(org)
+  const kept = orgs?.get(name)
+  const id = identityOf(issue)
+  const sighting = kept?.cards.get(id)
+  if (orgs === undefined || kept === undefined || sighting === undefined) return
+  const data = { ...sighting.data, comments: sighting.data.comments + 1 }
+  orgs.set(name, { ...kept, cards: new Map(kept.cards).set(id, { ...sighting, data }) })
+}
+
 /** What the session's reads and answers said of each issue of `org` (`keepLastSeen`). */
 const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
   lastSeen.get(queryClient)?.get(orgKey(org)) ?? NOTHING_SEEN
@@ -923,6 +940,7 @@ const newestOf =
  * name.
  */
 export const storeComment = (queryClient: QueryClient, org: string, issue: IssueIdentity) => {
+  countSeenComment(queryClient, org, issue)
   const counted = (cards: ReadonlyArray<BoardCard>) =>
     cards.some((card) => sameIssue(card, issue))
       ? cards.map((card) =>

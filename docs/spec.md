@@ -353,7 +353,9 @@ the board.
     An issue shows under one name, the one the newest read that lists it, by its repository id and
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
-    and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
+    and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out,
+    and so does a plan that lists it nowhere once a newer read left it out where it would show it,
+    since no read leaving an issue out moves it out of its sprint.
     A plan whose read of an issue's repository failed counts the issue without naming it, so a
     write on its way or saved since that moves it to another list counts it there instead, and a
     new issue of that repository counts in the sprint it joins, until the plan's next read. So

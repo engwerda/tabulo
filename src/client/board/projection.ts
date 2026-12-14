@@ -1790,17 +1790,17 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
  * tell which of those issues it names now, and a sprint the read counted any issue of leaves
  * `unlisted` until a read counts them again, while one it counted none of still has none. Each issue
  * the read lists that the view lists under no name counts in its sprint (`withLeftCounted`), as its
- * own plan has it (`planOf`), when the board no longer reads its repository, or when it is under
- * another key than the read's or none (`renamed`): a newer read lists it under its repository's new
- * name, or another repository's issue under the key. So does each issue an answer took off the
- * read (`CachedPlan.takenOff`), which the read's counts do not count, once, and none the view lists
- * again, as once its repository took its old name back.
+ * own plan has it (`planOf`), whyever the view leaves it out: the board no longer reads its
+ * repository, it is under another key than the read's or none, as once a newer read lists it under
+ * its repository's new name or another repository's issue under the key, or a newer read left it
+ * out where it would show it (`goneIssues`), which moves no issue out of its sprint. So does each
+ * issue an answer took off the read (`CachedPlan.takenOff`), which the read's counts do not count,
+ * once, and none the view lists again, as once its repository took its old name back.
  */
 const withUnlistedOff = (
   view: ShownPlan,
   read: CachedPlan,
   planOf: (card: BoardCard) => CardPlan | null | undefined,
-  renamed: (card: BoardCard) => string | undefined,
 ): ShownPlan => {
   const settled = view.board === read.board
   const enters =
@@ -1815,10 +1815,7 @@ const withUnlistedOff = (
         ),
       }
     : view
-  const left = read.items.filter(
-    (item) => renamed(item) !== item.key || (!settled && !readsRepo(view, item.repo)),
-  )
-  return withLeftCounted(counted, [...left, ...(read.takenOff ?? [])], planOf)
+  return withLeftCounted(counted, [...read.items, ...(read.takenOff ?? [])], planOf)
 }
 
 /**
@@ -2046,7 +2043,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     if (read === undefined) return view
     const items = saved ? view.items.map(asSaved) : view.items
     const asWritten = items.some((item, at) => item !== view.items[at]) ? { ...view, items } : view
-    const off = withUnlistedOff(asWritten, read, planOf, renamed)
+    const off = withUnlistedOff(asWritten, read, planOf)
     const before = (issue: IssueIdentity) => newestPlanned.get(identityOf(issue))
     const planned = (key: string) => {
       const plan = plans.get(key)

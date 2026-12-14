@@ -4355,6 +4355,42 @@ describe("a write of an issue whose repository's newest read failed", () => {
     expect(layout(client.views().boards.get("default"))).toEqual({ todo: [], [REVIEW]: ["web#1"] })
   })
 
+  // Round 141: an issue a read left out stays in its sprint, which the server counts.
+  it("counts in its sprint an issue a read left out, though a newer read failed, and shows no placement into it once full", async () => {
+    // S holds web#1 and 199 issues of a repository no board reads. A board that hides Review lists
+    // web#1 in Todo, and someone moves it to Review: api#2 goes to the bottom of S, which the server
+    // refuses (400 sprint_full).
+    const { client, ok, readFailing, changed, boardOver } = await withWebFailing([
+      repo("api", API, [issue("api", 2)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    const s = await sprintNamed(ok, "S", "2026-11-09", "2026-11-20")
+    await into(ok, "web", 1, WEB, s)
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 199).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+        ).bind(index + 1, rank, s),
+      ),
+    )
+    const narrow = await boardOver("Narrow", ["web"], [REVIEW])
+    await client.readPlan("default")
+    await client.readBoard(narrow)
+    changed("web", 1).labels = [review]
+    await client.readBoard(narrow)
+    await readFailing(() => client.readBoard(narrow))
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: s,
+      target: { _tag: "End", end: "bottom" },
+    })
+
+    expect(sprintOf(client.views().plans.get("default"), s)).toEqual([])
+    expect(unlistedOf(client.views().plans.get("default"), [s])).toEqual([200])
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 400 } })
+  })
+
   it("takes a read that found the repository as before as newer than an older read that showed it archived", async () => {
     // The Web board, which hides Review, lists web#1 in Todo; the Review board, which hides Todo,
     // reads web#2 while web is archived. Web is open again when the Web board reads web#1 again as it

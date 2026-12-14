@@ -275,7 +275,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     newer one, is under no key, and `project`
     drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
-    under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
+    under no key, and so every issue a plan's read lists that the plan shows nowhere, as once a
+    newer read left it out (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
     issue a stored answer took off a plan (`CachedPlan.takenOff`) the same way. A plan read answers
     the repositories whose issues it listed, by name and id (`Plan.readRepos`, from `loadPlan`'s
     loaded reads, never a failed one's), so `countedUnnamed` drops the nonzero counts, as a save
@@ -379,7 +380,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository's listing failed, does not take away where the server has it; only a read sent after
   that one came that leaves it out where it would show it does, and the session keeps when it was
   sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`). A newer
-  read dates the issue anew, also when the cache kept the card it had, and an edit keeps its date.
+  read dates the issue anew, also when the cache kept the card it had, and an edit keeps its date;
+  `storeComment` counts a saved comment on it too (`countSeenComment`).
   `orgReads` answers both (`seen`, `omitted`), and `project` finds there each issue no read shows
   (`Projecting.hidden`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session

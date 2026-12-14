@@ -664,10 +664,13 @@ export const withLeftCounted = <P extends ShownPlan>(
   planOf: (issue: BoardCard) => CardPlan | null | undefined,
 ): P => {
   let unlisted: Record<string, number> | undefined
+  const listed = new Set(
+    plan.items.flatMap(({ repoId, number }) => (repoId === null ? [] : [`${repoId}#${number}`])),
+  )
   for (const issue of left) {
     const sprint = planOf(issue)?.sprint
     if (sprint == null || !Object.hasOwn(plan.unlisted, sprint)) continue
-    if (plan.items.some((each) => sameIssue(each, issue))) continue
+    if (issue.repoId !== null && listed.has(`${issue.repoId}#${issue.number}`)) continue
     unlisted ??= { ...plan.unlisted }
     unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
   }

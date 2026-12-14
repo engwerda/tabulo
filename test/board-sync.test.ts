@@ -5,6 +5,7 @@ import {
   type BoardReads,
   createWrites,
   keepBoardReads,
+  keepLastSeen,
   keepNewestPlans,
   moveWrites,
   orgReads,
@@ -679,6 +680,27 @@ describe("a confirmed card move or new issue", () => {
       items?.map((card) => `${card.number}: ${card.comments}`)
     expect(comments(shown.boards.get("default")?.cards)).toEqual(["1: 1", "2: 0"])
     expect(comments(shown.plans.get("default")?.items)).toEqual(["1: 1", "2: 0"])
+  })
+
+  it("counts a comment on the issue as a read its board's newer read replaced has it", () => {
+    // Round 141: Y's read lists api#1 with three comments, newer than X's read, which lists it with
+    // none, and Y's next read failed to list api, so the session keeps Y's as the newest.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    const commented = issue(1, "a1")
+    queryClient.setQueryData(boardQueryKey("acme", "x"), boardOf([commented]), { updatedAt: 1 })
+    queryClient.setQueryData(boardQueryKey("acme", "y"), boardOf([{ ...commented, comments: 3 }]), {
+      updatedAt: 2,
+    })
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    queryClient.setQueryData(boardQueryKey("acme", "y"), failed, { updatedAt: 3 })
+    const count = () =>
+      project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("x")?.cards[0]?.comments
+    expect(count()).toBe(3)
+
+    storeComment(queryClient, "acme", commented)
+
+    expect(count()).toBe(4)
   })
 
   it("counts a comment on no card of its key that another repository's issue holds", () => {
