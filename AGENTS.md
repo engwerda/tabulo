@@ -310,7 +310,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     plan's `closedSince` on (`listedSince`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write under one name plans the issue that a later write under another,
-    after a rename, ranks around and keeps (`projectedRank`, `projectField`).
+    after a rename, ranks around and keeps (`projectedRank`, `projectField`). It starts from every
+    plan the client knows (`everyPlan`): the issues the views show, every write's kept neighbour
+    whether or not the drop may still name it (eligibility is `lost`'s alone), and the newest plan
+    a read or answer had of an issue under no key (`newestPlans`), so an issue that lost its name
+    to another repository keeps its rank; `rankedBy` starts from the same.
   - `Projecting.rankedBy` alone says whether an issue has a plan so far and which write gave it the
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session

@@ -1348,7 +1348,11 @@ first: it leaves the issue out, so the drop shows nowhere, whatever an older rea
 it lists no issue of that repository id and number, under whatever name. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
-drop's copies' included, each issue once at each rank whatever name a copy has it under. The page
+drop's copies' included, each issue once at each rank whatever name a copy has it under, and
+whatever name the issue is under now, or whether any page shows it or a drop may still name it: an
+issue whose repository was renamed away, as once another repository took its name, keeps the rank
+the server keeps of it, as a read listed it, a drop kept it beside it, or an answer named it this
+session, so an estimate of the issue that took the name ranks after it as the server does. The page
 plans each issue once, by its repository id and number, as the server keeps one plan per issue,
 whatever name a write, read, or copy has it under: the plan an estimate gives a New issue under the
 name its repository had then is the one the writes after it rank around, and an estimate of the

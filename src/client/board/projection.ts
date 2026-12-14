@@ -909,7 +909,8 @@ const onlyShown = (cards: ReadonlyArray<BoardCard>, shown: ReadonlyMap<string, B
 /**
  * The rank the server gives `moving` once a write names `place` for it, worked out as
  * `placementRank` does among every plan the client knows: the plans so far, one per issue by its
- * identity, and each drop's own copies (`kept`), which a write may have planned apart from them.
+ * identity, whatever name it is under or whether a drop may name it (`everyPlan`), and each drop's
+ * own copies (`kept`), which a write may have planned apart from them.
  * Each issue counts once at each rank, under the name `place` gives it, though its plan so far or
  * a drop's copy has it under the name it had before its repository was renamed. Undefined when the
  * server answers 409 instead, as when a neighbour or the named rank shares its rank with another
@@ -951,12 +952,40 @@ const projectedRank = (
  */
 type PlannedAs = { readonly key: string; readonly plan: CardPlan | null }
 
+/**
+ * Every plan the client knows, one per issue by its identity (`rankRef`), the first source's of
+ * each: an issue the views show (`shown`), under the key it shows under; then a write's copy of an
+ * issue it was dropped beside, the newest of each key first (`kept`, `keptBy`), whether or not the
+ * drop may still name it (`renamedFrom`, `keptGone`, `accessLost`); then a plan a read lists or the
+ * server answered this session that none of those has (`newestPlans`), as of an issue under no
+ * key now, under the issue's identity, which names no card. The server ranks among every plan of
+ * the organization, whatever name its issue has and whether a drop may name it, so an issue that
+ * loses its name, as once another repository took it, keeps its rank (`projectedRank`).
+ */
+const everyPlan = (
+  shown: ReadonlyMap<string, SeenCard>,
+  kept: ReadonlyMap<string, SeenCard>,
+  keptBy: ReadonlyMap<OrgWrite, ReadonlyMap<string, KeptCard>>,
+  newestPlanned: ReadonlyMap<string, CardPlan | null>,
+) => {
+  const plans = new Map<string, PlannedAs>()
+  const take = (key: string, { data }: SeenCard) => {
+    if (!plans.has(rankRef(data))) plans.set(rankRef(data), { key, plan: data.plan })
+  }
+  for (const [key, seen] of shown) take(key, seen)
+  for (const [key, seen] of kept) take(key, seen)
+  for (const copies of keptBy.values()) for (const [key, seen] of copies) take(key, seen)
+  for (const [id, plan] of newestPlanned) if (!plans.has(id)) plans.set(id, { key: id, plan })
+  return plans
+}
+
 type Projecting = {
   /**
    * Each issue's plan as the writes so far leave it, by `rankRef`, whatever name a read, a write, or
-   * a drop's copy has it under, or whether any page shows it: a write that plans the issue under one
-   * name, as before its repository was renamed, gives the plan a write under another name ranks
-   * around and keeps, as the server keeps one plan per issue.
+   * a drop's copy has it under, or whether any page shows it or a drop may still name it
+   * (`everyPlan`): a write that plans the issue under one name, as before its repository was
+   * renamed, gives the plan a write under another name ranks around and keeps, as the server keeps
+   * one plan per issue, and an issue that lost its name to another repository keeps its rank.
    */
   readonly plans: Map<string, PlannedAs>
   /** Every issue that shows, as the writes so far leave it. */
@@ -1003,9 +1032,10 @@ type Projecting = {
   /**
    * Each issue with a plan so far, by `rankRef`, whatever name a board, plan, or write's kept
    * neighbour shows it under, or whether any does, with the write so far that gave it the rank it
-   * has, or null when a read or an answer of the server's did: each issue a read or kept neighbour
-   * has with a plan, and each the server answered with one this session, also once no read lists
-   * it (`OrgReads.known`). A write that shows and ranks the issue gives it its rank (`givesRank`),
+   * has, or null when a read or an answer of the server's did: each issue with a plan the client
+   * knows (`everyPlan`), any write's kept neighbour too, whether or not the drop may still name it,
+   * and each the server answered with one this session, also once no read lists it
+   * (`OrgReads.known`). A write that shows and ranks the issue gives it its rank (`givesRank`),
    * and so does each that will be sent and gives an issue without one its first plan
    * (`plannedBy`), whether or not the projection could show it; any other leaves the rank to the
    * write here, which `placedBy` names under every key a write shows the issue under. No statement
@@ -1737,10 +1767,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))
     lists.set(id, withBoardCards(plan, shown))
   }
-  const plans = new Map<string, PlannedAs>()
-  for (const [key, { data }] of [...newest, ...[...keptRead].filter(([key]) => !newest.has(key))]) {
-    if (!plans.has(rankRef(data))) plans.set(rankRef(data), { key, plan: data.plan })
-  }
+  const plans = everyPlan(newest, keptRead, keptBy, newestPlanned)
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
   // or no longer has the name the drop names them by, or whose copy a newer read left out, whatever
@@ -1799,9 +1826,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ending,
     identities,
     rankedBy: new Map<string, OrgWrite | null>([
-      ...[...identities.values(), ...[...kept.values()].flatMap((own) => [...own.values()])]
-        .filter((card) => card.plan !== null)
-        .map((card) => [identityOf(card), null] as const),
+      ...[...plans].flatMap(([ref, { plan }]) => (plan === null ? [] : [[ref, null] as const])),
+      ...[...keptBy.values()]
+        .flatMap((copies) => [...copies.values()])
+        .filter(({ data }) => data.plan !== null)
+        .map(({ data }) => [identityOf(data), null] as const),
       ...[...reads.known.keys()].map((id) => [id, null] as const),
     ]),
     endsAs: (earlier, issue) => {

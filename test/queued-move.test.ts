@@ -2733,6 +2733,79 @@ describe("a drop beside an issue whose repository was renamed while the drop wai
   })
 })
 
+describe("a plan of an issue whose repository was renamed away while another took its name", () => {
+  it.each([
+    ["while a drop beside it waits", true],
+    ["with no write beside it", false],
+  ] as const)(
+    "ranks an estimate of the replacement after it, as the server does, %s",
+    async (_, dropped) => {
+      const { client, seed, forgejo, boardOver } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2, 3].map((n) => issue("api", n)),
+        ),
+        repo("web", WEB, [issue("web", 9)]),
+        repo("site", NEXT, [issue("site", 9)]),
+      ])
+      await seed(API, 1, "a1")
+      await seed(API, 3, "a3")
+      await seed(WEB, 9, "a9")
+      const rankOf = (plan: Plan | ShownPlan | undefined, key: string) =>
+        plan?.items.find((item) => item.key === key)?.plan?.rank
+      const shown = () => client.views().plans.get("default")
+      expect(backlogOf(await client.readPlan("default"))).toEqual(["api#1", "api#3", "web#9"])
+      // Offline, on the Plan page, ada drops api#2 between api#3 and web#9.
+      if (dropped) {
+        client.place("default", {
+          key: "acme/api#2",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/web#9" },
+        })
+        expect(backlogOf(shown())).toEqual(["api#1", "api#3", "api#2", "web#9"])
+      }
+
+      // web is renamed legacy, which the board does not read, and site takes the name web; the plan's
+      // next read says so, and lists site's issue as web#9, New.
+      forgejo.renameRepo("acme", "web", "legacy")
+      forgejo.renameRepo("acme", "site", "web")
+      const newer = await client.readPlan("default")
+      expect(newer.readRepos).toContainEqual({ repo: "web", repoId: NEXT })
+      expect(newer.items.find((item) => item.key === "acme/web#9")).toMatchObject({
+        repoId: NEXT,
+        plan: null,
+      })
+      // The server takes no neighbour by a name its repository no longer has, so the drop shows
+      // nowhere; the issue renamed away keeps its plan at a9 all the same.
+      expect(backlogOf(shown())).toEqual(["api#1", "api#3"])
+      // ada estimates the replacement, which the server plans after every plan of the organization.
+      client.estimate("default", "acme/web#9", 3)
+      expect(backlogOf(shown())).toEqual(["api#1", "api#3", "web#9"])
+      const projected = rankOf(shown(), "acme/web#9")
+
+      if (dropped) {
+        expect(await client.step()).toMatchObject({
+          status: "rejected",
+          reason: { code: "neighbour_moved" },
+        })
+      }
+      expect(await client.step()).toMatchObject(fulfilled)
+      const server = await client.fetchPlan(await boardOver("All", ["api", "legacy", "web"]))
+      const saved = rankOf(server, "acme/web#9")
+      // The plans each rank sorts after, among every other plan the server has.
+      const below = (rank: string | undefined) =>
+        server.items
+          .filter((item) => item.key !== "acme/web#9" && item.plan !== null)
+          .filter((item) => rank !== undefined && (item.plan?.rank ?? "") < rank)
+          .map((item) => short(item.key))
+      expect(rankOf(server, "acme/legacy#9")).toBe("a9")
+      expect(below(saved)).toEqual(["api#1", "api#3", "legacy#9"])
+      expect(below(projected)).toEqual(below(saved))
+    },
+  )
+})
+
 describe("Undo of a move", () => {
   const setUp = async () => {
     const all = await session([
