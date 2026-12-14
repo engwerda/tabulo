@@ -20,6 +20,7 @@
     "src/client/board/composer.ts",
     "src/client/board/drafts.ts",
     "src/client/board/move-notices.ts",
+    "src/client/board/org-views.ts",
     "src/client/board/projection.ts",
     "src/client/board/placed-from.ts",
     "src/client/board/placement-outcome.ts",

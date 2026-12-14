@@ -4413,6 +4413,27 @@ describe("a write of an issue whose repository's newest read failed", () => {
     expect(column(client.views().boards.get("default"))).toEqual([short(created.key), "web#1"])
     expect(await client.step()).toMatchObject(fulfilled)
   })
+
+  it("takes a repository as open once a read found it so, though a read since left that issue out", async () => {
+    // Round 142: the default board lists web#1 and web#2 while web is archived. Web is open again
+    // when the Review board, which hides Todo, lists web#2, which someone then moves to Todo, so
+    // the Review board's next read lists nothing, and a new issue of web goes to the top of Todo.
+    const { client, boardOver, forgejo, changed } = await withWebFailing([
+      repo("api", API, []),
+      repo("web", WEB, [issue("web", 1), issue("web", 2, REVIEW)]),
+    ])
+    const inReview = await boardOver("Review", ["web"], ["todo"])
+    forgejo.repo("acme", "web").archived = true
+    await client.readBoard("default")
+    forgejo.repo("acme", "web").archived = false
+    await client.readBoard(inReview)
+    changed("web", 2).labels = []
+    await client.readBoard(inReview)
+    const created = client.create("default", { repo: "web", title: "New", column: "todo" })
+
+    expect(column(client.views().boards.get("default"))).toEqual([short(created.key), "web#1"])
+    expect(await client.step()).toMatchObject(fulfilled)
+  })
 })
 
 describe("a placement into a sprint once a saved placement took out an issue the sprint's plan counts without naming it", () => {

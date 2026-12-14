@@ -91,6 +91,7 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  type ArchivedAsSeen,
   identityOf,
   type NameOwners,
   NO_NAME_CLAIMS,
@@ -419,11 +420,14 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * What the reads and answers of an organization said this session of each issue, by its identity
  * (`identityOf`): as the newest read or answer that had it had it (`cards`), or, once a read sent
  * after that one came left it out where it would show it, when that read was sent (`omitted`), until
- * a read sent later or an answer that came later has it again (`keepLastSeen`).
+ * a read or answer that came after then has it again (`keepLastSeen`); and whether each repository
+ * is archived, by its id, as the newest read or answer that had any issue of it had it
+ * (`archived`), which no omission takes away.
  */
 type Sightings = {
   readonly cards: ReadonlyMap<string, Sighting>
   readonly omitted: ReadonlyMap<string, number>
+  readonly archived: ReadonlyMap<number, ArchivedAsSeen>
 }
 
 /**
@@ -433,13 +437,14 @@ type Sightings = {
  */
 const lastSeen = new WeakMap<QueryClient, Map<string, Sightings>>()
 
-const NOTHING_SEEN: Sightings = { cards: new Map(), omitted: new Map() }
+const NOTHING_SEEN: Sightings = { cards: new Map(), omitted: new Map(), archived: new Map() }
 
 /**
- * Keeps each of `cards`, as a read of the view `at.from` sent `at.readAt`, or an answer that came
- * then, had it, unless a read sent later had its issue or left it out; a read sent later than the
- * one kept dates its issue anew, also when it has it as that one did, as once the cache kept the
- * card it had (`keepBoardReads`), while an edit of a read keeps its date. And, for a read, which
+ * Keeps each of `cards`, and whether its repository is archived, as a read of the view `at.from`
+ * sent `at.readAt`, or an answer that came then, had it, unless a read sent later had its issue, or
+ * one sent after it came (`at.landedAt`) left it out; a read sent later than the one kept dates its
+ * issue anew, also when it has it as that one did, as once the cache kept the card it had
+ * (`keepBoardReads`), while an edit of a read keeps its date. And, for a read, which
  * would show a card as `shows` says, each issue it leaves out where it would show it as the newest
  * read or answer that had it had it, or under whose name it lists another repository's issue, if it
  * was sent after that one came, as `keptGone` decides (`keepLastSeen`).
@@ -457,7 +462,13 @@ const learnSeen = (
   const kept = orgs.get(name) ?? NOTHING_SEEN
   let seen: Map<string, Sighting> | undefined
   let omitted: Map<string, number> | undefined
+  let archived: Map<number, ArchivedAsSeen> | undefined
   for (const data of cards) {
+    const repo = (archived ?? kept.archived).get(data.repoId)
+    if (repo === undefined || repo.readAt < at.readAt) {
+      archived ??= new Map(kept.archived)
+      archived.set(data.repoId, { archived: data.readOnlyReason !== null, readAt: at.readAt })
+    }
     const id = identityOf(data)
     const known = (seen ?? kept.cards).get(id)
     const left = (omitted ?? kept.omitted).get(id)
@@ -467,7 +478,7 @@ const learnSeen = (
       (known.readAt > at.readAt || known.data === data)
     )
       continue
-    if (left !== undefined && left > at.readAt) continue
+    if (left !== undefined && left > at.landedAt) continue
     seen ??= new Map(kept.cards)
     seen.set(id, { data, ...at })
     if (left === undefined) continue
@@ -485,8 +496,12 @@ const learnSeen = (
       omitted.set(id, at.readAt)
     }
   }
-  if (seen !== undefined || omitted !== undefined) {
-    orgs.set(name, { cards: seen ?? kept.cards, omitted: omitted ?? kept.omitted })
+  if (seen !== undefined || omitted !== undefined || archived !== undefined) {
+    orgs.set(name, {
+      cards: seen ?? kept.cards,
+      omitted: omitted ?? kept.omitted,
+      archived: archived ?? kept.archived,
+    })
   }
 }
 
@@ -1188,13 +1203,15 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
       saved.set(id, { data: state.data as SavedBoard, ...read })
     }
   }
+  const sightings = seenIssues(queryClient, org)
   return {
     boards,
     plans,
     saved,
     known: knownPlans(queryClient, org),
-    seen: seenIssues(queryClient, org).cards,
-    omitted: seenIssues(queryClient, org).omitted,
+    seen: sightings.cards,
+    omitted: sightings.omitted,
+    archived: sightings.archived,
     owners: knownOwners(queryClient, org),
     replaced: replacedReadsOf(queryClient).names,
   }

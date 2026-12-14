@@ -302,7 +302,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     did, or that hide a new issue's column, a card not in the column the move goes from,
     `sentFrom`, a repository the newest read or answer this session of any of its issues shows
     archived, by the write's repository id, also for an issue no read shows (`Projecting.archived`
-    by `archivedRepos`, of the listings and `OrgReads.seen`), or a sprint the page knows is full, `knownFull` of the counts so
+    by `archivedRepos`, of the listings and `OrgReads.archived`), or a sprint the page knows is full, `knownFull` of the counts so
     far, `Projecting.counted`; not one on a board or plan no read shows; a move or placement of
     an issue no read shows is checked as one of an issue that shows, by the issue as the page
     knows it, where a write so far put it, else as the newest of the drops' copies and the
@@ -379,11 +379,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`storeBoardCard`), had it, by identity, so a read that no longer lists the issue, as once its
   repository's listing failed, does not take away where the server has it; only a read sent after
   that one came that leaves it out where it would show it does, and the session keeps when it was
-  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`). A newer
+  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`), until a
+  read whose answer came after it was sent has it, as one on its way with it. A newer
   read dates the issue anew, also when the cache kept the card it had, and an edit keeps its date;
-  `storeComment` counts a saved comment on it too (`countSeenComment`).
-  `orgReads` answers both (`seen`, `omitted`), and `project` finds there each issue no read shows
-  (`Projecting.hidden`).
+  `storeComment` counts a saved comment on it too (`countSeenComment`). It also keeps whether each
+  repository is archived as the newest read or answer of any issue of it had it (`archived`),
+  which no omission of that issue takes away.
+  `orgReads` answers them (`seen`, `omitted`, `archived`), and `project` finds there each issue no
+  read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
+  or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,

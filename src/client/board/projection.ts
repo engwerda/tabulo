@@ -90,6 +90,12 @@ export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string 
 export type Sighting = SeenCard & { readonly from?: ReadRef }
 
 /**
+ * Whether a repository is archived, as a read or answer that had an issue of it had it, with when
+ * that read was sent or that answer came (`OrgReads.archived`).
+ */
+export type ArchivedAsSeen = { readonly archived: boolean; readonly readAt: number }
+
+/**
  * Two reads on their way together that disagree, either of which may have reached the server last:
  * about the issue `key` (`goneIssues`), the newest read that lists it, by when it was sent, whose
  * facts the views show (`newest`), and another that leaves it out although it would show it as that
@@ -127,6 +133,11 @@ export type OrgReads = {
    * show it, with when that read was sent, until a later one has it again (`keepLastSeen`).
    */
   readonly omitted: ReadonlyMap<string, number>
+  /**
+   * Whether each repository is archived, by its id, as the newest read or answer this session that
+   * had any issue of it had it (`keepLastSeen`), which no read that leaves that issue out takes away.
+   */
+  readonly archived: ReadonlyMap<number, ArchivedAsSeen>
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
@@ -444,17 +455,17 @@ type Listings = ReturnType<typeof resolveListings>
  * Whether each repository is archived, by its id, as the newest read that lists any issue of it
  * has it (`readOnlyReason`): a read gives every issue it lists of a repository that repository's
  * state, so a newer read of another issue of it says more than an older one of the issue itself.
- * A read a newer one of its view replaced still says it (`OrgReads.seen`).
+ * A read or answer this session still says it once no read lists that issue (`OrgReads.archived`).
  */
-const archivedRepos = (listings: Iterable<SeenCard>) => {
-  const newest = new Map<number, SeenCard>()
-  for (const listing of listings) {
-    const known = newest.get(listing.data.repoId)
-    if (known === undefined || listing.readAt > known.readAt) {
-      newest.set(listing.data.repoId, listing)
+const archivedRepos = (listings: Iterable<SeenCard>, seen: ReadonlyMap<number, ArchivedAsSeen>) => {
+  const newest = new Map(seen)
+  for (const { data, readAt } of listings) {
+    const known = newest.get(data.repoId)
+    if (known === undefined || readAt > known.readAt) {
+      newest.set(data.repoId, { archived: data.readOnlyReason !== null, readAt })
     }
   }
-  return new Map([...newest].map(([repoId, { data }]) => [repoId, data.readOnlyReason !== null]))
+  return newest
 }
 
 /**
@@ -2109,7 +2120,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       ...[...cards.values()].filter((card) => card.plan !== null && !readsRepo(view, card.repo)),
     ].filter((issue) => namesRepo(view.board, issue.repo) && !keys.has(issue.key) && lists(issue))
   }
-  const archivedNow = archivedRepos([...listings.byIssue.values(), ...reads.seen.values()])
+  const archivedNow = archivedRepos(listings.byIssue.values(), reads.archived)
   const projecting: Projecting = {
     plans,
     cards,
@@ -2122,7 +2133,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     backlogged,
     asSaved,
     archived: ({ repoId, readOnlyReason }) =>
-      (repoId === null ? undefined : archivedNow.get(repoId)) ?? readOnlyReason !== null,
+      (repoId === null ? undefined : archivedNow.get(repoId)?.archived) ?? readOnlyReason !== null,
     placedBy: new Map(),
     showing,
     ending,

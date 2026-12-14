@@ -345,7 +345,10 @@ the board.
     the page's best guess, and decides only what Forgejo says of an issue and which reads leave it
     out. A read stays the newest of an issue, and one that left it out where it would show it stays
     said, once a newer read of its board or plan replaces it, as when that read fails to list the
-    issue's repository, and a read that finds the issue as before is newer still. Its plan, its list, its place in the order, and its estimate, is the one of the highest
+    issue's repository, and a read that finds the issue as before is newer still. A read on its
+    way when the one that left the issue out was sent, whose answer came after, has it again. A
+    repository stays archived or open as the newest read of any of its issues has it, also once a
+    read leaves that issue out. Its plan, its list, its place in the order, and its estimate, is the one of the highest
     revision the page was ever answered, by a read or a write, by the issue's repository id and
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server

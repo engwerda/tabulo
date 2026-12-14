@@ -1,6 +1,6 @@
 import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { RequestFailed, sentRead } from "../src/client/api.ts"
 import {
   type BoardReads,
   createWrites,
@@ -27,6 +27,7 @@ import {
   type ShownBoard,
   type ShownCard,
 } from "../src/client/board/board-view.ts"
+import { nextOrgViews, type OrgViewsSnapshot } from "../src/client/board/org-views.ts"
 import { NO_NAME_CLAIMS, overlappingReads, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
@@ -428,6 +429,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       known: new Map(),
       seen: new Map(),
       omitted: new Map(),
+      archived: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     },
@@ -701,6 +703,53 @@ describe("a confirmed card move or new issue", () => {
     storeComment(queryClient, "acme", commented)
 
     expect(count()).toBe(4)
+  })
+
+  it("shows a comment on an issue only a read the cache replaced shows", () => {
+    // Round 142: X's read lists nothing of api, Y's lists api#1, and Y's next read failed to list
+    // api, so X shows api#1 as Y's read had it, which no cached read lists.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    const commented = issue(1, "a1")
+    queryClient.setQueryData(boardQueryKey("acme", "x"), boardOf([]), { updatedAt: 1 })
+    queryClient.setQueryData(boardQueryKey("acme", "y"), boardOf([commented]), { updatedAt: 2 })
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    queryClient.setQueryData(boardQueryKey("acme", "y"), failed, { updatedAt: 3 })
+    const views = (last: OrgViewsSnapshot | null) =>
+      nextOrgViews(last, orgReads(queryClient, "acme"), NO_WRITES)
+    const count = (shown: OrgViewsSnapshot) => shown.views.boards.get("x")?.cards[0]?.comments
+    const before = views(null)
+    expect(count(before)).toBe(0)
+
+    storeComment(queryClient, "acme", commented)
+
+    expect(count(views(before))).toBe(1)
+  })
+
+  it("keeps an issue as a read on its way with one that left it out had it, past its next read's failure", async () => {
+    // Round 142: X lists api#1. Y's read was sent, then Z's, which answered without it, then Y's
+    // answered with it, which the views show, and Y's next read failed to list api.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    queryClient.setQueryData(boardQueryKey("acme", "x"), boardOf([issue(1, "a1")]), {
+      updatedAt: 1,
+    })
+    const answer = deferred<Board>()
+    const onItsWay = sentRead(() => answer.promise)
+    const left = await sentRead(async () => boardOf([]))
+    queryClient.setQueryData(boardQueryKey("acme", "z"), left)
+    answer.resolve(boardOf([issue(1, "a1")]))
+    queryClient.setQueryData(boardQueryKey("acme", "y"), await onItsWay)
+    const shown = () =>
+      project(orgReads(queryClient, "acme"), NO_WRITES)
+        .boards.get("x")
+        ?.cards.map(({ key }) => key)
+    expect(shown()).toEqual(["acme/api#1"])
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+
+    queryClient.setQueryData(boardQueryKey("acme", "y"), await sentRead(async () => failed))
+
+    expect(shown()).toEqual(["acme/api#1"])
   })
 
   it("counts a comment on no card of its key that another repository's issue holds", () => {
@@ -1180,6 +1229,7 @@ describe("two reads on their way together that both list an issue", () => {
       known: new Map(),
       seen: new Map(),
       omitted: new Map(),
+      archived: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     })
@@ -1275,6 +1325,7 @@ describe("two reads on their way together that read a repository's name otherwis
       known: new Map(),
       seen: new Map(),
       omitted: new Map(),
+      archived: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     })
