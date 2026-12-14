@@ -100,6 +100,12 @@ browser; a tab whose session changes to another user reloads.
   repository by it (`repoId`). It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
   name, and the palette offers no command that opens that repository in Forgejo.
+  Tabulo reads an address by its path alone, never its query or fragment: Forgejo's own path,
+  which ends where the address of a page of a repository first names that repository, then a
+  repository's `owner/name` and its page. The address of an issue's or pull request's own page
+  (`/issues/12`, `/pulls/12`), or of any page under it (`/pulls/12/files`, `/pulls/12.diff`), is
+  that issue's, and the address of any other page, such as a commit's or a file's, its
+  repository's.
   The board, the dashboard, the Plan and Epics pages, insights' attention list, milestones,
   repository rows, and copied summary, every issue panel, and the palette follow it, an open menu
   or palette too, as soon as a panel answers. A menu or palette item then offers neither Copy
@@ -168,8 +174,9 @@ browser; a tab whose session changes to another user reloads.
 A plain click on an item of the review requests, assigned, mentions, or created sections, or on a
 notification about an issue or pull request, opens a preview over the dashboard. A click with a
 modifier key or the middle button still opens Forgejo in a new tab. A notification about a
-commit or a repository, or whose address's path does not end in `/issues/` or `/pulls/` and a
-number, links to Forgejo only. The address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back
+commit or a repository, or whose address does not open an issue's or pull request's own page
+(**Forgejo links**), as one of a pull request's files or diff, links to Forgejo only, since the
+preview shows the description and conversation. The address names the preview as `item=<owner>/<repo>#<number>`, percent-encoded, so Back
 closes it and a reload keeps it. The sections are read apart, so after another repository took a
 repository's name they may list issues of both under one name. The history entry a click adds keeps
 the Forgejo id of the row's repository, so the preview shows that row's issue. Its item and Mark
@@ -213,7 +220,8 @@ own organization names another repository by it, whichever organization the page
 renders a description or comment under the name the read or the comment named the repository by,
 and its links into the repository, such as a `#12` reference's, keep that name, so each link is
 decided as that page's Forgejo address is anywhere on the page, by its text's own name and
-repository id, whichever name the panel shows the issue under, and the page it opens: an issue's
+repository id, whichever name the panel shows the issue under, and the page it opens on the
+Forgejo the issue's address names its repository on: an issue's
 or pull request's (`/issues/12`, `/pulls/12`, and the pages under them) by its number too, so a
 link to an issue whose own read answered 409 `issue_replaced` shows as text while the text's other
 links into the repository stay, and another page of the repository by the name alone. A comment

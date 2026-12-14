@@ -1,5 +1,7 @@
 import type { Dashboard, DashboardItem, NotificationItem } from "../shared/api.ts"
+import { issueNumberIn, repoAddress } from "./issue/forgejo-address.ts"
 import { type PanelIssue, panelIssue } from "./issue/panel-issue.ts"
+import { type ForgejoPage, forgejoPage } from "./issue/preview.ts"
 import { indexedRepoIds } from "./issue/repo-ids.ts"
 
 /** The dashboard's sections in page order: what waits on the user first. */
@@ -56,16 +58,6 @@ export const homeSections = (data: Dashboard) => {
   return (item: DashboardItem): ItemSection | undefined => homes.get(identity(item))
 }
 
-/**
- * A notification names no number, but an issue's or pull request's address ends in one: the last
- * segments of its path, whatever path Forgejo is served under.
- */
-export const numberIn = (url: string) => {
-  const path = URL.canParse(url) ? new URL(url).pathname : ""
-  const match = /\/(?:issues|pulls)\/(\d+)\/?$/.exec(path)
-  return match?.[1] === undefined ? null : Number(match[1])
-}
-
 /** The notification subjects a preview can show: Forgejo's issues and pull requests. */
 const PREVIEWABLE: Partial<Record<string, PanelIssue["kind"]>> = { Issue: "issue", Pull: "pull" }
 
@@ -76,19 +68,37 @@ type NotificationTarget = {
   readonly number: number
 }
 
+/**
+ * A notification names no number, but the address of the issue or pull request it is about does
+ * (`repoAddress`). The preview shows that issue's or pull request's own page, its description and
+ * conversation, so a notification whose address opens a page under it, as a pull request's files
+ * or diff, opens Forgejo, which shows that page.
+ */
 const notificationTarget = (notification: NotificationItem): NotificationTarget | null => {
   const kind = PREVIEWABLE[notification.subjectType]
-  const number = numberIn(notification.url)
-  if (kind === undefined || number === null) return null
-  return { notification, ref: `${notification.repo}#${number}`, kind, number }
+  const issue = repoAddress(notification.url, notification.repo)?.issue
+  if (kind === undefined || issue?.own !== true) return null
+  return { notification, ref: `${notification.repo}#${issue.number}`, kind, number: issue.number }
 }
 
 /**
- * The issue or pull request a notification is about, or null for a commit, a repository, or an
- * address without a number.
+ * The issue or pull request a notification is about, or null for a commit, a repository, an
+ * address without a number, or one of a page under the issue's (`notificationTarget`).
  */
 export const notificationRef = (notification: NotificationItem) =>
   notificationTarget(notification)?.ref ?? null
+
+/**
+ * The Forgejo page a notification's row links (`forgejoUrl`), by its repository's name: of the
+ * issue or pull request whose page, or a page under it, its address opens (`issueNumberIn`), as a
+ * pull request's files, whether or not it opens a preview.
+ */
+export const notificationPage = (notification: NotificationItem): ForgejoPage =>
+  forgejoPage(notification.repo, {
+    repoId: notification.repoId,
+    number: issueNumberIn(notification.url, notification.repo),
+    url: notification.url,
+  })
 
 const loadedItems = (data: Dashboard) =>
   ITEM_SECTIONS.flatMap((key) => {

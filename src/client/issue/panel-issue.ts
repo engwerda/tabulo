@@ -1,6 +1,7 @@
 import { hashKey, type Query, type QueryClient, replaceEqualDeep } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { keepReadTimes, RequestFailed, readClock, readTimesOf, sentRead } from "../api.ts"
+import { forgejoAddress, forgejoBase } from "./forgejo-address.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -92,52 +93,24 @@ export const panelRead = <A extends object>(read: () => Promise<A>): Promise<A |
 /**
  * The page of a repository by the name `fullName`, its `owner/name`, which another repository may
  * have taken, that `href`, a link in the issue's rendered text, opens: a page under that name on
- * the Forgejo of the issue's address, whatever the case or percent-encoding, or null for a link
- * elsewhere. Its `number` is the issue's or pull request's whose page it opens (`/issues/12`,
- * `/pulls/12`, and any page under either, its anchor and query aside), and null for another page
- * of the repository. An issue address of another form, and a link to that Forgejo whose path does
- * not decode, count as a page of the repository with no number.
+ * the Forgejo the issue's address is on (`forgejoBase`), whatever the case or percent-encoding, or
+ * null for a link elsewhere. Its `number` is the issue's or pull request's whose page, or a page
+ * under it, it opens (`forgejoAddress`), and null for another page of the repository. Every link
+ * counts as a page of the repository with no number while the issue's address does not name its
+ * repository, and so does a link to that Forgejo whose path does not decode.
  */
 export const linkedRepoPage = (
   href: string,
   fullName: string,
-  issue: Pick<PanelIssue, "kind" | "url">,
+  issue: Pick<PanelIssue, "owner" | "repo" | "url">,
 ): { readonly number: number | null } | null => {
-  const at = issue.url.lastIndexOf(issue.kind === "pull" ? "/pulls/" : "/issues/")
-  if (at === -1) return { number: null }
-  let target: URL
-  try {
-    target = new URL(href, issue.url)
-  } catch {
-    return null
-  }
-  const ownRepo = new URL(issue.url.slice(0, at))
-  if (target.origin !== ownRepo.origin) return null
-  const own = pathSegments(ownRepo)
-  const path = pathSegments(target)
-  if (own === null || path === null) return { number: null }
-  // Forgejo's own path, as when it is served under one, then `owner/name`.
-  const repo = [...own.slice(0, -2), ...fullName.toLowerCase().split("/")]
-  if (!repo.every((segment, index) => path[index] === segment)) return null
-  const [page, index = ""] = path.slice(repo.length)
-  // Forgejo reads the number with Go's `strconv.ParseInt`, which takes a `+`, and serves a pull
-  // request's diff and patch at `/pulls/12.diff` and `/pulls/12.patch`.
-  const number = /^\+?(\d+)(?:\.(?:diff|patch))?$/.exec(index)?.[1]
-  return {
-    number: (page === "issues" || page === "pulls") && number !== undefined ? Number(number) : null,
-  }
-}
-
-/** A URL's path, segment by segment, decoded and lowercased; null for a malformed escape. */
-const pathSegments = (url: URL): ReadonlyArray<string> | null => {
-  try {
-    return url.pathname
-      .split("/")
-      .filter((segment) => segment !== "")
-      .map((segment) => decodeURIComponent(segment).toLowerCase())
-  } catch {
-    return null
-  }
+  const base = forgejoBase(issue.url, `${issue.owner}/${issue.repo}`)
+  if (base === null) return { number: null }
+  if (!URL.canParse(href, issue.url)) return null
+  const linked = forgejoAddress(new URL(href, issue.url), base)
+  if (linked === null) return null
+  if (linked.repo !== null && linked.repo !== fullName.toLowerCase()) return null
+  return { number: linked.issue?.number ?? null }
 }
 
 /** A `Replaced` answer the session keeps, and when it came, on the clock that dates reads. */

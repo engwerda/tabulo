@@ -9,7 +9,7 @@ import {
   type ItemSection,
   itemRef,
   listedRepoIds,
-  numberIn,
+  notificationPage,
   SECTION_ORDER,
   type SectionKey,
   withoutNotification,
@@ -249,13 +249,7 @@ export const DashboardView = () => {
           renderItem={(notification) => (
             <NotificationRow
               notification={notification}
-              url={preview.forgejoLink(
-                forgejoPage(notification.repo, {
-                  repoId: notification.repoId,
-                  number: numberIn(notification.url),
-                  url: notification.url,
-                }),
-              )}
+              url={preview.forgejoLink(notificationPage(notification))}
               onPreview={preview.open}
             />
           )}

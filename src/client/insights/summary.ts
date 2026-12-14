@@ -9,7 +9,7 @@ import {
   type RepoInsight,
 } from "../../shared/api.ts"
 import { formatCount, formatHours, formatPercent, formatSpan } from "../charts/scale.ts"
-import { numberIn } from "../dashboard-preview.ts"
+import { issueNumberIn } from "../issue/forgejo-address.ts"
 import { type ForgejoPage, forgejoPage } from "../issue/preview.ts"
 import { formatDate, GRAIN_WORDS, hourTitle, spansYears } from "./periods.ts"
 
@@ -76,7 +76,11 @@ export const incompleteNotice = (incomplete: ReadonlyArray<IncompleteListing>) =
  * request's, or a milestone's or a workflow run's, which names no number.
  */
 export const attentionPage = (item: AttentionItem): ForgejoPage =>
-  forgejoPage(item.fullName, { repoId: item.repoId, number: numberIn(item.url), url: item.url })
+  forgejoPage(item.fullName, {
+    repoId: item.repoId,
+    number: issueNumberIn(item.url, item.fullName),
+    url: item.url,
+  })
 
 /** A repository's own Forgejo page, by its name as the read that built its address answered it. */
 export const repoPage = (repo: RepoInsight): ForgejoPage =>

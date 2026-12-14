@@ -5,6 +5,7 @@ import {
   type ItemSection,
   itemRef,
   listedRepoIds,
+  notificationPage,
   notificationRef,
   notificationState,
   type Preview,
@@ -100,6 +101,63 @@ describe("notificationRef", () => {
   ])("names nothing for %s", (_, subjectType, url) => {
     expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBeNull()
   })
+
+  it.each([
+    ["a pull request's files", "Pull", "https://forgejo.example/acme/web/pulls/9/files"],
+    ["a pull request's commits", "Pull", "https://forgejo.example/acme/web/pulls/9/commits"],
+    ["a pull request's diff", "Pull", "https://forgejo.example/acme/web/pulls/9.diff"],
+  ])("names nothing for %s, which the preview does not show", (_, subjectType, url) => {
+    expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBeNull()
+  })
+})
+
+describe("notificationPage", () => {
+  it.each([
+    ["an issue", "https://forgejo.example/acme/web/issues/9", 9],
+    ["an issue's comment", "https://forgejo.example/acme/web/issues/9#issuecomment-2", 9],
+    ["a pull request's files", "https://forgejo.example/acme/web/pulls/9/files", 9],
+    ["a pull request's diff", "https://forgejo.example/acme/web/pulls/9.diff", 9],
+    ["an issue under a path", "https://forgejo.example/issues/41/acme/web/issues/9", 9],
+    [
+      "a pull request's files under a path",
+      "https://forgejo.example/forgejo/acme/web/pulls/9/files",
+      9,
+    ],
+    [
+      "an issue, whose query holds another's path",
+      "https://forgejo.example/acme/web/issues/9?to=/issues/8",
+      9,
+    ],
+    ["a commit", "https://forgejo.example/acme/web/commit/a1b2c3", null],
+    [
+      "a commit, whose query holds an issue's path",
+      "https://forgejo.example/acme/web/commit/a1?to=/issues/8",
+      null,
+    ],
+    [
+      "a commit, whose fragment holds an issue's path",
+      "https://forgejo.example/acme/web/commit/a1#/issues/8",
+      null,
+    ],
+    ["the repository", "https://forgejo.example/acme/web", null],
+    [
+      "a file named like an issue",
+      "https://forgejo.example/acme/web/src/branch/main/issues/9",
+      null,
+    ],
+    ["an empty address", "", null],
+  ])(
+    "links %s by the number of the issue or pull request whose page it opens",
+    (_, url, number) => {
+      expect(notificationPage(notification(1, "Pull", "acme/web", url))).toEqual({
+        owner: "acme",
+        repo: "web",
+        repoId: testRepoId("acme/web"),
+        number,
+        url,
+      })
+    },
+  )
 })
 
 describe("findPreview", () => {
