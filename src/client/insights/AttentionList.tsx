@@ -6,7 +6,7 @@ import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon } from "../ui/icons.tsx"
 import { cardClass } from "../ui/primitives.tsx"
-import { ATTENTION_LABELS, attentionPage } from "./summary.ts"
+import { ATTENTION_LABELS, attentionCard, attentionPage } from "./summary.ts"
 
 const NEUTRAL =
   "bg-zinc-50 text-zinc-600 ring-zinc-900/10 dark:bg-zinc-800/60 dark:text-zinc-300 dark:ring-white/10"
@@ -137,11 +137,8 @@ const Row = ({
   readonly url: string | null
   readonly boardHref: BoardHref
 }) => {
-  const { number } = item
-  const onBoard =
-    item.kind === "stale_issue" && number !== null
-      ? boardHref({ repo: item.repo, repoId: item.repoId, number })
-      : null
+  const card = attentionCard(item)
+  const onBoard = card === null ? null : boardHref(card)
   if (onBoard === null) {
     if (url === null) {
       return (

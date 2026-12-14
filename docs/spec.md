@@ -1658,7 +1658,9 @@ copied summary say which numbers are too low.
   its old address with its new owner, whose name the item's address has, and the page and the
   copied summary decide its link by that name (**Forgejo links**). An idle issue or pull request
   names its number (`number`), which its address is never read for; a milestone or workflow names
-  none.
+  none. When the organization's last board, as this tab loaded it, shows an idle issue's
+  repository by that `fullName`, the row opens the issue's card there (`attentionCard`), so an
+  issue of a repository transferred to another organization opens none.
 - **Health.** A repository starts at 100 and each rule that applies subtracts its penalty.
   The score is strong from 80, watch from 60, and risky below. `HEALTH_RULES` in
   `src/worker/insights.ts` is the rule table. The rules read all of a repository's issues,
