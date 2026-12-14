@@ -5,6 +5,7 @@ import {
   type AfterCreateFailure,
   afterCreateFailure,
   askComposer,
+  composerHolds,
   composerOf,
   composerTitles,
   createdAsMade,
@@ -15,7 +16,6 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
-  openingRepo,
   rememberedComposerRepo,
   type SprintsNow,
   showingBoard,
@@ -90,21 +90,38 @@ const failedCreate = madeCreate(
 )
 
 describe("the titles typed in composers", () => {
-  it("keep the repository they were typed for, so a composer opened on one asks once another has its name", () => {
-    // The member typed a title in the composer that showed web (12); a refresh gave web's name to
-    // repository 34, and the member opened the composer again, from the header or its column.
+  it("go only to the repository they were typed for, whatever the member chose in another composer", () => {
+    // The member typed a title in Todo while it showed web (12), then pressed Escape; a refresh gave
+    // web's name to repository 34, which the member then chose in another column's composer.
     const at = { org: "acme", board: "q2w4e6r8", column: "todo" }
     const web = { name: "web", repoId: 12 }
-    const replaced = [{ name: "web", repoId: 34 }]
+    const replacement = { name: "web", repoId: 34 }
     composerTitles.edit(at, () => "Fix the login")
     draftRepos.keep(at, web)
 
-    const opened = openingRepo(at, replaced, null)
-    expect(opened).toEqual(web)
-    expect(composerRepo(replaced, opened, null)).toBeUndefined()
-    // With no title kept, the composer opens on the repository the listing offers.
+    // Reopened, Todo asks for a repository rather than send the title to the replacement.
+    expect(composerHolds(at, [replacement], replacement, null)).toBeUndefined()
+    // Chosen in that composer, the title goes there.
+    draftRepos.keep(at, replacement)
+    expect(composerHolds(at, [replacement], null, null)).toEqual(replacement)
+    // With no title, the composer holds the page's choice.
     discardTitle(at)
-    expect(openingRepo(at, replaced, null)).toEqual({ name: "web", repoId: 34 })
+    expect(composerHolds(at, [replacement], web, null)).toBeUndefined()
+    expect(composerHolds(at, [replacement], replacement, null)).toEqual(replacement)
+  })
+
+  it("ask for a repository for a title kept with none, as one typed before composers kept one", () => {
+    const at = { org: "acme", board: "q2w4e6r8", column: "Status/Review" }
+    const web = { name: "web", repoId: 34 }
+    composerTitles.edit(at, () => "Fix the login")
+
+    expect(draftRepos.read(at)).toBeNull()
+    expect(composerHolds(at, [web], null, null)).toBeUndefined()
+    expect(composerHolds(at, [web], web, web)).toBeUndefined()
+    // A title emptied takes its repository with it.
+    draftRepos.keep(at, web)
+    composerTitles.edit(at, () => "")
+    expect(draftRepos.read(at)).toBeNull()
   })
 
   it("belong to the board and column they were typed in", () => {

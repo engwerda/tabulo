@@ -13,6 +13,7 @@ import {
   askComposer,
   type ComposerAt,
   columnTitle,
+  composerHolds,
   composerOf,
   composerRequests,
   composerTitles,
@@ -24,7 +25,6 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
-  openingRepo,
   rememberedComposerRepo,
   showingBoard,
   sprintsNow,
@@ -90,7 +90,7 @@ export const useComposer = (org: string, board: string) => {
 
   const open = (column: string, from: HTMLElement | null = null) => {
     opener.current = from
-    setOpenedRepo(openingRepo(at(column), page.current?.repos ?? [], rememberedRepo))
+    setOpenedRepo(composerRepo(page.current?.repos ?? [], null, rememberedRepo) ?? null)
     setComposing(column)
     page.current?.expand(column)
   }
@@ -148,6 +148,7 @@ export const useComposer = (org: string, board: string) => {
       case "Open":
         // The draft goes where it went before, or asks for a repository once that one left.
         setChosenRepo(edit.repo)
+        draftRepos.keep(at(edit.column), edit.repo)
         open(edit.column)
         focusTitle()
         return
@@ -193,7 +194,7 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
-    const repo = composerRepo(shown.repos, chosenRepo ?? openedRepo, rememberedRepo)
+    const repo = composerHolds(here, shown.repos, chosenRepo ?? openedRepo, rememberedRepo)
     const close = () => {
       const from = opener.current
       setComposing(null)
@@ -213,7 +214,7 @@ export const useComposer = (org: string, board: string) => {
         title={composerTitles.read(here)}
         onTitleChange={(title) => {
           composerTitles.edit(here, () => title)
-          if (repo !== undefined) draftRepos.keep(here, repo)
+          if (repo !== undefined && title !== "") draftRepos.keep(here, repo)
         }}
         sending={sendingFrom(shown.pending, board, column)}
         repos={shown.repos.map(({ name }) => name)}

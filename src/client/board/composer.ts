@@ -75,6 +75,8 @@ export const composerTitles = {
     const next = edit(composerTitles.read(at))
     drafts.write(keyOf(at), next)
     typed.set(keyOf(at), next)
+    // A title gone takes the repository it was typed for with it (`draftRepos`).
+    if (next === "") draftRepos.drop(at)
     titlesVersion += 1
     titlesChanged.notify()
   },
@@ -226,7 +228,8 @@ const typedFor = new Map<string, CreatableRepo>()
 
 /**
  * The repository each composer's title was typed for, by name and id, kept while the tab is open
- * as the title is (`composerTitles`): the one the composer held as the member typed it.
+ * as the title is (`composerTitles`): the one the composer held as the member typed it, or the one
+ * the member chose in that composer since. It goes with its title.
  */
 export const draftRepos = {
   read: (at: ComposerAt): CreatableRepo | null =>
@@ -235,22 +238,29 @@ export const draftRepos = {
     typedFor.set(keyOf(at), { name, repoId })
     session.write(repoDraftKey(at.org, at.board, at.column), JSON.stringify({ name, repoId }))
   },
+  drop: (at: ComposerAt) => {
+    typedFor.delete(keyOf(at))
+    session.write(repoDraftKey(at.org, at.board, at.column), null)
+  },
 }
 
 /**
- * The repository the composer at `at` holds as it opens, while the member chose none on the page:
- * the one its kept title was typed for, so it asks once the listing has another repository under
- * that name rather than send the title there (`composerRepo`); with no title kept, the one
- * `composerRepo` offers among `creatable`.
+ * The repository the composer at `at` sends a new issue to, among `creatable` (`composerRepo`). A
+ * title kept there goes only to the repository it was typed for or the member chose in that
+ * composer (`draftRepos`), whatever the member chose in another, and to none, so the composer asks,
+ * when it has none kept, as for a title typed before composers kept one. With no title, `held`, the
+ * one the member chose on the page or the composer showed when it opened, or the remembered one.
  */
-export const openingRepo = (
+export const composerHolds = (
   at: ComposerAt,
   creatable: ReadonlyArray<CreatableRepo>,
+  held: CreatableRepo | null,
   remembered: CreatableRepo | null,
-): CreatableRepo | null =>
-  (composerTitles.read(at) === "" ? null : draftRepos.read(at)) ??
-  composerRepo(creatable, null, remembered) ??
-  null
+): CreatableRepo | undefined => {
+  if (composerTitles.read(at) === "") return composerRepo(creatable, held, remembered)
+  const typedIn = draftRepos.read(at)
+  return typedIn === null ? undefined : composerRepo(creatable, typedIn, remembered)
+}
 
 /**
  * The repository the member last chose in a composer of `org`, by name and id, which the composers
