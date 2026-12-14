@@ -488,9 +488,7 @@ the board.
     a closed issue in no sprint is in no list of the plan, and one only another board's sprint
     keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever a
     window the server may have when the write to the end comes shows it, and always when the page
-    holds no read of the board or of its plan: by the later clock of the board's newest read and its
-    plan's read, which each name (`closedSince` of the board's and `doneSince` of the plan's, with
-    their `sprintLimit`), since a window only shrinks as time passes,
+    holds no read of the board or of its plan: by the clock the board shows by (**Sprint**),
     whichever sprint may then be the board's active one, the one the page has active (**Sprint**)
     or one that a start or change of the member's makes active or moves, whose answer was lost, or
     that is on its way and was made before that end, since one made after it comes after it. A
@@ -646,15 +644,22 @@ the board.
   planned included, and in the backlog once it closed or was deleted, and its notice says where it
   went. A start, change, close, or deletion of the member's own shows on the board at once, and a
   close or deletion takes the sprint's issues closed before the Done window out of Done, as a later
-  first day takes out those closed before both. The board's active sprint is the one the later of
-  its own read and its plan's names, as the member's writes on their way change it, so a sprint
-  that a read of the Plan page shows started or ended since the board's read shows so on the board
-  too. The plan lists its sprints' closed issues no further back than that sprint lets the server
-  list them by the later clock of the board's read and the plan's read (**Failures**), which the
-  plan's read alone gives too, so a close or deletion on its way, or a newer read of the board
-  without the sprint active, takes out of the plan's sprints those closed before the Done window,
-  also when the page holds no read of the board, and the plan counts them among the issues it
-  leaves out. Without an
+  first day takes out those closed before both. A board and its plan show by the newest word the
+  page has of the board, from either read, never by what one read alone listed: the later clock of
+  the two, which each names (`closedSince` of the board's and `doneSince` of the plan's, with their
+  `sprintLimit`), since a window only shrinks as time passes, and the active sprint of the read
+  the page sent later, as the member's writes on their way change it. So a sprint that a read of
+  either view shows started, changed, or ended since the other's read shows so on both: an ended
+  one leaves the Plan page and takes no placement. Done shows a closed issue, and a sprint of the
+  plan lists one, whenever the server's window by that clock and that sprint would when a later
+  write comes, whichever read lists the issue, and the ends of the columns and lists are found
+  among those: a later clock, or a close or deletion, takes out of Done and the plan's sprints
+  those closed before their windows, also when the page holds no read of the board, and the plan
+  counts them among the issues it leaves out; a start, or an earlier first day, shows in Done and
+  the sprint those closed since its first day that either read lists. Whether the reads listed
+  every such issue is apart: Done says its cards have not all loaded while the board's read did
+  not reach back that far, and the Plan page does not count a sprint's issues once it lists one
+  that its read counted among those it left out. Without an
   active sprint, the board shows every issue, offers no switch, and says nothing of
   sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
@@ -1575,7 +1580,7 @@ that closed since `closedSince`, the start of the plan's window as an ISO time, 
 no further than `sprintLimit`, 90 days before the read, as for `GET /api/board`. `doneSince` is the
 Done window's start by the read's clock, as `closedSince` of `GET /api/board`: the plan's window
 starts there while the board has no active sprint, so with `sprintLimit` it tells the page the
-window the plan has once a sprint write changes the board's active sprint. An item in another
+window the plan, and the board's Done, have by the board's newest active sprint (**Sprint**). An item in another
 board's sprint names that sprint, which `sprints` does not
 hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
 plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,

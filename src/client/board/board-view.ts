@@ -831,8 +831,11 @@ const failedIn = (view: { readonly failedRepos: ReadonlyArray<{ readonly repo: s
  * show, and why: every column when a repository `shown` reads failed in `read`, the board's own
  * read, or in the read `shown` takes its settings from, as a newer plan read; every column when
  * `read` did not list a repository `shown` reads, as while a save that adds it waits; each column
- * that `read` hid; and Done while the closed listings did not reach back as far as `shown`'s
- * active sprint needs (`coversSprint`). Empty when the board has not been read.
+ * that `read` hid; and Done while `read`'s closed listings did not reach back as far as the window
+ * of `shown`'s active sprint needs (`coversSprint`): since its own sprint's `sprintSince` when that
+ * is the same sprint, and otherwise since its Done window's start. `shown`'s window says which
+ * closed issues Done holds, whatever `read` listed (`showsCard`). Empty when the board has not
+ * been read.
  */
 export const unloadedColumns = (
   shown: ShownBoard | undefined,
@@ -844,7 +847,14 @@ export const unloadedColumns = (
   const failed = shown.board.repos.some((repo) => failedInRead(repo) || failedInShown(repo))
   const unlisted = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
   const readColumns = new Set(read.columns.map((column) => column.key))
-  const covered = coversSprint(shown)
+  const covered = coversSprint({
+    sprint: shown.sprint,
+    sprintSince:
+      shown.sprint !== null && read.sprint?.id === shown.sprint.id
+        ? read.sprintSince
+        : read.closedSince,
+    sprintLimit: shown.sprintLimit,
+  })
   return new Map(
     shown.columns.flatMap((column): Array<[string, Unloaded]> => {
       if (failed) return [[column.key, "failed"]]
@@ -969,13 +979,12 @@ export const withCards = <B extends ShownBoard>(
 }
 
 /**
- * `board` with `sprint`, a sprint of it that is active as a write the server answered or the
- * projection shows it: one it starts, or its own renamed or redated. Its closed issues show since
- * its first day or the start of the board's closed listings, whichever is later
- * (`sprintListedSince`), since the read lists none closed before, and a card the board then no
- * longer shows (`showsCard`), as one closed before a later first day, leaves, as the next read
- * leaves it out. A sprint of another board, one not active, or one no newer than the board's own
- * changes nothing.
+ * `board`, a read of it, with `sprint`, a sprint of it that is active as a write the server
+ * answered it: one it starts, or its own renamed or redated. Its closed issues show since its first
+ * day or the start of the read's closed listings, whichever is later (`sprintListedSince`), since
+ * the read lists none closed before, and a card the read then no longer shows (`showsCard`), as one
+ * closed before a later first day, leaves, as the next read leaves it out. A sprint of another
+ * board, one not active, or one no newer than the board's own changes nothing.
  */
 export const withActiveSprint = <B extends ShownBoard>(board: B, sprint: Sprint): B => {
   const own = board.sprint

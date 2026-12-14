@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
-import { columnCards } from "../src/client/board/board-view.ts"
+import { columnCards, unloadedColumns } from "../src/client/board/board-view.ts"
 import { identityOf, NO_NAME_CLAIMS, project } from "../src/client/board/projection.ts"
 import {
   itemEstimate,
@@ -3085,10 +3085,12 @@ describe("sprints on the Plan page", () => {
     expect(started).toEqual(sprinted)
   })
 
-  it("shows an issue the active sprint closed before the board's Done window only on the plan", () => {
+  it("shows an issue the active sprint closed before the board's Done window on the plan, and in Done, which its board's read did not list", () => {
     // The plan lists closed sprint issues back to the active sprint's first day, and a board read
     // whose listing of them did not reach back that far, as when the sprint started while it read,
     // only those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+    // The server's Done shows the sprint's closed issues since its first day, so the board shows #7
+    // there too, and says Done has not loaded whole.
     const active = sprint(1, { state: "active", startsOn: "2026-10-18" })
     const early = { ...closed(7, planned("a0", { sprint: 1 })), closedAt: "2026-10-20T09:00:00Z" }
     const read: Plan = {
@@ -3126,7 +3128,9 @@ describe("sprints on the Plan page", () => {
     expect(numbers(planLists(views.plans.get("default") as Plan).active?.items ?? [])).toEqual([
       7, 1,
     ])
-    expect(views.boards.get("default")?.cards.map((each) => each.number)).not.toContain(7)
+    const shown = views.boards.get("default")
+    expect(shown?.cards.find((each) => each.number === 7)?.column).toBe("done")
+    expect([...unloadedColumns(shown, board)]).toEqual([["done", "pending"]])
   })
 
   it("takes an issue closed before the Done window out of a planned sprint while a close of the active one is on its way, and counts it", () => {

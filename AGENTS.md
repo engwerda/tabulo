@@ -159,9 +159,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`WindowClock`) and the active sprint: the earlier of the Done window's start and the sprint's
   first day, at most 90 days back. The server applies it by its clock (`windowClock` in
   `src/worker/board.ts`: `loadPlan`; `sprintWindowStart`: `readNeighbour`, a sprint's end in
-  `plannedEnd`), the client by the later clock of a board's read and its plan's read, each of
-  which names one (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`; `laterClock`,
-  `planSinceIf`, `withPlanWindow`), so a plan read alone tells it. The board's, `boardListingStart` (`boardWindowStart`,
+  `plannedEnd`), the client by a board's facts (`BoardFacts`: `planBy`, `planSinceIf`), so a plan
+  read alone tells it. The board's, `boardListingStart` (`boardWindowStart`,
   `readBoardCards`; `boardWindowAt` on the client), reads the Done window whole, and the sprint's
   first day at most 90 days back. Each window only shrinks as time passes until the board's active
   sprint changes. A plan read names its window and clock (`closedSince`, `doneSince`,
@@ -170,7 +169,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`sprintSince`, from `sprintListedSince`); `listedSince` and `inBoardWindow` in
   `src/shared/closed-window.ts` decide by them whether a read lists a closed issue, on the server
   and the client (`listsCard`, `showsCard`), and `coversSprint` (`sprintLimit`) whether it lists
-  all its sprint's.
+  all its sprint's. A read's window says what it listed; a view's, from its board's facts, what the
+  server's would list when a later write comes.
 - `src/client/board/board-view.ts` owns the board's pure view logic: column order, filters, and
   where a dropped card lands. `columnLandings` alone decides a drop. Every part of a drag follows
   it, and a drop that leaves the card in place sends nothing. It reads the board once for all drops
@@ -194,9 +194,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   issue on its way has a key of its own (`isNewIssue`): `cardName` names it by its title, and the
   issue panel's previous and next skip it (`panelCards`). The board shows its active sprint's cards
   unless `sprint=all` (`matchesFilters`), which `shownSprint` names for a new issue to join;
-  `withActiveSprint` and `withSprintEnded` show a sprint write on a board. `unloadedColumns` of the
-  shown board, by the read its cards came from (`shownThrough`), decides empty columns and
-  `sprintBar` (`board-sprint.ts`).
+  `withActiveSprint` and `withSprintEnded` show a sprint write's answer on a cached board read.
+  `unloadedColumns` of the shown board, by the read its cards came from (`shownThrough`), decides
+  empty columns and `sprintBar` (`board-sprint.ts`): Done by whether that read's closed listings
+  reached back as far as the shown board's window.
 - `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
   rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.
@@ -331,9 +332,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
     the board or plan. The windows it may have are each board's `BoardWindows` (`boardWindows`):
-    the later clock of its newest read and its plan's read, which only shrink, and
-    every sprint that may then be active (`MayBeActive`), the newest read's and each a start or
-    change of the member's on its way or unsettled makes active or moves. An unsettled write
+    its facts' clock, which only shrinks, and every sprint that may then be active
+    (`MayBeActive`), its facts' and each a start or change of the member's on its way or unsettled
+    makes active or moves. An unsettled write
     (`OrgQueue.unsettled`) may also have put issues where no read since shows them (`elsewhereBy`,
     `Elsewhere`): a move its card in its column (`inColumn`), a placement its issue in its list, and
     a deletion or close its sprint's issues in the backlog or its rollover (`endingLists`), each
@@ -344,12 +345,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     since the server places it only from one of those and the count never goes down, which a
     revision does not tell, since an estimate raises it too; and a write of a sprint until a read
     of its board's plan lists the sprint at a later version.
-    The board's active sprint, which every view
-    of the board shows, is the one of the later read of the board and its plan (`withSprintOf`), as
-    the writes on their way change it, and the plan lists its sprints' closed issues by the window
-    that sprint gives by that clock, when that starts later than its read's
-    (`withPlanWindow`, `listByWindow` after each sprint write on its way), counting those it then
-    leaves out (`withUnlistedOff`).
+    Every view of a board comes from its facts (`BoardFacts`, `boardFacts`), never from a read's
+    own window: the later clock of its board's read and its plan's read, which each name one
+    (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`; `laterClock`), and the active
+    sprint of the read sent later, or the other's at a higher version of that sprint. The board's
+    sprint and windows (`boardBy`), the plan's sprints, without one that ended since and with one
+    started or changed since (`withActiveOf`), the plan's window (`planBy`), so the ends of every
+    column and list and the sprints a placement may name (`takesPlacement`), and `boardWindows` all
+    take them (`showByFacts`), and after each sprint write on its way the active sprint it leaves
+    the plan with (`showActiveOf`). They decide which issues a list holds, of those any read lists;
+    whether the reads listed every one is apart: `unloadedColumns` compares the board's read with
+    the shown window, and the plan counts a sprint's issues unknown once it lists one its read
+    counted unnamed (`countedUnnamed`), and counts those its window leaves out
+    (`withUnlistedOff`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write plans the issue whatever key shows it, or none, and later writes
     rank around and keep that plan (`projectedRank`, `projectField`). It starts from every
