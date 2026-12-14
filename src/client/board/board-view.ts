@@ -822,19 +822,21 @@ export const creatableRepos = (
  * none held, the one remembered from before, or else the first. Undefined once the held one left
  * the board, or `creatable` names it under another id or its id under another name, as after a
  * rename and another repository took the name, so the composer asks for one rather than pick
- * another; so too for a remembered one.
+ * another; so too for a remembered one. Names compare whatever the case, as Forgejo's do.
  */
 export const composerRepo = (
   creatable: ReadonlyArray<CreatableRepo>,
   held: CreatableRepo | null,
   remembered: CreatableRepo | null,
 ): CreatableRepo | undefined => {
+  const named = (each: CreatableRepo, repo: CreatableRepo) =>
+    each.name.toLowerCase() === repo.name.toLowerCase()
   const offered = (repo: CreatableRepo) =>
-    creatable.find((each) => each.name === repo.name && each.repoId === repo.repoId)
+    creatable.find((each) => named(each, repo) && each.repoId === repo.repoId)
   if (held !== null) return offered(held)
   if (remembered === null) return creatable[0]
   const renamed = creatable.some(
-    (each) => each.name === remembered.name || each.repoId === remembered.repoId,
+    (each) => named(each, remembered) || each.repoId === remembered.repoId,
   )
   return offered(remembered) ?? (renamed ? undefined : creatable[0])
 }

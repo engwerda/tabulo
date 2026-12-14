@@ -173,7 +173,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   go to the top, and Undo of a card without a plan to the bottom. `creatableRepos` decides the
   repositories the composer offers, each with the id the organization's listing names it by, which
   a new issue sends (`CreateWrite.repoId`); `composerRepo` decides where a new
-  issue goes, by name and id together (`CreatableRepo`): the repository the member chose on the page
+  issue goes, by name, whatever the case, and id together (`CreatableRepo`): the repository the member chose on the page
   or the composer showed when it opened, while the board takes it, and none once it leaves or the
   listing names it under another id or its id under another name, so the composer asks; a
   remembered one alike. A new issue sends the id the composer holds, never one looked up by name.
