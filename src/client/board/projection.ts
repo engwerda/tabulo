@@ -1214,11 +1214,12 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   if (madeOn === undefined) return false
   if (!namesRepo(madeOn.board, write.repo)) return true
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return true
+  // The server moves no issue of an archived repository (403), also one no read shows.
+  const readOnlyReason = card?.readOnlyReason ?? null
+  if (projecting.archived({ repoId: write.repoId, readOnlyReason })) return true
   if (card === undefined) return false
   // An issue of another repository that took the name since: the server refuses the move.
   if (isAnswered(card) && card.repoId !== write.repoId) return true
-  // The server moves no issue of an archived repository (403).
-  if (projecting.archived(card)) return true
   if (sentFrom(write) !== card.column) return true
   const { target } = write.cardMove
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
@@ -1353,6 +1354,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     (shown !== undefined && sameIssue(shown, write.shown) && !readsRepo(madeOn, write.shown.repo)
       ? shown
       : undefined)
+  // The server places no issue of an archived repository (403), also one no read shows.
+  const readOnlyReason = item?.readOnlyReason ?? null
+  if (projecting.archived({ repoId: write.shown.repoId, readOnlyReason })) return true
   if (item === undefined) return false
   // The server finds the neighbours and ends of the lists as it saved the writes so far, so a new
   // issue it puts in the backlog is there, though it shows in its sprint (`asSaved`).
@@ -1366,8 +1370,8 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     },
     item,
   )
-  // The server places no closed issue (409 issue_closed), nor one of an archived repository (403).
-  if (place === undefined || item.state === "closed" || projecting.archived(item)) return true
+  // The server places no closed issue (409 issue_closed).
+  if (place === undefined || item.state === "closed") return true
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return true
@@ -1421,8 +1425,9 @@ const projectField = (projecting: Projecting, write: FieldWrite): Refused => {
   // its key keeps its plan, though the drops' copies of the issue take theirs.
   const known = cards.get(write.key) ?? identities.get(write.key)
   const shows = known !== undefined && sameIssue(known, write)
-  // The server plans no issue of an archived repository (403).
-  if (shows && projecting.archived(known)) return true
+  // The server plans no issue of an archived repository (403), also one no read shows.
+  const readOnlyReason = shows ? known.readOnlyReason : null
+  if (projecting.archived({ repoId: write.repoId, readOnlyReason })) return true
   const plan = shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
   if (plan === null && value === null) return false

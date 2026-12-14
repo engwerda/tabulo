@@ -468,8 +468,8 @@ the board.
     of a repository its board no longer reads shows nowhere, also once no read lists the issue, and
     so does a placement from another list into a sprint the page counts full, by its counts as the
     writes before it leave them, and a move, placement, or estimate of an issue, or a new issue,
-    of a repository the newest read of any of its issues shows archived, and every write that
-    rests on it. A repository the
+    of a repository the newest read of any of its issues shows archived, also while no read
+    shows the issue, and every write that rests on it. A repository the
     organization renamed since stays on its board under its new name, so a drop beside its issue
     still shows. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board
