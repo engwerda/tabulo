@@ -459,6 +459,7 @@ describe("a board once the server answers a save of its settings", () => {
         known: new Map(),
         history: new Map(),
         batches: [],
+        sprintsSeen: [],
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),

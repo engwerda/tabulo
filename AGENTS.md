@@ -388,11 +388,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
   came before the other was sent; one found a sprint at an earlier phase of its life, planned,
   active, or ended, which only goes forward, than the other (`Moment.phases`: a plan's sprint is
-  open, a board read's own active sprint and a plan read's `otherSprints` say which is active or
-  planned, a board has one active sprint, and a close is its sprint's last active moment, after the
-  read the page took its version from and the plan's read, which listed the sprints planned beside
-  it, `plannedWith`, at `listedAt`), each order narrowing the phases a moment between, before, or
-  after others may have had, until neither changes; a read had an issue the close named before or
+  open, a board read's own active sprint and a plan read's `otherSprints` and own `sprints` say
+  which is active or planned, of every read this session, `OrgReads.sprintsSeen`, a board has one
+  active sprint, and a close is its sprint's last active moment, after the read the page took its
+  version from), each order narrowing the phases a moment between, before, or after others may
+  have had, until neither changes; a read had an issue the close named before or
   at the revision the close gave it, or an issue before the page knew it when the close was sent;
   or two reads had an issue at two revisions. A read the page cannot place puts
   each issue it shows on one side of the close for all of them together, so the closes' counts hold
@@ -431,8 +431,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`closingUntil`, set by `sprintWrites`), as the one batch the server read its plans in: each
   issue's revision, the sprints open, as its plans named them or as a board's active one, the
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
-  it found active, and each of those it found planned (`ReadBatch`, `keepBatch`). `orgReads` answers it (`known`,
-  `history`, `batches`), `newestCards` prefers it only when
+  it found active, and each of those it found planned (`ReadBatch`, `keepBatch`). What every read's
+  own answer found of sprints it keeps for the session apart, a plan read's own `sprints` as a
+  moment of its own: of each set of facts the read whose answer came first and the one sent last,
+  of the `MAX_SPRINT_FACTS` newest sets (`SprintsSeen`, `keepSprintsSeen`). `orgReads` answers it (`known`,
+  `history`, `batches`, `sprintsSeen`), `newestCards` prefers it only when
   later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
   still be its newest: each board or plan read's, dated by when it was sent and its answer came,
   and each answer's to a move, new issue, or card edit, dated by when it came (`storeBoardCard`),

@@ -113,6 +113,7 @@ import {
   refutedBy,
   resolveListings,
   type Sighting,
+  type SprintsSeen,
   withNameClaims,
 } from "./projection.ts"
 import {
@@ -484,42 +485,90 @@ const readBatches = new WeakMap<QueryClient, Map<string, ReadonlyArray<ReadBatch
 const NO_BATCHES: ReadonlyArray<ReadBatch> = []
 
 /**
- * Keeps the batch a read sent at `times` read `plans` in, with the active sprint it found of each
- * board it found one of, none null (`active`), and the sprints it found planned (`planned`), when it
- * was on its way with a close of the member's (`closingUntil`): one sent after the last close's
- * answer came, or that came before the next was sent, tells nothing the page does not know of when
- * it was sent (`RolledUnnamed.knew`) or of a read sent after its answer came (`PlanSeen.at`).
+ * What a read sent at `times` found of sprints (`SprintsSeen`) with `plans`, which name their
+ * sprints open: the active sprint of each board it found one of, none null (`active`), and the
+ * sprints it found planned (`planned`).
+ */
+const sprintsFound = (
+  times: ReadTimes,
+  plans: Iterable<{ readonly plan: CardPlan | null }>,
+  active: SprintsSeen["active"],
+  planned: SprintsSeen["planned"] = [],
+): SprintsSeen => {
+  const open = new Set<number>()
+  for (const { sprint } of active) if (sprint !== null) open.add(sprint)
+  for (const { sprint } of planned) open.add(sprint)
+  for (const { plan } of plans) if (plan?.sprint != null) open.add(plan.sprint)
+  const { sentAt, landedAt } = times
+  return { sentAt, landedAt, open: [...open], active, planned }
+}
+
+/**
+ * Keeps the batch a read read `plans` in, with what it found of sprints (`found`), when it was on
+ * its way with a close of the member's (`closingUntil`): one sent after the last close's answer
+ * came, or that came before the next was sent, tells nothing of the issues the page does not know
+ * of when it was sent (`RolledUnnamed.knew`) or of a read sent after its answer came
+ * (`PlanSeen.at`); what it found of sprints the page keeps apart (`keepSprintsSeen`).
  */
 const keepBatch = (
   queryClient: QueryClient,
   org: string,
-  times: ReadTimes,
+  found: SprintsSeen,
   plans: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
-  active: ReadBatch["active"],
-  planned: ReadBatch["planned"] = [],
 ) => {
   const name = orgKey(org)
   const batches = readBatches.get(queryClient)
   const until = closingUntil.get(queryClient)?.get(name)
-  if (batches === undefined || until === undefined || until <= times.sentAt) return
+  if (batches === undefined || until === undefined || until <= found.sentAt) return
   const revisions = new Map<string, number>()
-  const open = new Set<number>()
-  for (const { sprint } of active) if (sprint !== null) open.add(sprint)
-  for (const { sprint } of planned) open.add(sprint)
   for (const each of plans) {
-    if (each.repoId === null) continue
-    revisions.set(identityOf(each), each.plan?.revision ?? 0)
-    if (each.plan?.sprint != null) open.add(each.plan.sprint)
+    if (each.repoId !== null) revisions.set(identityOf(each), each.plan?.revision ?? 0)
   }
-  const batch = {
-    sentAt: times.sentAt,
-    landedAt: times.landedAt,
-    revisions,
-    open: [...open],
-    active,
-    planned,
+  batches.set(name, [...(batches.get(name) ?? NO_BATCHES), { ...found, revisions }])
+}
+
+/** Of how many sets of facts about sprints the page keeps reads (`keepSprintsSeen`), the newest. */
+const MAX_SPRINT_FACTS = 32
+
+/**
+ * By query client and organization (`orgKey`), what the board and plan reads' own answers found of
+ * sprints (`SprintsSeen`), by the facts they found, the newest last: of each set of facts, the read
+ * whose answer came first and the one sent last, which order the most moments before and after
+ * them (`closeOrder`), and all of them in a list that is replaced, never changed (`list`).
+ */
+const sprintsSeenBy = new WeakMap<
+  QueryClient,
+  Map<
+    string,
+    {
+      readonly facts: ReadonlyMap<string, readonly [SprintsSeen, SprintsSeen]>
+      readonly list: ReadonlyArray<SprintsSeen>
+    }
+  >
+>()
+
+const NO_SPRINTS_SEEN: ReadonlyArray<SprintsSeen> = []
+
+/** Keeps what a read found of sprints (`found`) for the session (`sprintsSeenBy`). */
+const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSeen) => {
+  const orgs = sprintsSeenBy.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const sorted = <A>(each: ReadonlyArray<A>) => each.map((one) => JSON.stringify(one)).sort()
+  const key = JSON.stringify([sorted(found.active), sorted(found.planned), sorted(found.open)])
+  const before = orgs.get(name)?.facts ?? new Map<string, readonly [SprintsSeen, SprintsSeen]>()
+  const [first, last] = before.get(key) ?? [found, found]
+  const kept = [
+    found.landedAt < first.landedAt ? found : first,
+    found.sentAt > last.sentAt ? found : last,
+  ] as const
+  const facts = new Map([...before].filter(([each]) => each !== key))
+  facts.set(key, kept)
+  for (const [each] of facts) {
+    if (facts.size <= MAX_SPRINT_FACTS) break
+    facts.delete(each)
   }
-  batches.set(name, [...(batches.get(name) ?? NO_BATCHES), batch])
+  orgs.set(name, { facts, list: [...new Set([...facts.values()].flat())] })
 }
 
 /**
@@ -535,13 +584,15 @@ const keepBatch = (
  * (`withPlanSeen`), and the plan a deletion's or close's answer shows an issue had right before among
  * them (`OrgReads.history`, `storeSprintEnded`); and each read's own answer, never a store's edit
  * (`manual`), that was on its way with a close of the member's, as the one batch it read its plans
- * in (`keepBatch`, `OrgReads.batches`), by which a close's issues rolled over unnamed are told. It
+ * in (`keepBatch`, `OrgReads.batches`), by which a close's issues rolled over unnamed are told, and
+ * what every read's own answer found of sprints (`keepSprintsSeen`, `OrgReads.sprintsSeen`). It
  * lives as long as `queryClient`, whose cache nothing clears; answers what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
   if (!plansSeen.has(queryClient)) plansSeen.set(queryClient, new Map())
   if (!readBatches.has(queryClient)) readBatches.set(queryClient, new Map())
+  if (!sprintsSeenBy.has(queryClient)) sprintsSeenBy.set(queryClient, new Map())
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const { queryKey, queryHash, state } = event.query
@@ -555,19 +606,40 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       const { board, cards, sprint } = state.data as Board
       learnPlans(queryClient, org, cards, sentAt)
-      const active = [{ board: board.id, sprint: sprint?.id ?? null }]
-      if (batch !== undefined) keepBatch(queryClient, org, batch, cards, active)
+      if (batch === undefined) return
+      const found = sprintsFound(batch, cards, [{ board: board.id, sprint: sprint?.id ?? null }])
+      keepSprintsSeen(queryClient, org, found)
+      keepBatch(queryClient, org, found, cards)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      const { items, otherSprints } = state.data as Plan
+      const { board, items, otherSprints, sprints } = state.data as Plan
       learnPlans(queryClient, org, items, sentAt)
+      if (batch === undefined) return
       // The other boards' sprints its items are in, which it read with their plans.
-      const active = otherSprints.flatMap(({ id: sprint, board, state }) =>
-        state === "active" ? [{ board, sprint }] : [],
+      const found = sprintsFound(
+        batch,
+        items,
+        otherSprints.flatMap(({ id: sprint, board, state }) =>
+          state === "active" ? [{ board, sprint }] : [],
+        ),
+        otherSprints.flatMap(({ id: sprint, board, state }) =>
+          state === "planned" ? [{ board, sprint }] : [],
+        ),
       )
-      const planned = otherSprints.flatMap(({ id: sprint, board, state }) =>
-        state === "planned" ? [{ board, sprint }] : [],
+      keepSprintsSeen(queryClient, org, found)
+      keepBatch(queryClient, org, found, items)
+      // Its own board's open sprints, which it read at another moment.
+      const own = (state: Sprint["state"]) =>
+        sprints.flatMap((each) => (each.state === state ? [each.id] : []))
+      keepSprintsSeen(
+        queryClient,
+        org,
+        sprintsFound(
+          batch,
+          [],
+          [{ board: board.id, sprint: own("active")[0] ?? null }],
+          own("planned").map((sprint) => ({ board: board.id, sprint })),
+        ),
       )
-      if (batch !== undefined) keepBatch(queryClient, org, batch, items, active, planned)
     }
   })
 }
@@ -1485,10 +1557,6 @@ export const storeSprintEnded = (
               board: plan.board.id,
               sent: known.at,
               at: came,
-              listedAt: readTimesOf(plan)?.landedAt ?? null,
-              plannedWith: plan.sprints.flatMap((listed) =>
-                listed.state === "planned" ? [listed.id] : [],
-              ),
               count: unnamed,
               noneOf: answered.map((each) => identityOf(each)),
               moved: Object.fromEntries(
@@ -1595,6 +1663,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     known: knownPlans(queryClient, org),
     history: plansSeenOf(queryClient, org),
     batches: readBatches.get(queryClient)?.get(orgKey(org)) ?? NO_BATCHES,
+    sprintsSeen: sprintsSeenBy.get(queryClient)?.get(orgKey(org))?.list ?? NO_SPRINTS_SEEN,
     seen: sightings.cards,
     dead: sightings.dead,
     archived: sightings.archived,

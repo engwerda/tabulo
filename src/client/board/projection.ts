@@ -152,22 +152,29 @@ export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
 export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
 
 /**
- * A board or plan read's own answer, which the server read in one batch, at one moment between when
- * it was sent and when it came (`sentAt`, `landedAt`, on the clock that dates reads): each issue's
- * revision then, by identity, 0 for one without a plan (`revisions`); the sprints open then, as its
- * plans named them or as a board's active one (`open`); each board whose active sprint it found,
- * none null (`active`): a board read's own, and each other board's sprint a plan read's items are
- * in that it found active (`Plan.otherSprints`); and each such sprint it found planned, with its
- * board (`planned`).
+ * What a board or plan read's own answer found of sprints at one moment of the server's, between
+ * when it was sent and when it came (`sentAt`, `landedAt`, on the clock that dates reads): the
+ * sprints open then, as its plans named them or as a board's active one (`open`); each board whose
+ * active sprint it found, none null (`active`): a board read's own, a plan read's own board's by its
+ * `sprints`, and each other board's sprint a plan read's items are in that it found active
+ * (`Plan.otherSprints`); and each sprint it found planned, with its board (`planned`): a plan read's
+ * own board's by its `sprints`, which it read at another moment than its items, and each other
+ * board's of `Plan.otherSprints`.
  */
-export type ReadBatch = {
+export type SprintsSeen = {
   readonly sentAt: number
   readonly landedAt: number
-  readonly revisions: ReadonlyMap<string, number>
   readonly open: ReadonlyArray<number>
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
   readonly planned: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
 }
+
+/**
+ * A board or plan read's own answer, which the server read in one batch, at one moment: what it
+ * found of sprints with its plans (`SprintsSeen`), and each issue's revision then, by identity, 0
+ * for one without a plan (`revisions`).
+ */
+export type ReadBatch = SprintsSeen & { readonly revisions: ReadonlyMap<string, number> }
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
@@ -193,6 +200,12 @@ export type OrgReads = {
    * close the server read it on (`closeOrder`).
    */
   readonly batches: ReadonlyArray<ReadBatch>
+  /**
+   * What the board and plan reads' own answers this session found of sprints (`keepNewestPlans`):
+   * of each set of facts, the read whose answer came first and the one sent last, of the newest
+   * sets, by which the views order the reads on their way with a close (`closeOrder`).
+   */
+  readonly sprintsSeen: ReadonlyArray<SprintsSeen>
   /**
    * Each issue's listings this session that may still be its newest, by identity (`keepLastSeen`):
    * each read's or answer's that no other was both sent and answered after, and that no read left
@@ -2201,18 +2214,16 @@ type Moment = {
  * - the page had one's answer before it sent the other (`RolledUnnamed.sent` and `at`,
  *   `ReadBatch.sentAt` and `landedAt`), which orders the closes, since the member's writes reach
  *   the server one at a time;
- * - one found a sprint at an earlier phase of its life than the other (`Moment.phases`): a batch
- *   found it open as a plan's sprint (`ReadBatch.open`), planned (`ReadBatch.planned`), or active
- *   (`ReadBatch.active`), and every other sprint of a board it found the active sprint of, or none,
- *   not active; a close found its sprint closing, and every other sprint of its board not active.
- *   Two more moments of each close are known before it: the read the page took the close's version
- *   from, which found its sprint active, answered before the close was sent, since a start raises
- *   the version; and the plan's read, which listed it active at that version beside the sprints it
- *   found planned (`RolledUnnamed.plannedWith`), the rollover among them, which the close found
- *   planned (sprint-close-1.sql), answered at `listedAt`. A moment between two that found a sprint
- *   active found it active, and a sprint not active at a moment after one that found it active, or
- *   at the close, had ended, and before one, had not started; so each order the page learns
- *   narrows the phases, and those order more, until neither changes;
+ * - one found a sprint at an earlier phase of its life than the other (`Moment.phases`): a batch,
+ *   or any read this session (`OrgReads.sprintsSeen`), found it open as a plan's sprint
+ *   (`SprintsSeen.open`), planned (`SprintsSeen.planned`), or active (`SprintsSeen.active`), and
+ *   every other sprint of a board it found the active sprint of, or none, not active; a close found
+ *   its sprint closing, and every other sprint of its board not active; and the read the page took
+ *   a close's version from, answered before the close was sent, found its sprint active, since a
+ *   start raises the version. A moment between two that found a sprint active found it active,
+ *   and a sprint not active at a moment after one that found it active, or at the close, had
+ *   ended, and before one, had not started; so each order the page learns narrows the phases, and
+ *   those order more, until neither changes;
  * - a batch has an issue the close moved at a revision before the one the close gave it, or at it or
  *   later (`RolledUnnamed.moved`);
  * - a batch has an issue at a revision before the one the page knew when the close was sent
@@ -2225,13 +2236,12 @@ type Moment = {
 const closeOrder = (
   made: ReadonlyArray<RolledUnnamed>,
   batches: ReadonlyArray<ReadBatch>,
+  seen: ReadonlyArray<SprintsSeen>,
 ): CloseOrder => {
   const closes = [...made].sort((a, b) => a.sent - b.sent)
   const boardOf = new Map<number, string>()
-  for (const { board, closed, plannedWith } of closes) {
-    for (const each of [closed, ...plannedWith]) boardOf.set(each, board)
-  }
-  for (const { active, planned } of batches) {
+  for (const { board, closed } of closes) boardOf.set(closed, board)
+  for (const { active, planned } of [...batches, ...seen]) {
     for (const { board, sprint } of [...active, ...planned]) {
       if (sprint !== null) boardOf.set(sprint, board)
     }
@@ -2253,7 +2263,15 @@ const closeOrder = (
     }
     return moment
   }
-  // The moments: the closes, then the batches, at `first` on, then the two known before each close.
+  /** A moment that found what `found` found of sprints. */
+  const momentFound = ({ sentAt, landedAt, active, planned, open }: SprintsSeen) => {
+    const moment = momentOf(sentAt, landedAt, active)
+    for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
+    for (const sprint of open) narrow(moment, sprint, OPEN)
+    return moment
+  }
+  // The moments: the closes, then the batches, at `first` on, then every read's sprints, and the
+  // read each close took its version from.
   const first = closes.length
   const moments = [
     ...closes.map(({ sent, at, board, closed }) => {
@@ -2261,19 +2279,11 @@ const closeOrder = (
       moment.phases.set(closed, [CLOSING])
       return moment
     }),
-    ...batches.map(({ sentAt, landedAt, active, planned, open }) => {
-      const moment = momentOf(sentAt, landedAt, active)
-      for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
-      for (const sprint of open) narrow(moment, sprint, OPEN)
-      return moment
-    }),
-    ...closes.flatMap(({ sent, listedAt, board, closed, plannedWith }) => {
-      const listed = momentOf(Number.NEGATIVE_INFINITY, listedAt ?? Number.POSITIVE_INFINITY, [
-        { board, sprint: closed },
-      ])
-      for (const sprint of plannedWith) narrow(listed, sprint, [PLANNED])
-      return [momentOf(Number.NEGATIVE_INFINITY, sent, [{ board, sprint: closed }]), listed]
-    }),
+    ...batches.map(momentFound),
+    ...seen.map(momentFound),
+    ...closes.map(({ sent, board, closed }) =>
+      momentOf(Number.NEGATIVE_INFINITY, sent, [{ board, sprint: closed }]),
+    ),
   ]
   const later = moments.map(() => new Set<number>())
   const precedes = (one: number, other: number) => later[one]?.add(other)
@@ -2377,6 +2387,31 @@ const closeOrder = (
     bounds,
     earlier: (one, other) => after[nodes.get(one) ?? -1]?.has(nodes.get(other) ?? -1) === true,
   }
+}
+
+/**
+ * Each plan's closes' order (`closeOrder`) by its records, with the batches and sprint facts it was
+ * found from, which the views take again until one of them is replaced: none is ever changed.
+ */
+const closeOrders = new WeakMap<
+  ReadonlyArray<RolledUnnamed>,
+  {
+    readonly batches: ReadonlyArray<ReadBatch>
+    readonly seen: ReadonlyArray<SprintsSeen>
+    readonly order: CloseOrder
+  }
+>()
+
+const closeOrderOf = (
+  made: ReadonlyArray<RolledUnnamed>,
+  batches: ReadonlyArray<ReadBatch>,
+  seen: ReadonlyArray<SprintsSeen>,
+) => {
+  const kept = closeOrders.get(made)
+  if (kept?.batches === batches && kept.seen === seen) return kept.order
+  const order = closeOrder(made, batches, seen)
+  closeOrders.set(made, { batches, seen, order })
+  return order
 }
 
 /** How many ways of the reads among the closes `worldsOf` weighs at most. */
@@ -2608,7 +2643,8 @@ const assigned = (
  * A close saved since the read rolled issues into a sprint without naming them, which the read's
  * count of it holds (`CachedPlan.rolledUnnamed`). An issue may be one of them, or of several closes'
  * on one path of its history (`rolledBy`, by the plans the page learned of it, `OrgReads.history`,
- * and the reads on their way with each close, `OrgReads.batches`),
+ * the reads on their way with each close, `OrgReads.batches`, and what reads found of sprints,
+ * `OrgReads.sprintsSeen`),
  * when the view counts it in that sprint one by one (an item, one the read lists that the view does
  * not, or one whose count moved there), or elsewhere now, unless its count moved out already. Each
  * close's issues are at most its count, so the sprint counts as many fewer as the closes' counts
@@ -2623,6 +2659,7 @@ const withUnnamedMoved = (
   before: (issue: IssueIdentity) => CardPlan | null | undefined,
   history: (id: string) => ReadonlyArray<PlanSeen> | undefined,
   batches: ReadonlyArray<ReadBatch>,
+  sprintsSeen: ReadonlyArray<SprintsSeen>,
   plannedIssues: Iterable<IssueIdentity> = [],
 ): ShownPlan => {
   const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
@@ -2694,7 +2731,10 @@ const withUnnamedMoved = (
   for (const close of read.rolledUnnamed ?? []) {
     rolledInto.set(close.sprint, [...(rolledInto.get(close.sprint) ?? []), close])
   }
-  const order = rolledInto.size === 0 ? undefined : closeOrder(read.rolledUnnamed ?? [], batches)
+  const order =
+    read.rolledUnnamed === undefined || rolledInto.size === 0
+      ? undefined
+      : closeOrderOf(read.rolledUnnamed, batches, sprintsSeen)
   for (const [sprint, closes] of rolledInto) {
     if (order === undefined || !Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
     // The issues that may be one of the closes' by identity: each the view counts in the sprint one
@@ -2955,6 +2995,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       before,
       (id) => reads.history.get(id),
       reads.batches,
+      reads.sprintsSeen,
       plannedIssues,
     )
   }
