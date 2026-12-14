@@ -91,7 +91,9 @@ browser; a tab whose session changes to another user reloads.
   another repository: a board or plan read that read the name, whatever issues or columns it
   shows (`readRepos`), as of when the read was sent, or the answer to a write that names an issue
   under the name, as of when that answer came, also once no read the page keeps reads the name.
-  The board and the Plan page follow it; while the dashboard's sections or the Epics page's issues
+  The board, the Plan page, and the command palette follow it, the palette by the newest word of
+  the name's own organization, whatever its repository listing says, also when that listing is
+  stale or failed; while the dashboard's sections or the Epics page's issues
   list another repository's issue, of any number, under the name; or while the command palette's
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
@@ -335,7 +337,10 @@ the board.
     under the newer, as once another repository took that one too. An answer that names an issue
     under another organization, as after a transfer, says its repository has no name in this one:
     none of its issues shows under a name it had here until a read or answer newer than that one
-    names it here again, and it says nothing of which repository has the name it left.
+    names it here again, and it says nothing of which repository has the name it left. It also
+    says the repository has that name in the other organization, as of when the answer came: no
+    issue that an older read of that organization lists under the name shows there, nor opens in
+    Forgejo by it, until a newer read or answer gives the name back.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -1897,6 +1902,11 @@ for `state=open` and then, for what is left of the limit, `state=closed`, so ope
 Each state is read page by page until the limit is met or the matches run out, because Forgejo's
 page size can be below the limit. The menu does not search before two characters, and waits 200 ms
 after the last key.
+
+On a board, the menu also lists the board's cards as the board shows them, from the same reads and
+writes on their way (**Writes on their way**, **Newest reads**): no issue under a name its
+repository no longer has, as once an edit's answer names its repository under another
+organization, and no other repository's issue that a newer read or answer took the name for.
 
 ### Keyboard shortcuts
 

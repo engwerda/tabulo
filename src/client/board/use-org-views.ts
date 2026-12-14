@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useRef, useSyncExternalStore } from "react"
-import { orgQueue, orgReads } from "./board-sync.ts"
-import { type OrgReads, type OrgViews, project } from "./projection.ts"
+import { orgQueue, orgReads, sessionNameOwners } from "./board-sync.ts"
+import { type NameOwners, type OrgReads, type OrgViews, project } from "./projection.ts"
 import type { OrgQueue, OrgWrite } from "./writes.ts"
 
 type Snapshot = {
@@ -43,13 +43,11 @@ const sameQueue = (a: OrgQueue, b: OrgQueue) =>
   sameItems([...a.created].flat(), [...b.created].flat())
 
 /**
- * Every cached board and plan of the organization as it shows, with the organization's writes on
- * their way (`project`), and those writes, in the order the member made them. It follows the
- * query cache and the mutation cache, and keeps its answer while neither changes what it reads.
+ * Subscribes to every change of the query cache and the mutation cache, which change the reads,
+ * the writes on their way, and the name claims (`keepNameOwners`) the views show.
  */
-export const useOrgViews = (org: string): Snapshot => {
+const useCachesChanged = () => {
   const queryClient = useQueryClient()
-  const last = useRef<Snapshot | null>(null)
   const subscribe = useCallback(
     (changed: () => void) => {
       const queries = queryClient.getQueryCache().subscribe(changed)
@@ -61,6 +59,17 @@ export const useOrgViews = (org: string): Snapshot => {
     },
     [queryClient],
   )
+  return { queryClient, subscribe }
+}
+
+/**
+ * Every cached board and plan of the organization as it shows, with the organization's writes on
+ * their way (`project`), and those writes, in the order the member made them. It follows the
+ * query cache and the mutation cache, and keeps its answer while neither changes what it reads.
+ */
+export const useOrgViews = (org: string): Snapshot => {
+  const { queryClient, subscribe } = useCachesChanged()
+  const last = useRef<Snapshot | null>(null)
   const snapshot = () => {
     const reads = orgReads(queryClient, org)
     const queue = orgQueue(queryClient, org)
@@ -80,4 +89,13 @@ export const useOrgViews = (org: string): Snapshot => {
     return last.current
   }
   return useSyncExternalStore(subscribe, snapshot)
+}
+
+/**
+ * Which repository has each name of every organization, and which name each repository has, by
+ * the newest claims this session (`sessionNameOwners`), which it follows.
+ */
+export const useNameClaims = (): ReadonlyMap<string, NameOwners> => {
+  const { queryClient, subscribe } = useCachesChanged()
+  return useSyncExternalStore(subscribe, () => sessionNameOwners(queryClient))
 }
