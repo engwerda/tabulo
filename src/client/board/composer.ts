@@ -2,8 +2,8 @@ import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
-import type { CreatableRepo, ShownBoard } from "./board-view.ts"
-import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
+import { type CreatableRepo, composerRepo, type ShownBoard } from "./board-view.ts"
+import { columnDraftKey, drafts, repoDraftKey, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
 // The new-issue composer's state that outlives the board page: the titles typed in each column of
@@ -203,6 +203,55 @@ export const editOnBoard = (
 const local = browserStorage("localStorage")
 const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
 
+/** A repository kept by name and id; none for anything else, as a name kept without its id. */
+const keptRepo = (text: string | null): CreatableRepo | null => {
+  try {
+    const kept: unknown = JSON.parse(text ?? "null")
+    return typeof kept === "object" &&
+      kept !== null &&
+      "name" in kept &&
+      typeof kept.name === "string" &&
+      "repoId" in kept &&
+      typeof kept.repoId === "number"
+      ? { name: kept.name, repoId: kept.repoId }
+      : null
+  } catch {
+    return null
+  }
+}
+
+const session = browserStorage("sessionStorage")
+/** The repositories titles were typed for, also where storage keeps none. */
+const typedFor = new Map<string, CreatableRepo>()
+
+/**
+ * The repository each composer's title was typed for, by name and id, kept while the tab is open
+ * as the title is (`composerTitles`): the one the composer held as the member typed it.
+ */
+export const draftRepos = {
+  read: (at: ComposerAt): CreatableRepo | null =>
+    typedFor.get(keyOf(at)) ?? keptRepo(session.read(repoDraftKey(at.org, at.board, at.column))),
+  keep: (at: ComposerAt, { name, repoId }: CreatableRepo) => {
+    typedFor.set(keyOf(at), { name, repoId })
+    session.write(repoDraftKey(at.org, at.board, at.column), JSON.stringify({ name, repoId }))
+  },
+}
+
+/**
+ * The repository the composer at `at` holds as it opens, while the member chose none on the page:
+ * the one its kept title was typed for, so it asks once the listing has another repository under
+ * that name rather than send the title there (`composerRepo`); with no title kept, the one
+ * `composerRepo` offers among `creatable`.
+ */
+export const openingRepo = (
+  at: ComposerAt,
+  creatable: ReadonlyArray<CreatableRepo>,
+  remembered: CreatableRepo | null,
+): CreatableRepo | null =>
+  (composerTitles.read(at) === "" ? null : draftRepos.read(at)) ??
+  composerRepo(creatable, null, remembered) ??
+  null
+
 /**
  * The repository the member last chose in a composer of `org`, by name and id, which the composers
  * offer first while the listing has the two together (`composerRepo`). Remembering it is a
@@ -210,21 +259,7 @@ const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase(
  * the id was kept, is no repository remembered.
  */
 export const rememberedComposerRepo = {
-  read: (org: string): CreatableRepo | null => {
-    try {
-      const kept: unknown = JSON.parse(local.read(repoKey(org)) ?? "null")
-      return typeof kept === "object" &&
-        kept !== null &&
-        "name" in kept &&
-        typeof kept.name === "string" &&
-        "repoId" in kept &&
-        typeof kept.repoId === "number"
-        ? { name: kept.name, repoId: kept.repoId }
-        : null
-    } catch {
-      return null
-    }
-  },
+  read: (org: string): CreatableRepo | null => keptRepo(local.read(repoKey(org))),
   write: (org: string, { name, repoId }: CreatableRepo) =>
     local.write(repoKey(org), JSON.stringify({ name, repoId })),
 }

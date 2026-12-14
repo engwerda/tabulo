@@ -12,8 +12,10 @@ import {
   createFailedNotice,
   discardTitle,
   dismissCreateFailure,
+  draftRepos,
   editOnBoard,
   keepCreateFailure,
+  openingRepo,
   rememberedComposerRepo,
   type SprintsNow,
   showingBoard,
@@ -88,6 +90,23 @@ const failedCreate = madeCreate(
 )
 
 describe("the titles typed in composers", () => {
+  it("keep the repository they were typed for, so a composer opened on one asks once another has its name", () => {
+    // The member typed a title in the composer that showed web (12); a refresh gave web's name to
+    // repository 34, and the member opened the composer again, from the header or its column.
+    const at = { org: "acme", board: "q2w4e6r8", column: "todo" }
+    const web = { name: "web", repoId: 12 }
+    const replaced = [{ name: "web", repoId: 34 }]
+    composerTitles.edit(at, () => "Fix the login")
+    draftRepos.keep(at, web)
+
+    const opened = openingRepo(at, replaced, null)
+    expect(opened).toEqual(web)
+    expect(composerRepo(replaced, opened, null)).toBeUndefined()
+    // With no title kept, the composer opens on the repository the listing offers.
+    discardTitle(at)
+    expect(openingRepo(at, replaced, null)).toEqual({ name: "web", repoId: 34 })
+  })
+
   it("belong to the board and column they were typed in", () => {
     // Round 16: drafts were kept by column only, so another board's composer showed the title.
     const design = { org: "acme", board: "k3x9q2m7", column: "todo" }

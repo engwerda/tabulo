@@ -21,8 +21,10 @@ import {
   createFailedNotice,
   discardTitle,
   dismissCreateFailure,
+  draftRepos,
   editOnBoard,
   keepCreateFailure,
+  openingRepo,
   rememberedComposerRepo,
   showingBoard,
   sprintsNow,
@@ -88,8 +90,7 @@ export const useComposer = (org: string, board: string) => {
 
   const open = (column: string, from: HTMLElement | null = null) => {
     opener.current = from
-    const creatable = page.current?.repos ?? []
-    setOpenedRepo(composerRepo(creatable, null, rememberedRepo) ?? null)
+    setOpenedRepo(openingRepo(at(column), page.current?.repos ?? [], rememberedRepo))
     setComposing(column)
     page.current?.expand(column)
   }
@@ -210,7 +211,10 @@ export const useComposer = (org: string, board: string) => {
         key={column}
         columnTitle={columnTitle(shown.board, column)}
         title={composerTitles.read(here)}
-        onTitleChange={(title) => composerTitles.edit(here, () => title)}
+        onTitleChange={(title) => {
+          composerTitles.edit(here, () => title)
+          if (repo !== undefined) draftRepos.keep(here, repo)
+        }}
         sending={sendingFrom(shown.pending, board, column)}
         repos={shown.repos.map(({ name }) => name)}
         sprint={shown.sprint?.name ?? null}
@@ -220,6 +224,7 @@ export const useComposer = (org: string, board: string) => {
           const picked = shown.repos.find((each) => each.name === name)
           if (picked === undefined) return
           setChosenRepo(picked)
+          draftRepos.keep(here, picked)
           setRememberedRepo(picked)
           rememberedComposerRepo.write(org, picked)
         }}

@@ -414,7 +414,8 @@ the board.
     The new-issue composer offers those repositories that the organization's repository listing
     names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
     sends; while the listing loads it offers none. It holds the repository the member chose, or
-    the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
+    the one it showed when it opened, which a composer that opens on a title it kept is the one the
+    title was typed for, and the one it remembers, by name, whatever the case, and id
     together: when that one leaves the board, or the listing names it under another id or its id
     under another name, as once it was renamed and another repository took its name, in any case,
     it asks for another
