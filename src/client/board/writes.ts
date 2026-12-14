@@ -312,8 +312,7 @@ const sameWritten = (a: OrgWrite, b: OrgWrite) => {
  * where that end was, in the order made. The server finds the end among the other planned issues of
  * the list when the write comes, by their ranks, which every list shares, so a write may have
  * decided it only when its issue may be in that list then: the projection had its issue there just
- * before or just after it (`Ahead.listedIn`), by a window only a start or change of a sprint made
- * before that end may give, or could not tell, as for a write it could not show.
+ * before or just after it (`Ahead.listedIn`), or could not tell, as for a write it could not show.
  * The issue's own writes decide none of it (`sameWritten`), and neither does a write that moves no
  * issue (`movesNone`): one that will not be sent, since a write it rests on already ended without
  * being saved, and an estimate or epic choice that moves none as the writes before it leave it,
@@ -322,9 +321,11 @@ const sameWritten = (a: OrgWrite, b: OrgWrite) => {
  * Every earlier write of an issue whose write may have decided it may have too: its issue may have
  * been elsewhere had that one failed, and a later write that kept its rank keeps the rank it gave.
  * A write to an end among those had its own end found the same way, by the writes before it, the
- * issue's of `end` among them, as one that put that issue at the end the other went to. A save of a
- * board's settings or a deletion or close of a sprint on its way before `end` puts issues in lists
- * or takes them out with no write of theirs, so then any write may have decided it, as may one
+ * issue's of `end` among them, as one that put that issue at the end the other went to.
+ * Each end is found at its own write's turn, so only the changes of boards the member made before
+ * that write may have changed its list (`endOf`): a start or change of a sprint may widen its window
+ * (`ListedIn`), and a save of a board's settings or a deletion or close of a sprint puts issues in
+ * lists or takes them out with no write of theirs, so then any write may have decided it, as may one
  * whose list is on a board the pages do not show.
  */
 const decidedEnd = (
@@ -332,32 +333,31 @@ const decidedEnd = (
   end: OrgWrite,
   { movesNone, listedIn, settings, changing }: Ahead,
 ): AtEnd["after"] => {
-  const listsChange = changing.some(
-    (change) =>
-      change.after <= before.length && (change._tag === "Settings" || endsSprint(change.write)),
-  )
-  // A write to an end, with its list and how many of `before` come before it.
-  type End = { readonly write: OrgWrite; readonly at: number; readonly list: string | undefined }
-  const endOf = (write: OrgWrite, at: number): End => ({
-    write,
-    at,
-    list: listsChange ? undefined : endList(write, settings),
-  })
+  // A write to an end, its list, or undefined when any write may be in it, and the starts and
+  // changes of sprints that may have widened its window.
+  type End = {
+    readonly write: OrgWrite
+    readonly list: string | undefined
+    readonly widened: ReadonlySet<SprintWrite>
+  }
+  // The write to an end that `at` of `before` come before, by the changes made before it.
+  const endOf = (write: OrgWrite, at: number): End => {
+    const made = changing.filter((change) => change.after <= at)
+    const moves = made.some((change) => change._tag === "Settings" || endsSprint(change.write))
+    return {
+      write,
+      list: moves ? undefined : endList(write, settings),
+      widened: new Set(made.flatMap((change) => (change._tag === "Sprint" ? [change.write] : []))),
+    }
+  }
   // `end` and the writes to an end found to decide it so far: a write may have decided the end of
   // every one of their issues but its own.
   const ends = [endOf(end, before.length)]
-  // Whether `write`'s issue may be in the list of `each` when it comes, after the sprint writes
-  // made before it, which alone may have widened that list's window by then.
+  // Whether `write`'s issue may be in the list of `each` when that end is found.
   const inList = (write: OrgWrite, each: End) => {
     const listed = listedIn.get(write)
     if (each.list === undefined || listed === undefined) return true
-    return (listed.get(each.list) ?? []).some(
-      (by) =>
-        by === null ||
-        changing.some(
-          (change) => change._tag === "Sprint" && change.write === by && change.after <= each.at,
-        ),
-    )
+    return (listed.get(each.list) ?? []).some((by) => by === null || each.widened.has(by))
   }
   const decided: Array<OrgWrite> = []
   for (const [at, earlier] of [...before.entries()].toReversed()) {
@@ -649,10 +649,12 @@ const savedMove = (write: MoveWrite, created: Created): MoveWrite => {
 }
 
 /**
- * The column a move goes from when its turn comes: the one the member's last earlier move of the
- * card put it in, or else the one it names.
+ * The column a move goes from when its turn comes, which the server refuses it unless the card is
+ * in (409 board_changed): the one the member's last earlier move of the card put it in, or else the
+ * one it names. The request (`sentMove`), its Retry (`retryMove`), and where the projection shows it
+ * (`projectMove`) all go by it.
  */
-const sentFrom = (write: MoveWrite) =>
+export const sentFrom = (write: MoveWrite) =>
   earlierMoves(write).at(-1)?.cardMove.toColumn ?? write.fromColumn
 
 /**

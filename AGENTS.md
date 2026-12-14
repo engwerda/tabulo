@@ -159,11 +159,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`WindowClock`) and the active sprint: the earlier of the Done window's start and the sprint's
   first day, at most 90 days back. The server applies it by its clock (`windowClock` in
   `src/worker/board.ts`: `loadPlan`; `sprintWindowStart`: `readNeighbour`, a sprint's end in
-  `plannedEnd`), the client by a board read's clock and a plan read's window and limit
-  (`withPlanWindow`, `planSinceIf`). The board's, `boardListingStart` (`boardWindowStart`,
+  `plannedEnd`), the client by the later clock of a board's read and its plan's read, each of
+  which names one (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`; `laterClock`,
+  `planSinceIf`, `withPlanWindow`), so a plan read alone tells it. The board's, `boardListingStart` (`boardWindowStart`,
   `readBoardCards`; `boardWindowAt` on the client), reads the Done window whole, and the sprint's
   first day at most 90 days back. Each window only shrinks as time passes until the board's active
-  sprint changes. A plan read names its window and limit (`closedSince`, `Plan.sprintLimit`), and
+  sprint changes. A plan read names its window and clock (`closedSince`, `doneSince`,
+  `sprintLimit`), and
   a board read the Done window, its active sprint, and since when Done shows that sprint's issues
   (`sprintSince`, from `sprintListedSince`); `listedSince` and `inBoardWindow` in
   `src/shared/closed-window.ts` decide by them whether a read lists a closed issue, on the server
@@ -220,7 +222,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`OrgViews.listedIn`, `ListedIn`, `listOn`, `endList`), each earlier write of the issue of one of
   those, and, for each of those to an end, the writes that may have decided its own list's end in
   turn; every write when a settings save or sprint deletion or close made before that end is on
-  its way, or the projection could not show the write or its issue. It rests on no write that
+  its way, or the projection could not show the write or its issue. Each end in the chain counts
+  only the changes of boards made before its own write (`endOf`). It rests on no write that
   decided the end of an issue it does not name, which may land on the other side of the drop. It
   rests on none of the issue's own, by its identity where both writes have one (`sameWritten`,
   `writtenIssue`: a move's by the repository id its request names, `MoveWrite.repoId`; a new issue
@@ -300,7 +303,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Writes, in the order made, none whose request names its issue's repository, or a new issue's,
     by a name the repository no longer has (`namesItsRepo`: `hasName` on `OrgReads.owners`, as
     `renamedFrom` for a neighbour), which shows nowhere and gives no rank, since the server follows
-    no rename (409 `off_board`, `issue_replaced`, `repo_replaced`): `withCard`, `withBoardCard`,
+    no rename (409 `off_board`, `issue_replaced`, `repo_replaced`), and no move whose card is so
+    far in another column than its request names (`sentFrom`: the column the member's last earlier
+    move of the card on its way puts it in, else the one the move names), which the server refuses
+    (409 `board_changed`): `withCard`, `withBoardCard`,
     `placedPlan`, `withCardPlan`, `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
     server does; a kept neighbour's one plan by the last drop's copy of it, never by another
@@ -325,7 +331,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
     the board or plan. The windows it may have are each board's `BoardWindows` (`boardWindows`):
-    the clock of its newest read and its plan's read's window and limit, which only shrink, and
+    the later clock of its newest read and its plan's read, which only shrink, and
     every sprint that may then be active (`MayBeActive`), the newest read's and each a start or
     change of the member's on its way or unsettled makes active or moves. An unsettled write
     (`OrgQueue.unsettled`) may also have put issues where no read since shows them (`elsewhereBy`,
@@ -341,7 +347,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     The board's active sprint, which every view
     of the board shows, is the one of the later read of the board and its plan (`withSprintOf`), as
     the writes on their way change it, and the plan lists its sprints' closed issues by the window
-    that sprint gives by the board read's clock, when that starts later than its read's
+    that sprint gives by that clock, when that starts later than its read's
     (`withPlanWindow`, `listByWindow` after each sprint write on its way), counting those it then
     leaves out (`withUnlistedOff`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it

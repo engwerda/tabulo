@@ -163,6 +163,7 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   failedRepos: [],
   readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
+  doneSince: "2026-10-24T09:00:00.000Z",
   sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 

@@ -62,8 +62,8 @@ import {
 /**
  * The board's plan: every open issue of its repositories that the user can read, whatever
  * columns the board hides, and the closed issues of its planned and active sprints closed since
- * `planWindowStart` by the clock now (`windowClock`), whose limit the answer names
- * (`Plan.sprintLimit`), each with its plan or null. The board's open sprints, and how many issues of
+ * `planWindowStart` by the clock now (`windowClock`), which the answer names (`Plan.doneSince`,
+ * `Plan.sprintLimit`), each with its plan or null. The board's open sprints, and how many issues of
  * each the answer leaves out (`unlisted`), which it never names. The other boards' open sprints its
  * items are in (`otherSprints`), which anyone who sees the organization may read on those boards'
  * plans. Reads the board as `loadBoard` does and writes nothing.
@@ -139,6 +139,7 @@ export const loadPlan = (
         .sort((a, b) => a.id - b.id),
       unlisted,
       closedSince: new Date(windowStart).toISOString(),
+      doneSince: new Date(clock.doneSince).toISOString(),
       sprintLimit: new Date(clock.sprintLimit).toISOString(),
     } satisfies Plan
   })

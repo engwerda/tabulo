@@ -483,8 +483,9 @@ the board.
     a closed issue in no sprint is in no list of the plan, and one only another board's sprint
     keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever a
     window the server may have when the write to the end comes shows it, and always when the page
-    holds no read of the board or of its plan: by the clock of the board's newest read and its
-    plan's read's window and limit (`sprintLimit`), since a window only shrinks as time passes,
+    holds no read of the board or of its plan: by the later clock of the board's newest read and its
+    plan's read, which each name (`closedSince` of the board's and `doneSince` of the plan's, with
+    their `sprintLimit`), since a window only shrinks as time passes,
     whichever sprint may then be the board's active one, the one the page has active (**Sprint**)
     or one that a start or change of the member's makes active or moves, whose answer was lost, or
     that is on its way and was made before that end, since one made after it comes after it. A
@@ -521,8 +522,10 @@ the board.
     Of the member's writes that ended, which the page keeps while a drag holds its view,
     an estimate or epic moves no issue when it clears it or the server answered its issue with a plan this session,
     since the page cannot tell what the writes before it left. Each
-    write to an end among those had its end found the same way, in its own list, so the drop also
-    rests on the writes made before it that may have decided that end, which may be the issue's own.
+    write to an end among those had its end found the same way, in its own list, by the saves of
+    settings and the writes of sprints the member made before it, never one made after it, so the
+    drop also rests on the writes made before it that may have decided that end, which may be the
+    issue's own.
     A write of another issue that the page showed in none of those lists, as a reorder within
     another column, decides none of them, so its failure leaves the drop to go. A write on its way
     that will not be sent, since a write it rests on already was not saved, as a move after a move of
@@ -573,9 +576,11 @@ the board.
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
-    While an Undo or Retry waits, the boards and plans show it only when they have the card in the
-    column it goes from, as the newest read and the member's earlier writes leave it; otherwise the
-    card stays where it is until the server answers.
+    While a move waits, Undo and Retry among them, the boards and plans show it only when they have
+    the card in the column it goes from (`fromColumn` of `POST /api/board/move`), as the newest read
+    and the member's earlier writes leave it; otherwise, as once a newer read shows that someone
+    moved or closed the card since, the card stays where it is until the server answers, which
+    refuses the move, and so does a drop beside the card that rests on it.
     A new issue that was not created keeps its title in the composer of the column and board it was
     made in, the one place that sends it again; another board's composer does not show it. Its
     notice never offers a Retry of its own: it offers Edit, which takes the member back to that
@@ -640,9 +645,11 @@ the board.
   its own read and its plan's names, as the member's writes on their way change it, so a sprint
   that a read of the Plan page shows started or ended since the board's read shows so on the board
   too. The plan lists its sprints' closed issues no further back than that sprint lets the server
-  list them by the clock of the board's read (**Plan**), so a close or deletion on its way, or a
-  newer read of the board without the sprint active, takes out of the plan's sprints those closed
-  before the Done window, and the plan counts them among the issues it leaves out. Without an
+  list them by the later clock of the board's read and the plan's read (**Failures**), which the
+  plan's read alone gives too, so a close or deletion on its way, or a newer read of the board
+  without the sprint active, takes out of the plan's sprints those closed before the Done window,
+  also when the page holds no read of the board, and the plan counts them among the issues it
+  leaves out. Without an
   active sprint, the board shows every issue, offers no switch, and says nothing of
   sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
@@ -1532,7 +1539,7 @@ gives no advice on closing a sprint until a read answers.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, `closedSince`, and `sprintLimit`. |
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, `closedSince`, `doneSince`, and `sprintLimit`. |
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
@@ -1560,7 +1567,10 @@ issue. `columns` holds every column in the board's order, hidden ones included. 
 board's active sprint first, then its planned sprints by first day. `items` holds the open issues of
 the board's repositories that the user can read, and those of the board's planned and active sprints
 that closed since `closedSince`, the start of the plan's window as an ISO time, which reaches back
-no further than `sprintLimit`, 90 days before the read, as for `GET /api/board`. An item in another
+no further than `sprintLimit`, 90 days before the read, as for `GET /api/board`. `doneSince` is the
+Done window's start by the read's clock, as `closedSince` of `GET /api/board`: the plan's window
+starts there while the board has no active sprint, so with `sprintLimit` it tells the page the
+window the plan has once a sprint write changes the board's active sprint. An item in another
 board's sprint names that sprint, which `sprints` does not
 hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
 plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,

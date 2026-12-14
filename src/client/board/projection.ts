@@ -77,6 +77,7 @@ import {
   type SeenCard,
   type SprintEnd,
   type SprintWrite,
+  sentFrom,
   type UnsettledWrite,
   withSavedKeys,
   writtenIssue,
@@ -1238,12 +1239,14 @@ const showsColumn = (board: ShownBoard, column: string) =>
  * A move, with its neighbours as the pages show them so far, ranked among every plan, and its
  * card placed on every board and plan: its column and plan from the move, the rest as the newest
  * read of it has it. The server checks only that the board reads the card's repository and shows
- * the column it goes to, and that each neighbour is in that column, so a move from a column the
- * board hides since it was made goes too, and so does one beside an issue of a repository the
- * board no longer reads, which the move keeps when no read lists it (`neighbourOf`). An Undo or
- * Retry goes from the column its notice names, so one from another column than the card is in so
- * far shows nowhere: the server refuses it, as when someone closed the card since. `made` is the
- * move as the member made it, which put the card there.
+ * the column it goes to, that the card is in the column the request names, and that each
+ * neighbour is in the column it goes to, so a move from a column the board hides since it was made
+ * goes too, and so does one beside an issue of a repository the board no longer reads, which the
+ * move keeps when no read lists it (`neighbourOf`). A move goes from the column its request names
+ * (`sentFrom`): the one the member's last earlier move of the card puts it in, else the one the
+ * member saw it in, or an Undo's or Retry's notice names. One whose card is in another column so
+ * far shows nowhere: the server refuses it, as when someone moved or closed the card since and a
+ * newer read shows it. `made` is the move as the member made it, which put the card there.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): boolean => {
   const { plans, boards, cards } = projecting
@@ -1253,7 +1256,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   // An issue of another repository that took the name since: the server refuses the move.
   if (isAnswered(card) && card.repoId !== write.repoId) return false
   if (!showsColumn(madeOn, write.cardMove.toColumn)) return false
-  if (write.origin !== "board" && write.fromColumn !== card.column) return false
+  if (sentFrom(write) !== card.column) return false
   const { target } = write.cardMove
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
     neighbourOf(projecting, made, target, key),
@@ -1654,41 +1657,50 @@ const NO_ACTIVE: MayBeActive = { sprint: null, by: null }
 /**
  * What the page can tell, of a board, of the windows of closed issues the server will find an end
  * by when a later write comes, each no later than the server's, since the server's windows only
- * shrink as time passes (`WindowClock`): the clock its board's read answered (`clock`), and its
- * plan's read's window with the limit that read was made by (`plan`); and every sprint that may
- * then be its active one (`actives`), none among them. Those are the one its newest read has active
- * (`withSprintOf`), and each a start or change of the member's on its way, or whose outcome no read
- * may tell yet (`OrgQueue.unsettled`), makes active or moves, while it may still apply
- * (`mayStillApply`): one that keeps no sprint active, as a close, only narrows them.
+ * shrink as time passes (`WindowClock`): the later clock of its board's read and its plan's read,
+ * which each answer (`Board.closedSince` and `Plan.doneSince`, with their `sprintLimit`), so either
+ * read alone tells every window (`clock`); since when its plan's read lists its sprints' closed
+ * issues (`listed`); and every sprint that may then be its active one (`actives`), none among them.
+ * Those are the one its newest read has active (`withSprintOf`), and each a start or change of the
+ * member's on its way, or whose outcome no read may tell yet (`OrgQueue.unsettled`), makes active
+ * or moves, while it may still apply (`mayStillApply`): one that keeps no sprint active, as a
+ * close, only narrows them.
  */
 type BoardWindows = {
   readonly clock: WindowClock | undefined
-  readonly plan: { readonly since: number; readonly sprintLimit: number } | undefined
+  readonly listed: number | undefined
   readonly actives: ReadonlyArray<MayBeActive>
 }
 
 /** A board the page holds no read of, whose windows it cannot tell. */
-const UNREAD: BoardWindows = { clock: undefined, plan: undefined, actives: [NO_ACTIVE] }
+const UNREAD: BoardWindows = { clock: undefined, listed: undefined, actives: [NO_ACTIVE] }
+
+/**
+ * The later of two clocks, by each of its starts: every window by it starts no earlier than by
+ * either (`planWindowStart`, `boardWindowAt`), and no later than by the server's clock when a later
+ * write comes, since both reads were answered before.
+ */
+const laterClock = (a: WindowClock | undefined, b: WindowClock | undefined) =>
+  a === undefined || b === undefined
+    ? (a ?? b)
+    : {
+        doneSince: Math.max(a.doneSince, b.doneSince),
+        sprintLimit: Math.max(a.sprintLimit, b.sprintLimit),
+      }
 
 /**
  * No later than the start of the window the server lists a board's sprints' closed issues by
- * (`planWindowStart`), should `active` be the board's active sprint when a later write comes: by
- * the clock of the board's read, and by its plan's read, whose window starts no later than the
- * later of the Done window's start and the limit (`Plan.sprintLimit`), so it may stand for the Done
- * window's start by that read's clock.
+ * (`planWindowStart`), should `active` be the board's active sprint when a later write comes, by
+ * the board's clock; with no read of the board or its plan, any time.
  */
-const planSinceIf = ({ clock, plan }: BoardWindows, active: Sprint | null) =>
-  Math.max(
-    clock === undefined ? Number.NEGATIVE_INFINITY : planWindowStart(clock, active),
-    plan === undefined
-      ? Number.NEGATIVE_INFINITY
-      : planWindowStart({ doneSince: plan.since, sprintLimit: plan.sprintLimit }, active),
-  )
+const planSinceIf = ({ clock }: BoardWindows, active: Sprint | null) =>
+  clock === undefined ? Number.NEGATIVE_INFINITY : planWindowStart(clock, active)
 
 /**
  * Whether Done may show `card`, a closed issue whose plan may have it in any of `sprints`, when a
  * later write comes, should `active` then be the board's active sprint (`boardWindowAt`,
- * `inBoardWindow`): always without a read of the board, whose clock tells the Done window.
+ * `inBoardWindow`), by the board's clock (`BoardWindows`): always without a read of the board or
+ * its plan, either of which tells the Done window.
  */
 const doneMayShow = (
   clock: WindowClock | undefined,
@@ -1782,14 +1794,17 @@ const boardWindows = (
           ),
     )
     windows.set(id, {
-      clock: board && {
-        doneSince: Date.parse(board.closedSince),
-        sprintLimit: Date.parse(board.sprintLimit),
-      },
-      plan: plan && {
-        since: Date.parse(plan.closedSince),
-        sprintLimit: Date.parse(plan.sprintLimit),
-      },
+      clock: laterClock(
+        board && {
+          doneSince: Date.parse(board.closedSince),
+          sprintLimit: Date.parse(board.sprintLimit),
+        },
+        plan && {
+          doneSince: Date.parse(plan.doneSince),
+          sprintLimit: Date.parse(plan.sprintLimit),
+        },
+      ),
+      listed: plan && Date.parse(plan.closedSince),
       actives: [...made, ...changed],
     })
   }
@@ -1914,20 +1929,20 @@ const shownActive = (
 
 /**
  * `plan` with the window its sprints show closed issues by while `active` is its board's active
- * sprint: its read's, or the server's by the clock of the board's read (`planWindowStart`) when
- * that starts later, as its next read leaves out what it leaves out, but never earlier, as a board
- * shows its sprint's closed issues no further back than its read listed them (`withActiveSprint`).
- * It decides where the plan lists a closed issue (`listsCard`), the ends of its lists, and the
- * neighbours a placement on it may name. `windows` are its board's (`BoardWindows`).
+ * sprint: its read's, or the server's by the board's clock (`planSinceIf`) when that starts later,
+ * as its next read leaves out what it leaves out, but never earlier, as a board shows its sprint's
+ * closed issues no further back than its read listed them (`withActiveSprint`). It decides where
+ * the plan lists a closed issue (`listsCard`), the ends of its lists, and the neighbours a
+ * placement on it may name. `windows` are its board's (`BoardWindows`), which its read gives a
+ * clock without a read of the board.
  */
 const withPlanWindow = <P extends ShownPlan>(
   plan: P,
-  { clock, plan: read }: BoardWindows = UNREAD,
+  windows: BoardWindows = UNREAD,
   active: Sprint | null,
 ): P => {
-  const planSince = read?.since ?? Date.parse(plan.closedSince)
-  const later = clock === undefined ? planSince : planWindowStart(clock, active)
-  const since = new Date(Math.max(planSince, later)).toISOString()
+  const listed = windows.listed ?? Date.parse(plan.closedSince)
+  const since = new Date(Math.max(listed, planSinceIf(windows, active))).toISOString()
   return since === plan.closedSince ? plan : { ...plan, closedSince: since }
 }
 

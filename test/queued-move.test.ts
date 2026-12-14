@@ -3599,6 +3599,151 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     })
     expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlog(3, 2, 5, 4))
   })
+
+  /**
+   * api#1 to api#3 of Todo, in the backlog in that order, and an empty planned sprint, read on the
+   * board and its plan. Offline, on the Plan page, api#1 goes to the sprint; then, on the board,
+   * api#2 goes to the empty Review, which keeps its rank, api#1 to the top of Review, directly above
+   * it, and api#3 between them; a save of the board's settings, unchanged, comes before the move of
+   * api#2 when `saved` is "first", and after it otherwise.
+   */
+  const settingsBetweenEnds = async (saved: "first" | "between") => {
+    const { client, ok, order } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3].map((n) => issue("api", n)),
+      ),
+    ])
+    await order(backlog(1, 2, 3).map((key) => `acme/${key}`))
+    const sprint = await addSprint(ok)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    const placed = client.place("default", {
+      key: "acme/api#1",
+      toSprint: sprint.id,
+      target: BOTTOM_END,
+    })
+    if (saved === "first") client.saveSettings("default", {})
+    const toEnd = client.move("default", toTop("acme/api#2", REVIEW))
+    if (saved === "between") client.saveSettings("default", {})
+    client.move("default", toTop("acme/api#1", REVIEW))
+    client.drop("default", {
+      key: "acme/api#3",
+      toColumn: REVIEW,
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#2",
+    })
+    const seen = { todo: [], [REVIEW]: ["api#1", "api#3", "api#2"] }
+    expect(layout(client.views().boards.get("default"))).toEqual(seen)
+    return { client, placed, toEnd, seen }
+  }
+
+  it("is sent beside an issue at the top of a column once a placement failed of the issue above it, made before the end below it, though a settings save came before the issue's own end", async () => {
+    const { client, seen } = await settingsBetweenEnds("between")
+    // api#1 was in Todo and the sprint when api#2 went to the top of Review, which the save came
+    // after, so the placement could not decide that end, and api#1's own placement decides none of
+    // the end its own move goes to.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled, fulfilled])
+    expect(client.sent.at(-1)?.body).toMatchObject({ number: 3, toColumn: REVIEW })
+    expect(layout(await client.fetchBoard("default"))).toEqual(seen)
+  })
+
+  it("is not sent beside an issue at the top of a column once a placement failed made before a settings save that came before that end", async () => {
+    const { client, placed, toEnd } = await settingsBetweenEnds("first")
+    // The save may put any issue in Review, so any write made before it may have decided where the
+    // top of Review was when api#2 went there.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: placed, outcome: "failed", end: toEnd },
+    })
+    expect(layout(await client.fetchBoard("default"))).toEqual({
+      todo: ["api#3"],
+      [REVIEW]: ["api#1", "api#2"],
+    })
+  })
+
+  /**
+   * On 14 November, with the 14-day Done window from 31 October, the default board's active sprint
+   * began on 1 October, and its planned sprint holds api#2, closed on 10 October, the open api#3,
+   * api#4, closed on 5 November, and the open api#5, in that order; api#6 is New. The member opened
+   * the Plan page alone, so the page holds the plan's read, whose window reaches back to the active
+   * sprint's first day, and no read of the board. Offline, the active sprint is closed.
+   */
+  const closeWithPlanAlone = async () => {
+    const { client, ok, forgejo, clock } = await session([
+      repo(
+        "api",
+        API,
+        [2, 3, 4, 5, 6].map((n) => issue("api", n)),
+      ),
+    ])
+    const active = await addSprint(ok, {
+      name: "Sprint 1",
+      startsOn: "2026-10-01",
+      endsOn: "2026-11-20",
+    })
+    await ok("/api/sprints/start", { org: "acme", sprint: active.id, version: active.version })
+    const sprint = await addSprint(ok, {
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    for (const number of [2, 3, 4, 5]) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: sprint.id,
+        place: BOTTOM_END,
+      })
+    }
+    for (const [number, at] of [
+      [2, "2026-10-10T09:00:00Z"],
+      [4, "2026-11-05T09:00:00Z"],
+    ] as const) {
+      const closed = forgejo.issue("acme", "api", number)
+      if (closed === undefined) throw new Error(`acme/api#${number} is not in the fake`)
+      Object.assign(closed, { state: "closed", closed_at: at, updated_at: at })
+    }
+    clock.advance(7 * 24 * 60 * 60 * 1000)
+    const read = await client.readPlan("default")
+    expect(read.closedSince).toBe("2026-10-01T00:00:00.000Z")
+    expect(sprintItems(read, sprint.id)).toEqual(["api#2", "api#3", "api#4", "api#5"])
+    client.changeSprint("default", active.id, { rollover: null })
+    return { client, sprint: sprint.id }
+  }
+
+  it("lists a sprint by the Done window once a close of the active sprint on its way ends it, with no read of the board", async () => {
+    const { client, sprint } = await closeWithPlanAlone()
+    // The board has no active sprint once the close comes, so the server lists the sprint's closed
+    // issues from the Done window's start, after api#2 closed: no drop may name it.
+    const shown = ["api#3", "api#4", "api#5"]
+    expect(sprintItems(client.views().plans.get("default"), sprint)).toEqual(shown)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sprintItems(await client.fetchPlan("default"), sprint)).toEqual(shown)
+  })
+
+  it("is sent beside an issue closed within the Done window once a close of the active sprint on its way ends it, with no read of the board", async () => {
+    const { client, sprint } = await closeWithPlanAlone()
+    client.place("default", {
+      key: "acme/api#6",
+      toSprint: sprint,
+      target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#5" },
+    })
+    const seen = ["api#3", "api#4", "api#6", "api#5"]
+    expect(sprintItems(client.views().plans.get("default"), sprint)).toEqual(seen)
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    expect(sprintItems(await client.fetchPlan("default"), sprint)).toEqual(seen)
+  })
 })
 
 describe("a drop beside an issue whose repository was renamed while the drop waits", () => {
@@ -4653,6 +4798,92 @@ describe("a second move of a card, made on another board", () => {
     expect(client.sent[1]?.body).toMatchObject({ fromColumn: "todo", toColumn: "todo" })
     expect(column(await client.fetchBoard("default"))).toEqual(seen)
     expect(column(await client.fetchBoard(api))).toEqual(["api#2", "api#1"])
+  })
+})
+
+describe("a move on its way whose card a newer read shows in another column", () => {
+  /**
+   * api#1, api#2, and api#4 in Todo and api#3 in Review, in the backlog in that order, read on the
+   * board. Offline, on the board, api#4 goes to the top of Todo, which keeps the writes after it
+   * waiting.
+   */
+  const queuedBehindAnother = async () => {
+    const { client, order, forgejo } = await session([
+      repo("api", API, [1, 2, 4].map((n) => issue("api", n)).concat(issue("api", 3, REVIEW))),
+    ])
+    await order([1, 2, 3, 4].map((n) => `acme/api#${n}`))
+    await client.readBoard("default")
+    client.move("default", toTop("acme/api#4", "todo"))
+    return { client, forgejo }
+  }
+
+  it("shows nowhere, nor a drop beside its card, once a read after someone closed the card shows it in Done", async () => {
+    const { client, forgejo } = await queuedBehindAnother()
+    // Then api#1 goes to the top of Review, directly above api#3, and api#2 between them.
+    const moved = client.move("default", toTop("acme/api#1", REVIEW))
+    client.drop("default", {
+      key: "acme/api#2",
+      toColumn: REVIEW,
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#3",
+    })
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: ["api#4"],
+      [REVIEW]: ["api#1", "api#2", "api#3"],
+    })
+    // Someone closes api#1. The first move ends with Tabulo's 502, which may follow a save, so the
+    // board is read again before the next write goes, and the read lists api#1 in Done.
+    const closed = forgejo.issue("acme", "api", 1)
+    if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
+    Object.assign(closed, {
+      state: "closed",
+      closed_at: "2026-11-07T08:00:00Z",
+      updated_at: "2026-11-07T08:00:00Z",
+    })
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+
+    // The move names Todo, where the server no longer finds the card, so it refuses it, and the
+    // drop beside it waits on it.
+    const shown = client.views().boards.get("default")
+    const seen = { todo: ["api#2", "api#4"], [REVIEW]: ["api#3"] }
+    expect(layout(shown)).toEqual(seen)
+    expect(column(shown, "done")).toEqual(["api#1"])
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+    expect(client.sent[0]?.body).toMatchObject({ number: 1, fromColumn: "todo" })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: moved, outcome: "failed" },
+    })
+    expect(client.sent).toHaveLength(1)
+    const saved = await client.fetchBoard("default")
+    expect(layout(saved)).toEqual(seen)
+    expect(column(saved, "done")).toEqual(["api#1"])
+  })
+
+  it("shows a second move of the card from the column the first puts it in, and a drop beside it, as the server takes them", async () => {
+    const { client } = await queuedBehindAnother()
+    // Then api#1 goes to the empty In progress, which keeps its rank, then to the top of Review,
+    // directly above api#3, and api#2 between them.
+    client.move("default", toTop("acme/api#1", inProgress.name))
+    client.move("default", toTop("acme/api#1", REVIEW))
+    client.drop("default", {
+      key: "acme/api#2",
+      toColumn: REVIEW,
+      afterKey: "acme/api#1",
+      beforeKey: "acme/api#3",
+    })
+    // The first move ends with Tabulo's 502, so the board is read again, and still lists api#1 in
+    // Todo, where the server finds it when its first move comes.
+    expect(await client.fail()).toMatchObject({ status: "rejected" })
+    const seen = { todo: ["api#4"], [REVIEW]: ["api#1", "api#2", "api#3"] }
+    expect(layout(client.views().boards.get("default"))).toEqual(seen)
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+    expect(client.sent.map(({ body }) => body)).toMatchObject([
+      { number: 1, fromColumn: "todo", toColumn: inProgress.name },
+      { number: 1, fromColumn: inProgress.name, toColumn: REVIEW },
+      { number: 2, fromColumn: "todo", toColumn: REVIEW },
+    ])
+    expect(layout(await client.fetchBoard("default"))).toEqual(seen)
   })
 })
 

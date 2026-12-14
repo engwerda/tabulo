@@ -807,6 +807,13 @@ export const Plan = Schema.Struct({
    */
   closedSince: Schema.String,
   /**
+   * When the Done window starts by the read's clock, as an ISO time, as for a board
+   * (`Board.closedSince`). With `sprintLimit` it is the clock the read's window was found by
+   * (`WindowClock`), by which a page finds the window the board's plan has once its active sprint
+   * changes (`planWindowStart`).
+   */
+  doneSince: Schema.String,
+  /**
    * How far back the read's window reaches at most, as an ISO time: 90 days before the read, as for
    * a board (`Board.sprintLimit`), which no sprint's first day takes it past (`planWindowStart`).
    */

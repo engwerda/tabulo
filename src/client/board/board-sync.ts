@@ -303,6 +303,7 @@ const overlapped = new WeakSet<object>()
 const withoutWindow = (answer: object) => ({
   ...answer,
   closedSince: null,
+  doneSince: null,
   sprintSince: null,
   sprintLimit: null,
 })
