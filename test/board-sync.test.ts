@@ -1697,10 +1697,14 @@ describe("a confirmed card move or new issue", () => {
   })
 
   /**
-   * Closes Sprint 5 of the board into Sprint 6 through `sprintWrites`, which rolls 199 issues over
-   * without naming them, while the reads `meanwhile` makes land, on their way with it.
+   * Closes Sprint 5 of the board into Sprint 6 through `sprintWrites`, which rolls 199 issues over,
+   * naming only `moved`, while the reads `meanwhile` makes land, on their way with it.
    */
-  const closeWhile = async (queryClient: QueryClient, meanwhile: () => Promise<void>) => {
+  const closeWhile = async (
+    queryClient: QueryClient,
+    meanwhile: () => Promise<void>,
+    moved: Array<MovedIssue> = [],
+  ) => {
     const notSent = () => Promise.reject(new Error("not sent"))
     await new MutationObserver(queryClient, {
       ...sprintWrites(
@@ -1718,7 +1722,7 @@ describe("a confirmed card move or new issue", () => {
                 sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
                 rolledOver: 199,
                 kept: 0,
-                moved: [],
+                moved,
               }
             }),
         },
@@ -1736,10 +1740,10 @@ describe("a confirmed card move or new issue", () => {
     })
   }
 
-  /** A read of the board, as `sentRead` dates it, that the cache takes as its own answer. */
+  /** A read of `board`, as `sentRead` dates it, that the cache takes as its own answer. */
   const readBoard = (queryClient: QueryClient, board: Board) =>
     queryClient.fetchQuery({
-      queryKey: boardQueryKey("acme", "default"),
+      queryKey: boardQueryKey("acme", board.board.id),
       queryFn: () => sentRead(async () => board),
     })
 
@@ -1919,6 +1923,46 @@ describe("a confirmed card move or new issue", () => {
     }).plans.get("default")
     const lists = planLists(shown as Plan)
     expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover an issue a read on its way with the close showed beside another in the closed sprint", async () => {
+    // Round 179: Sprint 5 holds 198 issues the plan leaves out and api#3, and the plan lists api#1
+    // without a plan. While a close of Sprint 5 into empty Sprint 6 is on its way, someone places
+    // api#1 in Sprints 7 and 6, where a read of another board shows it at revision 2 with two list
+    // changes beside api#3 still in Sprint 5, both read in one batch; the close rolls all 199 over,
+    // naming only api#3. A read since shows api#1 as it was and api#3 in Sprint 6. The close came
+    // after that batch, so it did not move api#1: Sprint 6 is full, and the server refuses api#2
+    // (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    const three = { ...issue(3, null), plan: inSprint(1) }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two, three]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 198, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const inSix = { ...one, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const rolled = { ...three, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const other = { ...SAVED, id: "other" }
+
+    await closeWhile(queryClient, async () => {
+      await readBoard(queryClient, { ...boardOf([inSix, two, three]), board: other })
+    }, [{ key: three.key, repoId: three.repoId, number: 3, plan: rolled.plan }])
+    await readBoard(queryClient, { ...boardOf([inSix, two, rolled]), board: other })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#3"])
     expect(knownFull(lists, 6)).toBe(true)
   })
 

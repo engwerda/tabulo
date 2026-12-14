@@ -65,7 +65,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `GET /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
-  `sql/plans/statements/`. A plan and its epic's title come from one statement.
+  `sql/plans/statements/`. A plan, its epic's title, and its sprint's board, state, and name come
+  from one statement, so a sprint that closes after a read's batch never shows a plan it read in
+  the backlog.
   `test/plan-sql.test.ts` fails when a constant differs from its file outside comments, and
   `test/plan-queries.test.ts` fails when D1 runs one by reading all of a stored table or index, or
   every plan of an organization, except the foreign key check of `issue_plans` when a statement adds
@@ -378,8 +380,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   one sprint, only on one path of list changes through the plans the session learned of it, in the
   order of their revisions, each a state the server had (`OrgReads.history`, `PlanSeen`): each
   close came after the plan the page knew when it was sent, every plan in its closed sprint, which
-  takes no issue once closed, and every plan a board read showed beside that sprint active, which
-  it reads in one batch, and before the first plan a read sent, or an answer that came, after its
+  takes no issue once closed, and every plan a read showed in one batch beside that sprint open,
+  as a plan in it or a board read's active sprint (`PlanSeen.openWith`), and before the first plan a read sent, or an answer that came, after its
   answer came, of which there must be one, and every plan a read of its board sent after it was
   sent showed beside another active sprint or none (`PlanSeen.beside`, `RolledUnnamed.sent`), and a
   plan learned between may be from either side; each change adds one list change and one revision,
@@ -410,8 +412,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`identityOf`), the first of one revision; every cache update and store feeds it. It also keeps
   every plan it learned of each issue, one of each revision, and none for one it saw without a
   plan, each with when a read that said so was last sent or an answer came (`PlanSeen`,
-  `withPlanSeen`) and the board's active sprint each board read's own answer, never a store's edit,
-  read with it (`beside`), and of each issue a deletion's or close's answer names, the plan it had in that
+  `withPlanSeen`) and what each read's own answer, never a store's edit, found beside it in the
+  batch that read it: the sprints open then, as its plans named them or as a board read's active
+  one (`openWith`), and a board read's active sprint (`beside`), and of each issue a deletion's or close's answer names, the plan it had in that
   sprint right before, one list change and one revision fewer (`storeSprintEnded`). `orgReads` answers it (`known`, `history`), `newestCards` prefers it only when
   later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
   still be its newest: each board or plan read's, dated by when it was sent and its answer came,

@@ -158,11 +158,14 @@ export type ActiveBeside = {
 /**
  * A plan the server answered of an issue, or none (null), and when it last said so: the latest a
  * read that listed it so was sent, or an answer that named it so came, on the clock that dates reads;
- * and the active sprint each board read that listed it so found beside it (`beside`).
+ * the sprints a read that listed it so found open in the batch it read it in, as the plans it read
+ * there named them or a board read's active one (`openWith`); and the active sprint each board read
+ * that listed it so found beside it (`beside`).
  */
 export type PlanSeen = {
   readonly plan: CardPlan | null
   readonly at: number
+  readonly openWith?: ReadonlyArray<number>
   readonly beside?: ReadonlyArray<ActiveBeside>
 }
 
@@ -2142,7 +2145,7 @@ const rewrites = (
  * of it), as their indexes, none a part of another: the most it may have been one of. Its plans are
  * states the server had, in the order of their revisions. A close came after the plan the page
  * knew when it was sent (`RolledUnnamed.knew`), every plan in its closed sprint, and every plan a
- * board read found beside its sprint active, and before every plan a read sent, or an answer that
+ * read found beside its sprint open, and before every plan a read sent, or an answer that
  * came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), of which there must be one, and
  * every plan a board read sent after it was sent found beside another active sprint or none
  * (`PlanSeen.beside`, `RolledUnnamed.sent`); a plan learned between may be from either side. Each
@@ -2165,8 +2168,9 @@ const rolledBy = (
   plans.sort((a, b) => revisionOf(a.plan) - revisionOf(b.plan))
   /**
    * The stretches each close may have come in: stretch `n` ends at the `n`th plan, from 0. A closed
-   * sprint takes no issue, so the close came after every plan in it too, and after every plan a
-   * board read found beside its sprint active, which it read in one batch. Its sprint was active at
+   * sprint takes no issue, and a close leaves none in it, so the close came after every plan in it
+   * too, and after every plan a read found in one batch beside its sprint open: beside a plan in it,
+   * or a board read's beside it active. Its sprint was active at
    * the version it named from before it was sent until it came, so a read of its board sent after
    * it was sent that found another sprint active, or none, read its plans after it.
    */
@@ -2177,7 +2181,7 @@ const rolledBy = (
       (last, each, index) =>
         each.plan?.sprint === close.closed ||
         (knew !== undefined && revisionOf(each.plan) <= revisionOf(knew)) ||
-        each.beside?.some((read) => read.sprint === close.closed)
+        each.openWith?.includes(close.closed)
           ? index + 1
           : last,
       0,

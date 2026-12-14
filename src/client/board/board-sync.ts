@@ -386,26 +386,54 @@ const withBeside = (beside: ReadonlyArray<ActiveBeside>, read: ActiveBeside) => 
   return [...beside.filter((each) => each !== kept), read]
 }
 
+/** `open` with each sprint of `more` it does not have yet; `open` itself when it has them all. */
+const withOpen = (open: ReadonlyArray<number> | undefined, more: ReadonlyArray<number>) => {
+  const added = more.filter((sprint) => !(open ?? []).includes(sprint))
+  return added.length === 0 ? open : [...(open ?? []), ...added]
+}
+
 /**
- * `seen` with `plan` said at `at`, by a board read that found `read` beside it when one did: one of
- * each revision, none at 0, each when it was last said, with the active sprint every board read
- * found beside it (`withBeside`).
+ * What a read found beside the plans it read in one batch: every sprint open then, as the plans
+ * named them or as a board read's active one, and a board read's active sprint (`active`).
+ */
+type ReadBeside = { readonly open: ReadonlyArray<number>; readonly active?: ActiveBeside }
+
+/** What `read` found beside its plans: their sprints, and a board read's active one. */
+const besideOf = (
+  plans: Iterable<{ readonly plan: CardPlan | null }>,
+  active?: ActiveBeside,
+): ReadBeside => {
+  const open = new Set<number>()
+  if (active?.sprint != null) open.add(active.sprint)
+  for (const { plan } of plans) if (plan?.sprint != null) open.add(plan.sprint)
+  return { open: [...open], ...(active === undefined ? {} : { active }) }
+}
+
+/**
+ * `seen` with `plan` said at `at`, by a read that found `read` beside it when one did: one of each
+ * revision, none at 0, each when it was last said, with every sprint a read found open beside it
+ * (`withOpen`) and the active sprint every board read found beside it (`withBeside`).
  */
 const withPlanSeen = (
   seen: ReadonlyArray<PlanSeen>,
   plan: CardPlan | null,
   at: number,
-  read?: ActiveBeside,
+  read?: ReadBeside,
 ): ReadonlyArray<PlanSeen> => {
   const revision = plan?.revision ?? 0
   const kept = seen.find((each) => (each.plan?.revision ?? 0) === revision)
-  const beside = read === undefined ? kept?.beside : withBeside(kept?.beside ?? [], read)
-  if (kept !== undefined && kept.at >= at && beside === kept.beside) return seen
+  const openWith = read === undefined ? kept?.openWith : withOpen(kept?.openWith, read.open)
+  const beside =
+    read?.active === undefined ? kept?.beside : withBeside(kept?.beside ?? [], read.active)
+  if (kept !== undefined && kept.at >= at && openWith === kept.openWith && beside === kept.beside) {
+    return seen
+  }
   return [
     ...seen.filter((each) => each !== kept),
     {
       plan: kept?.plan ?? plan,
       at: Math.max(kept?.at ?? at, at),
+      ...(openWith === undefined ? {} : { openWith }),
       ...(beside === undefined ? {} : { beside }),
     },
   ]
@@ -413,15 +441,15 @@ const withPlanSeen = (
 
 /**
  * Keeps each plan of `answered`, which the server said at `at`, that is later than the one kept of
- * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said, beside the active
- * sprint a board read found with them (`withPlanSeen`, `read`).
+ * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said, with what the read
+ * that said them found beside them (`withPlanSeen`, `read`).
  */
 const learnPlans = (
   queryClient: QueryClient,
   org: string,
   answered: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
   at: number,
-  read?: ActiveBeside,
+  read?: ReadBeside,
 ) => {
   const orgs = newestPlans.get(queryClient)
   const seenBy = plansSeen.get(queryClient)
@@ -491,9 +519,10 @@ const knownNow = (queryClient: QueryClient, org: string): KnownPlans => ({
  * not take its newest plan away. It also keeps every plan it learned of each issue, one of each
  * revision, and none for one it saw without a plan, each with when it was last said
  * (`withPlanSeen`), the plan a deletion's or close's answer shows an issue had right before among
- * them, and the board's active sprint each board read's own answer, never a store's edit
- * (`manual`), read in one batch with it (`PlanSeen.beside`), by which a close's issues rolled over
- * unnamed are told (`OrgReads.history`, `storeSprintEnded`). It lives as long as `queryClient`,
+ * them, and what each read's own answer, never a store's edit (`manual`), found beside each in the
+ * one batch it read its plans in: the sprints open then, as its plans named them or as a board
+ * read's active one (`PlanSeen.openWith`), and a board read's active sprint (`PlanSeen.beside`), by
+ * which a close's issues rolled over unnamed are told (`OrgReads.history`, `storeSprintEnded`). It lives as long as `queryClient`,
  * whose cache nothing clears; answers what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
@@ -506,16 +535,15 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
     if (scope !== BOARD_READ || typeof org !== "string" || state.data === undefined) return
     const id = String(queryKey.at(-1))
     const sentAt = readTimesOf(state.data)?.sentAt ?? state.dataUpdatedAt
+    // A store's edit (`manual`) read no sprint beside the plans it puts on a read.
+    const read = event.action.manual !== true
     if (queryHash === hashKey(boardQueryKey(org, id))) {
-      const board = state.data as Board
-      // A store's edit (`manual`) read no sprint beside the plans it puts on a read.
-      const read =
-        event.action.manual === true
-          ? undefined
-          : { board: board.board.id, sprint: board.sprint?.id ?? null, sentAt }
-      learnPlans(queryClient, org, board.cards, sentAt, read)
+      const { board, cards, sprint } = state.data as Board
+      const active = { board: board.id, sprint: sprint?.id ?? null, sentAt }
+      learnPlans(queryClient, org, cards, sentAt, read ? besideOf(cards, active) : undefined)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Plan).items, sentAt)
+      const { items } = state.data as Plan
+      learnPlans(queryClient, org, items, sentAt, read ? besideOf(items) : undefined)
     }
   })
 }

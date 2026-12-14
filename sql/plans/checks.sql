@@ -1517,12 +1517,12 @@ SELECT 'acme', 12, 400, 'g0', (SELECT id FROM sprints WHERE org = 'acme' AND nam
 .parameter set ?5 400
 .read statements/read-plans.sql
 .output stdout
-INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names and the epic''s title',
+INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen and none for a New one, with the sprint and epic it names, the sprint''s board, state, and name, and the epic''s title',
   trim(readfile('plans.tmp'), char(10)) =
-    '11|3|e3|5||||2|7' || char(10)
-    || '12|300|c200|||||1|4' || char(10)
+    '11|3|e3|5|||||||2|7' || char(10)
+    || '12|300|c200||||||||1|4' || char(10)
     || '12|400|g0||' || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|'
-    || (SELECT id FROM epics WHERE title = 'Checkout') || '|Checkout|0|1'
+    || (SELECT id FROM epics WHERE title = 'Checkout') || '|Checkout|cap00001|planned|Cap 1|0|1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
 .parameter set ?2 11
 .parameter set ?3 3
@@ -1534,16 +1534,23 @@ INSERT INTO result SELECT 'R plansOf answers one row per planned issue on screen
 .output stdout
 INSERT INTO result SELECT 'R plansOf answers no plan of another organization',
   trim(readfile('plans-other.tmp'), char(10)) = '' RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+-- 11#4321 names the closed Sprint 3, as no statement leaves a plan: the read answers the sprint's
+-- state with the plan, from the same row read.
+INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+SELECT 'acme', 11, 4321, 'e5', (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3'), 0, 'ada';
 .parameter set ?1 "'acme'"
-.parameter set ?2 "json_array((SELECT id FROM sprints WHERE org = 'acme' AND name = 'Sprint 3'), (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'), (SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1'), (SELECT id FROM sprints WHERE org = 'other' AND name = 'Other org'))"
-.output sprint-states.tmp
-.read statements/read-sprint-states.sql
+.parameter set ?2 11
+.parameter set ?3 4321
+.parameter set ?4 4321
+.parameter set ?5 4321
+.output plans-closed.tmp
+.read statements/read-plans.sql
 .output stdout
-INSERT INTO result SELECT 'R sprintStates answers each named sprint of the organization once, with its board, state, and name',
-  trim(readfile('sprint-states.tmp'), char(10)) =
-    (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|default|closed|Sprint 3' || char(10)
-    || (SELECT id FROM sprints WHERE name = 'Cap 1') || '|cap00001|planned|Cap 1'
+INSERT INTO result SELECT 'R plansOf answers the state of a plan''s sprint with the plan, a closed one''s too',
+  trim(readfile('plans-closed.tmp'), char(10)) =
+    '11|4321|e5||' || (SELECT id FROM sprints WHERE name = 'Sprint 3') || '|||default|closed|Sprint 3|0|1'
   RETURNING iif(ok, 'ok   ', 'FAIL ') || name;
+DELETE FROM issue_plans WHERE org = 'acme' AND repo_id = 11 AND number = 4321;
 .parameter set ?2 "(SELECT id FROM sprints WHERE org = 'acme' AND name = 'Cap 1')"
 .output sprint.tmp
 .read statements/read-sprint.sql
