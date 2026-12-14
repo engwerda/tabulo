@@ -49,7 +49,7 @@ export type ComposerPage = {
   readonly listed: ReadonlyArray<CreatableRepo>
   /** When the listing answered (`Date.now()`), or 0 while it has not. */
   readonly listedAt: number
-  /** Whether the listing answered or failed, so the page can say which repositories it takes. */
+  /** Whether the page can say which repositories the board takes (`listingRead`). */
   readonly listingRead: boolean
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
@@ -139,7 +139,7 @@ export const useComposer = (org: string, board: string) => {
     // again from there, the one place that makes it. Edit takes them back to it, from wherever
     // they went meanwhile, while the board it was made on still shows its column.
     onError: (error, write) => {
-      refuseRepo(queryClient, org, error, write, Date.now())
+      void refuseRepo(queryClient, org, error, write, Date.now())
       const where = { org, board: write.board, column: write.column }
       const edit = () => {
         if (!askComposer(composerOf(org, write))) {

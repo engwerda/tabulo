@@ -418,7 +418,8 @@ the board.
     composer and the palette offer no repository a listing names so, and take the whole listing as
     telling which name or id another repository has. Once the server refuses a new issue as its
     repository has another name now or another repository has its name, the page reads the
-    listing again, and no composer offers that repository under that name until it answers. A title it keeps, which the tab keeps together
+    listing again, and no composer offers that repository under that name until a read sent since
+    answers. A title it keeps, which the tab keeps together
     with its repository, goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
     and the composer asks for one when the title has none, as one typed before composers kept it,
@@ -515,7 +516,8 @@ the board.
     and the repository the title keeps: the one the issue went to, by name and id, or the one the
     member chose in that composer since, whatever the member chose in another. When the board no
     longer takes that repository, or another has its name, the composer asks for one. Edit waits
-    for the organization's repository listing before it says the board takes no new issues. When
+    for the organization's repository listing, while a read of it is on its way, before it says the
+    board takes no new issues. When
     that board no longer shows the column, or is gone, or the server refused the issue because the board hides its
     column, the notice says so and offers no Edit. Sending from the composer, or discarding its
     title, takes the notice away. While a new issue from a composer is on its way, the composer

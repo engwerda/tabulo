@@ -112,6 +112,7 @@ import {
 import { CardPanel, focusCardOrBoard } from "./CardPanel.tsx"
 import { moveToast } from "./card-notices.tsx"
 import { cardPlan } from "./card-plan.ts"
+import { listingRead } from "./composer.ts"
 import { aboutCard, movedNotice, moveFailedNotice } from "./move-notices.ts"
 import {
   BoardNotFound,
@@ -1034,7 +1035,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
           repos: creatable,
           listed: repos.data ?? [],
           listedAt: repos.dataUpdatedAt,
-          listingRead: repos.data !== undefined || repos.isError,
+          listingRead: listingRead(repos),
           sprint,
           allIssues: filters.sprint === ALL_ISSUES,
           pending: queued,

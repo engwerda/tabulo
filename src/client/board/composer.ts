@@ -1,4 +1,4 @@
-import type { QueryClient } from "@tanstack/react-query"
+import type { QueryClient, QueryObserverResult } from "@tanstack/react-query"
 import type { CreateCardResult, Sprint } from "../../shared/api.ts"
 import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
@@ -273,9 +273,8 @@ export type EditOnBoard =
 
 /**
  * What an Edit does on the page as it shows `board` (`EditOnBoard`): Waiting while the board takes
- * no new issues and the organization's repository listing has not answered or failed
- * (`listingRead`), since the page cannot yet say which repositories the board takes, so the page
- * keeps the request until it can.
+ * no new issues and the page cannot yet say which repositories it takes (`listingRead`), so the
+ * page keeps the request until it can.
  */
 export const editOnBoard = (
   asked: ComposerRequest,
@@ -308,7 +307,7 @@ const orgOf = (org: string) => org.toLowerCase()
  * another repository has the name now (409 `repo_replaced`) or the board no longer reads it under
  * that name (409 `off_board`), and reads the organization's repository listing again, which said
  * it had that name: the composers offer it no more until a listing read after the refusal answers
- * (`offeredRepos`). Answers whether it kept one.
+ * (`offeredRepos`). Answers the listing's reads, or undefined when it kept none.
  */
 export const refuseRepo = (
   queryClient: QueryClient,
@@ -316,21 +315,31 @@ export const refuseRepo = (
   error: Error,
   write: Pick<CreateWrite, "repo" | "repoId">,
   at: number,
-) => {
-  if (!refusedWith(error, "repo_replaced") && !refusedWith(error, "off_board")) return false
+): Promise<void> | undefined => {
+  if (!refusedWith(error, "repo_replaced") && !refusedWith(error, "off_board")) return undefined
   const kept = refused.get(orgOf(org)) ?? []
   refused.set(orgOf(org), [...kept, { name: write.repo, repoId: write.repoId, at }])
-  // Every listing of the organization, shown or not, and a read on its way is made again, so the
-  // next answer is of a read sent after the refusal.
-  void queryClient.invalidateQueries({
-    predicate: ({ queryKey }) =>
+  // Every listing of the organization, shown or not, is read again. A read on its way was sent
+  // before the refusal, and is stopped first, since a listing that has no answer yet would take
+  // its answer for the new read's.
+  const listings = {
+    predicate: ({ queryKey }: { readonly queryKey: ReadonlyArray<unknown> }) =>
       queryKey[0] === "org-repos" &&
       typeof queryKey[1] === "string" &&
       orgOf(queryKey[1]) === orgOf(org),
-    refetchType: "all",
-  })
-  return true
+  }
+  const stopped = queryClient.cancelQueries(listings)
+  return stopped.then(() => queryClient.invalidateQueries({ ...listings, refetchType: "all" }))
 }
+
+/**
+ * Whether the organization's repository listing says which repositories the board takes, as the
+ * page reads it now: it answered or failed, and no read of it is on its way, a read in the
+ * background among them, whose answer may take a repository the answer the page has does not.
+ */
+export const listingRead = (
+  listing: Pick<QueryObserverResult<unknown>, "data" | "isError" | "fetchStatus">,
+) => listing.fetchStatus === "idle" && (listing.data !== undefined || listing.isError)
 
 /**
  * The repositories of `creatable` the composers offer: none a new issue was refused for by its

@@ -1,4 +1,4 @@
-import { QueryClient } from "@tanstack/react-query"
+import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
@@ -17,6 +17,7 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
+  listingRead,
   offeredRepos,
   refuseRepo,
   rememberedComposerRepo,
@@ -504,24 +505,41 @@ describe("a repository a new issue was refused for", () => {
   it("is offered by no composer until a listing read since answers, which the refusal asks for", async () => {
     // Round 112: Forgejo gave api's name to the repository 22, and the server refused a new issue
     // of api, 11; the listing kept api as 11, so Edit reopened on it and Add sent 11 again.
-    const queryClient = new QueryClient()
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     const listing = [{ name: "api", repoId: 11 }, WEB]
-    queryClient.setQueryData(["org-repos", "Acme"], listing)
+    const now = [{ name: "api", repoId: 22 }, WEB]
+    // Round 113: the board page's first read of the listing, sent before the refusal, has not
+    // answered: its answer must not stand for the read the refusal asks for.
+    const answer = () => {
+      let resolve: (value: typeof listing) => void = () => {}
+      const promise = new Promise<typeof listing>((settle) => {
+        resolve = settle
+      })
+      return { promise, resolve }
+    }
+    const answers = [answer(), answer()]
+    let reads = 0
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ["org-repos", "Acme"],
+      queryFn: () => answers[reads++]?.promise ?? Promise.reject(new Error("read once more")),
+    })
+    const stop = observer.subscribe(() => {})
     const replaced = new RequestFailed("acme/api is now another repository", 409, "repo_replaced")
     const write = { repo: "api", repoId: 11 }
 
-    expect(
-      refuseRepo(queryClient, "acme", new RequestFailed("down", 503, undefined), write, 100),
-    ).toBe(false)
-    expect(refuseRepo(queryClient, "acme", replaced, write, 100)).toBe(true)
-    expect(queryClient.getQueryState(["org-repos", "Acme"])?.isInvalidated).toBe(true)
+    const down = new RequestFailed("down", 503, undefined)
+    expect(refuseRepo(queryClient, "acme", down, write, 100)).toBeUndefined()
+    const reread = refuseRepo(queryClient, "acme", replaced, write, 100)
+    answers[0]?.resolve(listing)
+    answers[1]?.resolve(now)
+    await reread
+    expect(reads).toBe(2)
+    expect(observer.getCurrentResult().data).toEqual(now)
+    stop()
 
     expect(offeredRepos("Acme", listing, 90)).toEqual([WEB])
     expect(offeredRepos("acme", listing, 100)).toEqual([WEB])
-    expect(offeredRepos("acme", [{ name: "API", repoId: 22 }, WEB], 100)).toEqual([
-      { name: "API", repoId: 22 },
-      WEB,
-    ])
+    expect(offeredRepos("acme", now, 100)).toEqual(now)
     expect(offeredRepos("globex", listing, 90)).toEqual(listing)
     // A listing read after the refusal: whatever it says is the server's.
     expect(offeredRepos("acme", listing, 101)).toEqual(listing)
@@ -532,6 +550,19 @@ describe("a repository a new issue was refused for", () => {
     expect(composerHolds(at, offeredRepos("acme", listing, 90), null, null)).toBeUndefined()
     discardTitle(at)
     queryClient.clear()
+  })
+})
+
+describe("the listing an Edit waits for", () => {
+  it("is read once it answered or failed and no read of it is on its way", () => {
+    // Round 113: a cached answer that offered the board no repository stood while a newer read
+    // was on its way, and Edit said the board takes no issues.
+    const cached = { data: [WEB], isError: false }
+    expect(listingRead({ ...cached, fetchStatus: "fetching" })).toBe(false)
+    expect(listingRead({ ...cached, fetchStatus: "paused" })).toBe(false)
+    expect(listingRead({ ...cached, fetchStatus: "idle" })).toBe(true)
+    expect(listingRead({ data: undefined, isError: true, fetchStatus: "idle" })).toBe(true)
+    expect(listingRead({ data: undefined, isError: false, fetchStatus: "idle" })).toBe(false)
   })
 })
 
