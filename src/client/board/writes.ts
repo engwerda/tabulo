@@ -183,11 +183,12 @@ export type SeenBeside = SeenCard & { readonly key: string }
  * The issues a drop names (`target`) as the newest read of each had them when the member made the
  * drop, which the page keeps while the write is on its way (`project`): a read stored meanwhile may
  * no longer list them, as under settings without their repository, which the server does not ask.
- * One that shows under its key no more is the issue of the repository id the drop names for it and
- * the key's number as the newest read that lists it has it, with the newest plan the page knows,
- * as one under its key has, under the name its repository has now or under no key
- * (`Ahead.byIssue`), as a Retry made after a read or answer said its repository was renamed finds
- * it: the server reads the key's old name, which Forgejo redirects.
+ * One that shows under its key no more, or whose key shows another repository's issue than the
+ * one the drop names, is the issue of the repository id the drop names for it and the key's number
+ * as the newest read that lists it has it, with the newest plan the page knows, as one under its
+ * key has, under the name its repository has now or under no key (`Ahead.byIssue`), or none, as a
+ * Retry made after a read or answer said its repository was renamed finds it: the server reads the
+ * key's old name, which Forgejo redirects.
  */
 const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenBeside> => {
   if (target._tag !== "Between") return []
@@ -198,11 +199,14 @@ const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray
   return named.flatMap(([key, repoId]) => {
     if (key === null) return []
     const number = Number(key.slice(key.lastIndexOf("#") + 1))
+    const keyed = ahead.read.get(key)
     const seen =
-      ahead.read.get(key) ??
-      [...ahead.byIssue.values()].find(
-        ({ data }) => isAnswered(data) && data.repoId === repoId && data.number === number,
-      )
+      keyed !== undefined &&
+      (repoId === undefined || !isAnswered(keyed.data) || keyed.data.repoId === repoId)
+        ? keyed
+        : [...ahead.byIssue.values()].find(
+            ({ data }) => isAnswered(data) && data.repoId === repoId && data.number === number,
+          )
     return seen === undefined ? [] : [{ ...seen, key }]
   })
 }

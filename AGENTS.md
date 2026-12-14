@@ -211,7 +211,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   write keeps each neighbour under the key it names (`SeenBeside`), found by its repository id and
   number among the newest listings, with its newest plan, whatever key they show under
   (`Ahead.byIssue`, `sightsAhead`), when it shows
-  under the key no more, as a Retry after a rename (`besideAs`).
+  under the key no more, as a Retry after a rename, or another repository's issue shows there
+  (`besideAs`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry
   beside a new issue whose creation failed, which fails unsent as its request is built, since a
   request names every neighbour's repository id (`namedBetween`, `NeighbourUnknown`). A move names where

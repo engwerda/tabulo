@@ -43,6 +43,7 @@ import {
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
+  retryMove,
   sentCreate,
   sentEstimate,
   sentMove,
@@ -1275,6 +1276,77 @@ describe("a confirmed card move or new issue", () => {
 
     expect(columnsWith(moveNow())).toEqual(["1 done", "2 Status/Blocked"])
     expect(columnsWith(made)).toEqual(["1 done", "2 Status/Blocked"])
+  })
+
+  it("keeps a Retry beside the issue it names, not another repository's that had its key when it was made", async () => {
+    // Round 151: the member moves web#2 into Todo below api#1, of repository api, and the server
+    // refuses it. A read lists another repository's #1 under api#1, as once it took the name, and
+    // the member retries. A newer read lists api's #1 there again, so the Retry goes below it, as
+    // one made now does.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const ours = issue(1, "a1")
+    const theirs = { ...issue(1, "a5"), repoId: testRepoId("next"), title: "Another repository's" }
+    const web = {
+      ...issue(2, "a2"),
+      key: "acme/web#2",
+      repo: "web",
+      repoId: testRepoId("web"),
+      column: BLOCKED.key,
+      labels: [BLOCKED.label],
+    }
+    const read = (first: BoardCard) => ({
+      ...boardOf([first, web]),
+      board: { ...SAVED, repos: ["api", "web"] },
+      readRepos: [
+        { repo: "api", repoId: first.repoId },
+        { repo: "web", repoId: testRepoId("web") },
+      ],
+    })
+    const key = boardQueryKey("acme", "default")
+    queryClient.setQueryData(key, await sentRead(async () => read(ours)))
+    const cardMove: CardMove = {
+      key: "acme/web#2",
+      toColumn: "todo",
+      target: {
+        _tag: "Between",
+        afterKey: "acme/api#1",
+        afterRepoId: testRepoId("api"),
+        beforeKey: null,
+      },
+    }
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("default")
+    const move = shown === undefined ? undefined : boardMove(shown, cardMove)
+    if (move === undefined) throw new Error("no card acme/web#2")
+    const made = madeMove(move, {
+      ahead: writesAhead(queryClient, "acme"),
+      origin: "board",
+      madeAt: "2026-11-09T12:00:00Z",
+    })
+    const refused = new RequestFailed("The board changed", 409, "board_changed")
+    const retryNow = () =>
+      madeMove(retryMove(made, refused, new Map()), {
+        ahead: writesAhead(queryClient, "acme"),
+        origin: "retry",
+        madeAt: "2026-11-09T12:01:00Z",
+      })
+    const webWith = (retry: MoveWrite) => {
+      const card = project(orgReads(queryClient, "acme"), { ...NO_WRITES, pending: [retry] })
+        .boards.get("default")
+        ?.cards.find(({ key }) => key === "acme/web#2")
+      return { column: card?.column, rank: card?.plan?.rank }
+    }
+    queryClient.setQueryData(key, await sentRead(async () => read(theirs)))
+    const retried = retryNow()
+    expect(webWith(retried)).toEqual({ column: BLOCKED.key, rank: "a2" })
+
+    queryClient.setQueryData(key, await sentRead(async () => read(ours)))
+
+    const fresh = webWith(retryNow())
+    expect(fresh.column).toBe("todo")
+    expect(webWith(retried)).toEqual(fresh)
   })
 
   it("counts a comment on each listing the session keeps of the issue", async () => {
