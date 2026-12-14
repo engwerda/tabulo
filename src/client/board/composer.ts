@@ -1,6 +1,6 @@
 import { type QueryClient, type QueryObserverResult, replaceEqualDeep } from "@tanstack/react-query"
 import type { CreateCardResult, OrgRepo, Sprint } from "../../shared/api.ts"
-import { keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
+import { failedRequestAs, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
 import { type CreatableRepo, composerRepo, creatableRepos, type ShownBoard } from "./board-view.ts"
@@ -553,12 +553,17 @@ export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now:
   if (orderSaved) {
     return "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created."
   }
+  // Another repository than the one chosen, whatever its name, is told first: its name alone may
+  // read as the chosen one's new name.
   const repo = card.key.slice(0, card.key.lastIndexOf("#"))
-  if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
-    return `It is in ${repo}, the repository's new name, which this board does not show.`
-  }
+  const named = repo === `${write.org}/${write.repo}`.toLowerCase()
   if (card.repoId !== write.repoId) {
-    return `It is in the repository that took the name ${write.repo} meanwhile, not the one you chose, so it has no place in the plan.`
+    return named
+      ? `It is in the repository that took the name ${write.repo} meanwhile, not the one you chose, so it has no place in the plan.`
+      : `It is in ${repo}, another repository than the one you chose, so it has no place in the plan.`
+  }
+  if (!named) {
+    return `It is in ${repo}, the repository's new name, which this board does not show.`
   }
   return write.sprint === null
     ? "Its place at the top of the column was not saved, so it may show lower down."
@@ -573,8 +578,12 @@ export type CreateFailedNotice = {
   readonly action?: { readonly label: string; readonly run: () => void }
 }
 
+/**
+ * Whether the server refused the new issue with `code`: below 500 alone (`failedRequestAs`), since
+ * a gateway may answer any status and body after Forgejo created it.
+ */
 const refusedWith = (error: Error, code: string) =>
-  error instanceof RequestFailed && error.code === code
+  error instanceof RequestFailed && failedRequestAs(error) === "notSaved" && error.code === code
 
 /**
  * What the board says when a new issue was not created. Its title stays in its composer, the one

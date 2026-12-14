@@ -553,6 +553,26 @@ describe("a repository a new issue was refused for", () => {
     discardTitle(at)
     queryClient.clear()
   })
+  it("is not kept, nor told as a refusal, when a gateway answers a refusal's code with 500 or above", () => {
+    // Round 116: a 503 that named repo_replaced after Forgejo created the issue withheld api, whose
+    // name nothing took, and the notice said the board had changed.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const listing = [{ name: "api", repoId: 11 }, WEB]
+    const write = { repo: "api", repoId: 11 }
+    const edit = { _tag: "Edit", run: () => {} } as const
+
+    for (const code of ["repo_replaced", "off_board"]) {
+      const gateway = new RequestFailed("acme/api is now another repository", 503, code)
+      expect(refuseRepo(queryClient, "initech", gateway, write, 100)).toBeUndefined()
+      expect(createFailedNotice(gateway, failedCreate, edit)).toEqual({
+        tone: "error",
+        title: "Could not create the issue",
+        detail: "acme/api is now another repository. “Fix the login” was not created.",
+        action: { label: "Edit", run: edit.run },
+      })
+    }
+    expect(offeredRepos("initech", listing, 90)).toEqual(listing)
+  })
 })
 
 describe("the repositories a board takes new issues of", () => {
@@ -787,9 +807,15 @@ describe("a created issue's notice", () => {
     expect(createdDetail(created("acme/web#12", false), failedCreate, NO_SPRINT)).toBe(
       "Its place at the top of the column was not saved, so it may show lower down.",
     )
-    expect(createdDetail(created("acme/site#12", false), failedCreate, NO_SPRINT)).toBe(
-      "It is in acme/site, the repository's new name, which this board does not show.",
-    )
+    // A rename keeps the repository's id.
+    const renamed = created("acme/site#12", false)
+    expect(
+      createdDetail(
+        { ...renamed, card: { ...renamed.card, repoId: failedCreate.repoId } },
+        failedCreate,
+        NO_SPRINT,
+      ),
+    ).toBe("It is in acme/site, the repository's new name, which this board does not show.")
   })
 
   it("says the issue went to the repository that took the name when Forgejo created it there", () => {
@@ -799,6 +825,18 @@ describe("a created issue's notice", () => {
       createdDetail({ ...there, card: { ...there.card, repoId: 99 } }, failedCreate, NO_SPRINT),
     ).toBe(
       "It is in the repository that took the name web meanwhile, not the one you chose, so it has no place in the plan.",
+    )
+    // Round 116: web was renamed to site and another repository took site before Forgejo followed
+    // the rename; the notice called site web's new name.
+    const elsewhere = created("acme/site#12", false)
+    expect(
+      createdDetail(
+        { ...elsewhere, card: { ...elsewhere.card, repoId: 99 } },
+        failedCreate,
+        NO_SPRINT,
+      ),
+    ).toBe(
+      "It is in acme/site, another repository than the one you chose, so it has no place in the plan.",
     )
   })
 

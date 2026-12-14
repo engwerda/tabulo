@@ -396,7 +396,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`takenFrom`). The organization's listing comes whole, as Forgejo paged it; the composer and
   the palette offer only the repositories it names once (`onceListed` in
   `src/client/issue/repo-ids.ts`), and judge names and ids by all of it. A new issue refused as
-  `repo_replaced` or `off_board` stops the listing's reads on their way and reads it again, and the
+  `repo_replaced` or `off_board`, below 500 (`failedRequestAs`), as its notice tells only such a
+  refusal, stops the listing's reads on their way and reads it again, and the
   board takes no new issue of that repository by its name and id until a listing read sent since
   answers (`refuseRepo`, `offeredRepos`), in every control that adds one and in the composer
   (`newIssueRepos`, BoardPage's `canCreate`). The refusal and each listing answer are dated on the

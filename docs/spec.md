@@ -849,8 +849,9 @@ server makes every check, and reads the column's top, before Forgejo creates the
    show, and the issue gets no plan, with `orderSaved: false`; the page puts a card of another
    organization on none of its boards and plans, as for a card edit. An issue Forgejo answers in
    another repository than `repoId`, one that took the name in that moment, gets no plan either;
-   the answer's card names it under that repository's id, and the notice says it went to the
-   repository that took the name.
+   the answer's card names it under that repository's id, and the notice says it went to another
+   repository than the one chosen, the one that took the name when the answer names it so, before
+   it says what any rename would.
 6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
    When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. With `sprint`, the
