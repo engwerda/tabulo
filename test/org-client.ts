@@ -61,6 +61,7 @@ import {
   type ShownCard,
   shownSprint,
 } from "../src/client/board/board-view.ts"
+import { keepListingReads } from "../src/client/board/composer.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
@@ -254,6 +255,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
+  keepListingReads(queryClient)
   keepReplacedReads(queryClient)
   keepNewestPlans(queryClient)
   keepNameOwners(queryClient)

@@ -129,7 +129,7 @@ type KeptReplaced = {
    * Each repository, by its id and the name a panel read named it by (`takenNameKey`), whose name
    * that read answered that another repository took, with when the last such answer came:
    * whatever the issue's number, the server answers `Replaced` once the repository read by that
-   * name is another one.
+   * name is another one. A write the server refused so keeps it alike (`sentAbout`).
    */
   readonly names: ReadonlyMap<string, number>
 }
@@ -204,6 +204,38 @@ export const replacedReadsOf = (queryClient: QueryClient) =>
  */
 export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId: number) =>
   replacedReadsOf(queryClient).names.has(takenNameKey(fullName, repoId))
+
+/** What a write's request names an issue's repository by: its organization, name, and id. */
+type NamedRepo = { readonly org: string; readonly repo: string; readonly repoId: number }
+
+/**
+ * Sends a write with `send`, of an issue of the repository `named` names, and when the server
+ * refuses it as another repository has that name now (409 `issue_replaced` or `repo_replaced`),
+ * keeps the name and id as a panel read's `Replaced` answer does (`keepReplacedReads`), dated as
+ * the refusal came, so a Forgejo address by that name links nothing until a panel read under that
+ * name and id, sent after, answers an issue (`nameReplaced`). Another status keeps nothing,
+ * whatever its code: a gateway may answer any body.
+ */
+export const sentAbout = async <A>(
+  queryClient: QueryClient,
+  named: NamedRepo,
+  send: () => Promise<A>,
+): Promise<A> => {
+  try {
+    return await send()
+  } catch (error) {
+    const replaced =
+      error instanceof RequestFailed &&
+      error.status === 409 &&
+      (error.code === "issue_replaced" || error.code === "repo_replaced")
+    if (replaced) {
+      const kept = replacedReadsOf(queryClient)
+      const name = takenNameKey(`${named.org}/${named.repo}`, named.repoId)
+      replacedReads.set(queryClient, { ...kept, names: withEntry(kept.names, name, readClock()) })
+    }
+    throw error
+  }
+}
 
 const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: QueriedIssue) =>
   replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))?.answer

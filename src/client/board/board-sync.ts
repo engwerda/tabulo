@@ -55,6 +55,7 @@ import {
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
+import { sentAbout } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -1209,6 +1210,19 @@ const sendTo = async <A>(
   }
 }
 
+/**
+ * Sends `request`, a write of an issue it names by its repository's organization, name, and id,
+ * keeping a refusal that another repository has the name now (`sentAbout`).
+ */
+const sendNamed = <
+  R extends { readonly org: string; readonly repo: string; readonly repoId: number },
+  A,
+>(
+  queryClient: QueryClient,
+  request: R,
+  send: (request: R) => Promise<A>,
+) => sentAbout(queryClient, request, () => send(request))
+
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
@@ -1457,7 +1471,7 @@ export const moveWrites = (
     if (refused !== undefined) throw refused
     const request = sentMove(write, queue.created)
     try {
-      const answer = await sendTo(queryClient, write, () => send(request))
+      const answer = await sendTo(queryClient, write, () => sendNamed(queryClient, request, send))
       return keepAnswerTime(answer, { ...answer, request })
     } catch (error) {
       // Forgejo changed the issue under the name the move sent, or may have, which a read since may
@@ -1516,7 +1530,7 @@ export const placeWrites = (
       async () => {
         const request = sentPlacement(write, queue)
         try {
-          return await sendTo(queryClient, write, () => send(request))
+          return await sendTo(queryClient, write, () => sendNamed(queryClient, request, send))
         } catch (error) {
           if (failedRequestAs(error) === "unknown") {
             keepUnsettled(queryClient, { ...write, sent: request.from })
@@ -1555,7 +1569,7 @@ export const pointsWrites = (
       org,
       reads,
       (card) => sameIssue(card, write),
-      () => send(sentEstimate(write)),
+      () => sendNamed(queryClient, sentEstimate(write), send),
     )
   },
 })
@@ -1585,7 +1599,7 @@ export const epicWrites = (
       org,
       reads,
       (card) => sameIssue(card, write),
-      () => send(sentEpic(write)),
+      () => sendNamed(queryClient, sentEpic(write), send),
     )
   },
 })
@@ -1782,5 +1796,6 @@ export const createWrites = (
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
   ...KEPT_WRITES,
-  mutationFn: (write: CreateWrite) => sendTo(queryClient, write, () => send(sentCreate(write))),
+  mutationFn: (write: CreateWrite) =>
+    sendTo(queryClient, write, () => sendNamed(queryClient, sentCreate(write), send)),
 })

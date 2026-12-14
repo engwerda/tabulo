@@ -10,6 +10,7 @@ import {
   panelQuery,
   panelRead,
   readAsReplaced,
+  sentAbout,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
 import { forgejoPage, forgejoUrl, takenAmong } from "../src/client/issue/preview.ts"
@@ -397,6 +398,37 @@ describe("an issue's Forgejo address", () => {
     expect(forgejoUrl(queryClient, tree)).toBe("https://forgejo.example/acme/api/src/branch/main")
     // api#1's own pulls read still answers `Replaced` until a read of it answers the issue.
     expect(forgejoUrl(queryClient, first)).toBeNull()
+  })
+
+  it("is none once the server refused a write under the name as another repository's, until a read since answers", async () => {
+    // Round 117: a new issue refused as `repo_replaced` left the card linking to the issue of the
+    // repository that took its name, while no read of the board or the issue came.
+    const queryClient = sessionClient()
+    const named = { org: "acme", repo: "web", repoId: 12 }
+    const refused = (status: number, code: string) => () =>
+      Promise.reject(new RequestFailed("acme/web is now another repository", status, code))
+
+    // A gateway may answer any status with any code: only the server's 409 says so.
+    for (const code of ["repo_replaced", "issue_replaced"]) {
+      await expect(sentAbout(queryClient, named, refused(503, code))).rejects.toThrow()
+    }
+    await expect(sentAbout(queryClient, named, refused(409, "off_board"))).rejects.toThrow()
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
+
+    await expect(sentAbout(queryClient, named, refused(409, "issue_replaced"))).rejects.toThrow()
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+    expect(forgejoUrl(queryClient, issue("acme/frontend", 12, 9))).toBe(
+      "https://forgejo.example/acme/frontend/issues/9",
+    )
+
+    // The name moved back: a panel read sent since answers the repository's issue under it.
+    await queryClient.fetchQuery({
+      ...panelQuery(queryClient, "issue-detail", web, () => Promise.resolve(detail(web.key, []))),
+      staleTime: 0,
+    })
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
+    expect(await sentAbout(queryClient, named, () => Promise.resolve("saved"))).toBe("saved")
   })
 
   it("is none while the page lists another repository's issue under the name, whatever the case", () => {

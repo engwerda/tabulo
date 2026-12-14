@@ -26,6 +26,7 @@ import {
   panelMountKey,
   panelQuery,
   type Replaced,
+  sentAbout,
   storeDetailComment,
 } from "./panel-issue.ts"
 import {
@@ -227,7 +228,8 @@ const CommentBox = ({
   // shows by then.
   const comment = useMutation({
     mutationKey: [...boardWriteKey(issue.owner), "comment"],
-    mutationFn: addComment,
+    mutationFn: (request: AddCommentRequest) =>
+      sentAbout(queryClient, request, () => addComment(request)),
     onMutate: () => {
       if (!navigator.onLine) {
         toast({

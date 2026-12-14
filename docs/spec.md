@@ -80,7 +80,10 @@ browser; a tab whose session changes to another user reloads.
 - **Forgejo links.** A Forgejo address names its repository by name, which another repository may
   take once the first is renamed. A page knows another repository took an issue's name once an
   issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
-  since the server answers so when its read of the repository by that name answers another one:
+  or the server refused a write of an issue of the repository under that name as 409
+  `issue_replaced` or `repo_replaced` (never another status, whatever its code, which a gateway
+  may answer), since the server answers so when its read of the repository by that name answers
+  another one:
   this holds for the session, for the issue read until a read answers it, and for the name until a
   panel's read of any issue of the repository under it answers that issue. Only a read sent after
   that answer came counts: one sent before, as a description that took long to render, read the
@@ -594,6 +597,10 @@ the board.
     and the member's earlier writes leave it; otherwise, as once a newer read shows that someone
     moved or closed the card since, the card stays where it is until the server answers, which
     refuses the move, and so does a drop beside the card that rests on it.
+    A new issue whose answer was lost, offline or of 500 and above, whatever its code, may have
+    been created: its notice says it could not be confirmed and that the member should check the
+    board before adding it again, quotes no message, since a gateway can send any code and text,
+    and offers Edit as below. The boards read themselves again once no write is on its way.
     A new issue that was not created keeps its title in the composer of the column and board it was
     made in, the one place that sends it again; another board's composer does not show it. Its
     notice never offers a Retry of its own: it offers Edit, which takes the member back to that
@@ -956,8 +963,9 @@ server makes every check, and reads the column's top, before Forgejo creates the
    show, and the issue gets no plan, with `orderSaved: false`; the page puts a card of another
    organization on none of its boards and plans, as for a card edit. An issue Forgejo answers in
    another repository than `repoId`, one that took the name in that moment, gets no plan either;
-   the answer's card names it under that repository's id, and the notice says it went to the
-   repository that took the name.
+   the answer's card names it under that repository's id, and the notice says it went to another
+   repository than the one chosen, the one that took the name when the answer names it so, before
+   it says what any rename would.
 6. Gives the new issue a plan ranked directly before that card, so it shows first in its column.
    When the column has no planned card, or the issue landed in another column, it ranks after
    every other plan, which shows it first in a column without planned cards. With `sprint`, the

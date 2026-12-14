@@ -25,7 +25,7 @@ import {
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
-import { panelMountKey } from "../issue/panel-issue.ts"
+import { panelMountKey, sentAbout } from "../issue/panel-issue.ts"
 import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { ShortcutsDialog, usePageShortcuts } from "../palette/ShortcutsDialog.tsx"
 import { usePageCommands } from "../palette/use-palette-groups.ts"
@@ -635,7 +635,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
 
   const update = useMutation({
     mutationKey: [...writeKey, "update"],
-    mutationFn: ({ run }: CardUpdate) => run(),
+    mutationFn: ({ run, issue }: CardUpdate) =>
+      sentAbout(queryClient, { org, repo: issue.repo, repoId: issue.repoId }, run),
     onSuccess: (answer, { done, issue, undo }) => {
       const { card } = answer
       // Every board and plan shows an issue as its newest read has it, so the answer goes on all.
@@ -696,7 +697,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const creatable = data === undefined ? [] : newIssueRepos(org, data, repos)
+  const creatable = data === undefined ? [] : newIssueRepos(org, data, repos.data)
   const canCreate = data?.viewerCanArrange === true && creatable.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows

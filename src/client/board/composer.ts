@@ -1,6 +1,6 @@
-import type { QueryClient, QueryObserverResult } from "@tanstack/react-query"
+import { type QueryClient, type QueryObserverResult, replaceEqualDeep } from "@tanstack/react-query"
 import type { CreateCardResult, OrgRepo, Sprint } from "../../shared/api.ts"
-import { RequestFailed } from "../api.ts"
+import { failedRequestAs, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
 import { type CreatableRepo, composerRepo, creatableRepos, type ShownBoard } from "./board-view.ts"
@@ -294,7 +294,7 @@ export const editOnBoard = (
   return { _tag: "Open", column: asked.column }
 }
 
-/** A repository a new issue was refused for, and when (`Date.now()`) the refusal came. */
+/** A repository a new issue was refused for, and when the refusal came (`readClock`). */
 type RefusedRepo = CreatableRepo & { readonly at: number }
 
 /** The repositories new issues were refused for this session, by organization (`refuseRepo`). */
@@ -305,9 +305,10 @@ const orgOf = (org: string) => org.toLowerCase()
 /**
  * Keeps the repository of `write`, by name and id, once the server refused its new issue as
  * another repository has the name now (409 `repo_replaced`) or the board no longer reads it under
- * that name (409 `off_board`), and reads the organization's repository listing again, which said
- * it had that name: the composers offer it no more until a listing read after the refusal answers
- * (`offeredRepos`). Answers the listing's reads, or undefined when it kept none.
+ * that name (409 `off_board`), at `at` on the clock that dates reads (`readClock`), and reads the
+ * organization's repository listing again, which said it had that name: the board takes no new
+ * issue of it until a listing read sent after the refusal answers (`offeredRepos`). Answers the
+ * listing's reads, or undefined when it kept none.
  */
 export const refuseRepo = (
   queryClient: QueryClient,
@@ -340,8 +341,35 @@ export const refuseRepo = (
 export const newIssueRepos = (
   org: string,
   board: Pick<ShownBoard, "board" | "failedRepos">,
-  listing: Pick<QueryObserverResult<ReadonlyArray<OrgRepo>>, "data" | "dataUpdatedAt">,
-) => offeredRepos(org, creatableRepos(board, listing.data), listing.dataUpdatedAt)
+  listing: ReadonlyArray<OrgRepo> | undefined,
+) =>
+  offeredRepos(
+    org,
+    creatableRepos(board, listing),
+    listing === undefined ? 0 : (readTimesOf(listing)?.sentAt ?? 0),
+  )
+
+/**
+ * Dates each answer of an organization's repository listing by when its read was sent
+ * (`fetchOrgRepos`, `readTimesOf`), also an answer equal to the one before, which the cache keeps
+ * in its place: it is now the newer read's, so a read sent after a refusal answers it whatever the
+ * listing says (`newIssueRepos`).
+ */
+export const keepListingReads = (queryClient: QueryClient) =>
+  queryClient.setQueryDefaults(["org-repos"], {
+    structuralSharing: (previous: unknown, next: unknown) => {
+      const shared = replaceEqualDeep(previous, next)
+      if (
+        typeof next === "object" &&
+        next !== null &&
+        typeof shared === "object" &&
+        shared !== null
+      ) {
+        keepReadTimes(next, shared)
+      }
+      return shared
+    },
+  })
 
 /**
  * Whether the organization's repository listing says which repositories the board takes, as the
@@ -354,8 +382,8 @@ export const listingRead = (
 
 /**
  * The repositories of `creatable` the composers offer: none a new issue was refused for by its
- * name and id, whatever the case, while the listing `creatable` comes from answered no later than
- * the refusal (`listedAt`, when it answered, 0 for none).
+ * name and id, whatever the case, while the read of the listing `creatable` comes from was sent
+ * before the refusal came (`listedAt`, on the clock that dates reads, 0 for none).
  */
 export const offeredRepos = (
   org: string,
@@ -525,12 +553,17 @@ export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now:
   if (orderSaved) {
     return "It is in the backlog, since the sprint ended, was deleted, or filled up before it was created."
   }
+  // Another repository than the one chosen, whatever its name, is told first: its name alone may
+  // read as the chosen one's new name.
   const repo = card.key.slice(0, card.key.lastIndexOf("#"))
-  if (repo !== `${write.org}/${write.repo}`.toLowerCase()) {
-    return `It is in ${repo}, the repository's new name, which this board does not show.`
-  }
+  const named = repo === `${write.org}/${write.repo}`.toLowerCase()
   if (card.repoId !== write.repoId) {
-    return `It is in the repository that took the name ${write.repo} meanwhile, not the one you chose, so it has no place in the plan.`
+    return named
+      ? `It is in the repository that took the name ${write.repo} meanwhile, not the one you chose, so it has no place in the plan.`
+      : `It is in ${repo}, another repository than the one you chose, so it has no place in the plan.`
+  }
+  if (!named) {
+    return `It is in ${repo}, the repository's new name, which this board does not show.`
   }
   return write.sprint === null
     ? "Its place at the top of the column was not saved, so it may show lower down."
@@ -545,13 +578,17 @@ export type CreateFailedNotice = {
   readonly action?: { readonly label: string; readonly run: () => void }
 }
 
+/**
+ * Whether the server refused the new issue with `code`: below 500 alone (`failedRequestAs`), since
+ * a gateway may answer any status and body after Forgejo created it.
+ */
 const refusedWith = (error: Error, code: string) =>
-  error instanceof RequestFailed && error.code === code
+  error instanceof RequestFailed && failedRequestAs(error) === "notSaved" && error.code === code
 
 /**
- * What the board says when a new issue was not created. Its title stays in its composer, the one
- * place the member makes it again from, which Edit opens (`after`); the notice itself never
- * creates.
+ * What the board says when a new issue was not created, or may not have been, as its answer was
+ * lost. Its title stays in its composer, the one place the member makes it again from, which Edit
+ * opens (`after`); the notice itself never creates.
  */
 export const createFailedNotice = (
   error: Error,
@@ -559,6 +596,24 @@ export const createFailedNotice = (
   after: AfterCreateFailure,
 ): CreateFailedNotice => {
   const edit = after._tag === "Edit" ? { action: { label: "Edit", run: after.run } } : {}
+  const gone =
+    after._tag === "ColumnGone"
+      ? ` The board no longer shows the ${after.column} column.`
+      : after._tag === "BoardGone"
+        ? " The board it was made on is gone."
+        : ""
+  // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them: Forgejo may
+  // have created the issue, so the notice says it could not be confirmed, and quotes nothing, since
+  // a gateway can send any code and text. The boards read themselves again once no write is on its
+  // way, which shows the issue if it was created.
+  if (failedRequestAs(error) === "unknown") {
+    return {
+      tone: "warning",
+      title: "Could not confirm the new issue",
+      detail: `“${title}” may have been created, so check the board before you add it again.${gone}`,
+      ...edit,
+    }
+  }
   // A settings save took the issue's repository or column off the board after the member made it,
   // or the repository was renamed, or another took its name, which the message names. Edit then
   // reopens the composer, which asks for another repository once the board no longer takes it.
@@ -588,12 +643,6 @@ export const createFailedNotice = (
       detail: `“${title}” was not created. The board reads itself again to show its columns as they are now.`,
     }
   }
-  const gone =
-    after._tag === "ColumnGone"
-      ? ` The board no longer shows the ${after.column} column.`
-      : after._tag === "BoardGone"
-        ? " The board it was made on is gone."
-        : ""
   return {
     tone: "error",
     title: "Could not create the issue",

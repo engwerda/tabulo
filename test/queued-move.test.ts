@@ -36,6 +36,7 @@ import {
   sendingFrom,
   undoMove,
 } from "../src/client/board/writes.ts"
+import { forgejoUrl } from "../src/client/issue/preview.ts"
 import {
   planLists,
   planQueryKey,
@@ -6594,6 +6595,30 @@ describe("a new issue made before another repository took its repository's name"
     ])
     expect(forgejo.repo("acme", "api").issues).toEqual([])
     expect(forgejo.repo("acme", "legacy").issues.map((each) => each.number)).toEqual([3])
+  })
+
+  it("links nothing to Forgejo under the name the server refused it for, as another repository has it", async () => {
+    // Round 117: the refusal left api#3's card linking to acme/api/issues/3, the issue of the
+    // repository that took the name, while the board was not read again.
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo("next", DOCS, [issue("next", 3)]),
+    ])
+    const { cards } = await client.readBoard("default")
+    const card = cards.find((each) => each.key === "acme/api#3")
+    if (card === undefined) throw new Error("api#3 is on the board")
+    const link = () => forgejoUrl(client.queryClient, { ...card, owner: "acme" })
+    expect(link()).toBe(card.url)
+    client.create("default", { repo: "api", title: "Made on api", column: "todo" })
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+
+    expect(await client.step()).toMatchObject({ reason: { status: 409, code: "repo_replaced" } })
+    expect(link()).toBeNull()
+    // The repository keeps its links under its new name.
+    expect(
+      forgejoUrl(client.queryClient, { ...card, owner: "acme", repo: "legacy" }),
+    ).not.toBeNull()
   })
 })
 
