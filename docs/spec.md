@@ -199,8 +199,9 @@ not the pull requests that reference it, and links to Forgejo for its files, rev
 and checks. Tabulo reads no branch, review state, or checks.
 
 Opening a preview marks nothing read. When the notifications section lists an unread
-notification about the issue, the preview offers **Mark read**, which marks it read in Forgejo
-and drops it from the dashboard. A preview a row opened keeps its issue by the row's repository id
+notification about the issue, its own page's or a page under it, as a pull request's files, the
+preview offers **Mark read**, which marks it read in Forgejo and drops it from the dashboard; a
+notification about a page under the issue's opens Forgejo rather than a preview itself. A preview a row opened keeps its issue by the row's repository id
 and number, so once a refresh lists the issue only under its repository's new name, the preview
 shows it and its notification under that name, as it was: a comment on its way, Mark read's
 confirmation, and focus stay, on every page's issue panel and the board's. A link, which names no row, shows the first issue

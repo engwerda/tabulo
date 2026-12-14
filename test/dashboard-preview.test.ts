@@ -481,6 +481,40 @@ describe("findPreview", () => {
     expect(preview?.notification).toBe(about)
   })
 
+  it("attaches a notification about a page under the item's, which opens no preview itself", () => {
+    const pull = item("acme/web", 9, { kind: "pull" })
+    const files = notification(
+      59,
+      "Pull",
+      "acme/web",
+      "https://forgejo.example/acme/web/pulls/9/files",
+    )
+    const commit = notification(
+      60,
+      "Commit",
+      "acme/web",
+      "https://forgejo.example/acme/web/pulls/9",
+    )
+    const elsewhere = notification(
+      61,
+      "Pull",
+      "acme/api",
+      "https://forgejo.example/acme/api/pulls/9/files",
+    )
+    const data = dashboard({
+      assigned: loaded([pull]),
+      notifications: loaded([commit, elsewhere, files]),
+    })
+
+    const preview = findPreview(data, "acme/web#9", pull.repoId)
+
+    expect(preview?.item).toBe(pull)
+    expect(preview?.notification).toBe(files)
+    expect(notificationState(preview?.notification ?? null, null)).toBe("unread")
+    expect(notificationRef(files)).toBeNull()
+    expect(findPreview(dashboard({ notifications: loaded([files]) }), "acme/web#9")).toBeUndefined()
+  })
+
   it.each([
     ["Issue", "issue", "https://forgejo.example/acme/web/issues/9"],
     ["Pull", "pull", "https://forgejo.example/acme/web/pulls/9"],

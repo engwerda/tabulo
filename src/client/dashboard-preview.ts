@@ -106,10 +106,22 @@ const loadedItems = (data: Dashboard) =>
     return section._tag === "Loaded" ? section.items : []
   })
 
+const loadedNotifications = (data: Dashboard) =>
+  data.notifications._tag === "Loaded" ? data.notifications.items : []
+
 const notificationTargets = (data: Dashboard) =>
-  (data.notifications._tag === "Loaded" ? data.notifications.items : []).flatMap(
-    (notification) => notificationTarget(notification) ?? [],
-  )
+  loadedNotifications(data).flatMap((notification) => notificationTarget(notification) ?? [])
+
+/**
+ * Whether `notification` is about the issue or pull request `number` of the repository `repoId`:
+ * its address opens that one's page or a page under it, as a pull request's files, whether or not
+ * the notification opens a preview itself (`notificationTarget`), so a preview of the issue offers
+ * Mark read for it.
+ */
+const isAbout = (notification: NotificationItem, repoId: number, number: number) =>
+  PREVIEWABLE[notification.subjectType] !== undefined &&
+  notification.repoId === repoId &&
+  issueNumberIn(notification.url, notification.repo) === number
 
 /**
  * The ids of the repositories the dashboard lists items and notifications of under `repo`, an
@@ -134,10 +146,11 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
   const wanted = ref.toLowerCase()
   const ofRepo = (candidate: number) => repoId === undefined || candidate === repoId
   const items = loadedItems(data)
+  const notifications = loadedNotifications(data)
   const targets = notificationTargets(data)
   const fromItem = (item: DashboardItem): Preview => {
-    const about = targets.find(
-      ({ notification, number }) => notification.repoId === item.repoId && number === item.number,
+    const about = notifications.find((notification) =>
+      isAbout(notification, item.repoId, item.number),
     )
     return {
       ref: itemRef(item),
@@ -148,7 +161,7 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
         closed: item.state === "closed",
       }),
       item,
-      notification: about?.notification ?? null,
+      notification: about ?? null,
     }
   }
   const fromNotification = ({ notification, number, kind, ref }: NotificationTarget): Preview => ({

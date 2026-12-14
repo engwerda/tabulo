@@ -552,7 +552,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   what `?item=` names in the loaded sections, in page order (`SECTION_ORDER`, which the page's
   columns take too), of that repository id when the entry has one, under
   any name by that id and number when no section lists it under the address's name, and
-  its item and notification by that issue's repository id and number, `notificationRef` decides
+  its item and notification by that issue's repository id and number (a notification about its
+  own page or a page under it, `isAbout`, so Mark read applies), `notificationRef` decides
   which notifications open a preview, `notificationPage` the page a notification's row links,
   `notificationState` says
   whether Mark read applies, and `homeSections` which section shows an item in full, by its
