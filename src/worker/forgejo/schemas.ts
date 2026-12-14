@@ -33,7 +33,11 @@ export const ForgejoNotification = Schema.Struct({
     type: Schema.String,
     html_url: Schema.String,
   }),
-  repository: Schema.Struct({ id: Schema.Number, full_name: Schema.String }),
+  repository: Schema.Struct({
+    id: Schema.Number,
+    full_name: Schema.String,
+    html_url: Schema.String,
+  }),
   updated_at: Schema.String,
 })
 export type ForgejoNotification = typeof ForgejoNotification.Type

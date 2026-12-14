@@ -773,6 +773,7 @@ describe("byUrgency", () => {
       repo: "api",
       fullName: "acme/api",
       repoId: testRepoId("api"),
+      number: null,
       title: `${kind} ${ageDays}`,
       url: "",
       detail: "",

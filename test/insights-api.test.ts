@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers"
+import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import type { Activity, Insights } from "../src/shared/api.ts"
+import { attentionPage } from "../src/client/insights/summary.ts"
+import { type Activity, Insights } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
   createFakeForgejo,
@@ -124,7 +126,10 @@ const withStaleApi = (org: FakeOrg): FakeOrg => {
 
 const setup = async (overrides: Parameters<typeof createFakeForgejo>[0] = {}) => {
   const forgejo = createFakeForgejo({ orgs: [insightsOrg()], maxPageSize: 2, ...overrides })
-  const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+  const call = tabulo(forgejo.fetch, {
+    clock: createFakeClock().clock,
+    vars: { FORGEJO_URL: forgejo.url },
+  })
   const cookie = await signIn(call, forgejo)
   return { forgejo, call, cookie }
 }
@@ -642,6 +647,29 @@ describe("GET /api/insights", () => {
     expect(
       insights.attention.filter((item) => item.kind === "failing_ci").map((item) => item.url),
     ).toEqual([`https://forgejo.example${webPath}/acme/api/actions/runs/5`])
+  })
+
+  it("numbers an idle issue by its own number on a Forgejo whose own path names its repository and another issue", async () => {
+    // Forgejo lives under /acme/api/issues/42, so every address of api's starts with what #42's
+    // own address is on a Forgejo served at the root.
+    const webPath = "/acme/api/issues/42"
+    const { call, cookie } = await setup({ orgs: [withStaleApi(insightsOrg())], webPath })
+
+    const response = await call("/api/insights?org=acme&repos=api&days=30", {
+      headers: { cookie },
+    })
+
+    expect(response.status).toBe(200)
+    const insights = Schema.decodeUnknownSync(Insights)(await response.json())
+    const idle = insights.attention.find((item) => item.kind === "stale_issue")
+    if (idle === undefined) throw new Error("no idle issue")
+    expect(attentionPage(idle)).toEqual({
+      owner: "acme",
+      repo: "api",
+      repoId: idle.repoId,
+      number: 7,
+      url: `https://forgejo.example${webPath}/acme/api/issues/7`,
+    })
   })
 
   it.each(["api,core", "core,api"])(

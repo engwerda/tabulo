@@ -1,5 +1,4 @@
 import type { Dashboard, DashboardItem, NotificationItem } from "../shared/api.ts"
-import { issueNumberIn, repoAddress } from "./issue/forgejo-address.ts"
 import { type PanelIssue, panelIssue } from "./issue/panel-issue.ts"
 import { type ForgejoPage, forgejoPage } from "./issue/preview.ts"
 import { indexedRepoIds } from "./issue/repo-ids.ts"
@@ -70,13 +69,13 @@ type NotificationTarget = {
 
 /**
  * A notification names no number, but the address of the issue or pull request it is about does
- * (`repoAddress`). The preview shows that issue's or pull request's own page, its description and
- * conversation, so a notification whose address opens a page under it, as a pull request's files
- * or diff, opens Forgejo, which shows that page.
+ * (`NotificationItem.issue`). The preview shows that issue's or pull request's own page, its
+ * description and conversation, so a notification whose address opens a page under it, as a pull
+ * request's files or diff, opens Forgejo, which shows that page.
  */
 const notificationTarget = (notification: NotificationItem): NotificationTarget | null => {
   const kind = PREVIEWABLE[notification.subjectType]
-  const issue = repoAddress(notification.url, notification.repo)?.issue
+  const { issue } = notification
   if (kind === undefined || issue?.own !== true) return null
   return { notification, ref: `${notification.repo}#${issue.number}`, kind, number: issue.number }
 }
@@ -90,13 +89,15 @@ export const notificationRef = (notification: NotificationItem) =>
 
 /**
  * The Forgejo page a notification's row links (`forgejoUrl`), by its repository's name: of the
- * issue or pull request whose page, or a page under it, its address opens (`issueNumberIn`), as a
- * pull request's files, whether or not it opens a preview.
+ * issue or pull request whose page, or a page under it, its address opens
+ * (`NotificationItem.issue`), as a pull request's files, whether or not it opens a preview. A link
+ * to any of them is decided by the number: by the repository's name, each opens that issue's or
+ * pull request's pages of whichever repository has the name.
  */
 export const notificationPage = (notification: NotificationItem): ForgejoPage =>
   forgejoPage(notification.repo, {
     repoId: notification.repoId,
-    number: issueNumberIn(notification.url, notification.repo),
+    number: notification.issue?.number ?? null,
     url: notification.url,
   })
 
@@ -121,7 +122,7 @@ const notificationTargets = (data: Dashboard) =>
 const isAbout = (notification: NotificationItem, repoId: number, number: number) =>
   PREVIEWABLE[notification.subjectType] !== undefined &&
   notification.repoId === repoId &&
-  issueNumberIn(notification.url, notification.repo) === number
+  notification.issue?.number === number
 
 /** The notification the loaded section lists about issue `number` of repository `repoId`, or null. */
 const notificationAbout = (data: Dashboard, repoId: number, number: number) =>

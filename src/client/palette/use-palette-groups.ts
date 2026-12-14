@@ -271,8 +271,8 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     const repositories: ReadonlyArray<PaletteItem> =
       org === undefined || forgejoUrl === undefined
         ? []
-        : repositoryLinks(repoList ?? [], forgejoUrl, forgejoLink).map(({ repo, url }) => ({
-            id: `repo:forgejo:${repo.fullName}`,
+        : repositoryLinks(repoList ?? [], forgejoUrl, forgejoLink).map(({ id, repo, url }) => ({
+            id,
             title: repo.name,
             subtitle: "Open in Forgejo",
             keywords: `forgejo repository open ${org} ${orgName}`,

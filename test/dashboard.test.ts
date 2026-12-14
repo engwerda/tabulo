@@ -125,6 +125,7 @@ describe("GET /api/dashboard", () => {
             repo: "acme/api",
             repoId: forgejo.repoId("acme", "api"),
             url: "https://forgejo.example/acme/api/pulls/42",
+            issue: { number: 42, own: true },
             updatedAt: "2026-11-06T17:00:00Z",
           },
         ],

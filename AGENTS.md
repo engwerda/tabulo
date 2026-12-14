@@ -171,9 +171,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   cards without a plan, and the top at the top of a column with no planned card below the drop or
   directly above its first planned card with nothing filtered above it. The card menu and new issues
   go to the top, and Undo of a card without a plan to the bottom. `creatableRepos` decides the
-  repositories the composer offers, each with the id the organization's listing names it by, which
+  repositories the composer offers, each with the id the organization's listing names it by,
+  whatever the case, which
   a new issue sends (`CreateWrite.repoId`); `composerRepo` decides where a new
-  issue goes, by name and id together (`CreatableRepo`): the repository the member chose on the page
+  issue goes, by name, whatever the case, and id together (`CreatableRepo`): the repository the member chose on the page
   or the composer showed when it opened, while the board takes it, and none once it leaves or the
   listing names it under another id or its id under another name, so the composer asks; a
   remembered one alike. A new issue sends the id the composer holds, never one looked up by name.
@@ -547,18 +548,21 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   of the issue, whatever name it was read under, with the name it was rendered under, a read of one
   on its way going again after it (`storeDetailComment`), and empties every box of the issue that
   still shows its text (`clearSentDraft`, `onDraftSent`).
-- `src/client/issue/forgejo-address.ts` alone reads a Forgejo address, by its path alone, never
-  its query or fragment: Forgejo's own origin and path, before the first place the address of a
-  page of a known repository names that repository (`forgejoBase`), and after them a repository's
+- `src/shared/forgejo-address.ts` alone reads a Forgejo address, on the server and the client, by
+  its path alone, never its query or fragment: Forgejo's own origin and path, which Forgejo builds
+  each address from, so they are what comes before a known page's path in the address Forgejo gave
+  of that page, whatever that path names (`forgejoBase`), and after them a repository's
   `owner/name` and the page it opens (`forgejoAddress`): an issue's or pull request's by its number,
   its own page or one under it (`IssuePage.own`), else another page of the repository. Every
-  repository or number taken out of an address comes from it: a rendered link's
-  (`linkedRepoPage`, on the panel issue's Forgejo), a notification's (`notificationPage`,
-  `notificationRef`, `NotificationRow`), and an attention item's by its `fullName`
-  (`attentionPage`, `AttentionList`), through `repoAddress` and `issueNumberIn`. A link goes by the
-  number of every page under an issue, since each opens that issue's of whichever repository has
-  the name; a notification opens a preview only for an issue's or pull request's own page, the one
-  the preview shows.
+  repository or number taken out of an address comes from it: a notification's, past its
+  repository's address, on the server (`toNotificationItem`, `NotificationItem.issue`), which
+  `notificationRef`, `notificationPage`, `isAbout`, and `NotificationRow` take; and a rendered
+  link's, past the panel issue's own address by its name, kind, and number, read as the parser
+  reads one (`issuePageBase`, `linkedRepoPage`). An
+  attention item names its issue's number (`AttentionItem.number`), never read from its address.
+  A link goes by the number of every page under an issue, since each opens that issue's of
+  whichever repository has the name; a notification opens a preview only for an issue's or pull
+  request's own page, the one the preview shows.
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, which
@@ -582,7 +586,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   palette (`takenAmong` its repositories, by `OrgRepo.repoId`, cards, work, and search results,
   besides the claims, whatever a stale or failed listing says), its repository commands
   included (`repositoryLinks` in
-  `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
+  `src/client/palette/repositories.ts`, a repository's address with no number, each remembered by
+  its repository's id). A memoized row takes
   the address as a `string | null` prop, never the function. The board and the Plan page pass no
   `NameTaken`: their reads claim every name they list (`keepNameOwners`), so the claims decide,
   whatever issues or columns the reads show. The dashboard's

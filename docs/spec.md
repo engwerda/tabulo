@@ -99,13 +99,19 @@ browser; a tab whose session changes to another user reloads.
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
-  name, and the palette offers no command that opens that repository in Forgejo.
+  name, and the palette offers no command that opens that repository in Forgejo. The palette
+  remembers a repository's command, as its recent commands, by the repository's id, so it opens
+  that repository under its name now and never another that took the name.
   Tabulo reads an address by its path alone, never its query or fragment: Forgejo's own path,
-  which ends where the address of a page of a repository first names that repository, then a
-  repository's `owner/name` and its page. The address of an issue's or pull request's own page
-  (`/issues/12`, `/pulls/12`), or of any page under it (`/pulls/12/files`, `/pulls/12.diff`), is
-  that issue's, and the address of any other page, such as a commit's or a file's, its
-  repository's.
+  then a repository's `owner/name` and its page. Forgejo builds each address as its own followed
+  by the page's path, so its own path is what comes before that page's path in an address Forgejo
+  gave of a page Tabulo knows, whatever that path names and however the address writes the
+  page's number (`/issues/+12`, `/issues/012`), as on a Forgejo served under
+  `/acme/web/issues/42`: a notification's address is read past its repository's address, which
+  Forgejo lists with it, and an issue panel's links past the issue's own address. The address of
+  an issue's or pull request's own page (`/issues/12`, `/pulls/12`), or of any page under it
+  (`/pulls/12/files`, `/pulls/12.diff`), is that issue's, and the address of any other page, such
+  as a commit's or a file's, its repository's.
   The board, the dashboard, the Plan and Epics pages, insights' attention list, milestones,
   repository rows, and copied summary, every issue panel, and the palette follow it, an open menu
   or palette too, as soon as a panel answers. A menu or palette item then offers neither Copy
@@ -223,7 +229,7 @@ renders a description or comment under the name the read or the comment named th
 and its links into the repository, such as a `#12` reference's, keep that name, so each link is
 decided as that page's Forgejo address is anywhere on the page, by its text's own name and
 repository id, whichever name the panel shows the issue under, and the page it opens on the
-Forgejo the issue's address names its repository on: an issue's
+Forgejo the issue's own address is on (**Forgejo links**): an issue's
 or pull request's (`/issues/12`, `/pulls/12`, and the pages under them) by its number too, so a
 link to an issue whose own read answered 409 `issue_replaced` shows as text while the text's other
 links into the repository stay, and another page of the repository by the name alone. A comment
@@ -412,11 +418,12 @@ the board.
     the member's save of the settings is on its way, the board and its plan show by the settings it
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories that the organization's repository listing
-    names, not archived, each with the Forgejo id the listing names it by, which the new issue
+    names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
     sends; while the listing loads it offers none. It holds the repository the member chose, or
-    the one it showed when it opened, and the one it remembers, by name and id together: when
-    that one leaves the board, or the listing names it under another id or its id under another
-    name, as once it was renamed and another repository took its name, it asks for another
+    the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
+    together: when that one leaves the board, or the listing names it under another id or its id
+    under another name, as once it was renamed and another repository took its name, in any case,
+    it asks for another
     rather than pick one or send the one that has the name now. A column whose cards the board's own read did
     not list, as while a save that adds a repository waits, says that its cards have not loaded yet
     rather than that it has none; after a repository failed to list or was cut short, in the board's
@@ -1770,7 +1777,9 @@ copied summary say which numbers are too low.
   first, at most 15. Each item names its repository's `owner/name` as the read its address was
   built from answered it (`fullName`): a repository transferred to another organization answers
   its old address with its new owner, whose name the item's address has, and the page and the
-  copied summary decide its link by that name (**Forgejo links**).
+  copied summary decide its link by that name (**Forgejo links**). An idle issue or pull request
+  names its number (`number`), which its address is never read for; a milestone or workflow names
+  none.
 - **Health.** A repository starts at 100 and each rule that applies subtracts its penalty.
   The score is strong from 80, watch from 60, and risky below. `HEALTH_RULES` in
   `src/worker/insights.ts` is the rule table. The rules read all of a repository's issues,

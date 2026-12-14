@@ -244,6 +244,25 @@ describe("an Edit that asks for a composer", () => {
     expect(creatableRepos(board, undefined)).toEqual([])
   })
 
+  it("offers a repository the listing names in another case, so the composer asks once another took its name", () => {
+    const listed = (name: string, repoId: number): OrgRepo => ({
+      name,
+      fullName: `acme/${name}`,
+      repoId,
+      private: true,
+      archived: false,
+    })
+    const board = {
+      ...boardShowing([TODO, DONE], ["Web", "api"]),
+      failedRepos: [{ repo: "API", message: "Forgejo did not respond" }],
+    }
+    // Web, 12, was renamed away, and the repository 34 took the name as web.
+    const creatable = creatableRepos(board, [listed("web", 34), listed("api", 56)])
+
+    expect(creatable).toEqual([{ name: "Web", repoId: 34 }])
+    expect(composerRepo(creatable, null, { name: "Web", repoId: 12 })).toBeUndefined()
+  })
+
   it("says why it cannot open the composer on the board as the page shows it", () => {
     const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked", repo: WEB }
     const page = { board: boardShowing([TODO, BLOCKED, DONE]), canCreate: true, filteredOut: false }

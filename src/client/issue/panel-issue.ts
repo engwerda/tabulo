@@ -1,7 +1,7 @@
 import { hashKey, type Query, type QueryClient, replaceEqualDeep } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
+import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
 import { keepReadTimes, RequestFailed, readClock, readTimesOf, sentRead } from "../api.ts"
-import { forgejoAddress, forgejoBase } from "./forgejo-address.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -93,18 +93,20 @@ export const panelRead = <A extends object>(read: () => Promise<A>): Promise<A |
 /**
  * The page of a repository by the name `fullName`, its `owner/name`, which another repository may
  * have taken, that `href`, a link in the issue's rendered text, opens: a page under that name on
- * the Forgejo the issue's address is on (`forgejoBase`), whatever the case or percent-encoding, or
- * null for a link elsewhere. Its `number` is the issue's or pull request's whose page, or a page
- * under it, it opens (`forgejoAddress`), and null for another page of the repository. Every link
- * counts as a page of the repository with no number while the issue's address does not name its
- * repository, and so does a link to that Forgejo whose path does not decode.
+ * the Forgejo the issue's address is on, whatever the case or percent-encoding, or null for a link
+ * elsewhere. Forgejo's own address is what comes before the issue's path in the issue's own address
+ * (`issuePageBase`). Its `number` is the issue's or pull request's whose page, or a page under it, it
+ * opens (`forgejoAddress`), and null for another page of the repository. Every link counts as a
+ * page of the repository with no number while the issue's address is not its own page by its name
+ * and number, and so does a link to that Forgejo whose path does not decode.
  */
 export const linkedRepoPage = (
   href: string,
   fullName: string,
-  issue: Pick<PanelIssue, "owner" | "repo" | "url">,
+  issue: Pick<PanelIssue, "owner" | "repo" | "number" | "kind" | "url">,
 ): { readonly number: number | null } | null => {
-  const base = forgejoBase(issue.url, `${issue.owner}/${issue.repo}`)
+  const page = issue.kind === "pull" ? "pulls" : "issues"
+  const base = issuePageBase(issue.url, issue.owner, issue.repo, page, issue.number)
   if (base === null) return { number: null }
   if (!URL.canParse(href, issue.url)) return null
   const linked = forgejoAddress(new URL(href, issue.url), base)

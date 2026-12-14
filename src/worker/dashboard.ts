@@ -1,5 +1,12 @@
 import { Effect } from "effect"
-import type { Dashboard, DashboardItem, NotificationItem, Section } from "../shared/api.ts"
+import type {
+  Dashboard,
+  DashboardItem,
+  IssuePage,
+  NotificationItem,
+  Section,
+} from "../shared/api.ts"
+import { forgejoAddress, forgejoBase } from "../shared/forgejo-address.ts"
 import {
   describeForgejoError,
   FORGEJO_READ_ERRORS,
@@ -26,6 +33,18 @@ export const toDashboardItem = (issue: ForgejoIssue): DashboardItem => ({
   comments: issue.comments,
 })
 
+/**
+ * The page of an issue or pull request that a notification's address opens (`forgejoAddress`),
+ * past Forgejo's own address, which the address of the notification's repository tells
+ * (`forgejoBase`); null for another page, as a commit's or the repository's.
+ */
+const notifiedPage = ({ subject, repository }: ForgejoNotification): IssuePage | null => {
+  const base = forgejoBase(repository.html_url, repository.full_name.split("/"))
+  if (base === null || !URL.canParse(subject.html_url)) return null
+  const opened = forgejoAddress(new URL(subject.html_url), base)
+  return opened?.repo === repository.full_name.toLowerCase() ? opened.issue : null
+}
+
 export const toNotificationItem = (notification: ForgejoNotification): NotificationItem => ({
   id: notification.id,
   title: notification.subject.title,
@@ -33,6 +52,7 @@ export const toNotificationItem = (notification: ForgejoNotification): Notificat
   repo: notification.repository.full_name,
   repoId: notification.repository.id,
   url: notification.subject.html_url,
+  issue: notifiedPage(notification),
   updatedAt: notification.updated_at,
 })
 

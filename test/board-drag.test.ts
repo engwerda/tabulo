@@ -390,4 +390,16 @@ describe("the repository a new issue goes to", () => {
     }
     expect(composerRepo(taken, null, null)).toEqual({ name: "api", repoId: 14 })
   })
+
+  it("asks once another repository has its name in another case, and keeps it through a case rename", () => {
+    // Api was renamed away, and the repository 14 took the name as api.
+    const remembered = { name: "Api", repoId: 11 }
+    const taken = [{ name: "api", repoId: 14 }]
+    expect(composerRepo(taken, null, remembered)).toBeUndefined()
+    expect(composerRepo(taken, remembered, null)).toBeUndefined()
+    // Api was renamed api, and is still the repository 11.
+    const recased = [{ name: "api", repoId: 11 }, web]
+    expect(composerRepo(recased, null, remembered)).toEqual({ name: "api", repoId: 11 })
+    expect(composerRepo(recased, remembered, null)).toEqual({ name: "api", repoId: 11 })
+  })
 })

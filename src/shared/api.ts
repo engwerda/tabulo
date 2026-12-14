@@ -18,6 +18,14 @@ export const DashboardItem = Schema.Struct({
 })
 export type DashboardItem = typeof DashboardItem.Type
 
+/**
+ * The page of an issue or pull request that a Forgejo address opens, by its number: its own
+ * (`/issues/12`, `/pulls/12`), or one under it (`/pulls/12/files`, `/pulls/12.diff`), which `own`
+ * tells apart.
+ */
+export const IssuePage = Schema.Struct({ number: Schema.Number, own: Schema.Boolean })
+export type IssuePage = typeof IssuePage.Type
+
 export const NotificationItem = Schema.Struct({
   id: Schema.Number,
   title: Schema.String,
@@ -26,6 +34,11 @@ export const NotificationItem = Schema.Struct({
   /** The repository's Forgejo id, which a comment on the notification's issue names. */
   repoId: Schema.Number,
   url: Schema.String,
+  /**
+   * The page of an issue or pull request `url` opens, past Forgejo's own address, which the
+   * repository's address tells (`forgejoAddress`); null for another page, as a commit's.
+   */
+  issue: Schema.NullOr(IssuePage),
   updatedAt: Schema.String,
 })
 export type NotificationItem = typeof NotificationItem.Type
@@ -1027,6 +1040,8 @@ export const AttentionItem = Schema.Struct({
   fullName: Schema.String,
   /** The repository's Forgejo id, which a link to the issue's card keeps (`panelEntry`). */
   repoId: Schema.Number,
+  /** The idle issue's or pull request's number; null for a milestone or a workflow. */
+  number: Schema.NullOr(Schema.Number),
   title: Schema.String,
   url: Schema.String,
   detail: Schema.String,

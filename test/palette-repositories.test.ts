@@ -36,6 +36,23 @@ describe("the palette's repository commands", () => {
     ])
   })
 
+  it("are remembered by the repository's id, so Recent opens it under its new name and never the one that took its old name", () => {
+    const before = repositoryLinks(listing, FORGEJO, linksAmong(ofListing))
+    // web was renamed frontend, and the repository 14 took its name.
+    const now = [repo("api", 11), repo("frontend", 12), repo("web", 14)]
+    const after = repositoryLinks(
+      now,
+      FORGEJO,
+      linksAmong(now.map(({ fullName, repoId }) => ({ repo: fullName, repoId }))),
+    )
+
+    const remembered = before.find(({ repo }) => repo.name === "web")?.id
+    expect(after.find(({ id }) => id === remembered)?.url).toBe(
+      "https://forgejo.example/acme/frontend",
+    )
+    expect(new Set(after.map(({ id }) => id)).size).toBe(after.length)
+  })
+
   it("offer none for a repository whose name a search result shows another repository took", () => {
     // api was renamed since the listing was read, and a new repository took its name.
     const taken = [...ofListing, { repo: "acme/api", repoId: 99 }]
