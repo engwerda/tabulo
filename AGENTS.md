@@ -337,10 +337,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     finds under the write's key or by its identity), each with what the changes of boards on their
     way must do for the issue to be there (`ListedIn`), never as the projection shows them so far:
     a board reads a repository as its newest settings before the saves on their way do, and as each
-    save names it once saved (`repoReads`); a plan has the issue where the reads, or the last new
-    issue or placement of it on its way, had it (`PlanOrigin`), and where each deletion or close of
-    that sprint made after sends it once saved (`planAlternatives`, `sentBy`): its column, and each
-    sprint or backlog it may be in (`mayBeIn`), and of a closed issue no backlog, Done only as a
+    save names it once saved (`repoReads`); the issue is in each place a fold in the order made
+    leaves it (`Place`, `Places`, `placesNow`, by `rankRef`): from where the reads have it
+    (`Projecting.start`), a new issue or placement puts it in its list, a move its card in its
+    column, and an estimate or epic choice moves it nowhere (`writtenPlaces`); each deletion or close
+    of a place's sprint leaves it there should it change nothing, and sends it once saved where it
+    sends the issue as that place has it, open or closed, at that change's turn (`afterChange`,
+    `sentBy`); and after each, every unsettled write may apply beside it (`withUnsettled`): in each
+    place its column, and its sprint or the backlog (`mayBeIn`), and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
     the board or plan. A move on its way or unsettled closes an open card when the server takes it,

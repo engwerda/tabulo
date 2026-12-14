@@ -535,7 +535,12 @@ the board.
     and one that no longer names it takes it out; a deletion of the sprint its plan has it in sends it
     to the backlog, and a close an open issue to the sprint it rolls over to, and a closed one there
     or to the backlog, since the server finishes it only once its read of the repository answers it
-    closed. One made after that end comes after it, so changed nothing then. The drop rests on such a
+    closed. Each does so by the issue's list and state at its own turn: as the member's writes of the
+    issue made before it leave them, should each be saved or not, and as each write whose answer was
+    lost may, since that one may reach the server before or after it. So a close finishes an issue
+    the member reopens only after it, and rolls over one the member closes only after it, and a
+    deletion or close may send on an issue that a placement whose answer was lost put in its sprint.
+    One made after that end comes after it, so changed nothing then. The drop rests on such a
     write only by those changes of the member's as they ended by the time the drop is sent, which the
     page may learn only after the drop was made: a save of settings or a write of a sprint that ended
     without being saved, refused below 500 or not sent, as one at a version the server passed

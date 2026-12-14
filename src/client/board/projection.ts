@@ -323,8 +323,8 @@ export type OrgViews = {
    * every board whose settings may read its repository, whether or not a read of the board lists
    * it, the backlog only while it is open, and Done and a sprint while it is open or closed within
    * any window the server may then have, each with what the member's changes of boards on their way
-   * must do, each once made before that later write, for it to be there (`listedOn`, `ListedIn`),
-   * never as the projection shows them so far. A write that the views show
+   * must do, each once made before that later write, for it to be there, by the places it may be in
+   * then (`Places`, `listedOn`, `ListedIn`), never as the projection shows them so far. A write that the views show
    * nowhere, or whose issue they show nowhere, has none, as its issue may be in any list.
    */
   readonly listedIn: ReadonlyMap<OrgWrite, ListedIn>
@@ -1231,10 +1231,12 @@ type Projecting = {
    */
   readonly reposRead: ReadonlyMap<string, (repo: string) => Needs>
   /**
-   * The list each issue's plan had it in before the deletions and closes of sprints so far moved
-   * it, or that the last write of it so far that put it in a list did (`PlanOrigin`), by `rankRef`.
+   * The places each issue may be in as the writes and changes of boards so far leave them, by
+   * `rankRef` (`Places`), from where the reads have it (`start`).
    */
-  readonly origins: Map<string, PlanOrigin>
+  readonly places: Map<string, Places>
+  /** Each issue a read shows, as the reads have it, before any write or change, by `rankRef`. */
+  readonly start: ReadonlyMap<string, Place>
   /**
    * Each board's windows of closed issues as the page can tell them when a later write comes, by
    * id (`boardWindows`): whatever the member's sprint writes on their way, each once made before
@@ -1822,7 +1824,6 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const issue =
       keptAs.get(ref) ?? card ?? (read !== undefined && rankRef(read) === ref ? read : undefined)
     const moved = { ...itemPlan, ...listMoved(itemPlan, movedTo(issue)) }
-    if (!projecting.origins.has(ref)) projecting.origins.set(ref, { sprint: known.id, at: -1 })
     // A new issue on its way has no identity the server's answer could name it by.
     if (!ref.startsWith("new ")) moves.set(ref, planList(moved))
     plans.set(ref, { key, plan: moved })
@@ -2102,16 +2103,59 @@ const mayBeIn = ({ bySprint, sprintsOf }: Elsewhere, card: ShownCard, sprint: nu
 }
 
 /**
- * The list an issue's plan had it in before the member's deletions and closes of sprints on their
- * way, or that the last write of it on its way that put it in a list did (`at`, by `pending`'s
- * order), from which only the changes of boards made after it move it: by its identity
- * (`rankRef`), as `Projecting.origins` keeps it.
+ * A place an issue may be in when a later write comes: its card there, by its column and whether
+ * it is open or closed and since when, the sprint its plan has it in, or null for the backlog, and
+ * what the member's changes of boards on their way must do for it to be there (`Needs`).
  */
-type PlanOrigin = { readonly sprint: number | null; readonly at: number }
+type Place = { readonly card: ShownCard; readonly sprint: number | null; readonly needs: Needs }
 
-/** Where `card`'s plan had it before the changes of boards that may move it (`PlanOrigin`). */
-const originOf = ({ origins }: Projecting, card: ShownCard): PlanOrigin =>
-  origins.get(rankRef(card)) ?? { sprint: card.plan?.sprint ?? null, at: -1 }
+/**
+ * Where an issue may be as the writes and changes of boards so far leave it, a fold in the order
+ * made: from where the reads have it, each change of a board maps each of its places by the card
+ * it has there at that change's turn (`afterChange`), each write of it that shows by what the write
+ * does (`project`), and after each, each unsettled write may apply (`withUnsettled`). `at` is how
+ * many of the changes on their way (`OrgQueue.changing`) it has come through.
+ */
+type Places = { readonly places: ReadonlyArray<Place>; readonly at: number }
+
+/** `places` with each two of one card and list as one, there when either is (`either`). */
+const merged = (places: ReadonlyArray<Place>): ReadonlyArray<Place> => {
+  const byWhere = new Map<string, Place>()
+  for (const place of places) {
+    const { column, state, closedAt } = place.card
+    const where = JSON.stringify([column, state, closedAt, place.sprint])
+    const known = byWhere.get(where)
+    byWhere.set(
+      where,
+      known === undefined ? place : { ...known, needs: either(known.needs, place.needs) },
+    )
+  }
+  return [...byWhere.values()]
+}
+
+/**
+ * `places` and every place an unsettled write of the member's (`Elsewhere`) may put the issue in
+ * from one of them, beside it, whatever the changes of boards do, since it may apply before or
+ * after any of them: a move its card in its column, closed in Done once it lands (`closesAt`), and
+ * a placement or ending its plan in a list it sends it to (`mayBeIn`).
+ */
+const withUnsettled = (projecting: Projecting, places: ReadonlyArray<Place>) => {
+  const { elsewhere } = projecting
+  return merged(
+    places.flatMap(({ card, sprint, needs }) => {
+      const moves = isAnswered(card) ? (elsewhere.movesOf.get(identityOf(card)) ?? []) : []
+      const cards = [
+        card,
+        ...moves.map((move) =>
+          inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)),
+        ),
+      ]
+      return mayBeIn(elsewhere, card, sprint).flatMap((each) =>
+        cards.map((moved) => ({ card: moved, sprint: each, needs })),
+      )
+    }),
+  )
+}
 
 /**
  * Where a deletion or close of the sprint `card`'s plan has it in sends it, once saved: a deletion
@@ -2123,39 +2167,87 @@ const sentBy = (ending: SprintEnd, card: ShownCard): ReadonlyArray<number | null
   ending._tag === "SprintClose" && card.state === "open" ? [ending.rollover] : endingLists(ending)
 
 /**
- * The sprints, or null for the backlog, `card`'s plan may have it in when a later write comes,
- * each with what the changes of boards on their way must do for it to be there (`Needs`): from
- * where its plan had it (`PlanOrigin`), each deletion or close of that sprint made after sends it
- * on once saved (`sentBy`), and leaves it there should it change nothing; and each list an
- * unsettled write may put it in (`mayBeIn`), whatever they do.
+ * `places` once `change`, a change of a board on its way, came: a deletion or close of a place's
+ * sprint leaves the issue there should it change nothing, and sends it where it sends the card the
+ * issue has there should it be saved (`sentBy`), so by the issue's state at that change's turn;
+ * any other change moves no issue. Each unsettled write may then apply (`withUnsettled`).
  */
-const planAlternatives = (
-  { changing, elsewhere }: Projecting,
-  card: ShownCard,
-  origin: PlanOrigin,
-) => {
-  let alternatives: ReadonlyArray<{ readonly sprint: number | null; readonly needs: Needs }> = [
-    { sprint: origin.sprint, needs: ALWAYS },
-  ]
-  for (const change of changing) {
-    if (change.after <= origin.at || change._tag !== "Sprint" || !endsSprint(change.write)) continue
-    const ending = change.write
-    alternatives = alternatives.flatMap((each) =>
-      each.sprint !== ending.sprint
-        ? [each]
+const afterChange = (projecting: Projecting, places: ReadonlyArray<Place>, change: BoardChange) => {
+  if (change._tag !== "Sprint" || !endsSprint(change.write)) return places
+  const ending = change.write
+  return withUnsettled(
+    projecting,
+    places.flatMap((place) =>
+      place.sprint !== ending.sprint
+        ? [place]
         : [
-            { sprint: each.sprint, needs: both(each.needs, onceChange(ending, false)) },
-            ...sentBy(ending, card).map((sprint) => ({
+            { ...place, needs: both(place.needs, onceChange(ending, false)) },
+            ...sentBy(ending, place.card).map((sprint) => ({
+              ...place,
               sprint,
-              needs: both(each.needs, onceChange(ending, true)),
+              needs: both(place.needs, onceChange(ending, true)),
             })),
           ],
-    )
-  }
-  return alternatives.flatMap(({ sprint, needs }) =>
-    mayBeIn(elsewhere, card, sprint).map((each) => ({ sprint: each, needs })),
+    ),
   )
 }
+
+/** `places` once each of `changes` came, in the order made (`afterChange`). */
+const afterChanges = (
+  projecting: Projecting,
+  places: ReadonlyArray<Place>,
+  changes: ReadonlyArray<BoardChange>,
+) => changes.reduce((each, change) => afterChange(projecting, each, change), places)
+
+/** `card` where its plan has it, there whatever the changes of boards do. */
+const placeOf = (card: ShownCard, sprint = card.plan?.sprint ?? null): Place => ({
+  card,
+  sprint,
+  needs: ALWAYS,
+})
+
+/**
+ * The places `card`'s issue may be in once the first `changed` changes of boards on their way came,
+ * as the writes so far leave it (`Places`), which it keeps: from where the last write of it so far
+ * that shows left it, else from where the reads have it (`Projecting.start`), else, for an issue no
+ * read shows, from where it shows now, each change since in turn.
+ */
+const placesNow = (projecting: Projecting, card: ShownCard, changed: number) => {
+  const ref = rankRef(card)
+  const read = projecting.start.get(ref)
+  const known = projecting.places.get(ref) ?? {
+    places: withUnsettled(projecting, [read ?? placeOf(card)]),
+    at: read === undefined ? changed : 0,
+  }
+  const places = afterChanges(
+    projecting,
+    known.places,
+    projecting.changing.slice(known.at, changed),
+  )
+  projecting.places.set(ref, { places, at: changed })
+  return places
+}
+
+/**
+ * The places of the issue of `write`, a write of it that shows, as it leaves them, from those just
+ * before it (`before`), now that it shows as `after`: a new issue and a placement put it in the list
+ * they go to, whatever came before, a move puts its card in its column in each place, and an
+ * estimate or epic choice moves it nowhere. Each unsettled write may then apply.
+ */
+const writtenPlaces = (
+  projecting: Projecting,
+  write: OrgWrite,
+  before: ReadonlyArray<Place>,
+  after: ShownCard,
+) =>
+  write._tag === "Create" || write._tag === "Place"
+    ? withUnsettled(projecting, [placeOf(after)])
+    : write._tag === "Move"
+      ? withUnsettled(
+          projecting,
+          before.map((place) => ({ ...place, card: after })),
+        )
+      : before
 
 /**
  * Whether each board reads a repository when a later write comes, by its id, with what the saves
@@ -2186,52 +2278,41 @@ const repoReads = (before: ReadonlyMap<string, Settings>, changing: ReadonlyArra
 }
 
 /**
- * The lists `card` may be in when a later write comes, by `listOn` (`ListedIn`), each with what the
- * member's changes of boards on their way must do for it to be there, each once made before that
- * write (`Needs`), from where `card` is as the projection has it so far, with its plan where
- * `origin` had it: its column, or each an unsettled move of its issue puts it in (`Elsewhere`),
- * and each sprint, or the backlog, its plan may have it in (`planAlternatives`), on every board
- * whose settings may read its repository (`repoReads`), whether or not a read of the board lists
- * it, as the server finds an end among every issue of the board's repositories. The backlog holds
- * only open issues. Done holds a closed one that a window it may then have shows (`doneMayShow`),
- * and a sprint one closed since the earliest its plan's window may then start (`planSinceIf`),
- * each by a sprint that may then be active (`BoardWindows`). An unsettled move that closes the open
- * card closes it when it lands (`closesAt`), as one on its way does, which may be just before that
- * later write. What holds whatever those changes do is so as the reads have it, never as the
- * projection shows them so far.
+ * The lists an issue may be in when a later write comes, by `listOn` (`ListedIn`), each with what
+ * the member's changes of boards on their way must do for it to be there, each once made before
+ * that write (`Needs`), from the places it may be in then (`Place`): in each, its card's column, and
+ * its sprint or the backlog, on every board whose settings may read its repository (`repoReads`),
+ * whether or not a read of the board lists it, as the server finds an end among every issue of the
+ * board's repositories. A column holds the card whatever its plan. The backlog holds only open
+ * issues. Done holds a closed one that a window it may then have shows (`doneMayShow`), and a
+ * sprint one closed since the earliest its plan's window may then start (`planSinceIf`), each by a
+ * sprint that may then be active (`BoardWindows`). What holds whatever those changes do is so as
+ * the reads have it, never as the projection shows them so far.
  */
-const listedOn = (projecting: Projecting, card: ShownCard, origin: PlanOrigin): ListedIn => {
-  const { reposRead, windows, elsewhere } = projecting
+const listedOn = (projecting: Projecting, places: ReadonlyArray<Place>): ListedIn => {
+  const { reposRead, windows } = projecting
   const listed = new Map<string, Needs>()
   const add = (list: string, needs: Needs) => {
     if (needs.length > 0) listed.set(list, either(listed.get(list) ?? NEVER, needs))
   }
-  const plans = planAlternatives(projecting, card, origin)
-  const moves = isAnswered(card) ? (elsewhere.movesOf.get(identityOf(card)) ?? []) : []
-  const states = [
-    card,
-    ...moves.map((move) =>
-      inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)),
-    ),
-  ]
+  const [first] = places
+  if (first === undefined) return listed
   for (const [id, reads] of reposRead) {
-    const onBoard = reads(card.repo)
+    const onBoard = reads(first.card.repo)
     if (onBoard.length === 0) continue
     const board = windows.get(id) ?? UNREAD
-    for (const each of states) {
-      const column = listOn(id, { column: each.column })
-      if (each.state !== "closed") {
+    for (const { card, sprint, needs } of places) {
+      const column = listOn(id, { column: card.column })
+      if (card.state !== "closed") {
         add(column, onBoard)
-        for (const { sprint, needs } of plans) add(listOn(id, { sprint }), both(onBoard, needs))
+        add(listOn(id, { sprint }), both(onBoard, needs))
         continue
       }
       for (const { sprint: active, by } of board.actives) {
-        const shown = both(onBoard, [by])
-        for (const { sprint, needs } of plans) {
-          if (doneMayShow(board.clock, each, sprint, active)) add(column, both(shown, needs))
-          if (sprint === null || !listedSince(each, planSinceIf(board, active))) continue
-          add(listOn(id, { sprint }), both(shown, needs))
-        }
+        const shown = both(both(onBoard, needs), [by])
+        if (doneMayShow(board.clock, card, sprint, active)) add(column, shown)
+        if (sprint === null || !listedSince(card, planSinceIf(board, active))) continue
+        add(listOn(id, { sprint }), shown)
       }
     }
   }
@@ -2719,7 +2800,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     listedIn: new Map(),
     changing: queue.changing,
     reposRead,
-    origins: new Map(),
+    places: new Map(),
+    start: new Map(
+      [...shown.values()].map((card) => {
+        const ref = rankRef(card)
+        return [ref, placeOf(card, plans.get(ref)?.plan?.sprint ?? null)] as const
+      }),
+    ),
     windows,
     elsewhere: elsewhereBy(facts, endedLists, newestPlanned, queue.unsettled),
     closesFrom: Math.max(
@@ -2780,7 +2867,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const named = namesItsRepo(reads.owners, write)
     // A new issue is in no list before it.
     const before = write._tag === "Create" ? undefined : writtenShown(projecting, write)
-    const from = before === undefined ? undefined : originOf(projecting, before)
+    const from = before === undefined ? undefined : placesNow(projecting, before, changed)
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
     const shows =
       named &&
@@ -2792,17 +2879,19 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
             ? projectField(projecting, write)
             : made._tag === "Place" && projectPlacement(projecting, write, made))
     const after = writtenShown(projecting, write)
-    // A new issue or placement puts its issue in a list after the changes of boards made before it.
-    if (shows && after !== undefined && (write._tag === "Create" || write._tag === "Place")) {
-      projecting.origins.set(rankRef(after), { sprint: after.plan?.sprint ?? null, at: index })
-    }
-    if (shows && after !== undefined && (before !== undefined || write._tag === "Create")) {
-      const lists = listedOn(projecting, after, originOf(projecting, after))
+    // The places its issue may be in just before and just after it, each as the changes of boards
+    // made after it leave them, whatever the issue's later writes do, which a drop that rests on
+    // this one rests on too.
+    if (shows && after !== undefined && (from !== undefined || write._tag === "Create")) {
+      const places = writtenPlaces(projecting, write, from ?? [], after)
+      projecting.places.set(rankRef(after), { places, at: changed })
+      const later = queue.changing.slice(changed)
+      const lists = listedOn(projecting, afterChanges(projecting, places, later))
       projecting.listedIn.set(
         made,
-        before === undefined || from === undefined
+        from === undefined
           ? lists
-          : bothListed(listedOn(projecting, before, from), lists),
+          : bothListed(listedOn(projecting, afterChanges(projecting, from, later)), lists),
       )
     }
     // Its issue has a plan from now on, which this write gave it unless an earlier one did, whether
