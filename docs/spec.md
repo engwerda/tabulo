@@ -673,15 +673,24 @@ the board.
   page has of the board, from either read, never by what one read alone listed: the later clock of
   the two, which each names (`closedSince` of the board's and `doneSince` of the plan's, with their
   `sprintLimit`), since a window only shrinks as time passes, and the active sprint of the read
-  the page sent later, unless it has ended, as the member's writes on their way change it. So a
-  sprint that a read of either view shows started, changed, or ended since the other's read shows
-  so on both. A sprint has ended, closed or deleted, once anything the page learned this session
-  says so, also once a later read replaced the one that did, since the server never makes an
-  active sprint planned again nor opens one it closed or deleted: a read of either view showed it
-  active and it is not the active sprint by that word; History listed it closed; a read of the plan
-  or of History, which each list every open sprint of the board, sent after the page first knew of
-  the sprint, lists it no more; the server refused a placement into it as closed or gone, or a
-  write of it as gone (404); or it saved the member's deletion or close of it. An ended sprint
+  the page sent later, else the other read's, else the one the page last learned started this
+  session, as from History, whichever has not ended, at its newest version, as the member's writes
+  on their way change it. So a sprint that a read of either view, or History, shows started,
+  changed, or ended since the other's read shows so on both. The page knows a board's sprints from
+  its board's, plan's, and History's reads, the answers to sprint writes and new issues, and the
+  sprints of other boards that a plan read names for its issues, which are not that board's every
+  sprint, so the page knows the sprints of a board it has only History of, or no read of at all. A
+  sprint has ended, closed or deleted, once anything the page learned this session says so, also
+  once a later read replaced the one that did, since the server never makes an active sprint
+  planned again nor opens one it closed or deleted: a read of the board, its plan, or its History,
+  sent after the page knew the sprint started, names another active sprint or none; History listed
+  it closed; a read of the plan or of History, which each list every open sprint of the board,
+  sent after the page first knew of the sprint, lists it no more; the server refused a placement
+  into it as closed or gone, or a write of it as gone (404); or it saved the member's deletion or
+  close of it. A read sent before the page knew those facts tells nothing of them, however late
+  it lands, and a plan read that no longer names another board's sprint tells nothing of it. Of
+  two sprints the board's and the plan's reads show active, only one is: the read sent later's. An
+  issue's plan names its sprint but not the sprint's board. An ended sprint
   leaves the Plan page and takes no placement, and while one that may have ended after the plan's
   read was answered held any issue, the Plan page counts no sprint's issues, since a close may have
   rolled them over to any of them. One may have when the plan's read lists it, or when the page

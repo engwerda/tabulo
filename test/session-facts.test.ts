@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers"
 import { beforeEach, describe, expect, it } from "vitest"
-import { columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
+import { boardQueryKey, columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
 import {
   planLists,
   type ShownPlan,
@@ -53,21 +53,24 @@ const session = async (
     expect(response.status, path).toBe(200)
     return (await response.json()) as A
   }
-  const sprint = async (name: string, startsOn: string, endsOn: string) =>
+  const sprint = async (name: string, startsOn: string, endsOn: string, board = "default") =>
     (
       await ok<{ sprint: Sprint }>("/api/sprints", {
         org: "acme",
-        board: "default",
+        board,
         name,
         startsOn,
         endsOn,
       })
     ).sprint
-  /** Puts api#`number` at the bottom of `toSprint`, from the backlog, as someone else does. */
-  const place = (number: number, toSprint: number | null) =>
+  /**
+   * Puts api#`number` at the bottom of `toSprint`, from the backlog, as someone else does on
+   * `board`.
+   */
+  const place = (number: number, toSprint: number | null, board = "default") =>
     ok("/api/plan/place", {
       org: "acme",
-      board: "default",
+      board,
       repo: "api",
       number,
       repoId: API,
@@ -75,6 +78,10 @@ const session = async (
       toSprint,
       place: BOTTOM_END,
     })
+  /** Adds a board over api, as someone else does, and answers its id. */
+  const otherBoard = async (name: string) =>
+    (await ok<{ board: { id: string } }>("/api/boards", { org: "acme", name, repos: ["api"] }))
+      .board.id
   /** Starts `planned` as someone else does, and answers it started. */
   const start = async (planned: Sprint) =>
     (
@@ -99,7 +106,18 @@ const session = async (
     )
       .bind(API, number, rank)
       .run()
-  return { forgejo, ok, sprint, place, start, close, remove, seed, client: orgClient(call, cookie) }
+  return {
+    forgejo,
+    ok,
+    sprint,
+    place,
+    otherBoard,
+    start,
+    close,
+    remove,
+    seed,
+    client: orgClient(call, cookie),
+  }
 }
 
 const short = (key: string) => key.replace("acme/", "")
@@ -116,6 +134,12 @@ const shownSprints = (client: OrgClient) =>
   sprintLists(planLists(shownPlan(client) ?? { items: [], sprints: [], unlisted: {} })).map(
     (list) => list.sprint.id,
   )
+
+/** The id of the sprint the plan shows active, or null. */
+const activeSprint = (client: OrgClient) => {
+  const plan = shownPlan(client)
+  return plan === undefined ? undefined : (planLists(plan).active?.sprint.id ?? null)
+}
 
 /** The issues the plan lists in its open sprint `id`, in order. */
 const sprintItems = (client: OrgClient, id: number) => {
@@ -506,4 +530,219 @@ describe("every source the session has that a sprint ended, which every reader o
       })
     },
   )
+})
+
+describe("an issue of another board's sprint that ended, which only that board's History or plan tells", () => {
+  /**
+   * What the page reads of the other board once someone ended its sprint, or did not: its History,
+   * with no read of that board or its plan, or its plan, read after the default plan named the
+   * sprint, which fails to read api.
+   */
+  const READS = ["History", "plan"] as const
+  type OtherRead = (typeof READS)[number]
+
+  /**
+   * The default board and the board Other read api. Other's planned sprint `s` holds api#1, the
+   * backlog holds api#3, and api#2 and api#4 are New. The page reads the default board and its plan,
+   * which names `s` as Other's (`otherSprints`) and lists api#1 in it. Unless `ends` is false,
+   * someone ends `s`, which returns api#1 to the backlog: with `read` History starts it and closes
+   * it into the backlog, which History lists, or with `read` the plan deletes it. The page then
+   * reads Other's `read`, and no read of the default board or its plan lists api#1 since. Offline, on the default board,
+   * api#1 goes to the top of Todo; then, on the plan, api#2 goes to the bottom of the backlog, and
+   * api#4 between api#3 and it.
+   */
+  const endedElsewhere = async (read: OtherRead, ends = true) => {
+    const setting = await session([1, 2, 3, 4].map((number) => boardIssue("api", number)))
+    const { client, forgejo, sprint, place, otherBoard, start, close, remove, seed } = setting
+    const other = await otherBoard("Other")
+    const s = await sprint("Sprint 1", "2026-11-09", "2026-11-20", other)
+    await seed(3, "a1")
+    await place(1, s.id, other)
+    await client.readBoard("default")
+    const named = await client.readPlan("default")
+    expect(named.otherSprints).toEqual([{ id: s.id, board: other, name: s.name, state: "planned" }])
+    const history = read === "History"
+    if (ends) {
+      if (history) await close(await start(s), null)
+      else await remove(s)
+    }
+    if (history) {
+      const sprints = await client.readHistory(other)
+      expect(sprints.closed.map((each) => each.id)).toEqual(ends ? [s.id] : [])
+      expect(sprints.sprints.map((each) => each.id)).toEqual(ends ? [] : [s.id])
+    } else {
+      forgejo.repo("acme", "api").failIssueListing = true
+      const plan = await client.readPlan(other)
+      forgejo.repo("acme", "api").failIssueListing = false
+      expect(plan.sprints.map((each) => each.id)).toEqual(ends ? [] : [s.id])
+      expect(plan.failedRepos.map((each) => each.repo)).toEqual(["api"])
+    }
+    const reorder = client.move("default", {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "End", end: "top" },
+    })
+    const toEnd = client.place("default", { key: "acme/api#2", toSprint: null, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#2" },
+    })
+    expect(backlog(client)).toEqual(["api#3", "api#4", "api#2"])
+    return { ...setting, reorder, toEnd }
+  }
+
+  it.each(READS)(
+    "is not sent beside the issue at the bottom of the backlog once the reorder failed of the issue the sprint held, which may have decided the end, when the other board's %s tells the sprint ended",
+    async (read) => {
+      const { client, reorder, toEnd } = await endedElsewhere(read)
+
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+      })
+      expect(client.sent.map(({ path }) => path)).toEqual(["/api/plan/place"])
+    },
+  )
+
+  it.each(READS)(
+    "is sent beside the issue at the bottom of the backlog once the reorder is saved, and lands where the server puts it, when the other board's %s tells the sprint ended",
+    async (read) => {
+      const { client } = await endedElsewhere(read)
+
+      expect(await client.settle()).toMatchObject([fulfilled, fulfilled, fulfilled])
+      const fresh = await client.fetchPlan("default")
+      expect(planLists(fresh).backlog.map((item) => short(item.key))).toEqual([
+        "api#1",
+        "api#3",
+        "api#4",
+        "api#2",
+      ])
+    },
+  )
+
+  it.each(READS)(
+    "is sent beside the issue at the bottom of the backlog once the reorder failed, and lands where the server puts it, when the other board's %s lists the sprint open",
+    async (read) => {
+      const { client } = await endedElsewhere(read, false)
+
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const fresh = await client.fetchPlan("default")
+      expect(planLists(fresh).backlog.map((item) => short(item.key))).toEqual([
+        "api#3",
+        "api#4",
+        "api#2",
+      ])
+    },
+  )
+})
+
+describe("a sprint the board's History lists active while the cached plan lists it planned", () => {
+  /**
+   * The default board's planned sprint `s` holds no issue, api#1 and api#2 are New, and the page
+   * reads the plan. Offline, api#2 goes to the bottom of `s`. With `older`, the page reads the
+   * board, whose answer it holds back. Someone starts `s`, and the page reads History, which lists
+   * it active; no read of the plan lands since, as when its refresh failed.
+   */
+  const startedInHistory = async () => {
+    const setting = await session([1, 2].map((number) => boardIssue("api", number)))
+    const { client, sprint, start } = setting
+    const planned = await sprint("Sprint 1", "2026-11-09", "2026-11-20")
+    await client.readPlan("default")
+    const into = client.place("default", {
+      key: "acme/api#2",
+      toSprint: planned.id,
+      target: BOTTOM_END,
+    })
+    expect(sprintItems(client, planned.id)).toEqual(["api#2"])
+    const older = await client.fetchBoard("default")
+    expect(older.sprint).toBeNull()
+    const active = await start(planned)
+    const history = await client.readHistory("default")
+    expect(history.sprints).toMatchObject([{ id: planned.id, state: "active" }])
+    return { ...setting, s: planned.id, active, into, older }
+  }
+
+  it("shows nowhere a placement on its way into it once a board read sent after History's answer shows no active sprint, as someone closed it, and the server refuses it", async () => {
+    const { client, close, s, active } = await startedInHistory()
+    await close(active, null)
+    expect((await client.readBoard("default")).sprint).toBeNull()
+
+    expect(shownSprints(client)).toEqual([])
+    expect(
+      planLists(shownPlan(client) ?? { items: [], sprints: [], unlisted: {} }).fresh.map((item) =>
+        short(item.key),
+      ),
+    ).toEqual(["api#1", "api#2"])
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_closed" },
+    })
+    expect(shownSprints(client)).not.toContain(s)
+  })
+
+  it("shows it active, as History says, while no read sent since says otherwise", async () => {
+    const { client, s } = await startedInHistory()
+
+    expect(activeSprint(client)).toBe(s)
+    expect(sprintItems(client, s)).toEqual(["api#2"])
+  })
+
+  it("still shows it active, and saves a placement into it, once a board read sent before History's answer lands showing no active sprint", async () => {
+    const { client, s, older } = await startedInHistory()
+    client.queryClient.setQueryData(boardQueryKey("acme", "default"), older)
+
+    expect(activeSprint(client)).toBe(s)
+    expect(shownSprints(client)).toEqual([s])
+    expect(sprintItems(client, s)).toEqual(["api#2"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = await client.fetchPlan("default")
+    expect(read.items.filter((item) => item.plan?.sprint === s).map((item) => item.key)).toEqual([
+      "acme/api#2",
+    ])
+  })
+
+  it("still shows and saves a placement into it once a board read sent after History's answer shows it active", async () => {
+    const { client, s } = await startedInHistory()
+    expect((await client.readBoard("default")).sprint?.id).toBe(s)
+
+    expect(shownSprints(client)).toEqual([s])
+    expect(sprintItems(client, s)).toEqual(["api#2"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sprintItems(client, s)).toEqual(["api#2"])
+  })
+})
+
+describe("another board's sprint a plan read no longer names among its other sprints", () => {
+  it("stays open on that board's plan, since the read names only the sprints its issues are in", async () => {
+    const { client, ok, sprint, place, otherBoard } = await session([boardIssue("api", 1)])
+    const other = await otherBoard("Other")
+    const s = await sprint("Sprint 1", "2026-11-09", "2026-11-20", other)
+    await client.readPlan(other)
+    await place(1, s.id, other)
+    expect((await client.readPlan("default")).otherSprints.map((each) => each.id)).toEqual([s.id])
+    // Someone takes api#1 out of the sprint, to the backlog.
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: other,
+      repo: "api",
+      number: 1,
+      repoId: API,
+      from: [stay(s.id, 1)],
+      toSprint: null,
+      place: BOTTOM_END,
+    })
+    expect((await client.readPlan("default")).otherSprints).toEqual([])
+
+    expect(
+      client
+        .views()
+        .plans.get(other)
+        ?.sprints.map((each) => each.id),
+    ).toEqual([s.id])
+  })
 })

@@ -349,16 +349,18 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     since the server places it only from one of those and the count never goes down, which a
     revision does not tell, since an estimate raises it too; and a write of a sprint until its
     board's facts have the sprint at a later version or ended.
-    Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`,
-    `everyBoardFacts`), never from one read: the later clock of its board's read and its plan's
-    read, which each name one (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`;
-    `laterClock`); the active sprint of the read sent later, or the other's at a higher version of
-    that sprint, unless it ended; the board's open sprints, its plan read's as that active sprint
-    leaves them (`openSprints`), each at the newest version either read has; and each sprint that
-    ended by every source the session has, with when the page first knew of it (`ended`,
-    `OrgReads.knownSprints`, `KnownSprint`): each a read of the board or its plan answered active
-    that is not the active one, also once a later read replaced that one, and each the server said
-    ended. The board's sprint and windows (`boardBy`),
+    Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
+    never from one read, and `everyBoardFacts` builds them for every board the session knows of:
+    each it holds a read of, of its plan, or knows a sprint of by any source
+    (`OrgReads.knownSprints`), as its History alone or another board's plan. They are the later
+    clock of its board's read and its plan's read, which each name one (`Board.closedSince`,
+    `Plan.doneSince`, with their `sprintLimit`; `laterClock`); its active sprint: the one the read
+    sent later shows, else the other's, else the one the session knew started latest
+    (`KnownSprint.sprint`, as History's), whichever has not ended, at the newest version a read or
+    the session has; the board's open sprints, its plan read's as that active sprint leaves them
+    (`openSprints`); and each sprint that ended, with when the page first knew of it (`ended`,
+    `KnownSprint`, `keepKnownSprints`), and of two sprints the two reads show active, the one not
+    taken, since the server has one. The board's sprint and windows (`boardBy`),
     the plan's sprints (`withOpenSprints`) and window (`planBy`), so the ends of every column and list
     and the sprints a placement may name (`takesPlacement`), `boardWindows`, `mayStillApply`, and
     whether a Retry's sprint is there (`sprintNow`) all take them (`showByFacts`), and after each
@@ -448,13 +450,24 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it.
 - `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the
   session, by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSeen`):
-  each board, plan, and History read, which list the sprints they show open, the board's or plan's
-  active one started, and History's closed ones ended; each plan or History read, which lists every
-  open sprint, ends each sprint the page knew of before it was sent that it leaves out; each
-  placement the server refused as `sprint_closed` or `sprint_not_found` into a sprint of the plan it
-  was made on (`placeWrites`), each sprint write it refused as 404 `sprint_not_found`
-  (`sprintWrites`), and each deletion or close it saved (`storeSprintEnded`) end theirs. `orgReads`
-  answers it (`knownSprints`).
+  when the page first knew of it, when it first knew it started, its newest version answered
+  whole, and whether it ended. Each field that names a sprint feeds it (`sprintsSeenIn`): a board
+  read's active sprint, or none; a plan read's and a History read's open sprints and active one,
+  and History's closed ones; a plan read's other boards' sprints (`otherSprints`), each on its own
+  board, which are not that board's every one; a sprint write's answer (`storeSprint`); a new
+  issue's sprint and the board's active sprint as its write read them (`createWrites`); and as
+  ended, each placement the server refused as `sprint_closed` or `sprint_not_found` into a sprint
+  of the plan it was made on (`placeWrites`), each sprint write it refused as 404
+  `sprint_not_found` (`sprintWrites`), and each deletion or close it saved (`storeSprintEnded`). An
+  issue's plan names a sprint but not its board, so tells it nothing. One rule ends a sprint by a
+  read: a read sent after the page learned a fact of the sprint, which the server stored before it
+  answered that read, ends it when it says otherwise: a plan or History read, which lists every
+  open sprint of the board, that leaves out one the page knew of before it was sent, and a board,
+  plan, or History read that names another active sprint or none once the page knew before it was
+  sent that the sprint started. A read sent before tells nothing of it, however late it lands.
+  `test/sprint-sources.test.ts` walks the answer schemas in `src/shared/api.ts` and fails on a field
+  that names a sprint and neither feeds the store nor is said to name no board. `orgReads` answers
+  it (`knownSprints`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,
