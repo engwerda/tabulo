@@ -994,45 +994,61 @@ type Projecting = {
 /**
  * An issue `by` names as a neighbour, by its `target`: as `by` kept it (`keptNeighbours`), which
  * is newer than any read that lists it, or else as it shows, as the writes so far leave it; none
- * once `by` lost it (`lost`), whatever older read lists it. None either while the page shows
- * another repository's issue than the one the drop showed under `key`, which took the key since,
- * or the newest claims (`owners`) give the key's name to another repository or the neighbour's
- * repository no name in the organization, or a refusal said another repository has the name
- * (`replaced`) that no claim since gives back, whatever copy `by` kept: the server reads the
- * neighbour by `key` and refuses a drop beside another repository's issue or another
- * organization's (`readShownIssue`).
+ * once `by` lost it (`lost`), whatever older read lists it, nor another repository's issue than the
+ * one the drop showed under `key`, which `by` may have kept under it.
  */
 const neighbourOf = (
-  { cards, kept, lost, owners, replaced }: Projecting,
+  { cards, kept, lost }: Projecting,
   by: OrgWrite,
   target: MovePlace,
   key: string,
 ): ShownCard | undefined => {
   if (lost.get(by)?.has(key) === true) return undefined
   const card = kept.get(by)?.get(key) ?? cards.get(key)
-  if (card === undefined || !isAnswered(card) || target._tag !== "Between") return card
-  const seen =
-    key === target.afterKey
+  if (card === undefined || !isAnswered(card)) return card
+  const seen = seenAt(target, key)
+  return seen === undefined || seen === card.repoId ? card : undefined
+}
+
+/** The repository id `target` names for its neighbour `key`, when it names one. */
+const seenAt = (target: MovePlace, key: string) =>
+  target._tag !== "Between"
+    ? undefined
+    : key === target.afterKey
       ? target.afterRepoId
       : key === target.beforeKey
         ? target.beforeRepoId
         : undefined
-  if (seen === undefined) return card
-  const listed = cards.get(key)
-  if (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) return undefined
-  // The server reads the neighbour by its key: under a name another repository took it reads that
-  // one's issue, and a repository another organization holds now is not on this one's boards. A
-  // refusal that said another repository has the name stands until a read sent after it came
-  // claims the name for the drop's.
-  const owner = owners.byName.get(key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")))
-  if (
-    (owner !== undefined && owner.repoId !== seen) ||
-    owners.byRepo.get(seen)?.name === null ||
-    refusedName(owners, replaced, fullNameOf(key), seen)
-  ) {
-    return undefined
-  }
-  return seen === card.repoId ? card : undefined
+
+/**
+ * Whether the server, which reads each issue a drop (`write`) names beside it by its key, reads
+ * there another repository's issue than the one the drop showed, or one of a repository another
+ * organization holds now (`readShownIssue`), by the newest word the page has: another repository's
+ * issue under the key so far, the newest claims (`owners`) of the key's name or of the issue's
+ * repository, or a refusal that said another repository has the name (`replaced`) that no claim
+ * since gives back. The server refuses the drop (409 `neighbour_moved`), and every write that rests
+ * on it is not sent (`refusal`).
+ */
+const replacedBeside = ({ cards, owners, replaced }: Projecting, write: OrgWrite) => {
+  const target =
+    write._tag === "Move"
+      ? write.cardMove.target
+      : write._tag === "Place"
+        ? write.placement.target
+        : undefined
+  if (target?._tag !== "Between") return false
+  return [target.afterKey, target.beforeKey].some((key) => {
+    const seen = key === null ? undefined : seenAt(target, key)
+    if (key === null || seen === undefined) return false
+    const listed = cards.get(key)
+    const owner = owners.byName.get(key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")))
+    return (
+      (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) ||
+      (owner !== undefined && owner.repoId !== seen) ||
+      owners.byRepo.get(seen)?.name === null ||
+      refusedName(owners, replaced, fullNameOf(key), seen)
+    )
+  })
 }
 
 /**
@@ -1708,6 +1724,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const named = namedBy(write)
     if (named !== undefined && !holdsName(reads.owners, reads.replaced, named.name, named.repoId)) {
       failed.set(made, new RequestFailed(`${named.name} is another repository's`, 409, undefined))
+      continue
+    }
+    if (replacedBeside(projecting, write)) {
+      failed.set(made, new RequestFailed("A neighbour is another repository's", 409, undefined))
       continue
     }
     // A drop rests on the write as the member made it, not on the copy that names saved keys.

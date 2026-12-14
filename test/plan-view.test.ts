@@ -1,6 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
+import { sightsAhead } from "../src/client/board/board-sync.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
 import {
   identityOf,
@@ -8,7 +9,6 @@ import {
   NO_NAME_CLAIMS,
   type OrgReads,
   project,
-  resolveListings,
 } from "../src/client/board/projection.ts"
 import {
   type Ahead,
@@ -1024,10 +1024,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     byRepo: new Map(names.map(([name, repoId]) => [repoId, { name, repoId, at: 2 }])),
   })
   /** What the page has ahead of a write made on `reads` with no write on its way (`writesAhead`). */
-  const aheadOf = (reads: OrgReads): Ahead => {
-    const { shown, sighted } = resolveListings(reads)
-    return { ...NOTHING_AHEAD, read: shown, sighted }
-  }
+  const aheadOf = (reads: OrgReads): Ahead => ({ ...NOTHING_AHEAD, ...sightsAhead(reads) })
   const namedViewsOf = (read: typeof seen, owners: NameOwners) =>
     project(
       {
@@ -1180,6 +1177,103 @@ describe("a drop beside an issue that no read lists any more", () => {
 
     expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
     expect(views.placedBy.get("acme/api#2")?.rank).toBe(retry)
+  })
+
+  it("shows a Retry nowhere beside the issue under no key whose newest plan left the drop's list, once no read lists it", () => {
+    // Round 125: the read lists web#9 in Sprint 7 at revision 1, the server answered it in the
+    // backlog at revision 2, and an answer said web is site since. The Retry kept web#9 as that
+    // read has it; once a read under settings without web replaced it, the copy stood in with its
+    // first plan, though the server reads web#9 in the backlog and refuses the drop.
+    const known = new Map([[identityOf(web(null)), planned("a1", { revision: 2 })]])
+    const readsOf = (read: typeof seen): OrgReads => ({
+      boards: new Map(),
+      plans: new Map([["default", read]]),
+      saved: new Map(),
+      known,
+      owners: claimsOf([["site", web(null).repoId]]),
+      replaced: new Map(),
+    })
+    const retry = madePlacement(namedDrop, aheadOf(readsOf(seen)), "retry")
+    const viewsAfter = (read: typeof seen) =>
+      project(readsOf(read), { ...NO_WRITES, pending: [retry] })
+
+    expect(viewsAfter(seen).placedBy.get("acme/api#2")).toBeUndefined()
+    const later = viewsAfter(readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2))
+    expect(sprintOf(later)).toEqual(["acme/api#1"])
+    expect(later.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("shows nowhere a placement that rests on a drop beside a name the newest claims give to another repository", () => {
+    // Round 125: a drop of api#2 beside api#1 rests on the drop of api#1 above web#9 in Sprint 7,
+    // which the server refuses, since it reads web#9 as the issue of the repository that took the
+    // name; the page then does not send the drop of api#2 (`NeighbourNotSaved`), though api#1 is in
+    // Sprint 7 either way.
+    const visible = new Map(
+      seen.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
+    )
+    const first = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(1, inSprint),
+        sprints: [],
+        from: [{ sprint: 7, listChanges: 1 }],
+        placement: {
+          key: "acme/api#1",
+          toSprint: 7,
+          target: {
+            _tag: "Between",
+            afterKey: null,
+            beforeKey: "acme/web#9",
+            beforeRepoId: web(null).repoId,
+          },
+        },
+      },
+      { ...NOTHING_AHEAD, read: visible },
+    )
+    const resting = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: {
+            _tag: "Between",
+            afterKey: "acme/api#1",
+            beforeKey: null,
+            afterRepoId: item(1, null).repoId,
+          },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        writes: [first],
+        placedBy: new Map([["acme/api#1", { rank: first }]]),
+        read: visible,
+      },
+    )
+    const viewsWith = (owners: NameOwners) =>
+      project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", seen]]),
+          saved: new Map(),
+          known: new Map(),
+          owners,
+          replaced: new Map(),
+        },
+        { ...NO_WRITES, pending: [first, resting] },
+      )
+
+    expect(viewsWith(NO_NAME_CLAIMS).placedBy.get("acme/api#2")?.rank).toBe(resting)
+    const taken = viewsWith(claimsOf([["web", testRepoId("next")]]))
+    expect(taken.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(taken.placedBy.get("acme/api#2")).toBeUndefined()
+    expect(sprintOf(taken)).toEqual(["acme/api#1"])
   })
 
   it("takes the issue as a newer read lists it under its repository's new name over the answer to the write the drop rests on", () => {

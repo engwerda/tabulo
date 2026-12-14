@@ -29,6 +29,7 @@ import type { OrgViews } from "../src/client/board/projection.ts"
 import {
   draftAfterCreate,
   issueMove,
+  MoveSkipped,
   NeighbourNotSaved,
   notSavedBeside,
   sendingFrom,
@@ -3027,6 +3028,50 @@ describe("a new issue in a repository whose name a refusal said another reposito
     expect(await client.step()).toMatchObject({
       status: "rejected",
       reason: { status: 409, code: "repo_replaced" },
+    })
+  })
+})
+
+describe("a move beside an issue whose repository's name a refusal said another repository took", () => {
+  it("shows no later move of the card once the server refused an estimate of that repository's issue so", async () => {
+    // Round 125: a move of api#2 from Done into Todo beside web#9, and a move of api#2 to the top
+    // of Todo, waited behind an estimate of web#9 that came back 409 issue_replaced; the board
+    // showed api#2 in Todo, though the server refuses the first move and the page then does not
+    // send the second.
+    const { client, forgejo, order } = await session([
+      repo("api", API, [issue("api", 2, "done")]),
+      repo("web", WEB, [issue("web", 9)]),
+      repo("next", DOCS, [issue("next", 9)]),
+    ])
+    await order(["acme/web#9"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.estimate("default", "acme/web#9", 3)
+    client.move("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: null },
+    })
+    client.move("default", toTop("acme/api#2", "todo"))
+    expect(column(client.views().boards.get("default"))).toEqual(["api#2", "web#9", "next#9"])
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_replaced" },
+    })
+
+    expect(column(client.views().boards.get("default"))).not.toContain("api#2")
+    expect(column(client.views().boards.get("default"), "done")).toEqual(["api#2"])
+    // The server reads web#9 as the issue of the repository that took the name.
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "board_changed" },
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(MoveSkipped),
     })
   })
 })

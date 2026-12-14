@@ -207,9 +207,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository's issue under the key, or once the newest claims give the key's name to another
   repository or the neighbour's repository no name in the organization (`OrgViews.owners`), or a
   refusal said another repository has the name (`OrgReads.replaced`, `replacedAt`) and no read
-  sent after it claims it back, whatever copy of the issue the write kept (`neighbourOf`). A
+  sent after it claims it back, whatever copy of the issue the write kept (`replacedBeside`). A
   write keeps each neighbour under the key it names (`SeenBeside`), found by its repository id and
-  number among the newest listings, whatever key they show under (`Ahead.sighted`), when it shows
+  number among the newest listings, with its newest plan, whatever key they show under
+  (`Ahead.byIssue`, `sightsAhead`), when it shows
   under the key no more, as a Retry after a rename (`besideAs`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry
   beside a new issue whose creation failed, which fails unsent as its request is built, since a
@@ -292,7 +293,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `keptGone`, `lost`), and `placedBy` with
     `givesRank`. A write whose request names its issue's repository by a name the newest word says
     it no longer has (`namedBy`, `holdsName`: the claims and the refusals) is refused there, and so
-    is every write that rests on it.
+    is a drop beside an issue the server reads under its key as another repository's
+    (`replacedBeside`), and every write that rests on either.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

@@ -329,7 +329,8 @@ the board.
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
     until a read succeeds. A write whose request names its issue's repository by a name the newest
     word the page has says that repository no longer has (**Newest reads**) shows nowhere, since
-    the server refuses it, and neither does a write that rests on it. A drop on any board or plan
+    the server refuses it, nor a drop beside an issue the server reads under its key as another
+    repository's (**Plan**), nor a write that rests on either. A drop on any board or plan
     saves what the member saw. What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server
@@ -1350,7 +1351,8 @@ neighbour by that key, a refusal under that name as the board's says; with none 
 its repository was renamed and no other took the name, its copy stands in, as follows, and so does
 the read's copy that lists the issue under its old name once the page learnt the new one. A drop,
 a Retry among them, made after a read lists the issue under its repository's new name finds it
-there by the repository id it names and the key's number. A drop keeps what the page knew of the
+there by the repository id it names and the key's number, with the newest plan the page knows of
+it. A drop keeps what the page knew of the
 issues it was dropped beside when the member made it, and what the
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the

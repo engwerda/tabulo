@@ -1232,6 +1232,16 @@ const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
 }
 
 /**
+ * Each issue as the newest read that lists it has it, with its newest plan, by the key it shows
+ * under (`Ahead.read`) and by its identity (`Ahead.byIssue`), which a drop made now on `reads`
+ * keeps of its neighbours (`besideAs`).
+ */
+export const sightsAhead = (reads: OrgReads): Pick<Ahead, "read" | "byIssue"> => {
+  const { shown, byIssue } = resolveListings(reads)
+  return { read: shown, byIssue }
+}
+
+/**
  * The organization's writes on their way as the member makes a write now, and those that ended and
  * may have been saved while a view a drag held may not show them, which of them put each issue
  * where the pages show it, which a drop made now rests on, and each issue as the newest read that
@@ -1241,7 +1251,6 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const queue = orgQueue(queryClient, org)
   const reads = orgReads(queryClient, org)
   const views = project(reads, queue)
-  const listings = resolveListings(reads)
   // While a drag holds a view a read passed by, the view may still show an issue where it was
   // before a write that ended and may have been saved, whose read it owes (`letGoOfEnded`): a write
   // made now rests on how that one ended, as on a write on its way. Every write that ended was made
@@ -1253,8 +1262,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     writes: [...ended.writes, ...queue.pending],
     unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
-    read: listings.shown,
-    sighted: listings.sighted,
+    ...sightsAhead(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
     ),
