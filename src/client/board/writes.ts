@@ -272,9 +272,10 @@ export type ListsChange = UpdateBoardRequest | SprintWrite
 
 /**
  * What a change of a board on its way must have done for something to hold: been saved, and so
- * done what it sends (`saved`), or changed nothing.
+ * done what it sends (`saved`), or changed nothing. The projection also names a write whose
+ * outcome no read may tell yet (`C`, `UnsettledWrite`): applied (`saved`) or not.
  */
-export type ChangeOutcome = { readonly change: ListsChange; readonly saved: boolean }
+export type ChangeOutcome<C = ListsChange> = { readonly change: C; readonly saved: boolean }
 
 /**
  * What the changes of boards on their way (`ListsChange`) must have done for something to hold:
@@ -283,9 +284,10 @@ export type ChangeOutcome = { readonly change: ListsChange; readonly saved: bool
  * What a change brings holds once it was saved, what it takes away once it changed nothing, and
  * what holds whatever it did names it not. `either` and `both` drop every term that holds only
  * when another term does, or never, and join two that differ only in what one change did, so a
- * condition names few changes.
+ * condition names few changes. `C` is what a term may name: the projection's conditions also name
+ * the writes whose outcome no read may tell yet, which it drops before any `ListedIn` (`settled`).
  */
-export type Needs = ReadonlyArray<ReadonlyArray<ChangeOutcome>>
+export type Needs<C = ListsChange> = ReadonlyArray<ReadonlyArray<ChangeOutcome<C>>>
 
 /** What holds whatever the changes of boards do. */
 export const ALWAYS: Needs = [[]]
@@ -294,20 +296,20 @@ export const ALWAYS: Needs = [[]]
 export const NEVER: Needs = []
 
 /** What holds once `change` was saved, or, when `saved` is false, once it changed nothing. */
-export const onceChange = (change: ListsChange, saved: boolean): Needs => [[{ change, saved }]]
+export const onceChange = <C>(change: C, saved: boolean): Needs<C> => [[{ change, saved }]]
 
-const sameOutcome = (a: ChangeOutcome, b: ChangeOutcome) =>
+const sameOutcome = <C>(a: ChangeOutcome<C>, b: ChangeOutcome<C>) =>
   a.change === b.change && a.saved === b.saved
 
 /** Whether every outcome `a` names is one `b` names. */
-const within = (a: ReadonlyArray<ChangeOutcome>, b: ReadonlyArray<ChangeOutcome>) =>
+const within = <C>(a: ReadonlyArray<ChangeOutcome<C>>, b: ReadonlyArray<ChangeOutcome<C>>) =>
   a.every((outcome) => b.some((other) => sameOutcome(outcome, other)))
 
 /**
  * The one term that holds when `a` or `b` does, two terms that name the same outcomes but for what
  * one change did, which holds whatever it did; undefined for any other two.
  */
-const joined = (a: ReadonlyArray<ChangeOutcome>, b: ReadonlyArray<ChangeOutcome>) => {
+const joined = <C>(a: ReadonlyArray<ChangeOutcome<C>>, b: ReadonlyArray<ChangeOutcome<C>>) => {
   if (a.length !== b.length) return undefined
   const apart = a.filter((outcome) => !b.some((other) => sameOutcome(outcome, other)))
   const [only] = apart
@@ -319,13 +321,13 @@ const joined = (a: ReadonlyArray<ChangeOutcome>, b: ReadonlyArray<ChangeOutcome>
 }
 
 /** What holds when `a` or `b` does, with no term that holds only when another does. */
-export const either = (a: Needs, b: Needs): Needs => {
+export const either = <C>(a: Needs<C>, b: Needs<C>): Needs<C> => {
   let terms = [...a, ...b]
   for (let at = 0; at < terms.length; at += 1) {
-    const term = terms[at] as ReadonlyArray<ChangeOutcome>
+    const term = terms[at] as ReadonlyArray<ChangeOutcome<C>>
     const other = terms.findIndex((each, i) => i !== at && joined(term, each) !== undefined)
     if (other === -1) continue
-    const one = joined(term, terms[other] as ReadonlyArray<ChangeOutcome>) ?? term
+    const one = joined(term, terms[other] as ReadonlyArray<ChangeOutcome<C>>) ?? term
     terms = [...terms.filter((_, i) => i !== at && i !== other), one]
     at = -1
   }
@@ -335,7 +337,7 @@ export const either = (a: Needs, b: Needs): Needs => {
 }
 
 /** What holds when `a` and `b` both do: no term that names a change as saved and as not. */
-export const both = (a: Needs, b: Needs): Needs =>
+export const both = <C>(a: Needs<C>, b: Needs<C>): Needs<C> =>
   a
     .flatMap((x) =>
       b.flatMap((y) => {
@@ -347,7 +349,7 @@ export const both = (a: Needs, b: Needs): Needs =>
           : [term]
       }),
     )
-    .reduce<Needs>((sum, term) => either(sum, [term]), NEVER)
+    .reduce<Needs<C>>((sum, term) => either(sum, [term]), [])
 
 /**
  * `needs` at the turn of a write that the changes `made` came before: every other change comes
@@ -1254,15 +1256,6 @@ export type SprintEnd = SprintDelete | SprintClose
 
 export const endsSprint = (write: SprintWrite): write is SprintEnd =>
   write._tag === "SprintDelete" || write._tag === "SprintClose"
-
-/**
- * Whether `write` starts a sprint or changes one, which may give its board another active sprint or
- * move that sprint's first day, and with them which closed issues Done and the plan's sprints hold.
- */
-export const movesWindow = (
-  write: SprintWrite,
-): write is Extract<SprintWrite, { readonly _tag: "SprintStart" | "SprintUpdate" }> =>
-  write._tag === "SprintStart" || write._tag === "SprintUpdate"
 
 /** The server's answer to a saved deletion or close. */
 export type SprintEnded = SprintDeleted | CloseSprintResult

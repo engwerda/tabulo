@@ -355,20 +355,32 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     its facts' clock, which only shrinks, and every sprint that may then be active
     (`MayBeActive`), its facts' and each a start or change of the member's on its way or unsettled
     makes active or moves, one on its way only once saved and the sprint as before should it change
-    nothing, one unsettled before or after any on its way, and a deletion or close on its way leaves
-    it active no more once saved; each only of the sprint at the version it names, which it raises,
-    so of two at one version only the first the server takes applies (`SprintRecord`, `written`).
+    nothing, one unsettled before or after any on its way, and a deletion or close, on its way or
+    unsettled, leaves it active no more once saved; each only of the sprint at the version it names,
+    which it raises, so of two at one version only the first the server takes applies
+    (`SprintRecord`, `written`).
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place the server's check of it passes in,
     whenever its request comes (`unsettledFrom`): a move a card in the column it names (`sentFrom`)
     in its column (`inColumn`), a placement an open issue in a list it named
     (`UnsettledPlacement.sent`) in its list, and a deletion or close an issue in its sprint where it
-    sends the issue as it is there, open or closed (`sentBy`). Each
-    counts while it may still apply (`mayStillApply`), since its request may come after any read: a
+    sends the issue as it is there, open or closed (`sentBy`). An unsettled write had one outcome,
+    which every place and window it makes names (`Outcome`, `Maybe`): each record at the version it
+    names has it not applied, and the record it leaves has it applied, and every other unsettled
+    write at that version not; a place it sends the issue to has it applied, once (no term that
+    already has it applied sends on), with what that took of the windows' writes
+    (`Elsewhere.applies`: the conditions of the records it left, so not once a write of its sprint
+    at its version on its way is saved, or itself alone where no record has its version). A list
+    holds the issue only where a place and a window agree on each such outcome (`listedOn`, `both`),
+    which it then drops (`settled`), since no read tells it and no turn of a later write judges it.
+    Each counts while it may still apply (`mayStillApply`), since its request may come after any read: a
     move for the session, since the server applies it whenever the card is in the column it names;
     a placement until the issue's newest plan counts more list changes than every list it named,
     since the server places it only from one of those and the count never goes down, which a
-    revision does not tell, since an estimate raises it too; and a write of a sprint until its
+    revision does not tell, since an estimate raises it too, or, into a sprint the page knows ended
+    (`BoardFacts.endedAt`), until a read sent since lists the issue, which has it where every
+    request of the placement left it, since the server takes none into an ended sprint; and a
+    write of a sprint until its
     board's facts know its version passed (`versionPassed`) or it ended; `sprintWrites` sends none
     whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
     write of a sprint on its way at such a version as ended so: it changed nothing (its
@@ -485,6 +497,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session,
   by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSeen`): when the
   page first knew of it, when it first knew it started, its newest version answered whole, whether
+  it ended and when it first knew so (`endedAt`), so every read sent since reached the server after
   it ended, the highest version the server refused a change of it at (`passed`), and the sprints of
   its board a source named planned while it named this one active (`plannedBeside`). Each read feeds
   it once, as its answer lands, by the times `sentRead` gave it (`ReadTimes`), and a store's edit of
