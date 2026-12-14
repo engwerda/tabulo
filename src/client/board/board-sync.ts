@@ -1233,7 +1233,9 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
- * them already. An
+ * them already. Such a plan keeps each issue the answer names that it counted without naming it,
+ * as one of a repository its read failed to list, with the sprint it counted it in, the closed one
+ * (`withUnnamed`), so the views count it where the answer moved it. An
  * answer that was lost (undefined), once a read shows the write saved, names no issue. The board's
  * cached reads show no active sprint then, nor its issues closed before the Done window
  * (`withSprintEnded`). A saved deletion or close changes the board's sprint history, which reads
@@ -1265,7 +1267,7 @@ export const storeSprintEnded = (
       ? card
       : { ...card, plan: answer.plan }
   }
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...rest } = plan.unlisted
     // Only a plan read before the close, which lists the sprint as the close found it, counts the
     // issues it rolled over in the sprint still; one read since counts them in the rollover.
@@ -1287,7 +1289,14 @@ export const storeSprintEnded = (
         return card === item ? [] : [[item.key, card]]
       }),
     )
-    return withBoardCards(without, cards)
+    const stored = withBoardCards(without, cards)
+    // Such a plan counted each issue it names nowhere, as one of a repository its read failed to
+    // list, in the sprint, which the views count it out of (`withUnnamed`).
+    if (!before) return stored
+    return answered.reduce<CachedPlan>(
+      (each, issue) => withUnnamed(each, issue, { ...issue.plan, sprint }, issue.plan),
+      stored,
+    )
   })
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
     const cards = board.cards.map(returned)

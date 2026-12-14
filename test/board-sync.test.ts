@@ -65,6 +65,7 @@ import type {
   MoveCardResult,
   Plan,
   PlanItem,
+  Sprint,
 } from "../src/shared/api.ts"
 import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
@@ -670,6 +671,52 @@ describe("a confirmed card move or new issue", () => {
 
     const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
     expect(shown?.unlisted).toEqual({ 5: 1 })
+  })
+
+  it("counts in its rollover an issue a close answered of a repository the plan's read failed to list", () => {
+    // Round 162: the plan's read failed to list web, so it counted web#7 in Sprint 5 without naming
+    // it. A close of Sprint 5 into Sprint 6 rolls web#7 over and names it, so Sprint 6 holds its
+    // 199 issues and web#7, and the server refuses another (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const sprintOf = (id: number, state: Sprint["state"]): Sprint => ({
+      id,
+      board: "default",
+      name: `Sprint ${id}`,
+      startsOn: "2026-11-02",
+      endsOn: "2026-11-13",
+      state,
+      version: 1,
+      done: null,
+    })
+    queryClient.setQueryData(planQueryKey("acme", "default"), {
+      ...planOf([]),
+      board: { ...SAVED, repos: ["api", "web"] },
+      sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+      unlisted: { 5: 1, 6: 199 },
+    })
+    const rolled = {
+      key: "acme/web#7",
+      repoId: testRepoId("web"),
+      number: 7,
+      plan: { ...inSprint(2), sprint: 6, listChanges: 2 },
+    }
+
+    storeSprintEnded(
+      queryClient,
+      "acme",
+      { _tag: "SprintClose", org: "acme", board: "default", sprint: 5, version: 1, rollover: 6 },
+      {
+        sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
+        rolledOver: 1,
+        kept: 0,
+        moved: [rolled],
+      },
+    )
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+    expect(shown?.unlisted).toEqual({ 6: 200 })
   })
 
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
