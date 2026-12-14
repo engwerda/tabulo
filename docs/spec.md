@@ -506,7 +506,9 @@ the board.
     that is on its way and was made before that end, since one made after it comes after it, or
     none, should a deletion or close of the member's, whose answer was lost or on its way, end it, each
     only should the sprint then be at the version it names, which it raises, so of two writes of
-    one sprint at one version only the first the server takes applies. A
+    one sprint at one version only the first the server takes applies, and a start only should no
+    other sprint of the board then be active, since the server starts none beside another, as once
+    a deletion or close of the member's ended the active one first. A
     write of the member's whose answer was lost may reach the server after any read sent since, and
     the server checks it when it comes, so an issue is also where such a write may still put it
     from any place the page has it in or another such write may put it in, whatever list a read
@@ -516,11 +518,13 @@ the board.
     issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a
-    placement of it, while the issue is open and in one of the lists the placement named, until a
-    plan of the issue shows it changed lists more times than in every one of them, since the
-    server places only an open issue, and only from one of those, or, into a sprint the page knows
-    ended (**Sprint**), until a read sent since lists the issue, since the server places no issue
-    into an ended sprint, so that read has the issue where every request of the placement left it;
+    placement of it, while the issue is open and in one of the lists the placement named, at the
+    count of list changes it named there, which every move of the issue to another list raises by
+    one, that placement's own among them, since the server places only an open issue, and only from
+    one of those at that count, or, into a sprint the page knows ended (**Sprint**), until a read
+    sent since lists the issue, any read this session, also one of a board since gone, since the
+    server places no issue into an ended sprint, so that read has the issue where every request of
+    the placement left it;
     and, while the page has it in a
     sprint, where a deletion or close of that sprint sends it as it is there, open or closed, until
     the page has the sprint at a later version or ended (**Sprint**), since the server applies a

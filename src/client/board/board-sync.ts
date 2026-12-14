@@ -399,6 +399,41 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
   newestPlans.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS
 
 /**
+ * By query client, organization, and issue identity, when the latest board or plan read that
+ * listed the issue this session was sent (`keepNewestPlans`). Each organization's map is replaced,
+ * never changed, so a view can tell whether it is the one it projected from.
+ */
+const latestListings = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, number>>>()
+
+/** Keeps `sentAt` for each issue `listed` names, when it is later than the one kept. */
+const learnListed = (
+  queryClient: QueryClient,
+  org: string,
+  listed: Iterable<IssueIdentity>,
+  sentAt: number,
+) => {
+  const orgs = latestListings.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const kept = orgs.get(name) ?? new Map<string, number>()
+  let learnt: Map<string, number> | undefined
+  for (const issue of listed) {
+    if (issue.repoId === null) continue
+    const id = identityOf(issue)
+    if (((learnt ?? kept).get(id) ?? Number.NEGATIVE_INFINITY) >= sentAt) continue
+    learnt ??= new Map(kept)
+    learnt.set(id, sentAt)
+  }
+  if (learnt !== undefined) orgs.set(name, learnt)
+}
+
+const NO_LISTINGS: ReadonlyMap<string, number> = new Map()
+
+/** When the latest read that listed each issue of `org` this session was sent (`keepNewestPlans`). */
+const latestListed = (queryClient: QueryClient, org: string): ReadonlyMap<string, number> =>
+  latestListings.get(queryClient)?.get(orgKey(org)) ?? NO_LISTINGS
+
+/**
  * Keeps, for the session, the newest plan the server answered of each issue of every organization,
  * by its identity: the plan of the highest revision, as every view orders plans (`laterPlan`); of
  * one revision it keeps the one it has, since every write of a plan raises it. It only grows:
@@ -406,22 +441,30 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
  * function also keeps when no cache lists its issue under its key, and one that a later read of its
  * view replaced still does. Every view shows an issue with that plan unless a read that lists it
  * has one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does
- * not take its newest plan away. It lives as long as `queryClient`, whose cache nothing clears;
- * answers what stops it.
+ * not take its newest plan away. It also keeps, by identity, when the latest board or plan read that
+ * listed each issue was sent (`OrgReads.listed`), as `orgReads` dates the read, also once the cache
+ * lets that read go, as when its board answers 404 (`dropBoardReads`). It lives as long as
+ * `queryClient`, whose cache nothing clears; answers what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
+  if (!latestListings.has(queryClient)) latestListings.set(queryClient, new Map())
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const { queryKey, queryHash, state } = event.query
     const [scope, org] = queryKey
     if (scope !== BOARD_READ || typeof org !== "string" || state.data === undefined) return
     const id = String(queryKey.at(-1))
-    if (queryHash === hashKey(boardQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Board).cards)
-    } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Plan).items)
-    }
+    const sentAt = (isAnswer(state.data) ? readTimesOf(state.data) : undefined)?.sentAt
+    const listed =
+      queryHash === hashKey(boardQueryKey(org, id))
+        ? (state.data as Board).cards
+        : queryHash === hashKey(planQueryKey(org, id))
+          ? (state.data as Plan).items
+          : undefined
+    if (listed === undefined) return
+    learnPlans(queryClient, org, listed)
+    learnListed(queryClient, org, listed, sentAt ?? state.dataUpdatedAt)
   })
 }
 
@@ -1330,6 +1373,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     plans,
     saved,
     known: knownPlans(queryClient, org),
+    listed: latestListed(queryClient, org),
     owners: knownOwners(queryClient, org),
     knownSprints: knownSprints(queryClient, org),
   }

@@ -338,8 +338,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     way must do for the issue to be there (`ListedIn`), never as the projection shows them so far:
     a board reads a repository as its newest settings before the saves on their way do, and as each
     save names it once saved (`repoReads`); the issue is in each place a fold in the order made
-    leaves it (`Place`, `Places`, `placesNow`, by `rankRef`): from where the reads have it
-    (`Projecting.start`), a new issue or placement puts it in its list, a move its card in its
+    leaves it (`Place`, `Places`, `placesNow`, by `rankRef`), each in its list with the count of
+    list changes the server has it at there (`InList`), which a move to another list raises by one
+    (`listMoved`): from where the reads have it (`Projecting.start`), a new issue puts it in its
+    list, a placement moves each open place in a list it names, at that count, to its list, as
+    saved, since its own lists hold where it was should it be refused, a move puts its card in its
     column, and an estimate or epic choice moves it nowhere (`writtenPlaces`); each deletion or close
     of a place's sprint leaves it there should it change nothing, and sends it once saved where it
     sends the issue as that place has it, open or closed, at that change's turn (`afterChange`,
@@ -358,13 +361,18 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     nothing, one unsettled before or after any on its way, and a deletion or close, on its way or
     unsettled, leaves it active no more once saved; each only of the sprint at the version it names,
     which it raises, so of two at one version only the first the server takes applies
-    (`SprintRecord`, `written`).
+    (`SprintRecord`, `written`); and a start only where every other sprint of its board is not
+    active, as the server starts none beside another (`oneActive`): where one of each other sprint's
+    records that is not active holds, as once a deletion or close of the active one is saved first,
+    at the turn of the write that finds it (`atTurn`).
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place the server's check of it passes in,
     whenever its request comes (`unsettledFrom`): a move a card in the column it names (`sentFrom`)
-    in its column (`inColumn`), a placement an open issue in a list it named
-    (`UnsettledPlacement.sent`) in its list, and a deletion or close an issue in its sprint where it
-    sends the issue as it is there, open or closed (`sentBy`). An unsettled write had one outcome,
+    in its column (`inColumn`), a placement an open issue in a list it named, at the count it named
+    there (`UnsettledPlacement.sent`, `sameList`), in its list, and a deletion or close an issue in
+    its sprint where it sends the issue as it is there, open or closed (`sentBy`), each a list change
+    later when it moves the issue to another list (`listMoved`). An unsettled move or write of a
+    sprint had one outcome,
     which every place and window it makes names (`Outcome`, `Maybe`): each record at the version it
     names has it not applied, and the record it leaves has it applied, and every other unsettled
     write at that version not; a place it sends the issue to has it applied, once (no term that
@@ -373,13 +381,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     at its version on its way is saved, or itself alone where no record has its version). A list
     holds the issue only where a place and a window agree on each such outcome (`listedOn`, `both`),
     which it then drops (`settled`), since no read tells it and no turn of a later write judges it.
+    A placement names none: the count it raises keeps it from every list it named, and a list the
+    issue reaches at a later count it named is one the writes before it may have left the issue in
+    (`placedFrom`); naming it would keep every order of the placements apart, exponentially many.
     Each counts while it may still apply (`mayStillApply`), since its request may come after any read: a
     move for the session, since the server applies it whenever the card is in the column it names;
-    a placement until the issue's newest plan counts more list changes than every list it named,
-    since the server places it only from one of those and the count never goes down, which a
-    revision does not tell, since an estimate raises it too, or, into a sprint the page knows ended
-    (`BoardFacts.endedAt`), until a read sent since lists the issue, which has it where every
-    request of the placement left it, since the server takes none into an ended sprint; and a
+    a placement for the session, since each place it may apply from has the count the server checks,
+    but, into a sprint the page knows ended (`BoardFacts.endedAt`), only until a read sent since
+    lists the issue, whether or not the cache still holds that read (`OrgReads.listed`), which has
+    it where every request of the placement left it, since the server takes none into an ended
+    sprint; and a
     write of a sprint until its
     board's facts know its version passed (`versionPassed`) or it ended; `sprintWrites` sends none
     whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
@@ -493,7 +504,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   keeps for the session each issue's plan of the highest revision the server answered, by identity
   (`identityOf`), the first of one revision; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
-  it.
+  it. It also keeps, by identity, when the latest board or plan read that listed each issue was
+  sent, as `orgReads` dates the read, also once the cache lets that read go, as `dropBoardReads`
+  does (`listed`, `OrgReads.listed`), which `mayStillApply` takes.
 - `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session,
   by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSeen`): when the
   page first knew of it, when it first knew it started, its newest version answered whole, whether

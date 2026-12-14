@@ -2748,6 +2748,170 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     }
   }
 
+  /**
+   * The default board's planned sprint Sprint 0, from 1 October, holds api#7 and api#1, closed on
+   * 20 October, before 22 October, the first day of its other sprint, Sprint 1, and before the
+   * Done window from 24 October; api#2 to api#4 are closed within that window, and the rest open
+   * in the backlog. Board B reads api too, and its read of 28 October, whose Done window then
+   * showed api#1, stays cached. On 28 October the member's start of Sprint 0 lost its answer
+   * before it reached the server; by 7 November someone started Sprint 1 (`otherActive`), or no
+   * one did, and a read of the default board and its plan shows Sprint 0 planned at the version
+   * the start names. The start may still reach the server, which starts a sprint only while its
+   * board has no other active one, and then Sprint 0's window lists api#1.
+   */
+  const startLost = async (otherActive: boolean) => {
+    const { client, ok, seed, forgejo, clock } = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 5, 6, 7, 8, 9]
+            .map((n) => issue("api", n))
+            .concat(issue("api", 10, REVIEW), ...[2, 3, 4].map((n) => issue("api", n, "done"))),
+        ),
+      ],
+      undefined,
+      {},
+      {},
+      "2026-10-28T09:00:00Z",
+    )
+    const started = await addSprint(ok, {
+      name: "Sprint 0",
+      startsOn: "2026-10-01",
+      endsOn: "2026-11-27",
+    })
+    const other = await addSprint(ok, {
+      name: "Sprint 1",
+      startsOn: "2026-10-22",
+      endsOn: "2026-11-20",
+    })
+    for (const number of [1, 7]) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: started.id,
+        place: BOTTOM_END,
+      })
+    }
+    for (const [number, rank] of [
+      [5, "a1"],
+      [7, "a2"],
+      [8, "a3"],
+      [9, "a4"],
+      [6, "a5"],
+      [10, "a6"],
+      [2, "a7"],
+      [3, "a8"],
+      [4, "a9"],
+      [1, "aB"],
+    ] as const) {
+      await seed(API, number, rank)
+    }
+    const closed = forgejo.issue("acme", "api", 1)
+    if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
+    Object.assign(closed, {
+      state: "closed",
+      closed_at: "2026-10-20T09:00:00Z",
+      updated_at: "2026-10-20T09:00:00Z",
+    })
+    const b = (await ok("/api/boards", { org: "acme", name: "B", repos: ["api"] })).board.id
+    expect(column(await client.readBoard(b), "done")).toEqual(["api#2", "api#3", "api#4", "api#1"])
+    await client.readPlan("default")
+    client.changeSprint("default", started.id, "SprintStart")
+    expect(await client.failAtGateway()).toMatchObject(REJECTED)
+    clock.advance(Date.parse("2026-11-07T09:00:00Z") - Date.parse("2026-10-28T09:00:00Z"))
+    if (otherActive) {
+      await ok("/api/sprints/start", { org: "acme", sprint: other.id, version: other.version })
+    }
+    expect(column(await client.readBoard("default"), "done")).toEqual(["api#2", "api#3", "api#4"])
+    const plan = await client.readPlan("default")
+    expect(plan.sprints.find((sprint) => sprint.id === started.id)).toMatchObject({
+      state: "planned",
+      version: started.version,
+    })
+    expect(sprintItems(plan, started.id)).toEqual(["api#7"])
+    return { client, b, started: started.id, other: other.id }
+  }
+
+  type StartLost = Awaited<ReturnType<typeof startLost>>
+
+  /**
+   * The reorder of api#1 on board B to the top of Done, as B's read of 28 October shows it, which
+   * fails, beside a drop on the default board: on its plan, api#9 goes to the bottom of Sprint 0,
+   * and api#6 between api#7 and it; on the board, api#3 goes to the bottom of Done, and api#2
+   * between api#4 and it. Either list holds api#1 only by Sprint 0's window, so only while the lost
+   * start may make Sprint 0 active.
+   */
+  const startLostDrop = (fixture: StartLost, list: "board" | "plan"): MembershipDrop => {
+    const { client, b, started } = fixture
+    const fail = () => client.move(b, toTop("acme/api#1", "done"))
+    if (list === "board") {
+      return {
+        client,
+        fail,
+        change: () => undefined,
+        toEnd: () =>
+          client.move("default", { key: "acme/api#3", toColumn: "done", target: BOTTOM_END }),
+        drop: () =>
+          client.drop("default", {
+            key: "acme/api#2",
+            toColumn: "done",
+            afterKey: "acme/api#4",
+            beforeKey: "acme/api#3",
+          }),
+        shown: () => column(client.views().boards.get("default"), "done"),
+        saved: async () => column(await client.fetchBoard("default"), "done"),
+        between: ["api#4", "api#2", "api#3"],
+      }
+    }
+    return {
+      client,
+      fail,
+      change: () => undefined,
+      toEnd: () =>
+        client.place("default", { key: "acme/api#9", toSprint: started, target: BOTTOM_END }),
+      drop: () => {
+        client.place("default", {
+          key: "acme/api#6",
+          toSprint: started,
+          target: { _tag: "Between", afterKey: "acme/api#7", beforeKey: "acme/api#9" },
+        })
+      },
+      shown: () => sprintItems(client.views().plans.get("default"), started),
+      saved: async () => sprintItems(await client.fetchPlan("default"), started),
+      between: ["api#7", "api#6", "api#9"],
+    }
+  }
+
+  /**
+   * `startLostDrop` once someone started Sprint 1, beside an end of Sprint 1 of the member's on its
+   * way (`ending`): the server takes the lost start only once the board has no active sprint, so
+   * only once that end was saved, or may have been, does Sprint 0's window bring api#1.
+   */
+  const startLostBesideEnd = (ending: "SprintDelete" | "close"): PlacesCase => {
+    const drop = (list: "board" | "plan") => async () => {
+      const fixture = await startLost(true)
+      return {
+        ...startLostDrop(fixture, list),
+        change: () =>
+          fixture.client.changeSprint(
+            "default",
+            fixture.other,
+            ending === "SprintDelete" ? ending : { rollover: null },
+          ),
+      }
+    }
+    const each = (list: "board" | "plan") => ({
+      before: { effect: "brings" as const, drop: drop(list) },
+      after: { effect: "brings" as const, drop: drop(list) },
+    })
+    return { board: each("board"), plan: each("plan") }
+  }
+
   const PLACES: Record<string, PlacesCase> = {
     "reorders an open issue of the sprint a close with a rollover, whose answer was lost, may still end, beside a deletion of that sprint on its way":
       openOfLostClose,
@@ -2773,6 +2937,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       openOfLostCloseInRollover("SprintDelete"),
     "reorders an open issue of the sprint a close with a rollover, whose answer was lost, may still roll over, beside a rename of that sprint at the close's version on its way":
       openOfLostCloseInRollover("rename"),
+    "reorders a closed issue only the window of a sprint whose start lost its answer lists, while another sprint is active, beside a deletion of that other sprint on its way":
+      startLostBesideEnd("SprintDelete"),
+    "reorders a closed issue only the window of a sprint whose start lost its answer lists, while another sprint is active, beside a close of that other sprint on its way":
+      startLostBesideEnd("close"),
   }
 
   describe.each(Object.keys(PLACES))(
@@ -3288,11 +3456,16 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   /**
    * A drop beside an issue at an end of a list once a reorder failed of an issue that a write whose
    * answer was lost may have moved, with no change of a board on its way: the drop on the board and
-   * on the plan, each from its own fixture, and whether it rests on the reorder (`rests`).
+   * on the plan, each from its own fixture, and whether it rests on the reorder (`rests`). `ahead`
+   * writes the fixture made before the reorder are on their way, and are saved before it.
    */
   type LostCase = Record<
     "board" | "plan",
-    { readonly rests: boolean; readonly drop: () => Promise<MembershipDrop> }
+    {
+      readonly rests: boolean
+      readonly drop: () => Promise<MembershipDrop>
+      readonly ahead?: number
+    }
   >
 
   /**
@@ -3393,9 +3566,153 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     }
   }
 
+  /**
+   * The reorder of api#6 to the bottom of Todo, once a gateway lost the answer to its placement from
+   * the backlog, at no list change, into the rollover, before it reached the server, and the
+   * member's two placements of it since are on their way, made from the backlog as the plan showed
+   * it: into the active sprint and back to the backlog, which leaves it two list changes on, past
+   * the one list the lost placement named (`passed`), or to the top of the backlog and back to its
+   * bottom, at no list change still. The server places the lost request only from that list, so on
+   * the plan the drop at the top of the rollover rests on the reorder only while api#6 is there
+   * still; on the board, the one at the top of Todo always does, as the column holds api#6 whatever
+   * its plan.
+   */
+  const placedSinceLost = (passed: boolean): LostCase => {
+    const setUp = async () => {
+      const fixture = await sprintsToEnd()
+      const { client, active, rollover } = fixture
+      client.place("default", { key: "acme/api#6", toSprint: rollover, target: BOTTOM_END })
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      expect(backlogOf(await client.readPlan("default"))).toContain("api#6")
+      client.place("default", {
+        key: "acme/api#6",
+        toSprint: passed ? active : null,
+        target: passed ? BOTTOM_END : TOP_END,
+      })
+      client.place("default", { key: "acme/api#6", toSprint: null, target: BOTTOM_END })
+      const fail = () =>
+        client.move("default", { key: "acme/api#6", toColumn: "todo", target: BOTTOM_END })
+      return { fixture, fail }
+    }
+    return {
+      board: {
+        rests: true,
+        ahead: 2,
+        drop: async () => {
+          const { fixture, fail } = await setUp()
+          return todoDrop(fixture, fail)
+        },
+      },
+      plan: {
+        rests: !passed,
+        ahead: 2,
+        drop: async () => {
+          const { fixture, fail } = await setUp()
+          return listDrop(fixture, "SprintDelete", fail, fixture.rollover, [
+            "api#8",
+            "api#9",
+            "api#7",
+          ])
+        },
+      },
+    }
+  }
+
+  /**
+   * The reorder of api#6 to the bottom of Todo, once a gateway lost the answer to its placement from
+   * the backlog into a new sprint, before it reached the server, and someone deleted that sprint
+   * since, which a read of History showed. Board B, which reads api too, was read (`readSince`)
+   * after that, listing api#6 in the backlog at no list change, so the placement never took it and
+   * never will, or only before the placement; either way someone deleted B since, which the member
+   * learnt as their move on B answered 404 `board_not_found`, and the cache holds no read of B. On
+   * the plan, the drop at the top of the rollover rests on the reorder only while api#6 may have
+   * gone into the deleted sprint, and from there to the rollover; on the board, the one at the top
+   * of Todo always does.
+   */
+  const placedIntoGoneSeenOnGoneBoard = (readSince: boolean): LostCase => {
+    const setUp = async () => {
+      const fixture = await sprintsToEnd()
+      const { client, ok } = fixture
+      const b = (await ok("/api/boards", { org: "acme", name: "B", repos: ["api"] })).board
+      if (!readSince) await client.readBoard(b.id)
+      const gone = await addSprint(ok, {
+        name: "Sprint 3",
+        startsOn: "2026-12-07",
+        endsOn: "2026-12-18",
+      })
+      await client.readPlan("default")
+      client.place("default", { key: "acme/api#6", toSprint: gone.id, target: BOTTOM_END })
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      await ok("/api/sprints/delete", { org: "acme", sprint: gone.id, version: gone.version })
+      await client.readHistory("default")
+      if (readSince) {
+        const read = await client.readBoard(b.id)
+        expect(read.cards.find((card) => card.key === "acme/api#6")?.plan).toMatchObject({
+          sprint: null,
+          listChanges: 0,
+        })
+      }
+      await ok("/api/boards/delete", { org: "acme", board: b.id, version: b.version })
+      client.move(b.id, toTop("acme/api#10", "todo"))
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: 404, code: "board_not_found" },
+      })
+      expect(client.views().boards.has(b.id)).toBe(false)
+      const fail = () =>
+        client.move("default", { key: "acme/api#6", toColumn: "todo", target: BOTTOM_END })
+      return { fixture, fail }
+    }
+    return {
+      board: {
+        rests: true,
+        drop: async () => {
+          const { fixture, fail } = await setUp()
+          return todoDrop(fixture, fail)
+        },
+      },
+      plan: {
+        rests: !readSince,
+        drop: async () => {
+          const { fixture, fail } = await setUp()
+          return listDrop(fixture, "SprintDelete", fail, fixture.rollover, [
+            "api#8",
+            "api#9",
+            "api#7",
+          ])
+        },
+      },
+    }
+  }
+
+  /**
+   * `startLostDrop` once someone started the board's other sprint (`otherActive`), which no write of
+   * the member's ends, so the server never takes the lost start, or with no other sprint active, so
+   * it may take it whenever it comes.
+   */
+  const startLostBeside = (otherActive: boolean): LostCase => {
+    const each = (list: "board" | "plan") => ({
+      rests: !otherActive,
+      drop: async () => startLostDrop(await startLost(otherActive), list),
+    })
+    return { board: each("board"), plan: each("plan") }
+  }
+
   const LOST: Record<string, LostCase> = {
     "a close whose answer was lost rolls over only by ending the sprint whose window alone lists that closed issue":
       windowOnlyOfClose,
+    "a placement whose answer was lost, from the backlog at no list change, may still take while placements of it since, on their way, leave it there at no list change":
+      placedSinceLost(false),
+    "a placement whose answer was lost, from the backlog at no list change, never takes once placements of it since, on their way, leave it there two list changes on":
+      placedSinceLost(true),
+    "a placement whose answer was lost put into a sprint someone deleted since, which a read of a board since showed it never did, before that board answered 404":
+      placedIntoGoneSeenOnGoneBoard(true),
+    "a placement whose answer was lost may have put into a sprint someone deleted since, which no read since lists, before a board read before answered 404":
+      placedIntoGoneSeenOnGoneBoard(false),
+    "a start whose answer was lost may make active, with no other sprint of the board active, and whose window alone lists that closed issue":
+      startLostBeside(false),
+    "a start whose answer was lost never makes active while another sprint of the board is active, and whose window alone lists that closed issue":
+      startLostBeside(true),
     "a placement whose answer was lost put into a sprint the member deleted since, which a read of the plan since shows it never did":
       placedIntoGone("never"),
     "a placement whose answer was lost may have put into a sprint someone deleted since, which only History read since shows gone":
@@ -3424,6 +3741,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           const shows = (shown: ReadonlyArray<string>) =>
             shown.join(" ").includes(drop.between.join(" "))
           expect(drop.shown()).toSatisfy(shows)
+          for (let each = 0; each < (lists[list].ahead ?? 0); each += 1) {
+            expect(await client.step()).toMatchObject(fulfilled)
+          }
           expect(await client[reorder === "saved" ? "step" : "refuse"]()).toMatchObject(
             reorder === "saved" ? fulfilled : REJECTED,
           )
