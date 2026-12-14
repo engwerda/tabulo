@@ -1346,14 +1346,17 @@ keeps what the page knew of the issues it was dropped beside when the member mad
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
-as those reads have it, or nowhere when none lists it. Each drop's copies place that drop alone,
-so one drop's copy never moves another, a close on its way moves a copy as it moves the issue, by
-the copy's own state and name, never by another repository's issue an older read lists under its
-key, an estimate or epic choice leaves a copy in its list or gives a copy
-without a plan the one plan it gives the issue, though no read lists the issue: the issue's plan
-of the highest revision the page knows, in its list, or for an issue without one its first, in the
-backlog, whatever list another drop's copy saw it in, a board move of the issue gives a copy its column, state, and rank and leaves
-it in its own sprint, and the server's
+as those reads have it, or nowhere when none lists it. A drop's copy says which issue the drop
+names beside it and what Forgejo said of it, which a board move of the issue on its way changes to
+the move's column and state, never the issue's list or rank: those are its one plan, as the writes
+before the drop leave it (**Plans**), which the server checks the drop's neighbours by, in its list
+and in order, and ranks the drop beside, when the drop comes. So a drop whose copy of an issue is
+older than the plan another drop's copy, a read, or an answer has of it shows only where that plan
+puts the issue, and nowhere once that plan has it in another list or on the other side of the
+drop's other neighbour, as the server refuses it (`neighbour_moved`). A close on its way moves the
+issue's plan by what the last drop's copy of it says of its state and name, never by another
+repository's issue an older read lists under its key, and an estimate or epic choice of an issue
+without a plan gives it its first, in the backlog, though no read lists the issue. The server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. Each of these finds a copy by the issue's repository id and number, and a
 copy of another repository's issue under the name stays. The server takes a neighbour only under
@@ -1377,9 +1380,8 @@ it lists no issue of that repository id and number, under whatever name. A write
 only its own issue, by repository id and number where both are known, so a copy of another
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, one per
 issue, of the highest revision any read, answer, or drop's copy has of it, as the server keeps one
-plan per issue and never lowers its revision. A drop's copy says which issue, in which list, the
-drop names beside it, never the rank the issue has now, so a copy older than the plan the page knows
-of the issue counts only in that plan's place. Each issue counts so whatever name it is under now,
+plan per issue and never lowers its revision, and a copy older than the plan the page knows of the
+issue counts only in that plan's place. Each issue counts so whatever name it is under now,
 or whether any page shows it or a drop may still name it: an
 issue whose repository was renamed away, as once another repository took its name, keeps the rank
 the server keeps of it, as a read listed it, a drop kept it beside it, or an answer named it this

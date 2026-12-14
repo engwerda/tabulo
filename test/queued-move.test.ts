@@ -3154,6 +3154,73 @@ describe("a drop's copy of an issue older than the plan the page knows of it", (
       points: 3,
     })
   })
+
+  it("shows nowhere a drop whose copy of a neighbour is older than the plan another drop kept of it, once that plan puts the neighbours out of order, as the server refuses it", async () => {
+    const { client, seed, ok, boardOver } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4].map((n) => issue("api", n)),
+      ),
+      repo("web", WEB, [issue("web", 9)]),
+    ])
+    await seed(WEB, 9, "a3")
+    await seed(API, 1, "a5")
+    await seed(API, 4, "a9")
+    const shown = () => client.views().plans.get("default")
+    const read = await client.readPlan("default")
+    expect(backlogOf(read)).toEqual(["web#9", "api#1", "api#4"])
+    // Offline, on the Plan page, ada drops api#2 between web#9 and api#1, which the drop keeps at
+    // a3.
+    client.place("default", {
+      key: "acme/api#2",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
+    })
+    expect(backlogOf(shown())).toEqual(["web#9", "api#2", "api#1", "api#4"])
+    // Someone moves web#9 to a7, below api#1, and the page reads the plan at that newer revision,
+    // so the drop shows nowhere.
+    await seed(WEB, 9, "a7")
+    expect(backlogOf(await client.readPlan("default"))).toEqual(["api#1", "web#9", "api#4"])
+    expect(backlogOf(shown())).toEqual(["api#1", "web#9", "api#4"])
+    // ada drops api#3 between web#9 and api#4, which this drop keeps at a7.
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#4" },
+    })
+    expect(backlogOf(shown())).toEqual(["api#1", "web#9", "api#3", "api#4"])
+    // Someone takes web off the board, and the page reads the plan again, which lists no issue of
+    // web: the first drop keeps web#9 at a3, and the second at a7.
+    await ok("/api/boards/update", {
+      org: "acme",
+      board: "default",
+      version: read.board.version,
+      name: read.board.name,
+      repos: ["api"],
+      columns: [],
+      hidden: [],
+      dropUnreadable: false,
+    })
+    await client.readPlan("default")
+    // The server reads web#9's one plan, at a7, when each drop comes: the first drop's neighbours
+    // are out of order, so it saves nothing, and the second goes between a7 and a9.
+    const views = client.views()
+    expect(backlogOf(views.plans.get("default"))).toEqual(["api#1", "api#3", "api#4"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+    const projected = rankOf(shown(), "acme/api#3")
+
+    expect(await client.settle()).toMatchObject([
+      { status: "rejected", reason: { code: "neighbour_moved" } },
+      fulfilled,
+    ])
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(backlogOf(shown()))
+    const server = await client.fetchPlan(await boardOver("All", ["api", "web"]))
+    expect(rankOf(server, "acme/api#2")).toBeUndefined()
+    const saved = rankOf(server, "acme/api#3")
+    expect(below(server, "acme/api#3", saved)).toEqual(["api#1", "web#9"])
+    expect(below(server, "acme/api#3", projected)).toEqual(below(server, "acme/api#3", saved))
+  })
 })
 
 describe("Undo of a move", () => {

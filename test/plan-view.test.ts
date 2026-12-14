@@ -1566,9 +1566,17 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 
   it("takes the issue as the drop kept it over an older read that lists it, which shows it as it has it", () => {
-    // Another board's plan, read before web#9 went into the sprint, lists it in the backlog.
+    // Another board's plan, read before web#9 went into the sprint, lists it in the backlog; the
+    // drop saw it in the sprint, at the revision that move gave it.
     const older = readOf(["api", "web"], [web(planned("a0"))], 0)
     const other = { ...older, data: { ...older.data, board: { ...older.data.board, id: "other" } } }
+    const drop = dropBy(
+      readOf(
+        ["api", "web"],
+        [web(planned("a1", { sprint: 7, revision: 2 })), item(1, inSprint), item(2, planned("a3"))],
+        1,
+      ),
+    )
     const views = project(
       {
         boards: new Map(),
@@ -1645,10 +1653,11 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
   })
 
-  it("rolls each drop's own copy of an issue over by its own state when a close comes between them", () => {
+  it("rolls an issue two drops kept over a close between them, closed in one copy, as the server rolls over every issue of a repository its board does not read", () => {
     // No read lists web#9. The first drop kept it closed in Sprint 7 from a read sent later than the
-    // one the second drop kept it open from. A close of Sprint 7 into Sprint 8 comes between them,
-    // and the second drop goes into Sprint 8 beside web#9 as its own copy rolled over.
+    // one the second drop kept it open from. A close of Sprint 7 into Sprint 8 comes between them;
+    // the board does not read web, so the close rolls web#9's one plan over, whatever its state, and
+    // the second drop goes into Sprint 8 beside it.
     const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
     const base = planOf([item(1, inSprint), item(2, planned("a3")), item(3, planned("a4"))])
     const read = {

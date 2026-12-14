@@ -295,8 +295,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     no rename (409 `off_board`, `issue_replaced`, `repo_replaced`): `withCard`, `withBoardCard`,
     `placedPlan`, `withCardPlan`, `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
-    server does; a kept neighbour by its own copy, never by another repository's issue a read lists
-    under its key), a placement by `placedFrom` and `endsAs` (once per run, `known`), of the issue
+    server does; a kept neighbour's one plan by the last drop's copy of it, never by another
+    repository's issue a read lists under its key), a placement by `placedFrom` and `endsAs` (once per run, `known`), of the issue
     under the key it names alone, so none once a newer read lists it under its repository's new
     name, `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
     `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`, a newer read as it has it,
@@ -321,9 +321,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     whether or not the drop may still name it (eligibility is `lost`'s alone), and the newest plan
     a read or answer had (`newestPlans`), an issue under no key's too, so an issue that lost its
     name to another repository keeps its rank; `rankedBy` is its issues with a plan. Which plan an
-    issue has now is `plans`'s alone, which `projectedRank` ranks among; a drop's own copy
-    (`Projecting.kept`) only says which issue and list it names (`neighbourOf`), and an estimate
-    or epic choice gives a copy without a plan the issue's one plan.
+    issue has now is `plans`'s alone, which `projectedRank` ranks among and `neighbourOf` gives each
+    drop's neighbour, so the drop is checked in its list and in order, and ranked, as the server
+    does when it comes; a drop's own copy (`Projecting.kept`) only says which issue it names under
+    each key, and its Forgejo facts, which a move on its way changes (`placeCard`).
   - `Projecting.rankedBy` alone says whether an issue has a plan so far and which write gave it the
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session
