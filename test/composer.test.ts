@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
-import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { describe, expect, it, vi } from "vitest"
+import { RequestFailed, readClock, sentRead } from "../src/client/api.ts"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import {
   type AfterCreateFailure,
@@ -17,6 +17,7 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
+  keepListingReads,
   listingRead,
   newIssueRepos,
   offeredRepos,
@@ -567,7 +568,8 @@ describe("the repositories a board takes new issues of", () => {
     })
     const board = boardShowing([TODO, BLOCKED, DONE], ["solo"])
     const replaced = new RequestFailed("acme/solo is now another repository", 409, "repo_replaced")
-    await refuseRepo(new QueryClient(), "acme", replaced, { repo: "solo", repoId: 31 }, 200)
+    const before = await sentRead(async () => [listed(31)])
+    await refuseRepo(new QueryClient(), "acme", replaced, { repo: "solo", repoId: 31 }, readClock())
     const asked = { org: "acme", board: "k3x9q2m7", column: "Status/Blocked" }
     const page = (repos: ReadonlyArray<unknown>, listingRead: boolean) => ({
       board,
@@ -576,15 +578,61 @@ describe("the repositories a board takes new issues of", () => {
       listingRead,
     })
 
-    const cached = newIssueRepos("acme", board, { data: [listed(31)], dataUpdatedAt: 150 })
+    const cached = newIssueRepos("acme", board, before)
     expect(cached).toEqual([])
     expect(editOnBoard(asked, page(cached, false))).toEqual({ _tag: "Waiting" })
     // The read since failed, and the cached answer stands: the board takes no issues.
     expect(editOnBoard(asked, page(cached, true))).toEqual({ _tag: "TakesNoIssues" })
     // The read since answers that the repository 32 has the name now.
-    const now = newIssueRepos("acme", board, { data: [listed(32)], dataUpdatedAt: 250 })
+    const now = newIssueRepos("acme", board, await sentRead(async () => [listed(32)]))
     expect(now).toEqual([{ name: "solo", repoId: 32 }])
     expect(editOnBoard(asked, page(now, true))).toEqual({ _tag: "Open", column: "Status/Blocked" })
+  })
+
+  it("take a refused one back once a read sent since lists it as before, within the same millisecond", async () => {
+    // Round 115: another board refused api, which this board takes; the listing read since, equal
+    // to the one before, answered in the refusal's millisecond, and the board took no issue of api.
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_765_000_000_000)
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    keepListingReads(queryClient)
+    try {
+      const api = {
+        name: "api",
+        fullName: "acme/api",
+        repoId: 11,
+        private: true,
+        archived: false,
+      } satisfies OrgRepo
+      const listing = {
+        queryKey: ["org-repos", "Acme"],
+        queryFn: () => sentRead(async () => [api]),
+      }
+      await queryClient.prefetchQuery(listing)
+      const observer = new QueryObserver(queryClient, { ...listing, staleTime: Infinity })
+      const stop = observer.subscribe(() => {})
+      const first = observer.getCurrentResult().data
+      const board = boardShowing([TODO, DONE], ["api"])
+      const offBoard = new RequestFailed("api is not on the board", 409, "off_board")
+
+      const reread = refuseRepo(
+        queryClient,
+        "Acme",
+        offBoard,
+        { repo: "api", repoId: 11 },
+        readClock(),
+      )
+      expect(newIssueRepos("acme", board, first)).toEqual([])
+      await reread
+      // The cache keeps the equal answer in its place, now the newer read's.
+      expect(observer.getCurrentResult().data).toBe(first)
+      expect(newIssueRepos("acme", board, observer.getCurrentResult().data)).toEqual([
+        { name: "api", repoId: 11 },
+      ])
+      stop()
+    } finally {
+      now.mockRestore()
+      queryClient.clear()
+    }
   })
 })
 

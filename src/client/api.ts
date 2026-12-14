@@ -144,8 +144,11 @@ export const fetchDashboard = async (): Promise<Dashboard> =>
 export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
   decodeOrgs(await requestJson("/api/orgs"))
 
-export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>> =>
-  decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
+/** The organization's repository listing, dated by when its read was sent (`sentRead`). */
+export const fetchOrgRepos = (org: string): Promise<ReadonlyArray<OrgRepo>> =>
+  sentRead(async () =>
+    decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`)),
+  )
 
 /**
  * When the page sent a read of a board, a plan, or an issue panel's issue (`sentAt`) and when its

@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { useLocation } from "wouter"
-import { createCard } from "../api.ts"
+import { createCard, readClock } from "../api.ts"
 import { boardViewHref } from "../scope/views.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { useToast } from "../ui/toast.tsx"
@@ -139,7 +139,7 @@ export const useComposer = (org: string, board: string) => {
     // again from there, the one place that makes it. Edit takes them back to it, from wherever
     // they went meanwhile, while the board it was made on still shows its column.
     onError: (error, write) => {
-      void refuseRepo(queryClient, org, error, write, Date.now())
+      void refuseRepo(queryClient, org, error, write, readClock())
       const where = { org, board: write.board, column: write.column }
       const edit = () => {
         if (!askComposer(composerOf(org, write))) {

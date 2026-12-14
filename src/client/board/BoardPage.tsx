@@ -696,7 +696,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return next
     })
 
-  const creatable = data === undefined ? [] : newIssueRepos(org, data, repos)
+  const creatable = data === undefined ? [] : newIssueRepos(org, data, repos.data)
   const canCreate = data?.viewerCanArrange === true && creatable.length > 0
   const firstCreatable = data?.columns.find((column) => column._tag !== "Done")
   // The columns whose cards the board's own read did not list: every column while the board shows
