@@ -370,7 +370,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   saved close keeps so each issue the close names in its rollover that the plan names nowhere, one
   of a repository its read failed to list with the closed sprint, one that came since with none
   (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
-  keeping, of each close apart, how many, the issues it named, when its answer came, and what the
+  keeping, of each close apart, how many, the issues it named and the new issues the member made
+  since (`storeBoardCard`), whatever plan their answers have, when its answer came, and what the
   page knew of each issue when the close was sent, before the reads it made since: its newest plan,
   or none for one the session saw only without one (`CachedPlan.rolledUnnamed`,
   `RolledUnnamed.knew`, `knownWhenSent`). An issue may be one of them only when the

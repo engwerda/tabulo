@@ -67,6 +67,7 @@ import type {
   BoardCard,
   CardPlan,
   CreateCardRequest,
+  CreateCardResult,
   InList,
   MoveCardRequest,
   MoveCardResult,
@@ -1512,6 +1513,44 @@ describe("a confirmed card move or new issue", () => {
     }).plans.get("default")
     const lists = planLists(shown as Plan)
     expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
+
+  it("counts in its rollover a new issue the member made since the close, whatever plan its answer has", () => {
+    // Round 174: a close of Sprint 5 into empty Sprint 6 rolls its 199 issues over without naming
+    // them. The member then makes api#3, and before its plan is stored someone places it in Sprint 7
+    // and then in Sprint 6, so the answer has it there at revision 2 with two list changes. The
+    // close came before Forgejo made it: Sprint 6 is full, and the server refuses api#2 (400
+    // sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const two = issue(2, null)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 199, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 199, [])
+    const created: CreateCardResult = {
+      card: { ...issue(3, null), plan: { ...inSprint(2), sprint: 6, listChanges: 2 } },
+      orderSaved: true,
+      planSaved: false,
+      sprintState: null,
+      activeSprint: null,
+    }
+    storeBoardCard(queryClient, "acme", created)
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#3"])
+    expect(knownFull(lists, 6)).toBe(true)
   })
 
   it("counts in its rollover once an issue it moved unnamed from before list changes were counted", () => {

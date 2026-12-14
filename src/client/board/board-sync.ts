@@ -1088,8 +1088,9 @@ const editEveryCached = <A>(
  * the answer's key, which the answer takes, each with its own plan (`withTakenOff`, `newestOf`),
  * never one older than it kept, and lets go of one it lists again; the views count each once in its
  * sprint (`project`). A plan whose read counted the issue without naming it keeps the sprint it
- * counted it in (`withUnnamed`), which the views count it out of. The plan's counts stay the
- * server's, which its next read replaces with the record.
+ * counted it in (`withUnnamed`), which the views count it out of, and a new issue is none of the
+ * issues a close stored before it rolled over unnamed (`RolledUnnamed.noneOf`). The plan's counts
+ * stay the server's, which its next read replaces with the record.
  */
 export const storeBoardCard = (
   queryClient: QueryClient,
@@ -1119,7 +1120,18 @@ export const storeBoardCard = (
     const kept = keepingLaterPlan(plan.items)
     const stored = ours ? withBoardCard(listed, kept) : listed
     const taken = withTakenOff(stored, plan.items, newestOf(kept, known))
-    return withUnnamed(taken, card, before, card.plan)
+    const counted = withUnnamed(taken, card, before, card.plan)
+    // Forgejo made a new issue the member made after every close stored so far, which then rolled
+    // over none of its issues, whatever plan someone gave it meanwhile.
+    return "planSaved" in answer && counted.rolledUnnamed !== undefined
+      ? {
+          ...counted,
+          rolledUnnamed: counted.rolledUnnamed.map((rolled) => ({
+            ...rolled,
+            noneOf: [...rolled.noneOf, identityOf(card)],
+          })),
+        }
+      : counted
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
