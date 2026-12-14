@@ -341,13 +341,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     leaves it (`Place`, `Places`, `placesNow`, by `rankRef`), each in its list with the count of
     list changes the server has it at there (`InList`), which a move to another list raises by one
     (`listMoved`): from where the reads have it (`Projecting.start`), a new issue puts it in its
-    list, a placement moves each open place in a list it names, at that count, to its list, as
-    saved, since its own lists hold where it was should it be refused, a move puts its card in its
-    column, and an estimate or epic choice moves it nowhere (`writtenPlaces`); each deletion or close
-    of a place's sprint leaves it there should it change nothing, and sends it once saved where it
-    sends the issue as that place has it, open or closed, at that change's turn (`afterChange`,
-    `sentBy`); and after each, every unsettled write may apply beside it, from each place it passes
-    the server's check in, the places it leaves included (`withUnsettled`); in each place the issue
+    list, a placement moves each place it takes the issue from to its list, as saved, since its own
+    lists hold where it was should it be refused, a move puts the card of each place it takes the
+    issue from in its column, and an estimate or epic choice moves it nowhere (`writtenPlaces`);
+    each deletion or close of a place's sprint leaves it there should it change nothing, and sends
+    it where it sends the issue as that place has it, open or closed, at that change's turn, should
+    the server take it by its board's checks (`afterChange`, `sentBy`, `Projecting.taken`); and
+    after each, every unsettled write may apply beside it, from each place it takes the issue from,
+    the places it leaves included (`withUnsettled`). One rule says which places a write takes the
+    issue from, on its way or unsettled, as the server checks it whenever its request comes
+    (`takesIssue`): a move a card in the column its request names (`sentFrom`), a placement an open
+    issue in a list it names, at the count it names there (`Projecting.named` on its way,
+    `UnsettledPlacement.sent` unsettled, `sameList`), and a deletion or close an issue in its
+    sprint. In each place the issue
     is in its column, and its sprint or the backlog, and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
@@ -361,38 +367,46 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     nothing, one unsettled before or after any on its way, and a deletion or close, on its way or
     unsettled, leaves it active no more once saved; each only of the sprint at the version it names,
     which it raises, so of two at one version only the first the server takes applies
-    (`SprintRecord`, `written`); and a start only where every other sprint of its board is not
-    active, as the server starts none beside another (`oneActive`): where one of each other sprint's
-    records that is not active holds, as once a deletion or close of the active one is saved first,
-    at the turn of the write that finds it (`atTurn`).
+    (`SprintRecord`, `written`); and each record a write left only where the server's check of its
+    board's other sprints passes when it comes (`boardChecks`), one rule for each, on its way or
+    unsettled: a close's rollover may still be planned (`rolloverMayBePlanned`), and a start finds
+    every other sprint of its board not active, as the server starts none beside another: where one
+    of each other sprint's records that is not active holds, as once a deletion or close of the
+    active one is saved first, at the turn of the write that finds it (`atTurn`). A rollover only
+    leaves planned, as it starts or ends: a close on its way comes after every source the facts
+    have, so not once they have the rollover ended or active, and an unsettled one may have come
+    before that, while it was planned, but not once a source named the closing sprint open after
+    the rollover ended (`BoardFacts.openPast`). What each write of a sprint, on its way or
+    unsettled, needs to have been taken is that of the records it left that `boardChecks` keeps
+    (`Projecting.taken`), which the windows, `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
-    them (`elsewhereBy`, `Elsewhere`), each only from a place the server's check of it passes in,
-    whenever its request comes (`unsettledFrom`): a move a card in the column it names (`sentFrom`)
-    in its column (`inColumn`), a placement an open issue in a list it named, at the count it named
-    there (`UnsettledPlacement.sent`, `sameList`), in its list, and a deletion or close an issue in
-    its sprint where it sends the issue as it is there, open or closed (`sentBy`), each a list change
-    later when it moves the issue to another list (`listMoved`). An unsettled move or write of a
-    sprint had one outcome,
+    them (`elsewhereBy`, `Elsewhere`), each only from a place it takes the issue from
+    (`unsettledFrom`, `takesIssue`): a move in its column (`inColumn`), a placement in its list, and
+    a deletion or close where it sends the issue as it is there, open or closed (`sentBy`), each a
+    list change later when it moves the issue to another list (`listMoved`). An unsettled move or
+    write of a sprint had one outcome,
     which every place and window it makes names (`Outcome`, `Maybe`): each record at the version it
     names has it not applied, and the record it leaves has it applied, and every other unsettled
     write at that version not; a place it sends the issue to has it applied, once (no term that
     already has it applied sends on), with what that took of the windows' writes
-    (`Elsewhere.applies`: the conditions of the records it left, so not once a write of its sprint
-    at its version on its way is saved, or itself alone where no record has its version). A list
+    (`Elsewhere.applies`: what it needs to have been taken, `Projecting.taken`, so not once a write
+    of its sprint at its version on its way is saved, or itself alone where no record has its
+    version). A list
     holds the issue only where a place and a window agree on each such outcome (`listedOn`, `both`),
     which it then drops (`settled`), since no read tells it and no turn of a later write judges it.
     A placement names none: the count it raises keeps it from every list it named, and a list the
     issue reaches at a later count it named is one the writes before it may have left the issue in
     (`placedFrom`); naming it would keep every order of the placements apart, exponentially many.
-    Each counts while it may still apply (`mayStillApply`), since its request may come after any read: a
-    move for the session, since the server applies it whenever the card is in the column it names;
-    a placement for the session, since each place it may apply from has the count the server checks,
-    but, into a sprint the page knows ended (`BoardFacts.endedAt`), only until a read sent since
-    lists the issue, whether or not the cache still holds that read (`OrgReads.listed`), which has
+    Each counts while it may still apply (`mayStillApply`), since its request may come after any
+    read: a move for the session, since the server applies it whenever the card is in the column it
+    names; a placement for the session, since each place it may apply from has the count the server
+    checks, but, into a sprint the page knows ended (`BoardFacts.endedAt`), only until a read since
+    the end lists the issue: one sent since, whether or not the cache still holds it
+    (`OrgReads.listed`), or one that itself shows the end (`BoardFacts.listedEnded`). That read has
     it where every request of the placement left it, since the server takes none into an ended
-    sprint; and a
-    write of a sprint until its
-    board's facts know its version passed (`versionPassed`) or it ended; `sprintWrites` sends none
+    sprint. A write of a sprint counts until its board's facts know its version passed
+    (`versionPassed`) or it ended, and a close also until its rollover may be planned no more
+    (`rolloverMayBePlanned`); `sprintWrites` sends none
     whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
     write of a sprint on its way at such a version as ended so: it changed nothing (its
     `changedNothing`, for `refusal`), and a deletion or close moved no issue (its `endings`, for
@@ -414,9 +428,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`versionPassed`); its active sprint,
     of those that have not ended: the one the read sent later shows, else the other's, else the one
     the session knew started latest, as History's; the board's open sprints, its plan read's as
-    that active sprint leaves them (`openSprints`); and each sprint that ended, with when the page
+    that active sprint leaves them (`openSprints`); each sprint that ended, with when the page
     first knew of it (`ended`, `KnownSprint`, `keepKnownSprints`), and of the sprints the two reads
-    show active, each not taken, since the server has one. The board's sprint and windows
+    show active, each not taken, since the server has one; and of each sprint, those of its board
+    that had ended when a source named it open (`openPast`), and the issues a read that itself
+    shows it ended listed (`listedEnded`). The board's sprint and windows
     (`boardBy`),
     the plan's sprints (`withOpenSprints`) and window (`planBy`), so the ends of every column and list
     and the sprints a placement may name (`takesPlacement`), `boardWindows`, `mayStillApply`, and
@@ -511,8 +527,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSeen`): when the
   page first knew of it, when it first knew it started, its newest version answered whole, whether
   it ended and when it first knew so (`endedAt`), so every read sent since reached the server after
-  it ended, the highest version the server refused a change of it at (`passed`), and the sprints of
-  its board a source named planned while it named this one active (`plannedBeside`). Each read feeds
+  it ended, the highest version the server refused a change of it at (`passed`), the sprints of
+  its board a source named planned while it named this one active (`plannedBeside`), those of its
+  board that had ended when a source named this one open (`openPast`): each the page knew ended
+  before the source was sent, and each the source itself shows ended, so this one had not closed by
+  then; and the issues a board or plan read listed that itself shows this one ended, sent before the
+  page knew it did (`listedEnded`, by `SprintsSeen.listing`): a board read reads its cards' plans
+  and its active sprint in one batch, and a plan read its plans after its sprints, so it had them
+  where they were after the end, as a read sent since does. Each read feeds
   it once, as its answer lands, by the times `sentRead` gave it (`ReadTimes`), and a store's edit of
   a read, which keeps them (`editCached`), never does: it shows one write's answer on an older read,
   which is then no snapshot of the board, and the answer feeds what it says itself. Each field that

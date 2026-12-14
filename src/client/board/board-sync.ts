@@ -533,6 +533,10 @@ const learnEnded = (
     ended: how === "gone" ? [sprint] : [],
   })
 
+/** The issues a board or plan read lists, by identity, as `learnListed` keeps them. */
+const listingOf = (cards: ReadonlyArray<BoardCard>) =>
+  cards.flatMap((card) => (card.repoId === null ? [] : [identityOf(card)]))
+
 /** The ids of `sprints`, of one read of their board, it names active and planned. */
 const byState = (sprints: ReadonlyArray<Sprint>) => ({
   started: sprints.flatMap((sprint) => (sprint.state === "active" ? [sprint.id] : [])),
@@ -548,7 +552,7 @@ const byState = (sprints: ReadonlyArray<Sprint>) => ({
  */
 const sprintsSeenIn = {
   /** A board read: its active sprint, or that it has none. */
-  board: (id: string, { sprint }: Board, sentAt: number) =>
+  board: (id: string, { sprint, cards }: Board, sentAt: number) =>
     new Map([
       [
         id,
@@ -558,6 +562,7 @@ const sprintsSeenIn = {
           ended: [],
           whole: sprint === null ? [] : [sprint],
           namedActive: sentAt,
+          listing: listingOf(cards),
         },
       ],
     ]),
@@ -566,7 +571,8 @@ const sprintsSeenIn = {
    * open sprints its issues are in (`otherSprints`), which are not each board's every one, but name
    * its active sprint when they name one active, as the read of their plans found them.
    */
-  plan: (id: string, { sprints, otherSprints }: Plan, sentAt: number) => {
+  plan: (id: string, { sprints, otherSprints, items }: Plan, sentAt: number) => {
+    const listing = listingOf(items)
     const seen = new Map<string, Omit<SprintsSeen, "at">>([
       [
         id,
@@ -577,11 +583,18 @@ const sprintsSeenIn = {
           whole: sprints,
           listedAll: sentAt,
           namedActive: sentAt,
+          listing,
         },
       ],
     ])
     for (const sprint of otherSprints) {
-      const known = seen.get(sprint.board) ?? { open: [], started: [], planned: [], ended: [] }
+      const known = seen.get(sprint.board) ?? {
+        open: [],
+        started: [],
+        planned: [],
+        ended: [],
+        listing,
+      }
       const active = sprint.state === "active"
       seen.set(sprint.board, {
         ...known,

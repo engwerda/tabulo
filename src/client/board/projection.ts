@@ -80,6 +80,7 @@ import {
   refusal,
   type SavedAnswer,
   type SeenCard,
+  type SprintClose,
   type SprintEnd,
   type SprintEnded,
   SprintVersionPassed,
@@ -145,12 +146,17 @@ export type OrgReads = {
  * undoes, and when the page first knew it did (`endedAt`), null until it did, so every read sent
  * since reached the server after it ended; its newest version a source answered whole (`sprint`),
  * null until one did; the highest version the server refused a change, deletion, or close into the
- * backlog of it at as changed (`passed`, 0 until it did), so it had the sprint at a later one; and
- * the sprints of its board a source named planned while it named this one active
- * (`plannedBeside`). It ended once the server said so, as History listing it closed, a refusal of
- * a placement into it as closed or gone, or a saved deletion or close of it, and once a source
- * says otherwise of it than one the server answered before (`withSprintsSeen`). One that closed
- * started, since only an active sprint closes; one that is gone may never have.
+ * backlog of it at as changed (`passed`, 0 until it did), so it had the sprint at a later one; the
+ * sprints of its board a source named planned while it named this one active (`plannedBeside`); and
+ * those of its board that had ended when a source named this one open (`openPast`): each the page
+ * knew ended before the source was sent, and each the source itself shows ended, so this one had
+ * not closed by the time that one ended; and the issues a read listed that itself shows this one
+ * ended, sent before the page knew it did (`listedEnded`), so that read had them where they were
+ * after the end, as every read sent since does. It ended once the server said so, as History
+ * listing it closed, a refusal of a placement into it as closed or gone, or a saved deletion or
+ * close of it, and once a source says otherwise of it than one the server answered before
+ * (`withSprintsSeen`). One that closed started, since only an active sprint closes; one that is
+ * gone may never have.
  */
 export type KnownSprint = {
   readonly since: number
@@ -160,6 +166,8 @@ export type KnownSprint = {
   readonly sprint: Sprint | null
   readonly passed: number
   readonly plannedBeside: ReadonlyArray<number>
+  readonly openPast: ReadonlyArray<number>
+  readonly listedEnded: ReadonlySet<string>
 }
 
 /**
@@ -176,7 +184,9 @@ export type KnownSprint = {
  * board's active sprint. The other sprints name only the sprints the plan's issues are in, so of
  * their boards never every open sprint, nor that one has none active. A refusal of a change or
  * deletion of a sprint as changed (409 `plan_changed`) names the version the write named, which the
- * server had passed (`passed`).
+ * server had passed (`passed`). A board or plan read also names the issues it lists, by identity
+ * (`listing`, `identityOf`), each with its plan as the server had it after the read's sprints: a
+ * board read reads them in one batch, and a plan read its plans after its sprints.
  */
 export type SprintsSeen = {
   readonly at: number
@@ -189,6 +199,7 @@ export type SprintsSeen = {
   readonly passed?: ReadonlyArray<Pick<Sprint, "id" | "version">> | undefined
   readonly listedAll?: number | undefined
   readonly namedActive?: number | undefined
+  readonly listing?: ReadonlyArray<string> | undefined
 }
 
 /**
@@ -224,6 +235,13 @@ export const recordBehind = ({
  * - A source that names a sprint planned was answered before it started, so every sprint it names
  *   active beside it, of one read of the board (`plannedBeside`), had ended once the page knows by
  *   any source that the planned one started, since the board had none active then.
+ * - A source that names a sprint open, sent when `listedAll` or `namedActive` says, had it open
+ *   after every sprint of the board that ended before then (`openPast`): each the page knew ended
+ *   before the source was sent, and each the source itself shows ended, as History's closed ones,
+ *   and those it leaves out or names another active beside by the two rules above. The
+ *   `plannedBeside` rule ends a sprint by a source answered before the end, so not those.
+ * - A read that shows a sprint ended by those two rules, sent before the page knew it ended, read
+ *   the issues it lists after the end (`listedEnded`), as one sent since does.
  */
 export const withSprintsSeen = (
   known: ReadonlyMap<number, KnownSprint>,
@@ -238,6 +256,7 @@ export const withSprintsSeen = (
     passed = [],
     listedAll,
     namedActive,
+    listing = [],
   }: SprintsSeen,
 ): ReadonlyMap<number, KnownSprint> => {
   const next = new Map(known)
@@ -250,6 +269,8 @@ export const withSprintsSeen = (
       readonly sprint?: Sprint
       readonly passed?: number
       readonly plannedBeside?: ReadonlyArray<number>
+      readonly openPast?: ReadonlyArray<number>
+      readonly listedEnded?: ReadonlyArray<string>
     },
   ) => {
     const was = next.get(id)
@@ -257,6 +278,10 @@ export const withSprintsSeen = (
     const kept = was?.sprint ?? null
     const beside = was?.plannedBeside ?? []
     const added = (fact.plannedBeside ?? []).filter((each) => !beside.includes(each))
+    const past = was?.openPast ?? []
+    const outlives = (fact.openPast ?? []).filter((each) => !past.includes(each))
+    const listedAfter = was?.listedEnded ?? NO_ISSUES
+    const listedNow = (fact.listedEnded ?? []).filter((each) => !listedAfter.has(each))
     const endedAt = was?.endedAt ?? null
     const now = {
       since: Math.min(was?.since ?? at, at),
@@ -269,6 +294,8 @@ export const withSprintsSeen = (
           : kept,
       passed: Math.max(was?.passed ?? 0, fact.passed ?? 0),
       plannedBeside: added.length === 0 ? beside : [...beside, ...added],
+      openPast: outlives.length === 0 ? past : [...past, ...outlives],
+      listedEnded: listedNow.length === 0 ? listedAfter : new Set([...listedAfter, ...listedNow]),
     }
     if (
       was !== undefined &&
@@ -278,7 +305,9 @@ export const withSprintsSeen = (
       now.endedAt === was.endedAt &&
       now.sprint === was.sprint &&
       now.passed === was.passed &&
-      now.plannedBeside === was.plannedBeside
+      now.plannedBeside === was.plannedBeside &&
+      now.openPast === was.openPast &&
+      now.listedEnded === was.listedEnded
     ) {
       return
     }
@@ -291,6 +320,7 @@ export const withSprintsSeen = (
   for (const id of started) learn(id, { started: true, plannedBeside: planned })
   for (const id of closed) learn(id, { started: true, ended: true })
   for (const id of ended) learn(id, { ended: true })
+  const shownEnded = new Set(closed)
   for (const [id, sprint] of next) {
     const unlisted = listedAll !== undefined && sprint.since < listedAll && !open.includes(id)
     const replaced =
@@ -299,10 +329,34 @@ export const withSprintsSeen = (
       sprint.started < namedActive &&
       !started.includes(id)
     const outlived = sprint.plannedBeside.some((each) => (next.get(each)?.started ?? null) !== null)
+    if (unlisted || replaced) shownEnded.add(id)
     if (unlisted || replaced || outlived) learn(id, { ended: true })
+  }
+  for (const id of open) {
+    const sentAt = Math.max(
+      listedAll ?? Number.NEGATIVE_INFINITY,
+      started.includes(id) ? (namedActive ?? Number.NEGATIVE_INFINITY) : Number.NEGATIVE_INFINITY,
+    )
+    if (sentAt === Number.NEGATIVE_INFINITY) continue
+    const openPast = [...next.keys()].filter(
+      (other) =>
+        other !== id &&
+        (shownEnded.has(other) || (known.get(other)?.endedAt ?? Number.POSITIVE_INFINITY) < sentAt),
+    )
+    if (openPast.length > 0) learn(id, { openPast })
+  }
+  const sentAt = Math.max(
+    listedAll ?? Number.NEGATIVE_INFINITY,
+    namedActive ?? Number.NEGATIVE_INFINITY,
+  )
+  for (const id of listing.length === 0 ? [] : shownEnded) {
+    const endedAt = next.get(id)?.endedAt ?? Number.NEGATIVE_INFINITY
+    if (endedAt > sentAt) learn(id, { listedEnded: listing })
   }
   return changed ? next : known
 }
+
+const NO_ISSUES: ReadonlySet<string> = new Set()
 
 /**
  * The organization's cached boards and plans as they show, by board id, which writes on their way
@@ -1251,6 +1305,12 @@ type Projecting = {
    * that write, or whose outcome no read may tell yet, do meanwhile.
    */
   readonly windows: ReadonlyMap<string, BoardWindows>
+  /**
+   * What each of the member's writes of sprints on their way needs to have been taken, as the
+   * server's checks of its board take it (`boardWindows`), which its changes of lists keep
+   * (`afterChange`).
+   */
+  readonly taken: ReadonlyMap<UnsettledWrite | SprintWrite, Maybe>
   /** The member's writes that may apply after any read, by what they write (`Elsewhere`). */
   readonly elsewhere: Elsewhere
   /**
@@ -1959,11 +2019,13 @@ const doneMayShow = (
  * the server decides it when it comes, by what the page knows now. A write of an existing sprint
  * applies only while the sprint is open at the version it names, so not once its board's facts
  * (`facts`) show it ended, whichever read says so, or the page knows the server passed that
- * version (`versionPassed`). A placement applies only into an open sprint, so not once the page
- * knows its sprint ended (`BoardFacts.endedAt`) and a read sent since listed the issue, by when
- * the latest read that listed it this session was sent (`OrgReads.listed`), whether or not the
- * cache still holds it: that read has the issue where every request of the placement left it, and
- * no later request moves it. Which lists and counts it takes the issue from is each place's
+ * version (`versionPassed`); and a close into a rollover only while that rollover may have been
+ * planned when it came (`rolloverMayBePlanned`). A placement applies only into an open sprint, so
+ * not once the page knows its sprint ended (`BoardFacts.endedAt`) and a read since the end listed
+ * the issue: one sent since, by when the latest read that listed it this session was sent
+ * (`OrgReads.listed`), whether or not the cache still holds it, or one that itself shows the end
+ * (`BoardFacts.listedEnded`). That read has the issue where every request of the placement left
+ * it, and no later request moves it. Which lists and counts it takes the issue from is each place's
  * (`unsettledFrom`). A move applies whenever the card is in the column it names, which it may be
  * again, so always.
  */
@@ -1975,13 +2037,21 @@ const mayStillApply = (
   if (write._tag === "Move") return true
   if (write._tag === "Place") {
     const target = write.placement.toSprint
-    const endedAt =
-      target === null
-        ? undefined
-        : [...facts.values()].find((each) => each.endedAt.has(target))?.endedAt.get(target)
-    return endedAt === undefined || !((listed.get(identityOf(write.shown)) ?? 0) > endedAt)
+    if (target === null) return true
+    const board = [...facts.values()].find((each) => each.endedAt.has(target))
+    const endedAt = board?.endedAt.get(target)
+    if (endedAt === undefined) return true
+    const issue = identityOf(write.shown)
+    return !(
+      (listed.get(issue) ?? 0) > endedAt || board?.listedEnded.get(target)?.has(issue) === true
+    )
   }
-  return !(facts.get(write.board)?.ended.has(write.sprint) === true || versionPassed(facts, write))
+  const board = facts.get(write.board)
+  return !(
+    board?.ended.has(write.sprint) === true ||
+    versionPassed(facts, write) ||
+    (write._tag === "SprintClose" && !rolloverMayBePlanned(board, write, true))
+  )
 }
 
 /**
@@ -2042,22 +2112,61 @@ const written = (record: SprintRecord, write: VersionedWrite): SprintRecord | un
 }
 
 /**
- * `records`, a board's (`boardWindows`), each that a start of the member's made active (`written`)
- * only where every other sprint of the board is not active, as the server starts a sprint only
- * while its board has no other active one (`sprint-start.sql`): once for each way the other
- * sprints' records leave them all not active, with what that takes, and not at all where none
+ * Whether the rollover `close` names may be a planned sprint of its board when the server's check
+ * of it comes (`sprint-close-*.sql`), by what the page knows of the board (`facts`): a close into
+ * the backlog names none, and a board the page knows nothing of says nothing. A rollover only
+ * leaves planned, as it starts or ends. One on its way comes after every source the facts have, so
+ * not once they have it ended or active. One whose answer was lost (`lost`) may have come before
+ * that, while it was planned, but not once a source named its own sprint open after the rollover
+ * ended (`BoardFacts.openPast`): the close had not ended that sprint by then, and no close into the
+ * rollover is taken after it ended.
+ */
+const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose, lost: boolean) => {
+  const { rollover } = close
+  if (rollover === null || facts === undefined) return true
+  const record = facts.records.get(rollover)
+  if (!facts.ended.has(rollover) && (record === undefined || record.state === "planned")) {
+    return true
+  }
+  return lost && facts.openPast.get(close.sprint)?.includes(rollover) !== true
+}
+
+/**
+ * `records`, a board's (`boardWindows`), each that a write of the member's left kept only where the
+ * server's check of the board's other sprints passes when it comes, one rule for each write, lost
+ * or on its way: a close's rollover is planned (`rolloverMayBePlanned`, by `isLost`), and a start
+ * finds no other sprint of the board active (`sprint-start.sql`). The first drops every record the
+ * close left where it fails. The second keeps each record a start made active once for each way the
+ * other sprints' records leave them all not active, with what that takes, and not at all where none
  * does. A sprint's records part every way the writes of it may end, so it is not active exactly
  * where one of its records that is not active holds. Each is so once all the writes have come, and
- * a write made before one of them finds it as at its own turn (`atTurn`), so as once its
- * deletion or close ended another sprint first, should it come first.
+ * a write made before one of them finds it as at its own turn (`atTurn`), so as once its deletion
+ * or close ended another sprint first, should it come first.
  */
-const oneActive = (records: ReadonlyArray<SprintRecord>): ReadonlyArray<SprintRecord> => {
+const boardChecks = (
+  facts: BoardFacts,
+  records: ReadonlyArray<SprintRecord>,
+  isLost: (write: VersionedWrite) => boolean,
+): ReadonlyArray<SprintRecord> => {
+  const closedBy = ({ sprint, by }: SprintRecord) => {
+    for (const { change, saved } of by) {
+      const close = change as Outcome
+      if (saved && "_tag" in close && close._tag === "SprintClose" && close.sprint === sprint.id) {
+        return close
+      }
+    }
+    return undefined
+  }
+  const rolled = records.filter((record) => {
+    const close = closedBy(record)
+    return close === undefined || rolloverMayBePlanned(facts, close, isLost(close))
+  })
   const notActive = new Map<number, Maybe>()
-  for (const { sprint, active, by } of records) {
+  for (const { sprint, active, by } of rolled) {
     const known = notActive.get(sprint.id) ?? NEVER
     notActive.set(sprint.id, active ? known : either<Outcome>(known, [by]))
   }
-  return records.flatMap((record) => {
+  return rolled.flatMap((record) => {
     const { sprint, active, by } = record
     const started = by.some(
       ({ change, saved }) =>
@@ -2089,12 +2198,15 @@ const termKey = (ids: ReadonlyMap<Outcome, number>, term: ReadonlyArray<ChangeOu
  * every write whose outcome no read may tell yet and that may still apply (`lost`) may apply to a
  * record at the version it names, once: where some do, each record has each of them not applied,
  * and, beside it, the record the one that applied leaves, at the next version, where none of the
- * others applies. A start makes its sprint active only where no other is (`oneActive`). Each sprint
- * that may be active is one of its board's actives, with what those writes must do for it to be
- * so, each once made before a later write. Also what each of `lost` needs to have applied
- * (`applies`): one of the records it left, with what it took, none where every one it left had
- * another sprint active, or, where no record reaches the version it names, which the page may not
- * have seen, itself alone.
+ * others applies. Every record a write left holds only where the server's check of the board's
+ * other sprints passes when it comes (`boardChecks`): a close's rollover is planned, and a start
+ * finds no other sprint active. Each sprint that may be active is one of its board's actives, with
+ * what those writes must do for it to be so, each once made before a later write. Also what each of
+ * `lost`, and each on its way, needs to have been taken (`taken`): one of the records it left, with
+ * what it took, none where the board's check failed in every one it left, or, where no record
+ * reaches the version it names, which the page may not have seen, itself alone. Every reader of a
+ * write of a sprint takes it from here: the windows, and where its issues go (`afterChange`,
+ * `unsettledFrom`).
  */
 const boardWindows = (
   facts: ReadonlyMap<string, BoardFacts>,
@@ -2102,11 +2214,12 @@ const boardWindows = (
   lost: ReadonlyArray<UnsettledWrite>,
 ) => {
   const windows = new Map<string, BoardWindows>()
-  const applies = new Map<UnsettledWrite, Maybe>()
+  const taken = new Map<UnsettledWrite | SprintWrite, Maybe>()
   const ids = new Map<Outcome, number>([...onTheirWay, ...lost].map((write, at) => [write, at]))
   const keyOf = (record: SprintRecord) =>
     JSON.stringify([record.sprint, record.active, termKey(ids, record.by)])
-  for (const [id, { clock, active, sprints }] of facts) {
+  for (const [id, board] of facts) {
+    const { clock, active, sprints } = board
     const ofBoard = (write: UnsettledWrite | SprintWrite): write is VersionedWrite =>
       write._tag !== "Move" &&
       write._tag !== "Place" &&
@@ -2156,13 +2269,13 @@ const boardWindows = (
         }),
       )
     }
-    const kept = oneActive(records)
-    const left = (write: UnsettledWrite, among: ReadonlyArray<SprintRecord>) =>
+    const kept = boardChecks(board, records, (write) => lostHere.includes(write))
+    const left = (write: VersionedWrite, among: ReadonlyArray<SprintRecord>) =>
       among.flatMap(({ by }) =>
         by.some(({ change, saved }) => change === write && saved) ? [by] : [],
       )
-    for (const write of lostHere) {
-      applies.set(
+    for (const write of [...lostHere, ...onTheirWay.filter(ofBoard)]) {
+      taken.set(
         write,
         left(write, records).length === 0
           ? onceChange(write, true)
@@ -2172,15 +2285,16 @@ const boardWindows = (
     const actives = kept.flatMap(({ sprint, active: is, by }) => (is ? [{ sprint, by }] : []))
     windows.set(id, { clock, actives: [NO_ACTIVE, ...actives] })
   }
-  return { windows, applies }
+  return { windows, taken }
 }
 
 /**
  * The member's writes whose outcome no read may tell yet that may still apply (`mayStillApply`),
  * and so may apply after any read, whatever list a read shows their issues in: by issue identity
  * (`identityOf`), each move and placement of it, and by sprint, each deletion or close of it; and
- * what each needs to have applied (`applies`): for a write of a sprint, as its windows have it
- * (`boardWindows`), and for a move, itself alone. A placement names no outcome (`unsettledFrom`).
+ * what each needs to have applied (`applies`): for a write of a sprint, as the server's checks of
+ * its board take it (`boardWindows`' `taken`), and for a move, itself alone. A placement names no
+ * outcome (`unsettledFrom`).
  */
 type Elsewhere = {
   readonly moves: ReadonlyMap<string, ReadonlyArray<MoveWrite>>
@@ -2191,7 +2305,7 @@ type Elsewhere = {
 
 const elsewhereBy = (
   lost: ReadonlyArray<UnsettledWrite>,
-  sprintApplies: ReadonlyMap<UnsettledWrite, Maybe>,
+  taken: ReadonlyMap<UnsettledWrite | SprintWrite, Maybe>,
 ): Elsewhere => {
   const moves = new Map<string, ReadonlyArray<MoveWrite>>()
   const placements = new Map<string, ReadonlyArray<UnsettledPlacement>>()
@@ -2205,7 +2319,7 @@ const elsewhereBy = (
       add(placements, identityOf(write.shown), write)
       continue
     }
-    applies.set(write, sprintApplies.get(write) ?? onceChange(write, true))
+    applies.set(write, taken.get(write) ?? onceChange(write, true))
     if (write._tag === "Move") add(moves, identityOf(write), write)
     else if (endsSprint(write)) add(endings, write.sprint, write)
   }
@@ -2236,6 +2350,31 @@ const whereOf = ({ card, list }: Place) =>
   JSON.stringify([card.column, card.state, card.closedAt, list.sprint, list.listChanges])
 
 /**
+ * A write that may move an issue, as the server checks it of the issue: a move, a placement with
+ * the lists its request names (`sent`: `UnsettledPlacement.sent` of one whose answer was lost, or
+ * `Projecting.named` of one on its way), and a deletion or close of a sprint.
+ */
+type IssueWrite = MoveWrite | UnsettledPlacement | SprintEnd
+
+/**
+ * Whether the server's check of the issue passes for `write` should the issue be as `place` has it
+ * when the write comes, the one rule every reader that applies a write to a place keeps, lost or on
+ * its way (`unsettledFrom`, `writtenPlaces`, `afterChange`): a move's card is in the column its
+ * request names (`sentFrom`); a placement's issue is open and in one of the lists its request
+ * names, at the count of list changes it names there (`sameList`); and a deletion's or close's
+ * issue is in its sprint. Where it fails, the server leaves the issue there, which the write's own
+ * lists hold should it be refused, so no later write takes the issue from a place the write left it
+ * in only by applying where its check failed. What the write checks of the board's sprints is
+ * `boardChecks`'.
+ */
+const takesIssue = (write: IssueWrite, { card, list }: Place) =>
+  write._tag === "Move"
+    ? card.column === sentFrom(write)
+    : write._tag === "Place"
+      ? card.state === "open" && write.sent.some((sent) => sameList(sent, list))
+      : list.sprint === write.sprint
+
+/**
  * Where a deletion or close of the sprint `card`'s plan has it in sends it, once saved: a deletion
  * to the backlog, and a close an open issue to its rollover, and a closed one also to the backlog,
  * since the server finishes it only once its read of the repository answers it closed
@@ -2246,23 +2385,24 @@ const sentBy = (ending: SprintEnd, card: ShownCard): ReadonlyArray<number | null
 
 /**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,
- * and only where the server's check of the write passes by the issue as that place has it, since
- * the server checks it whenever the request comes: a move only of a card in the column its request
- * names (`sentFrom`), which it puts in its column, closed in Done once it lands (`closesAt`); a
- * placement only of an open issue in one of the lists its request named, at the count of list
- * changes it named there (`UnsettledPlacement.sent`, `sameList`), which it puts in its list; and a
- * deletion or close of the place's sprint where it sends the issue as that place has it, open or
- * closed (`sentBy`). Each that moves the issue to another list counts one list change more
- * (`listMoved`), as the server does. Each applies once, so a move or a deletion or close only where
- * the place's condition has it not applied yet, and the place it reaches has it applied, with what
- * it needs to (`Elsewhere.applies`). A placement names no outcome: the count it raises keeps it from
- * the lists it named, and a list the issue reaches at a later count it named is one the writes
- * before it may have left the issue in (`placedFrom`), where it may apply once. Tracking which
- * placements applied would take every order of them, exponentially many. A sprint the boards' facts
- * show ended may have sent its issues to any list its board may have had them go to, a list change
- * later (`Projecting.ended`), which the page cannot tell.
+ * and only where the server's check of the write passes by the issue as that place has it
+ * (`takesIssue`), since the server checks it whenever the request comes: a move only of a card in
+ * the column its request names (`sentFrom`), which it puts in its column, closed in Done once it
+ * lands (`closesAt`); a placement only of an open issue in one of the lists its request named, at
+ * the count of list changes it named there (`UnsettledPlacement.sent`, `sameList`), which it puts
+ * in its list; and a deletion or close of the place's sprint where it sends the issue as that place
+ * has it, open or closed (`sentBy`). Each that moves the issue to another list counts one list
+ * change more (`listMoved`), as the server does. Each applies once, so a move or a deletion or
+ * close only where the place's condition has it not applied yet, and the place it reaches has it
+ * applied, with what it needs to (`Elsewhere.applies`). A placement names no outcome: the count it
+ * raises keeps it from the lists it named, and a list the issue reaches at a later count it named
+ * is one the writes before it may have left the issue in (`placedFrom`), where it may apply once.
+ * Tracking which placements applied would take every order of them, exponentially many. A sprint
+ * the boards' facts show ended may have sent its issues to any list its board may have had them go
+ * to, a list change later (`Projecting.ended`), which the page cannot tell.
  */
-const unsettledFrom = (projecting: Projecting, { card, list, needs }: Place): Array<Place> => {
+const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
+  const { card, list, needs } = place
   const { elsewhere, ended } = projecting
   const ref = isAnswered(card) ? identityOf(card) : undefined
   const by = (write: UnsettledWrite, moved: ShownCard, to: InList): Array<Place> => {
@@ -2279,17 +2419,19 @@ const unsettledFrom = (projecting: Projecting, { card, list, needs }: Place): Ar
   const endings = (list.sprint === null ? undefined : elsewhere.endings.get(list.sprint)) ?? []
   return [
     ...moves.flatMap((move) =>
-      sentFrom(move) === card.column
+      takesIssue(move, place)
         ? by(move, inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)), list)
         : [],
     ),
     ...placements.flatMap((placement) =>
-      card.state === "open" && placement.sent.some((sent) => sameList(sent, list))
+      takesIssue(placement, place)
         ? [{ card, list: listMoved(list, placement.placement.toSprint), needs }]
         : [],
     ),
     ...endings.flatMap((ending) =>
-      sentBy(ending, card).flatMap((to) => by(ending, card, listMoved(list, to))),
+      takesIssue(ending, place)
+        ? sentBy(ending, card).flatMap((to) => by(ending, card, listMoved(list, to)))
+        : [],
     ),
     ...(list.sprint === null ? [] : (ended.get(list.sprint) ?? [])).map((to) => ({
       card,
@@ -2325,26 +2467,29 @@ const withUnsettled = (projecting: Projecting, places: ReadonlyArray<Place>) => 
 
 /**
  * `places` once `change`, a change of a board on its way, came: a deletion or close of a place's
- * sprint leaves the issue there should it change nothing, and sends it where it sends the card the
- * issue has there should it be saved (`sentBy`), so by the issue's state at that change's turn, a
- * list change later; any other change moves no issue. Each unsettled write may then apply
+ * sprint (`takesIssue`) leaves the issue there should it change nothing, and sends it where it
+ * sends the card the issue has there should the server take it (`sentBy`), so by the issue's state
+ * at that change's turn, a list change later, as the server's checks of the board take it
+ * (`Projecting.taken`); any other change moves no issue. Each unsettled write may then apply
  * (`withUnsettled`).
  */
 const afterChange = (projecting: Projecting, places: ReadonlyArray<Place>, change: BoardChange) => {
   if (change._tag !== "Sprint" || !endsSprint(change.write)) return places
   const ending = change.write
+  const taken = projecting.taken.get(ending) ?? onceChange(ending, true)
   return withUnsettled(
     projecting,
     places.flatMap((place) =>
-      place.list.sprint !== ending.sprint
+      !takesIssue(ending, place)
         ? [place]
         : [
             { ...place, needs: both(place.needs, onceChange(ending, false)) },
-            ...sentBy(ending, place.card).map((to) => ({
-              ...place,
-              list: listMoved(place.list, to),
-              needs: both(place.needs, onceChange(ending, true)),
-            })),
+            ...sentBy(ending, place.card).flatMap((to) => {
+              const needs = both(place.needs, taken)
+              return needs.length === 0
+                ? []
+                : [{ ...place, list: listMoved(place.list, to), needs }]
+            }),
           ],
     ),
   )
@@ -2389,13 +2534,14 @@ const placesNow = (projecting: Projecting, card: ShownCard, changed: number) => 
 /**
  * The places of the issue of `write`, a write of it that shows, as it leaves them should the server
  * save it, from those just before it (`before`), now that it shows as `after`: a new issue is in
- * the list it goes to; a placement, which `made` is as the member made it, takes the issue only
- * from a place the server's check of it passes in, as an unsettled one does (`unsettledFrom`): an
- * open issue in one of the lists it names, at the count of list changes it names there
- * (`Projecting.named`), which it puts in its list, a list change later when that is another one
- * (`listMoved`); a move puts its card in its column in each place; and an estimate or epic choice
- * moves it nowhere. Should the server refuse the write, the issue stays where it was just before,
- * which its own lists hold (`OrgViews.listedIn`). Each unsettled write may then apply.
+ * the list it goes to; a placement, which `made` is as the member made it, and a move take the
+ * issue only from a place the server's check of it passes in (`takesIssue`), as an unsettled one
+ * does (`unsettledFrom`): a placement an open issue in one of the lists it names, at the count of
+ * list changes it names there (`Projecting.named`), which it puts in its list, a list change later
+ * when that is another one (`listMoved`), and a move a card in the column its request names
+ * (`sentFrom`), which it puts in its column; and an estimate or epic choice moves it nowhere.
+ * Should the server refuse the write, the issue stays where it was just before, which its own lists
+ * hold (`OrgViews.listedIn`). Each unsettled write may then apply.
  */
 const writtenPlaces = (
   projecting: Projecting,
@@ -2406,11 +2552,11 @@ const writtenPlaces = (
 ) => {
   if (write._tag === "Create") return withUnsettled(projecting, [placeOf(after)])
   if (write._tag === "Place" && made._tag === "Place") {
-    const named = namedLists(projecting.named.get(made) ?? [])
+    const placement = { ...write, sent: namedLists(projecting.named.get(made) ?? []) }
     return withUnsettled(
       projecting,
       before.flatMap((place) =>
-        place.card.state === "open" && named.some((list) => sameList(list, place.list))
+        takesIssue(placement, place)
           ? [{ ...place, list: listMoved(place.list, write.placement.toSprint) }]
           : [],
       ),
@@ -2419,7 +2565,7 @@ const writtenPlaces = (
   return write._tag === "Move"
     ? withUnsettled(
         projecting,
-        before.map((place) => ({ ...place, card: after })),
+        before.flatMap((place) => (takesIssue(write, place) ? [{ ...place, card: after }] : [])),
       )
     : before
 }
@@ -2533,16 +2679,18 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * deleted, with when the page first knew of it (`ended`): each the session knows ended
  * (`withSprintsSeen`), and of the sprints the reads show active each not taken, since the server
  * has one, and of the first, when the page first knew it did (`endedAt`), so a read sent since
- * reached the server after it ended; and the board's open sprints, its plan's as those leave them
- * (`openSprints`). A read that replaces one that showed a sprint active or listed it
- * never takes back that it ended.
+ * reached the server after it ended; of each sprint, those that had ended when a source named it
+ * open (`openPast`, `KnownSprint.openPast`), and the issues a read that itself shows it ended
+ * listed (`listedEnded`, `KnownSprint.listedEnded`); and the board's open sprints, its plan's as
+ * those leave them (`openSprints`). A read that replaces one that showed a sprint active or listed
+ * it never takes back that it ended.
  * Every reader of a board's sprints takes them from here, never from one read, as the server finds
  * things when a later write comes: its columns and the closed issues Done shows (`boardBy`), its
  * plan's lists, their counts, and the sprints that take a placement (`withOpenSprints`), the closed
  * issues its sprints list (`planBy`), the ends of each, the windows the member's writes rest on
- * (`boardWindows`), whether a write of theirs may still apply (`mayStillApply`), where an
- * ended sprint's issues may be (`endedSprints`), and whether a Retry's sprint is there
- * (`sprintNow`). They decide which issues a list holds, of those any read lists; whether the reads
+ * (`boardWindows`), whether a write of theirs may still apply (`mayStillApply`) and whether the
+ * rollover of a close may be planned when it comes (`rolloverMayBePlanned`), where an ended
+ * sprint's issues may be (`endedSprints`), and whether a Retry's sprint is there (`sprintNow`). They decide which issues a list holds, of those any read lists; whether the reads
  * listed every one is apart (`unloadedColumns`, `countedUnnamed`).
  */
 export type BoardFacts = {
@@ -2553,6 +2701,8 @@ export type BoardFacts = {
   readonly behind: ReadonlySet<number>
   readonly ended: ReadonlyMap<number, number>
   readonly endedAt: ReadonlyMap<number, number>
+  readonly openPast: ReadonlyMap<number, ReadonlyArray<number>>
+  readonly listedEnded: ReadonlyMap<number, ReadonlySet<string>>
 }
 
 /** What a board and its plan show by (`showByFacts`): the clock and active sprint of its facts. */
@@ -2597,9 +2747,13 @@ const boardFacts = (
   const listed = read.some((sprint) => newest(sprint) !== sprint) ? read.map(newest) : read
   const ended = new Map<number, number>()
   const endedAt = new Map<number, number>()
+  const openPast = new Map<number, ReadonlyArray<number>>()
+  const listedEnded = new Map<number, ReadonlySet<string>>()
   for (const [id, sprint] of known) {
     if (sprint.ended) ended.set(id, sprint.since)
     if (sprint.endedAt !== null) endedAt.set(id, sprint.endedAt)
+    if (sprint.openPast.length > 0) openPast.set(id, sprint.openPast)
+    if (sprint.listedEnded.size > 0) listedEnded.set(id, sprint.listedEnded)
   }
   const activeNow = (sprint: Sprint) => sprint.state === "active" && !ended.has(sprint.id)
   // The sprints each read shows active, at their newest versions, that have not ended.
@@ -2645,6 +2799,8 @@ const boardFacts = (
     behind,
     ended,
     endedAt,
+    openPast,
+    listedEnded,
   }
 }
 
@@ -2931,7 +3087,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const sprintsChanging = queue.changing.flatMap((change) =>
     change._tag === "Sprint" ? [change.write] : [],
   )
-  const { windows, applies } = boardWindows(facts, sprintsChanging, mayApply)
+  const { windows, taken } = boardWindows(facts, sprintsChanging, mayApply)
   // Each write of a sprint on its way that the page knows it will not send, since the server passed
   // the version it names (`versionPassed`), has failed, unsent, by the turns of the writes after it,
   // so it changes nothing (`refusal`), as `projectSprint` and `boardWindows` show no write at such a
@@ -3008,7 +3164,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       }),
     ),
     windows,
-    elsewhere: elsewhereBy(mayApply, applies),
+    taken,
+    elsewhere: elsewhereBy(mayApply, taken),
     closesFrom: Math.max(
       ...[...facts.values()].flatMap(({ clock }) =>
         clock === undefined ? [] : [clock.doneSince, clock.sprintLimit],

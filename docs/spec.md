@@ -522,13 +522,17 @@ the board.
     count of list changes it named there, which every move of the issue to another list raises by
     one, that placement's own among them, since the server places only an open issue, and only from
     one of those at that count, or, into a sprint the page knows ended (**Sprint**), until a read
-    sent since lists the issue, any read this session, also one of a board since gone, since the
-    server places no issue into an ended sprint, so that read has the issue where every request of
-    the placement left it;
+    since the end lists the issue, any read this session, also one of a board since gone: one sent
+    after the page knew of the end, or one that itself shows the end, as a plan read that no longer
+    lists the sprint, since the server places no issue into an ended sprint, so that read has the
+    issue where every request of the placement left it;
     and, while the page has it in a
     sprint, where a deletion or close of that sprint sends it as it is there, open or closed, until
     the page has the sprint at a later version or ended (**Sprint**), since the server applies a
-    sprint write only to an open sprint at the version it names. So does a saved deletion or close whose answer left out an
+    sprint write only to an open sprint at the version it names, and a close also until the page
+    knows its rollover ended or started and a read or answer has the closing sprint open after the
+    rollover ended, one sent after the page knew of that end or one that itself shows it, since the
+    server closes a sprint only into a planned rollover, so that close did not come before. So does a saved deletion or close whose answer left out an
     issue the page had in its sprint, until a plan of the issue shows it in another list. The server
     applied each write whose answer was lost once or never, so the page takes it one way throughout:
     it put the issue somewhere only should it have applied as the member's writes on their way at
@@ -554,9 +558,13 @@ the board.
     and one that no longer names it takes it out; a deletion of the sprint its plan has it in sends it
     to the backlog, and a close an open issue to the sprint it rolls over to, and a closed one there
     or to the backlog, since the server finishes it only once its read of the repository answers it
-    closed. Each does so by the issue's list and state at its own turn: as the member's writes of the
-    issue made before it leave them, should each be saved or not, and as each write whose answer was
-    lost may, since that one may reach the server before or after it. So a close finishes an issue
+    closed, unless the page knows the rollover ended or started, since the server closes a sprint
+    only into a planned rollover. Each does so by the issue's list and state at its own turn: as the
+    member's writes of the issue made before it leave them, should each be saved or not, and as each
+    write whose answer was lost may, since that one may reach the server before or after it. A
+    write of the issue on its way leaves it as one whose answer was lost does, only from where the
+    server's check of it passes: a move from the column its request names, and a placement an open
+    issue from a list it names, at the count it names there. So a close finishes an issue
     the member reopens only after it, and rolls over one the member closes only after it, and a
     deletion or close may send on an issue that a placement whose answer was lost put in its sprint.
     One made after that end comes after it, so changed nothing then. The drop rests on such a
