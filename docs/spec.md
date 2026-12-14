@@ -739,12 +739,17 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
   `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. Each key
   that is not null comes with its id, the repository id the page showed that neighbour with, and a
   null key with none; the server answers 400 to a neighbour without its id, and takes an issue of
-  another repository under the key as a neighbour that is no longer there. The page names the id
-  of each neighbour as the board the member dropped on showed it, a held one included, and of a new
+  another repository under the key, or of a repository another organization holds now, as a
+  neighbour that is no longer there. A repository the organization renamed since answers the key
+  with the issue the page showed, since Forgejo redirects its old name, so that neighbour stands
+  wherever its issue is now. The page names the id of each neighbour as the board the member
+  dropped on showed it, a held one included, and of a new
   issue once the server answered it; Retry names the ids the failed move named, and a Retry beside
   a new issue whose creation failed is not sent. While the move waits, the board shows it nowhere
-  when it has another repository's issue under a neighbour's key, whatever copy of the issue the
-  move kept (Plan), since the server reads the neighbour by that key.
+  when it has another repository's issue under a neighbour's key, or the newest word the page has
+  of the key's repository name gives it to another repository or of the neighbour's repository
+  puts it in another organization, whatever copy of the issue the move kept (Plan), since the
+  server reads the neighbour by that key.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -787,8 +792,8 @@ The server makes every check before it writes anything:
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
    `beforeKey` has no plan, is not in the destination column,
-   names an issue the user cannot read, or names one of another repository than its id, or if
-   `beforeKey` sorts before `afterKey`, it answers
+   names an issue the user cannot read, or names one of another repository than its id or of a
+   repository of another organization now, or if `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
    the same when another plan has the rank of the neighbour the drop starts from, or `rank`
    itself, because no rank fits between equal ranks. Acting on the stale view could undo someone
@@ -1327,9 +1332,11 @@ that may have been saved where it does not, since a read may already have it sav
 checks only that those issues are in the drop's list, so the page finds them among every issue it
 shows, and a drop beside an issue of a repository the board no longer reads still shows. A drop
 names the repository id of each issue it was dropped beside as the plan showed it, as a move does,
-and shows nowhere while the page has another repository's issue under that key, whatever copy of
-the issue it kept, since the server reads the neighbour by that key; with none there, as once its
-repository was renamed and no other took the name, its copy stands in, as follows. A drop keeps what the page knew of the issues it was dropped
+and shows nowhere while the page has another repository's issue under that key, or the newest word
+it has of the key's repository name gives it to another repository or of the issue's repository
+puts it in another organization, whatever copy of the issue it kept, since the server reads the
+neighbour by that key; with none there, as once its repository was renamed and no other took the
+name, its copy stands in, as follows. A drop keeps what the page knew of the issues it was dropped
 beside when the member made it, and what the
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
@@ -1600,9 +1607,10 @@ writes:
    the sprint, so a drop beside a finished issue of a sprint places the issue there, and one beside
    an issue that closed earlier answers 409. An end of a sprint counts the same issues. A neighbour
    counts by its plan and by the user's read of its issue, whether or not the board still reads its
-   repository. It answers 409 `rank_tie` when another plan has the rank of the neighbour the drop
-   starts from, because no rank fits between equal ranks; placing either tied issue elsewhere ends
-   the tie. A neighbour the user cannot read answers as one that is not in the list, so the answer
+   repository, under its repository's new name too when the organization renamed it since, as
+   Forgejo answers the key's old name. It answers 409 `rank_tie` when another plan has the rank of
+   the neighbour the drop starts from, because no rank fits between equal ranks; placing either
+   tied issue elsewhere ends the tie. A neighbour the user cannot read answers as one that is not in the list, so the answer
    does not tell which issues the user cannot read exist.
 5. Answers 400 and changes nothing when `toSprint` belongs to a board that does not list the
    issue's repository, which may be another board than `board`, and 400 `sprint_full` when

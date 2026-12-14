@@ -1596,7 +1596,8 @@ describe("the member's next move of an issue dropped beside an issue the board's
   const outcomes = {
     none: { change: "nothing changes", saved: true },
     archived: { change: "someone archived web", saved: true },
-    renamed: { change: "someone renamed web", saved: false },
+    // Forgejo answers web's old name with site's issues, the ones the drop showed.
+    renamed: { change: "someone renamed web", saved: true },
     hidden: { change: "ada lost access to web", saved: false },
     crowded: { change: "a 21st repository leaves web off the board", saved: true },
   } as const

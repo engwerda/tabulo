@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
-import { identityOf, NO_NAME_CLAIMS, project } from "../src/client/board/projection.ts"
+import {
+  identityOf,
+  type NameOwners,
+  NO_NAME_CLAIMS,
+  project,
+} from "../src/client/board/projection.ts"
 import {
   itemEstimate,
   madeCreate,
@@ -752,6 +757,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     ...item(9, plan),
     key: "acme/web#9",
     repo: "web",
+    repoId: testRepoId("web"),
     url: "https://forgejo.example/acme/web/issues/9",
   })
   const inSprint = planned("a2", { sprint: 7 })
@@ -974,45 +980,105 @@ describe("a drop beside an issue that no read lists any more", () => {
     url: "https://forgejo.example/acme/site/issues/9",
   })
 
+  // As the page makes it, the drop names each neighbour's repository id (`namedBetween`).
+  const named = madePlacement(
+    {
+      org: "acme",
+      board: "default",
+      shown: item(2, planned("a3")),
+      sprints: [],
+      from: [{ sprint: null, listChanges: 0 }],
+      placement: {
+        key: "acme/api#2",
+        toSprint: 7,
+        target: {
+          _tag: "Between",
+          afterKey: "acme/web#9",
+          beforeKey: "acme/api#1",
+          afterRepoId: web(null).repoId,
+          beforeRepoId: item(1, inSprint).repoId,
+        },
+      },
+    },
+    {
+      ...NOTHING_AHEAD,
+      read: new Map(
+        seen.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
+      ),
+    },
+  )
+  /** The newest claims: each repository's name, by its id, said at 2. */
+  const claimsOf = (names: ReadonlyArray<readonly [string | null, number]>): NameOwners => ({
+    byName: new Map(
+      names.flatMap(([name, repoId]) => (name === null ? [] : [[name, { name, repoId, at: 2 }]])),
+    ),
+    byRepo: new Map(names.map(([name, repoId]) => [repoId, { name, repoId, at: 2 }])),
+  })
+  const namedViewsOf = (read: typeof seen, owners: NameOwners) =>
+    project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", read]]),
+        saved: new Map(),
+        known: new Map(),
+        owners,
+      },
+      { ...NO_WRITES, pending: [named] },
+    )
+
   it("shows it nowhere once a newer read lists another repository's issue under the name the drop kept, though it lists the issue under its repository's new name", () => {
     // The merge with #58: web was renamed site and another repository took web. The drop names
     // web#9, which the server reads as the other repository's issue and refuses, so the drop's own
     // copy of the issue, site#9 now, does not stand in for it.
     const taken = { ...web(planned("a0")), repoId: testRepoId("next") }
     const site = siteOf(planned("a1", { sprint: 7 }))
-    // As the page makes it, the drop names each neighbour's repository id (`namedBetween`).
-    const named = madePlacement(
-      {
-        org: "acme",
-        board: "default",
-        shown: item(2, planned("a3")),
-        sprints: [],
-        from: [{ sprint: null, listChanges: 0 }],
-        placement: {
-          key: "acme/api#2",
-          toSprint: 7,
-          target: {
-            _tag: "Between",
-            afterKey: "acme/web#9",
-            beforeKey: "acme/api#1",
-            afterRepoId: web(null).repoId,
-            beforeRepoId: item(1, inSprint).repoId,
-          },
-        },
-      },
-      {
-        ...NOTHING_AHEAD,
-        read: new Map(
-          seen.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
-        ),
-      },
-    )
     const views = viewsOf(
       readOf(["api", "site", "web"], [taken, site, item(1, inSprint), item(2, planned("a3"))], 2),
       named,
     )
 
     expect(sprintOf(views)).toEqual(["acme/site#9", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("shows it beside the issue under its repository's new name while no repository took the old one", () => {
+    // web was renamed site; the server reads web#9 at the old name, which Forgejo redirects.
+    const site = siteOf(planned("a1", { sprint: 7 }))
+    const views = namedViewsOf(
+      readOf(["api", "site"], [site, item(1, inSprint), item(2, planned("a3"))], 2),
+      claimsOf([["site", web(null).repoId]]),
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/site#9", "acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(named)
+  })
+
+  it("shows it nowhere once the newest claims give the old name to another repository, though no read lists an issue under it", () => {
+    // web was renamed site and another repository, with no issue 9, took web: the server reads web#9
+    // as that one's and refuses the drop.
+    const site = siteOf(planned("a1", { sprint: 7 }))
+    const views = namedViewsOf(
+      readOf(["api", "site", "web"], [site, item(1, inSprint), item(2, planned("a3"))], 2),
+      claimsOf([
+        ["site", web(null).repoId],
+        ["web", testRepoId("next")],
+      ]),
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/site#9", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("shows it nowhere once the newest claims put the issue's repository in another organization", () => {
+    // web went to another organization, which the server takes as off this one's boards.
+    // The board's settings, read since, no longer read web, so the drop's own copy of web#9 would
+    // stand in for it.
+    const views = namedViewsOf(
+      readOf(["api"], [item(1, inSprint), item(2, planned("a3"))], 2),
+      claimsOf([[null, web(null).repoId]]),
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#1"])
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 

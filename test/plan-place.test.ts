@@ -531,6 +531,45 @@ describe("POST /api/plan/place of an issue whose repository's name another repos
     expect(await storedRows()).toEqual(before)
   })
 
+  it("places an issue beside the one the drop showed after the organization renamed its repository", async () => {
+    const { place, placed, forgejo } = await placing()
+    const nine = await placed(await place("web", 9))
+    const one = await placed(await place("api", 1))
+    // The member saw web#9 above api#1; web was renamed site since, and Forgejo redirects web.
+    forgejo.renameRepo("acme", "web", "site")
+
+    const two = await placed(
+      await place("api", 2, { afterKey: "acme/web#9", beforeKey: "acme/api#1" }),
+    )
+
+    expect(nine.plan.rank < two.plan.rank && two.plan.rank < one.plan.rank).toBe(true)
+  })
+
+  it("answers 409 neighbour_moved to a drop beside an issue of a repository another organization holds now", async () => {
+    const org = planOrg()
+    const globex = { ...org, name: "globex", full_name: "Globex", repos: [] }
+    const { post, forgejo } = await session({ orgs: [org, globex] })
+    expect((await post("/api/plan/place", sprintPlacement("web", 9, null))).status).toBe(200)
+    forgejo.transferRepo("acme", "web", "globex")
+    const before = await storedRows()
+
+    const response = await post(
+      "/api/plan/place",
+      sprintPlacement("api", 1, null, {
+        place: {
+          _tag: "Between",
+          afterKey: "acme/web#9",
+          beforeKey: null,
+          afterRepoId: PLAN_REPO_IDS.web,
+        },
+      }),
+    )
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ code: "neighbour_moved" })
+    expect(await storedRows()).toEqual(before)
+  })
+
   it.each([
     ["afterKey", { afterKey: "acme/web#9", beforeKey: null }],
     ["beforeKey", { afterKey: null, beforeKey: "acme/web#9" }],

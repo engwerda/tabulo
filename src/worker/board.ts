@@ -404,9 +404,11 @@ export const answersAs = (fullName: string, ref: RepoRef) =>
 
 /**
  * The issue a neighbour's key names, as the user reads it now, or undefined when the user cannot
- * read it, it is a pull request, its repository answers under another name, or it is of another
- * repository than the one the drop showed it with (`repoId`), which took the name since: none of
- * those is a card or plan item the user was shown.
+ * read it, it is a pull request, it is of another repository than the one the drop showed it with
+ * (`repoId`), which took the name since, or its repository is another organization's now: none of
+ * those is a card or plan item the user was shown. A repository renamed within the organization
+ * since answers the issue the drop showed at its old path, which Forgejo redirects, so the key
+ * still names it.
  */
 export const readShownIssue = (token: AccessToken, { key, repoId }: Neighbour) =>
   Effect.gen(function* () {
@@ -420,8 +422,8 @@ export const readShownIssue = (token: AccessToken, { key, repoId }: Neighbour) =
     if (
       issue === undefined ||
       issue.pull_request != null ||
-      !answersAs(issue.repository.full_name, named.repo) ||
-      issue.repository.id !== repoId
+      issue.repository.id !== repoId ||
+      !issue.repository.full_name.toLowerCase().startsWith(`${named.repo.owner.toLowerCase()}/`)
     ) {
       return undefined
     }

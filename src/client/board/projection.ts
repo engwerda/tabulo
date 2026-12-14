@@ -934,6 +934,8 @@ type Projecting = {
   readonly endsAs: (earlier: PlaceWrite | SprintEnd, issue: IssueIdentity) => Ended
   /** The lists each placement so far names (`placedFrom`). */
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
+  /** Which repository has each name of the organization, and which name each repository has. */
+  readonly owners: NameOwners
 }
 
 /**
@@ -941,11 +943,13 @@ type Projecting = {
  * is newer than any read that lists it, or else as it shows, as the writes so far leave it; none
  * once `by` lost it (`lost`), whatever older read lists it. None either while the page shows
  * another repository's issue than the one the drop showed under `key`, which took the key since,
- * whatever copy `by` kept: the server reads the neighbour by `key` and refuses a drop beside
- * another repository's issue (`readShownIssue`).
+ * or the newest claims (`owners`) give the key's name to another repository or the neighbour's
+ * repository no name in the organization, whatever copy `by` kept: the server reads the neighbour
+ * by `key` and refuses a drop beside another repository's issue or another organization's
+ * (`readShownIssue`).
  */
 const neighbourOf = (
-  { cards, kept, lost }: Projecting,
+  { cards, kept, lost, owners }: Projecting,
   by: OrgWrite,
   target: MovePlace,
   key: string,
@@ -962,6 +966,12 @@ const neighbourOf = (
   if (seen === undefined) return card
   const listed = cards.get(key)
   if (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) return undefined
+  // The server reads the neighbour by its key: under a name another repository took it reads that
+  // one's issue, and a repository another organization holds now is not on this one's boards.
+  const owner = owners.byName.get(key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")))
+  if ((owner !== undefined && owner.repoId !== seen) || owners.byRepo.get(seen)?.name === null) {
+    return undefined
+  }
   return seen === card.repoId ? card : undefined
 }
 
@@ -1595,6 +1605,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       return list === undefined ? { _tag: "unknown" } : { _tag: "saved", list }
     },
     named: new Map(),
+    owners: reads.owners,
   }
   let changed = 0
   /** Shows the changes of boards the member made before the first `count` writes, in turn. */
