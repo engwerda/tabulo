@@ -159,6 +159,11 @@ export type OrgReads = {
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
   /**
+   * Every plan the server answered of each issue this session, by identity, one of each revision,
+   * in their order (`keepNewestPlans`).
+   */
+  readonly history: ReadonlyMap<string, ReadonlyArray<CardPlan>>
+  /**
    * Each issue's listings this session that may still be its newest, by identity (`keepLastSeen`):
    * each read's or answer's that no other was both sent and answered after, and that no read left
    * out since, also once a newer read of its view replaced it.
@@ -2090,11 +2095,10 @@ const assigned = (
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  *
  * A close saved since the read rolled issues into a sprint without naming them, which the read's
- * count of it holds (`CachedPlan.rolledUnnamed`). An issue no record rules out (`noneOf`), whose
- * plan before the writes on their way (`before`) has at least the list changes being one of them
- * needs (`RolledUnnamed.least`, which counts the member's saved changes), and one more when someone
- * else took it out of the sprint (when that plan has it elsewhere, unless a saved change of the
- * member's took it out, `left`, or when one found it elsewhere, `outside`), may be one, when the
+ * count of it holds (`CachedPlan.rolledUnnamed`). An issue no record rules out (`noneOf`), each of
+ * whose plans the page learned since the close (`OrgReads.history`, its plan before the writes on
+ * their way among them, `before`) has at least the list changes being one of them needs then
+ * (`RolledUnnamed.knew`, and one more for each change of list the plans show), may be one, when the
  * view counts it in that sprint one by one (an item, one the read lists that the view does not, or
  * one whose count moved there), or elsewhere now, unless its count moved out already.
  * Each close's issues are at most its count, so the sprint counts as many fewer as the closes'
@@ -2107,6 +2111,7 @@ const withUnnamedMoved = (
   planOf: (issue: IssueIdentity) => CardPlan | null | undefined,
   planned: (key: string) => CardPlan | null | undefined,
   before: (issue: IssueIdentity) => CardPlan | null | undefined,
+  history: (id: string) => ReadonlyArray<CardPlan> | undefined,
   plannedIssues: Iterable<IssueIdentity> = [],
 ): ShownPlan => {
   const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
@@ -2183,19 +2188,37 @@ const withUnnamedMoved = (
     const noneOf = closes.map((close) => new Set(close.noneOf))
     /**
      * The closes `issue` may be one of the issues of: one that `noneOf` does not rule it out of,
-     * since which it changed lists at least as often as being one needs, as the page knows its plan
-     * before the writes on their way, which are the member's changes, and once more when someone
-     * else took it out of the sprint: when the page knows it elsewhere, unless the member's own
-     * change did (`left`), or the member's change found it elsewhere (`outside`).
+     * whose every plan the page learned since it (`KnewBefore.revision`), its newest before the
+     * writes on their way among them, has at least as many list changes as being one needs: those
+     * it had once the close moved it (`KnewBefore.least`), and one for each time the plans show it
+     * in another list than the one before, starting from that sprint. The writes on their way add
+     * as many changes as lists, the member's saved ones are among the plans, and someone else's
+     * between two plans is a change at least.
      */
     const closesOf = (issue: IssueIdentity) => {
       const id = identityOf(issue)
-      const plan = before(issue)
-      const changes = plan?.listChanges ?? 0
+      const newest = before(issue)
+      const plans = [...(history(id) ?? []), ...(newest == null ? [] : [newest])]
       return closes.flatMap((close, at) => {
-        const out =
-          close.outside.includes(id) || (plan?.sprint !== sprint && !close.left.includes(id))
-        return !noneOf[at]?.has(id) && changes >= (close.least[id] ?? 1) + (out ? 1 : 0) ? [at] : []
+        const { least, revision } = close.knew[id] ?? { least: 1, revision: 0 }
+        const since = [
+          ...new Map(
+            plans
+              .filter((plan) => plan.revision > revision)
+              .sort((a, b) => a.revision - b.revision)
+              .map((plan) => [plan.revision, plan]),
+          ).values(),
+        ]
+        let list: number | null = sprint
+        let moves = 0
+        const may =
+          since.length > 0 &&
+          since.every((plan) => {
+            if (plan.sprint !== list) moves += 1
+            list = plan.sprint
+            return plan.listChanges >= least + moves
+          })
+        return may && !noneOf[at]?.has(id) ? [at] : []
       })
     }
     const mayBe = new Map<string, ReadonlyArray<number>>()
@@ -2420,7 +2443,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     }
     const known = [...lastKnown].flatMap(([id, { data }]) => (unseen.has(id) ? [] : [data]))
     const issues = [...cards.values(), ...unseen.values(), ...known]
-    return withUnnamedMoved(off, read, issues, planOf, planned, before, plannedIssues)
+    return withUnnamedMoved(
+      off,
+      read,
+      issues,
+      planOf,
+      planned,
+      before,
+      (id) => reads.history.get(id),
+      plannedIssues,
+    )
   }
   // Each issue no read shows that the drops kept or a read or answer this session had, by identity,
   // as the newest of them has it, unless a read since left it out where it would show it.

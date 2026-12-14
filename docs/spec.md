@@ -1296,13 +1296,13 @@ the plan failed is finished too: a close whose read of it fails again changes no
 close is saved, an issue it rolled over counts in the sprint it rolled over to, whether its answer
 names the issue or not, also one of a repository whose read on the plan failed and one made since
 the plan's read, and once: once the page counts an issue in that sprint by itself, or knows one
-elsewhere, that the answer does not name and that changed lists often enough since the page last
-knew it before the close, on any board or plan, besides the member's own changes, to be one it
-rolled over without naming it, and to have left that sprint again when someone else took it out,
-as one elsewhere that the member did not move out, or one the member moved there from elsewhere,
-the page counts that sprint only at least until the plan reads itself again. An issue that changed
-lists too few times for that, as one the member placed there from New, or from another sprint
-someone else put it in, or a new issue the member made, counts in full. A new sprint shows at once, marked Saving, and takes no issues until
+elsewhere, that the answer does not name, and whose every plan the page learned since the close
+has changed lists often enough, since the page last knew it before the close on any board or plan,
+to be one it rolled over without naming it and then to have changed lists as often as those plans
+show, the page counts that sprint only at least until the plan reads itself again. An issue that
+changed lists too few times for that, as one the member placed there from New, or from another
+sprint someone else put it in, or one a read since the close showed in another sprint with too few
+changes, or a new issue the member made, counts in full. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the

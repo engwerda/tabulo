@@ -623,8 +623,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   const placements = {
     ...placeWrites(queryClient, org, sending("/api/plan/place", PlanResult), reads, placeNotices),
-    onSuccess: (result: PlanResult, write: PlaceWrite) =>
-      storePlan(queryClient, org, result, write.placement),
+    onSuccess: (result: PlanResult) => storePlan(queryClient, org, result),
     // The notice the page shows and the Retry it offers, for no placement a later placement of
     // the same issue on its way decides.
     onError: (error: Error, write: PlaceWrite) => {

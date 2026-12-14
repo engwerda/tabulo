@@ -371,16 +371,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   of a repository its read failed to list with the closed sprint, one that came since with none
   (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
   keeping, of each close apart, how many, the issues none of them (those it named and the new
-  issues the member made since), and how many list changes each issue has at least once the close
-  moved it, by the plans the page knew before and the issues any cached read listed without one,
-  raised by one for each change a saved write of the member's made since, which also says which
-  took it out of the rollover and which found it elsewhere (`CachedPlan.rolledUnnamed`,
-  `RolledUnnamed.least`, `left`, `outside`, `movedByMember`: `storePlan` of a placement,
-  `storeSprintEnded`). An issue whose plan before the writes on their way has that many changes may
-  be one of them when the views count it in the rollover one by one or elsewhere, with one more
-  when someone else took it out: it is elsewhere in that plan and the member's own write did not
-  take it out, or the member's write found it elsewhere. The views count the sprint as many fewer
-  as the closes' counts can hold of them, only at least (`withUnnamedMoved`, `assigned`).
+  issues the member made since), and what the page knew of each issue before it: its newest plan,
+  or that the session saw it without one (`CachedPlan.rolledUnnamed`, `RolledUnnamed.knew`,
+  `KnewBefore`, `PlansSeen`). An issue may be one of them only when each of its plans the session
+  learned since (`OrgReads.history`), its plan before the writes on their way among them, has at
+  least the list changes the close gave it and one more for each change of list the plans show,
+  starting from the rollover; the views count it there one by one or elsewhere, and count the
+  sprint as many fewer as the closes' counts can hold of them, only at least (`withUnnamedMoved`,
+  `assigned`).
   The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
@@ -400,9 +398,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   on its way; `project` shows it.
 - `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
   keeps for the session each issue's plan of the highest revision the server answered, by identity
-  (`identityOf`), the first of one revision; every cache update and store feeds it.
-  `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
-  it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
+  (`identityOf`), the first of one revision; every cache update and store feeds it. It also keeps
+  every plan of each issue it learned, one of each revision, and the issues it saw without one
+  (`PlansSeen`). `orgReads` answers it (`known`, `history`), `newestCards` prefers it only when
+  later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
   still be its newest: each board or plan read's, dated by when it was sent and its answer came,
   and each answer's to a move, new issue, or card edit, dated by when it came (`storeBoardCard`),
   that no other was both sent and answered after (`noNewerThan`), so a read that no longer lists

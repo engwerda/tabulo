@@ -154,43 +154,26 @@ export type UnnamedIssue = {
 /**
  * The issues a saved close rolled into `sprint` without naming them, which a plan read before it
  * counts among those it leaves out (`unlisted`): how many (`count`); the issues none of them, by
- * identity (`noneOf`, `identityOf`): those the close named and those the member made since; and how
- * many list changes an issue has at least once the close moved it, by the plan the page knew of it
- * before (`least`, by identity, 1 for any other, since a plan of a sprint from before list changes
- * were counted starts at none): one more than then for one in the closed sprint, two more for one
- * elsewhere, into that sprint and out, and two for one without a plan. Each list change a write of
- * the member's made since adds one; `left` names the issues one of them moved out of `sprint`, and
- * `outside` those one of them found elsewhere before any took them out, which someone else did
- * then, if they are of the rollover, in one more change.
+ * identity (`noneOf`, `identityOf`): those the close named and those the member made since; and
+ * what the page knew of each issue before it (`knew`).
  */
 export type RolledUnnamed = {
   readonly sprint: number
   readonly count: number
   readonly noneOf: ReadonlyArray<string>
-  readonly least: Readonly<Record<string, number>>
-  readonly left: ReadonlyArray<string>
-  readonly outside: ReadonlyArray<string>
+  readonly knew: Readonly<Record<string, KnewBefore>>
 }
 
 /**
- * `rolled` once a write of the member's moved the issue `id` from the sprint `from` to `to` since
- * its close: it has one list change more, it left the close's rollover when `from` is that, and it
- * was outside it, by no change of the member's, when `from` is another.
+ * What the page knew of an issue before a close, by which it may be one the close rolled over
+ * without naming it: how many list changes it has at least once the close moved it (`least`), one
+ * more than its plan then for one in the closed sprint, two more for one elsewhere, into that
+ * sprint and out, and two for one the page saw without a plan; and the revision of that plan
+ * (`revision`), whose later plans the page learned since the close. An issue the page knew nothing
+ * of has at least 1, since a plan of a sprint from before list changes were counted has none, and
+ * every plan of it is since.
  */
-export const movedByMember = (
-  rolled: RolledUnnamed,
-  id: string,
-  from: number | null,
-  to: number | null,
-): RolledUnnamed => ({
-  ...rolled,
-  least: { ...rolled.least, [id]: (rolled.least[id] ?? 1) + 1 },
-  left: from === rolled.sprint && to !== rolled.sprint ? [...rolled.left, id] : rolled.left,
-  outside:
-    from !== rolled.sprint && !rolled.left.includes(id) && !rolled.outside.includes(id)
-      ? [...rolled.outside, id]
-      : rolled.outside,
-})
+export type KnewBefore = { readonly least: number; readonly revision: number }
 
 /** `plan` with each record of a saved close's issues rolled over unnamed as `edit` leaves it. */
 export const editRolled = (
