@@ -209,8 +209,9 @@ export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId:
 type NamedRepo = { readonly org: string; readonly repo: string; readonly repoId: number }
 
 /**
- * Sends a write with `send`, of an issue of the repository `named` names, and when the server
- * refuses it as another repository has that name now (409 `issue_replaced` or `repo_replaced`),
+ * Sends a request with `send`, a write of an issue or a read the server checks the id of the
+ * repository `named` names for, and when the server refuses it as another repository has that
+ * name now (409 `issue_replaced` or `repo_replaced`),
  * keeps the name and id as a panel read's `Replaced` answer does (`keepReplacedReads`), dated as
  * the refusal came, so a Forgejo address by that name links nothing until a panel read under that
  * name and id, sent after, answers an issue (`nameReplaced`). Another status keeps nothing,
@@ -236,6 +237,23 @@ export const sentAbout = async <A>(
     throw error
   }
 }
+
+/**
+ * The options of a card panel's read of the labels, milestones, and assignees the repository
+ * `named` names offers, with `read`, by its name and id (`GET /api/board/issue-options`): the
+ * server refuses it as 409 `repo_replaced` once another repository took the name, which the
+ * Forgejo links keep as a write's refusal (`sentAbout`).
+ */
+export const issueOptionsQuery = <A>(
+  queryClient: QueryClient,
+  named: NamedRepo,
+  read: () => Promise<A>,
+) => ({
+  // By the repository's id too: another repository may have taken the name since.
+  queryKey: ["issue-options", named.repoId, named.org.toLowerCase(), named.repo.toLowerCase()],
+  queryFn: () => sentAbout(queryClient, named, read),
+  staleTime: 5 * 60_000,
+})
 
 const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: QueriedIssue) =>
   replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))?.answer

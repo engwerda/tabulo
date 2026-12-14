@@ -80,9 +80,9 @@ browser; a tab whose session changes to another user reloads.
 - **Forgejo links.** A Forgejo address names its repository by name, which another repository may
   take once the first is renamed. A page knows another repository took an issue's name once an
   issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
-  or the server refused a write of an issue of the repository under that name as 409
-  `issue_replaced` or `repo_replaced` (never another status, whatever its code, which a gateway
-  may answer), since the server answers so when its read of the repository by that name answers
+  or the server refused a write of an issue of the repository under that name, or a card panel's
+  read of the repository's options, as 409 `issue_replaced` or `repo_replaced` (never another
+  status, whatever its code, which a gateway may answer), since the server answers so when its read of the repository by that name answers
   another one:
   this holds for the session, for the issue read until a read answers it, and for the name until a
   panel's read of any issue of the repository under it answers that issue. Only a read sent after

@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
 import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
-import type { PanelIssue } from "../issue/panel-issue.ts"
+import { issueOptionsQuery, type PanelIssue } from "../issue/panel-issue.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
@@ -214,11 +214,11 @@ export const CardPanel = ({
   onClose,
 }: CardPanelProps) => {
   const editable = card.readOnlyReason === null
+  const queryClient = useQueryClient()
   const options = useQuery({
-    // By the repository's id too: another repository may have taken the name since.
-    queryKey: ["issue-options", card.repoId, org.toLowerCase(), card.repo.toLowerCase()],
-    queryFn: () => fetchIssueOptions(org, card.repo, card.repoId),
-    staleTime: 5 * 60_000,
+    ...issueOptionsQuery(queryClient, { org, repo: card.repo, repoId: card.repoId }, () =>
+      fetchIssueOptions(org, card.repo, card.repoId),
+    ),
     enabled: editable,
   })
   const column = columns.find((candidate) => candidate.key === card.column)

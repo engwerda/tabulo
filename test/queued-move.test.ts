@@ -2903,6 +2903,37 @@ describe("a new issue made before another repository took its repository's name"
   })
 })
 
+describe("a card panel's options read after another repository took its repository's name", () => {
+  it("links nothing to Forgejo under the name once the server refused the read so", async () => {
+    // Round 119: the panel's details had answered web#3, then 22 took web's name before its
+    // options read; the server refused that read as repo_replaced, but Open in Forgejo, Copy issue
+    // link, and O still opened 22's issue.
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3)]),
+      repo("next", DOCS, [issue("next", 3)]),
+    ])
+    const { cards } = await client.readBoard("default")
+    const card = cards.find((each) => each.key === "acme/api#3")
+    if (card === undefined) throw new Error("api#3 is on the board")
+    const link = () => forgejoUrl(client.queryClient, { ...card, owner: "acme" })
+    expect(await client.readIssueOptions("api", API)).toMatchObject({ labels: expect.any(Array) })
+    expect(link()).toBe(card.url)
+
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+    client.queryClient.removeQueries({ queryKey: ["issue-options"] })
+
+    await expect(client.readIssueOptions("api", API)).rejects.toMatchObject({
+      status: 409,
+      code: "repo_replaced",
+    })
+    expect(link()).toBeNull()
+    expect(
+      forgejoUrl(client.queryClient, { ...card, owner: "acme", repo: "legacy" }),
+    ).not.toBeNull()
+  })
+})
+
 describe("a new issue composed before another repository took its repository's name", () => {
   it("asks for a repository again rather than send the one that took the name", async () => {
     // Round 20: the composer held api by its name, so once the repository 14 took the name, Add

@@ -99,7 +99,7 @@ import {
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
-import { keepReplacedReads } from "../src/client/issue/panel-issue.ts"
+import { issueOptionsQuery, keepReplacedReads } from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
@@ -128,6 +128,7 @@ import {
   type DeleteBoardRequest,
   EpicResult,
   Epics,
+  IssueOptions,
   MoveCardResult,
   OpenEpics,
   OrgRepo,
@@ -1082,6 +1083,17 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readHistory,
     readEpics,
     readRepos,
+    /** A card panel's read of its repository's options, by its name and id, as the page makes it. */
+    readIssueOptions: (repo: string, repoId: number) =>
+      queryClient.fetchQuery({
+        ...issueOptionsQuery(queryClient, { org, repo, repoId }, () =>
+          get(
+            `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
+            IssueOptions,
+          ),
+        ),
+        retry: false,
+      }),
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,

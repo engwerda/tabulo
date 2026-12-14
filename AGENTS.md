@@ -525,8 +525,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, or the server
-  refused a write under them as 409 `issue_replaced` or `repo_replaced` (`sentAbout`, which every
-  write of an issue goes through: the organization's writes, card edits, and comments), which
+  refused a write or read under them as 409 `issue_replaced` or `repo_replaced` (`sentAbout`, which
+  every write of an issue goes through, the organization's writes, card edits, and comments, and a
+  card panel's read of its repository's options, `issueOptionsQuery`), which
   `keepReplacedReads` keeps by the name and repository id until a panel read under them, sent after
   that answer came, answers an issue (`nameReplaced`; a read sent before answers the server as it
   was, however late it comes; an answer the cache is given, `manual`, as a stored comment's, neither
