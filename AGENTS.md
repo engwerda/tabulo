@@ -298,12 +298,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     server refuses it (`Refused`, which `projectMove`, `projectPlacement`, and `projectField`
     answer: a board's settings that do not name the repository, `namesRepo`, whatever its read
     did, a card not in the column the move goes from, `sentFrom`, an issue the newest read shows
-    archived, `readOnlyReason`, or a sprint the page counts full, `sprintIssues` of the counts so
+    archived, `readOnlyReason`, or a sprint the page knows is full, `knownFull` of the counts so
     far, `Projecting.counted`; not one on a board or plan no read shows, nor of an issue no read
     shows once the settings name its repository; a plan whose read of the repository failed takes
     the issue as other reads show it), and every write that rests on any of them. A plan counts
-    an issue whose repository its read did not list, and that it names nowhere, in the list each
-    write moves it to (`withCountedMove` in `placePlan`).
+    each issue its read counted without naming it (its repository not in `readRepos`, the issue
+    named nowhere), and a new issue on its way of such a repository, in the sprint its plan has it
+    in now and out of the one the read counted it in: the one an answer stored since found it in
+    (`CachedPlan.unnamed`), else its newest plan's before the writes on their way
+    (`withUnnamedMoved`).
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation
@@ -331,7 +334,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository's issue the answer takes the key of, and lets go of one it lists again; the plan's
   `unlisted` stays the server's, and only `project` counts them (`withUnlistedOff`,
   `withLeftCounted`), so an issue that leaves, comes back, or changes sprints counts once, where its
-  plan now has it, and one under no key moves with a sprint's deletion or close on its way. The
+  plan now has it, and one under no key moves with a sprint's deletion or close on its way. A plan
+  whose read counted the answered issue without naming it keeps the sprint it counted it in
+  (`CachedPlan.unnamed`, `withUnnamed` in `storePlan` and `storeBoardCard`). The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates. No store lowers a
@@ -454,7 +459,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic.
   - Lists (`planLists`): the board's sprints, the backlog, New, and how many issues are in other
     boards' sprints. `sprintIssues` counts a sprint's issues, or null while the page cannot count
-    those it leaves out, and `sprintFullNote` says a full one takes no issue until one leaves.
+    those it leaves out, and `sprintFullNote` says a full one takes no issue until one leaves,
+    which `knownFull` decides by the issues it lists, and those it leaves out when it counts them.
   - A drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`): a
     drop with a neighbour on one side only names the end of its list, since the page hides no issue
     beyond it. A row menu's moves, keyed by where each goes: `rowMoves`, `moveEnd`, `sprintHints`.

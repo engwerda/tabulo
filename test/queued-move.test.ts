@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers"
+import { generateNKeysBetween } from "fractional-indexing"
 import { beforeEach, describe, expect, it } from "vitest"
 import { dropColumn } from "../src/client/board/board-settings.ts"
 import { storeSavedBoard } from "../src/client/board/board-sync.ts"
@@ -45,6 +46,7 @@ import type {
   MovePlace,
   Plan,
   SavedBoard,
+  Sprint,
 } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
@@ -3403,5 +3405,73 @@ describe("a write of an issue whose repository a newer read shows archived", () 
 
     expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1"])
     await refusedThenResting(client)
+  })
+})
+
+describe("a placement into a sprint once a saved placement took out an issue the sprint's plan counts without naming it", () => {
+  it("shows it, and the server takes it", async () => {
+    // Round 130: Sprint S holds api#2, web#1, and 198 issues of a repository no board reads. The
+    // default plan's read of web failed, so it counts web#1 without naming it. web#1 goes to the
+    // backlog from the web board's plan, then api#1 into S, which then holds 200 issues. Once the
+    // first was saved, the page counted web#1 in S again and showed api#1 nowhere, though the
+    // server takes it.
+    let failing = false
+    const { client, ok, boardOver } = await session(
+      [repo("api", API, [issue("api", 1), issue("api", 2)]), repo("web", WEB, [issue("web", 1)])],
+      (method, path) =>
+        failing && method === "GET" && path === "/api/v1/repos/acme/web/issues"
+          ? new Response("down", { status: 500 })
+          : undefined,
+    )
+    const { sprint } = (await ok("/api/sprints", {
+      org: "acme",
+      board: "default",
+      name: "S",
+      startsOn: "2026-11-09",
+      endsOn: "2026-11-20",
+    })) as unknown as { sprint: Sprint }
+    const into = (name: string, number: number, repoId: number) =>
+      ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: name,
+        number,
+        repoId,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: sprint.id,
+        place: { _tag: "End", end: "bottom" },
+      })
+    await into("web", 1, WEB)
+    await into("api", 2, API)
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 198).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+        ).bind(index + 1, rank, sprint.id),
+      ),
+    )
+    const web = await boardOver("Web", ["web"])
+    failing = true
+    await client.readPlan("default")
+    failing = false
+    await client.readPlan(web)
+    const inS = () =>
+      (client.views().plans.get("default")?.items ?? [])
+        .filter((item) => item.plan?.sprint === sprint.id)
+        .map((item) => short(item.key))
+        .sort()
+
+    client.place(web, { key: "acme/web#1", toSprint: null, target: { _tag: "End", end: "top" } })
+    client.place("default", {
+      key: "acme/api#1",
+      toSprint: sprint.id,
+      target: { _tag: "End", end: "bottom" },
+    })
+    expect(inS()).toEqual(["api#1", "api#2"])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+
+    expect(inS()).toEqual(["api#1", "api#2"])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
   })
 })

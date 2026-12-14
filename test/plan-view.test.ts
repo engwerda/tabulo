@@ -1031,6 +1031,92 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     expect(sprintIssues(lists, 8)).toBe(2)
   })
 
+  it("shows nowhere one into a sprint whose listed issues fill it, though the page cannot count those it leaves out", () => {
+    // Round 130: a newer read of the default board lists web#1 in Sprint 7, so the plan lists 200
+    // issues there, and the page cannot tell whether the plan's count of one holds web#1. The
+    // sprint is full all the same, and the server refuses api#1 (400 sprint_full).
+    const board: Board = {
+      org: "acme",
+      board: { ...failedWeb.data.board },
+      viewerCanArrange: true,
+      columns: failedWeb.data.columns,
+      allColumns: failedWeb.data.columns,
+      cards: [...failedWeb.data.items, webIssue(planned("a0", { sprint: 7 }))],
+      failedRepos: [],
+      readRepos: testReadRepos(["api", "web"]),
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const views = project(
+      {
+        boards: new Map([["default", { data: board, readAt: 2 }]]),
+        plans: new Map([["default", failedWeb]]),
+        saved: new Map(),
+        known: new Map(),
+        owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending: [intoSprint([failedWeb])] },
+    )
+    const lists = planLists(views.plans.get("default") as Plan)
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(sprintIssues(lists, 7)).toBeNull()
+    expect(lists.planned[0]?.items).toHaveLength(MAX_SPRINT_ISSUES)
+    expect(lists.planned[0] && sprintFullNote(lists.planned[0])).toBe(
+      "Sprint 7 is full: a sprint holds at most 200 issues, so an issue must leave it before another can join.",
+    )
+  })
+
+  it("counts a new issue on its way of the repository it counts without naming in the sprint it joins", () => {
+    // Round 130: the server counts the new issue of web in Sprint 7, which the plan does not list,
+    // so the sprint is full, and the server refuses api#1 (400 sprint_full).
+    const twoLeft = readOf([backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 2)], {
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+      readRepos: testReadRepos(["api"]),
+      unlisted: { 7: 1 },
+    })
+    const board: Board = {
+      org: "acme",
+      board: twoLeft.data.board,
+      viewerCanArrange: true,
+      columns: twoLeft.data.columns,
+      allColumns: twoLeft.data.columns,
+      cards: twoLeft.data.items,
+      failedRepos: [],
+      readRepos: testReadRepos(["api", "web"]),
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: null,
+      sprintSince: null,
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const created = madeCreate(
+      { org: "acme", board: "default" },
+      { repo: "web", repoId: testRepoId("web"), title: "New", column: "todo", sprint: 7 },
+      "2026-11-03T08:00:00Z",
+    )
+    const viewsWith = (pending: ReadonlyArray<OrgWrite>) =>
+      project(
+        {
+          boards: new Map([["default", { data: board, readAt: 0 }]]),
+          plans: new Map([["default", twoLeft]]),
+          saved: new Map(),
+          known: new Map(),
+          owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
+        },
+        { ...NO_WRITES, pending },
+      )
+    const placed = intoSprint([twoLeft], { writes: [created] })
+
+    expect(heldIn(viewsWith([placed]))).toBe(MAX_SPRINT_ISSUES)
+    const views = viewsWith([created, placed])
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
   it("shows nowhere one into a sprint that still holds the unnamed issue", () => {
     const views = viewsOf(
       [

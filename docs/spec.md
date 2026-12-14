@@ -353,7 +353,8 @@ the board.
     rename or transfer shows it there no more, and under the new name only where it reads that name,
     and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
     A plan whose read of an issue's repository failed counts the issue without naming it, so a
-    write on its way that moves it to another list counts it there instead.
+    write on its way or saved since that moves it to another list counts it there instead, and a
+    new issue of that repository counts in the sprint it joins, until the plan's next read.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no
@@ -1435,7 +1436,8 @@ gives no advice on closing a sprint until a read answers.
   `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
   board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
   at most 200 issues, and takes only issues of its board's repositories. A sprint the page knows
-  is full, the issues it lists and those it leaves out together, says so where issues drop into
+  is full, the issues it lists and those it leaves out together, or those it lists alone while it
+  cannot count the others, says so where issues drop into
   it, "Sprint A is full: a sprint holds at most 200 issues, so an issue must leave it before
   another can join.", and its own issues still move within it. An issue whose
   repository later leaves the board stays in the sprint, counts in `unlisted`, and shows again

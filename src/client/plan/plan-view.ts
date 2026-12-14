@@ -4,6 +4,7 @@ import {
   type CardPlan,
   type CloseSprintResult,
   type IdentityKey,
+  type IssueIdentity,
   identityKey,
   laterPlan,
   listMoved,
@@ -131,12 +132,28 @@ export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":"
 export type ShownPlan = Omit<Plan, "items"> & { readonly items: ReadonlyArray<ShownCard> }
 
 /**
- * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), and the issues
- * that answers stored since took off its items under every name (`takenOff`), each with its own
- * plan then, at most once each, which the views count in their sprints (`withLeftCounted`). A
- * read of the plan has none, and its counts count them.
+ * An issue a plan's read counted without naming it, or did not count since it had no plan then,
+ * which an answer stored since moved: by its identity, with the sprint the read counted it in, or
+ * none.
  */
-export type CachedPlan = Plan & { readonly takenOff?: ReadonlyArray<BoardCard> }
+export type UnnamedIssue = {
+  readonly repoId: number
+  readonly number: number
+  readonly sprint: number | null
+}
+
+/**
+ * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), the issues that
+ * answers stored since took off its items under every name (`takenOff`), each with its own plan
+ * then, at most once each, which the views count in their sprints (`withLeftCounted`), and the
+ * issues answers moved since that its read counted without naming them (`unnamed`, `withUnnamed`),
+ * which the views count where their plans have them now. A read of the plan has neither, and its
+ * counts count them.
+ */
+export type CachedPlan = Plan & {
+  readonly takenOff?: ReadonlyArray<BoardCard>
+  readonly unnamed?: ReadonlyArray<UnnamedIssue>
+}
 
 /** An issue with a plan, which has a place in the organization's one order. */
 type PlannedItem = ShownCard & { readonly plan: CardPlan }
@@ -241,13 +258,26 @@ export const sprintIssues = (lists: PlanLists | undefined, id: number) => {
 }
 
 /**
- * What a sprint the page knows is full says in its drop area: the issues it lists and those it
- * leaves out reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an issue must leave before
- * another can join. Its own issues still move within it. Undefined for any other sprint, and for
- * one whose issues the page cannot count.
+ * How many issues a sprint holds at least, as the page shows it: those it lists, and those the plan
+ * leaves out when it can count them (`SprintList.unlisted`).
+ */
+const holdsAtLeast = ({ items, unlisted }: Pick<SprintList, "items" | "unlisted">) =>
+  items.length + (unlisted ?? 0)
+
+/** Whether the page knows the sprint `id` is full (`holdsAtLeast`); false when it lists none. */
+export const knownFull = (lists: PlanLists, id: number) => {
+  const list = sprintLists(lists).find((each) => each.sprint.id === id)
+  return list !== undefined && holdsAtLeast(list) >= MAX_SPRINT_ISSUES
+}
+
+/**
+ * What a sprint the page knows is full says in its drop area: the issues it lists, and those it
+ * leaves out when it can count them, reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an
+ * issue must leave before another can join. Its own issues still move within it. Undefined for
+ * any other sprint.
  */
 export const sprintFullNote = ({ sprint, items, unlisted }: SprintList) =>
-  unlisted !== null && items.length + unlisted >= MAX_SPRINT_ISSUES
+  holdsAtLeast({ items, unlisted }) >= MAX_SPRINT_ISSUES
     ? `${sprint.name} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues, so an issue must leave it before another can join.`
     : undefined
 
@@ -666,6 +696,31 @@ export const withTakenOff = (
     return laterPlan(issue.plan, now) ? issue : { ...issue, plan: now }
   })
   return { ...plan, takenOff }
+}
+
+/**
+ * `plan`, a cached plan, with `issue`, which an answer stored since moves from the plan `before`
+ * had, kept among the issues its read counted without naming them (`CachedPlan.unnamed`), with the
+ * sprint `before` had it in, or none when it had no plan: the read listed none of its repository's
+ * issues (`Plan.readRepos`), and the plan names it nowhere, its items and `takenOff` among them. The
+ * read counted it there then, so an issue kept before keeps the sprint it was kept with. `plan`
+ * itself for any other issue, and for one that moves to or from none of the plan's sprints.
+ */
+export const withUnnamed = (
+  plan: CachedPlan,
+  issue: { readonly repoId: number; readonly number: number },
+  before: CardPlan | null,
+  after: CardPlan | null,
+): CachedPlan => {
+  const counts = (on: CardPlan | null) =>
+    on?.sprint != null && Object.hasOwn(plan.unlisted, on.sprint)
+  if (!counts(before) && !counts(after)) return plan
+  if (plan.readRepos.some(({ repoId }) => repoId === issue.repoId)) return plan
+  const names = (each: IssueIdentity) => sameIssue(each, issue)
+  if (plan.items.some(names) || plan.takenOff?.some(names) === true) return plan
+  if (plan.unnamed?.some(names) === true) return plan
+  const kept = { repoId: issue.repoId, number: issue.number, sprint: before?.sprint ?? null }
+  return { ...plan, unnamed: [...(plan.unnamed ?? []), kept] }
 }
 
 /** The issue a preview shows, and where the page lists it. */

@@ -70,6 +70,7 @@ import {
   withBoardCard,
   withBoardCards,
   withTakenOff,
+  withUnnamed,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
@@ -730,8 +731,9 @@ const editEveryCached = <A>(
  * among the issues answers took off it, and so another repository's issue that it listed under
  * the answer's key, which the answer takes, each with its own plan (`withTakenOff`, `newestOf`),
  * never one older than it kept, and lets go of one it lists again; the views count each once in its
- * sprint (`project`). The
- * plan's counts stay the server's, which its next read replaces with the record.
+ * sprint (`project`). A plan whose read counted the issue without naming it keeps the sprint it
+ * counted it in (`withUnnamed`), which the views count it out of. The plan's counts stay the
+ * server's, which its next read replaces with the record.
  */
 export const storeBoardCard = (
   queryClient: QueryClient,
@@ -740,6 +742,7 @@ export const storeBoardCard = (
 ) => {
   const { card } = answer
   const ours = cardOfOrg(org, card)
+  const before = knownPlans(queryClient, org).get(identityOf(card)) ?? null
   // The server read the plan in `org`, whatever organization has the issue now.
   learnPlans(queryClient, org, [card])
   learnAnsweredNames(queryClient, org, answer, [card])
@@ -756,7 +759,8 @@ export const storeBoardCard = (
     const listed = items === plan.items ? plan : { ...plan, items }
     const kept = keepingLaterPlan(plan.items)
     const stored = ours ? withBoardCard(listed, kept) : listed
-    return withTakenOff(stored, plan.items, newestOf(kept, known))
+    const taken = withTakenOff(stored, plan.items, newestOf(kept, known))
+    return withUnnamed(taken, card, before, card.plan)
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
@@ -826,9 +830,11 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
 
 /**
  * Shows the plan the server stored for a placement or an estimate on every cached plan and board of
- * the organization whose card of the key is the same issue (`sameIssue`).
+ * the organization whose card of the key is the same issue (`sameIssue`). A plan whose read counted
+ * the issue without naming it keeps the sprint it counted it in (`withUnnamed`).
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
+  const before = knownPlans(queryClient, org).get(identityOf(result)) ?? null
   learnPlans(queryClient, org, [result])
   learnAnsweredNames(queryClient, org, result, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
@@ -838,8 +844,8 @@ export const storePlan = (queryClient: QueryClient, org: string, result: PlanRes
       (card) =>
         card.key === result.key && (!sameIssue(card, result) || laterPlan(card.plan, result.plan)),
     )
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    keeps(plan.items) ? plan : placedPlan(plan, result),
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    withUnnamed(keeps(plan.items) ? plan : placedPlan(plan, result), result, before, result.plan),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
     keeps(board.cards) ? board : withCardPlan(board, result.key, result.plan),

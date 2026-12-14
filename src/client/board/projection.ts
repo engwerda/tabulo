@@ -7,7 +7,6 @@ import {
   type IssueIdentity,
   laterPlan,
   listMoved,
-  MAX_SPRINT_ISSUES,
   type MovePlace,
   planList,
   type SavedBoard,
@@ -22,12 +21,12 @@ import { replacedAt } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
+  knownFull,
   listsCard,
   placedPlan,
   planLists,
   resolvePlace,
   type ShownPlan,
-  sprintIssues,
   withBoardCard,
   withBoardCards,
   withLeftCounted,
@@ -430,7 +429,7 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef
  */
 const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
   const keys = new Map([...shown.values()].map(({ data }) => [identityOf(data), data.key]))
-  return (card: BoardCard) => keys.get(identityOf(card))
+  return (card: IssueIdentity) => keys.get(identityOf(card))
 }
 
 /**
@@ -975,11 +974,9 @@ type Projecting = {
   readonly settings: Map<string, Settings>
   readonly boards: Map<string, ShownBoard>
   readonly lists: Map<string, ShownPlan>
-  /** Each plan's read, by board id, whose counts (`unlisted`) the views start from. */
-  readonly planReads: OrgReads["plans"]
   /**
    * The plan `view` of board `id` with its sprints' counts as the server counts them so far
-   * (`withUnlistedOff`), by the issues' plans as the writes so far leave them.
+   * (`withUnlistedOff`, `withUnnamedMoved`), by the issues' plans as the writes so far leave them.
    */
   readonly counted: (id: string, view: ShownPlan) => ShownPlan
   /** The writes so far that put each issue where it shows. */
@@ -1257,56 +1254,19 @@ const projectCreate = (projecting: Projecting, write: CreateWrite) => {
 }
 
 /**
- * `view`, a plan as it shows, with `issue` counted in the sprint its plan `to` has it in rather
- * than the one `from` had it in, where its read counted it without naming it (`unlisted`): the read
- * listed none of its repository's issues (`Plan.readRepos`), so it counted each of them in its
- * sprint then, and names it nowhere, nor does the view. The server counts every issue of a sprint
- * that is no item. `view` itself for any other issue, and for one that stays in its list.
- */
-const withCountedMove = (
-  view: ShownPlan,
-  read: CachedPlan | undefined,
-  issue: ShownCard,
-  from: CardPlan | null,
-  to: CardPlan | null,
-): ShownPlan => {
-  const was = from?.sprint ?? null
-  const now = to?.sprint ?? null
-  const counts = (sprint: number | null): sprint is number =>
-    sprint !== null && Object.hasOwn(view.unlisted, sprint)
-  if (read === undefined || was === now || !isAnswered(issue)) return view
-  if (!counts(was) && !counts(now)) return view
-  if (read.readRepos.some(({ repoId }) => repoId === issue.repoId)) return view
-  const names = (each: ShownCard) => sameIssue(each, issue)
-  if (view.items.some(names) || read.items.some(names) || read.takenOff?.some(names) === true) {
-    return view
-  }
-  const unlisted = { ...view.unlisted }
-  if (counts(was)) unlisted[was] = Math.max(0, (unlisted[was] ?? 0) - 1)
-  if (counts(now)) unlisted[now] = (unlisted[now] ?? 0) + 1
-  return { ...view, unlisted }
-}
-
-/**
  * Puts the plan of `card` on every plan and board as the server's answer will (`placedPlan`,
- * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise,
- * and counts it in its sprint on every plan whose read counted it without naming it
- * (`withCountedMove`).
+ * `withCardPlan`), which `by.rank`, when given, ranked, and an earlier write or a read otherwise.
  */
 const placePlan = (
-  { plans, cards, boards, lists, placedBy, planReads }: Projecting,
+  { plans, cards, boards, lists, placedBy }: Projecting,
   card: ShownCard,
   plan: CardPlan | null,
   by: Pick<PlacedBy, "rank">,
 ) => {
-  const was = plans.get(card.key) ?? card.plan
   placedBy.set(card.key, { ...placedBy.get(card.key), ...by })
   plans.set(card.key, plan)
   cards.set(card.key, { ...card, plan })
-  for (const [id, list] of lists) {
-    const placed = placedPlan(list, { key: card.key, plan })
-    lists.set(id, withCountedMove(placed, planReads.get(id)?.data, card, was, plan))
-  }
+  for (const [id, list] of lists) lists.set(id, placedPlan(list, { key: card.key, plan }))
   for (const [id, board] of boards) boards.set(id, withCardPlan(board, card.key, plan))
 }
 
@@ -1324,7 +1284,7 @@ const placePlan = (
  * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so
  * far, which a Retry may still name, one of an archived repository, one of a repository the plan's
  * settings no longer name, and one from another list into a sprint the page counts full by its
- * counts so far (`sprintIssues`, `Projecting.counted`). A plan whose read of
+ * counts so far (`knownFull`, `Projecting.counted`). A plan whose read of
  * the issue's repository failed lists none of its issues, so the issue as the other reads show it
  * stands in there. Answers whether the server refuses it (`Refused`); one on a plan no read shows,
  * or of an issue no read shows as the member placed it, says nothing.
@@ -1358,13 +1318,10 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   if (!named.some((list) => sameList(list, from))) return true
-  // A sprint the page counts full so far takes no issue from another list (400 sprint_full), by its
-  // counts as the server counts them so far.
-  const holds =
-    toSprint === null
-      ? null
-      : sprintIssues(planLists(projecting.counted(write.board, madeOn)), toSprint)
-  if (from.sprint !== toSprint && holds !== null && holds >= MAX_SPRINT_ISSUES) return true
+  // A sprint the page knows is full so far takes no issue from another list (400 sprint_full), by
+  // its counts as the server counts them so far.
+  const counted = planLists(projecting.counted(write.board, madeOn))
+  if (toSprint !== null && from.sprint !== toSprint && knownFull(counted, toSprint)) return true
   const after = neighbourRanked(projecting, made, write.placement.target, place.afterKey)
   const before = neighbourRanked(projecting, made, write.placement.target, place.beforeKey)
   if (after === undefined || before === undefined) return true
@@ -1655,6 +1612,61 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
 }
 
 /**
+ * `view`, a plan as it shows, with each issue its read counted without naming it, or did not count
+ * since it had no plan then, counted in the sprint its plan has it in now (`planOf`, of a new issue
+ * on its way `planned`) rather than the one the read counted it in: an issue the page knows
+ * (`issues`, or kept by an answer, `CachedPlan.unnamed`) of a repository whose issues the read did
+ * not list (`Plan.readRepos`), which neither the read nor the view names. The read counted it in
+ * the sprint an answer stored since found it in (`CachedPlan.unnamed`), else in the one its newest
+ * plan before the writes on their way has (`before`), and a new issue on its way in none. The
+ * server counts every issue of a sprint that is no item, and a count the page cannot tell, which
+ * `view` leaves out, stays out.
+ */
+const withUnnamedMoved = (
+  view: ShownPlan,
+  read: CachedPlan,
+  issues: Iterable<ShownCard>,
+  planOf: (issue: IssueIdentity) => CardPlan | null | undefined,
+  planned: (key: string) => CardPlan | null | undefined,
+  before: (issue: IssueIdentity) => CardPlan | null | undefined,
+): ShownPlan => {
+  const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
+  const listedNames = new Set(read.readRepos.map(({ repo }) => repo.toLowerCase()))
+  const named = new Set(
+    [...view.items, ...read.items, ...(read.takenOff ?? [])]
+      .filter(isAnswered)
+      .map((each) => identityOf(each)),
+  )
+  const viewKeys = new Set(view.items.map((each) => each.key))
+  const kept = new Map((read.unnamed ?? []).map((each) => [identityOf(each), each]))
+  let unlisted: Record<string, number> | undefined
+  const move = (was: number | null | undefined, now: number | null | undefined) => {
+    if (was === now) return
+    unlisted ??= { ...view.unlisted }
+    if (was != null && Object.hasOwn(unlisted, was)) {
+      unlisted[was] = Math.max(0, (unlisted[was] ?? 0) - 1)
+    }
+    if (now != null && Object.hasOwn(unlisted, now)) unlisted[now] = (unlisted[now] ?? 0) + 1
+  }
+  const counted = (issue: IssueIdentity & { readonly repoId: number }) => {
+    const id = identityOf(issue)
+    if (listed.has(issue.repoId) || named.has(id)) return
+    move(kept.has(id) ? kept.get(id)?.sprint : before(issue)?.sprint, planOf(issue)?.sprint)
+  }
+  const seen = new Set<string>()
+  for (const issue of issues) {
+    if (isAnswered(issue)) {
+      seen.add(identityOf(issue))
+      counted(issue)
+    } else if (!listedNames.has(issue.repo.toLowerCase()) && !viewKeys.has(issue.key)) {
+      move(null, planned(issue.key)?.sprint)
+    }
+  }
+  for (const [id, issue] of kept) if (!seen.has(id)) counted(issue)
+  return unlisted === undefined ? view : { ...view, unlisted }
+}
+
+/**
  * Every cached board and plan of the organization as it shows: `reads` with `queue`'s writes on
  * their way, in the order the member made them. What a write sends never comes from here
  * (`sentMove`, `sentCreate`, `sentPlacement`, `sentEstimate`) but where the page showed the issue,
@@ -1776,7 +1788,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   // every issue of their sprint: a deletion to the backlog, and a close to its rollover, closed or
   // not, since the issue is under none of the names the board reads, and the server finishes only
   // the closed issues of the repositories it reads under them (`movedTo` in `projectSprint`).
-  const planOf = (card: BoardCard) => {
+  const planOf = (card: IssueIdentity) => {
     const key = renamed(card)
     if (key !== undefined) return plans.get(key)
     let plan = newestPlanned.get(identityOf(card))
@@ -1786,19 +1798,22 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     }
     return plan
   }
+  const cards = new Map<string, ShownCard>(shown)
   const counted = (id: string, view: ShownPlan) => {
-    const read = reads.plans.get(id)
-    return read === undefined ? view : withUnlistedOff(view, read.data, planOf, renamed)
+    const read = reads.plans.get(id)?.data
+    if (read === undefined) return view
+    const off = withUnlistedOff(view, read, planOf, renamed)
+    const before = (issue: IssueIdentity) => newestPlanned.get(identityOf(issue))
+    return withUnnamedMoved(off, read, cards.values(), planOf, (key) => plans.get(key), before)
   }
   const projecting: Projecting = {
     plans,
-    cards: new Map(shown),
+    cards,
     kept,
     lost,
     settings,
     boards,
     lists,
-    planReads: reads.plans,
     counted,
     placedBy: new Map(),
     showing,

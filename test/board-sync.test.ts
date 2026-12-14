@@ -639,6 +639,31 @@ describe("a confirmed card move or new issue", () => {
     },
   )
 
+  it("counts in its sprint a new issue answered of a repository the plan's read failed to list", () => {
+    // Round 130: the plan's read failed to list web, so the server counts every issue of web in
+    // sprint 5, the new one too, which the plan does not name.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    queryClient.setQueryData(planQueryKey("acme", "default"), {
+      ...planOf([]),
+      board: { ...SAVED, repos: ["api", "web"] },
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+      unlisted: { 5: 0 },
+    })
+    const created: BoardCard = {
+      ...issue(7, null),
+      key: "acme/web#7",
+      repo: "web",
+      repoId: testRepoId("web"),
+      plan: inSprint(1),
+    }
+
+    storeBoardCard(queryClient, "acme", { card: created })
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+    expect(shown?.unlisted).toEqual({ 5: 1 })
+  })
+
   it("counts a comment on every cached board and plan, which show the newest read of an issue", () => {
     const queryClient = new QueryClient()
     const cards = [issue(1, "a1"), issue(2, null)]
