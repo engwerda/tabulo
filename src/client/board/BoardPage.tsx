@@ -93,6 +93,7 @@ import {
   ME,
   matchesFilters,
   panelCard,
+  panelCardNow,
   panelCards,
   panelRepoFailed,
   readFilters,
@@ -701,12 +702,14 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const unloaded = unloadedColumns(data, shownRead)
 
   // The open card stays the issue of the repository the address names, which an address that names
-  // none gets once it shows the card.
+  // none gets once it shows the card, and stays open while a read fails to load its repository.
   const panelRepoId = cardRepoId(params)
+  const keptPanel = useRef<BoardCard | undefined>(undefined)
   const selectedCard =
     selectedRef === null || data === undefined
       ? undefined
-      : panelCard(data.cards, selectedRef, panelRepoId).card
+      : panelCardNow(data, views.owners, selectedRef, panelRepoId, keptPanel.current).card
+  keptPanel.current = selectedCard
   const shownRepoId = selectedCard?.repoId
   // A card's Forgejo address (`forgejoUrl`): none once the newest claim of its name, as a held board
   // shows a card under a name a newer read read as another repository's, names another repository;

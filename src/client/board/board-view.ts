@@ -343,6 +343,27 @@ export const panelRepoFailed = (
 }
 
 /**
+ * The card the panel of `ref` shows on `board` (`panelCard`). A read that failed to load the card's
+ * repository (`panelRepoFailed`) lists none of its cards, so the panel keeps `kept`, the card it
+ * last showed, when that is the issue `ref` and `repoId` name: it stays open, focus and all, until
+ * a read loads the repository again.
+ */
+export const panelCardNow = (
+  board: ShownBoard,
+  owners: NameOwners,
+  ref: string,
+  repoId: number | undefined,
+  kept: BoardCard | undefined,
+) => {
+  const found = panelCard(board.cards, ref, repoId)
+  if (found.card !== undefined || found.replaced || kept === undefined) return found
+  const keeps =
+    panelCard([kept], ref, repoId).card !== undefined &&
+    panelRepoFailed(board.failedRepos, owners, ref, repoId)
+  return keeps ? { card: kept, replaced: false } : found
+}
+
+/**
  * The cards the issue panel's previous and next step through for the open card `key`: its
  * column's cards that the filters show, in order, with the open card among them even when the
  * filters hide it, and no new issue on its way, which nothing opens.
