@@ -752,6 +752,7 @@ describe("the card the board's panel shows", () => {
     expect(panelCardNow(failed("core"), claims, "api#2", api, renamed)).toEqual({
       card: renamed,
       replaced: false,
+      kept: true,
     })
     // Another repository's failure, a read that loads the repository without the issue, or an
     // address that names another issue keeps nothing.
@@ -759,7 +760,16 @@ describe("the card the board's panel shows", () => {
     expect(panelCardNow({ ...held, cards: [] }, claims, "api#2", api, renamed).card).toBeUndefined()
     expect(panelCardNow(failed("core"), claims, "api#3", api, renamed).card).toBeUndefined()
     // A read that lists the issue shows it as that read lists it.
-    expect(panelCardNow(held, claims, "api#2", api, renamed).card).toBe(held.cards[1])
+    expect(panelCardNow(held, claims, "api#2", api, renamed)).toEqual({
+      card: held.cards[1],
+      replaced: false,
+      kept: false,
+    })
+    // A read that lists another repository's issue under the key keeps nothing either.
+    const other = { ...renamed, repoId: 99 }
+    expect(
+      panelCardNow({ ...failed("core"), cards: [other] }, claims, "core#2", api, renamed),
+    ).toEqual({ card: undefined, replaced: true, kept: false })
   })
 
   it("takes a held card's name as taken once a newer claim names another repository", () => {

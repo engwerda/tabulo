@@ -346,7 +346,8 @@ export const panelRepoFailed = (
  * The card the panel of `ref` shows on `board` (`panelCard`). A read that failed to load the card's
  * repository (`panelRepoFailed`) lists none of its cards, so the panel keeps `kept`, the card it
  * last showed, when that is the issue `ref` and `repoId` name: it stays open, focus and all, until
- * a read loads the repository again.
+ * a read loads the repository again. `kept` says it shows that card, which the board does not
+ * have to move, so its Status does not offer a move.
  */
 export const panelCardNow = (
   board: ShownBoard,
@@ -356,11 +357,13 @@ export const panelCardNow = (
   kept: BoardCard | undefined,
 ) => {
   const found = panelCard(board.cards, ref, repoId)
-  if (found.card !== undefined || found.replaced || kept === undefined) return found
   const keeps =
+    found.card === undefined &&
+    !found.replaced &&
+    kept !== undefined &&
     panelCard([kept], ref, repoId).card !== undefined &&
     panelRepoFailed(board.failedRepos, owners, ref, repoId)
-  return keeps ? { card: kept, replaced: false } : found
+  return keeps ? { card: kept, replaced: false, kept: true } : { ...found, kept: false }
 }
 
 /**
