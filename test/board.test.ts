@@ -2886,6 +2886,26 @@ describe("GET /api/board/issue", () => {
     return org
   }
 
+  it("reads an issue of a repository whose id takes 16 digits, up to the largest safe integer", async () => {
+    const org = detailOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("fixture has no api repository")
+    api.id = 1_000_000_000_000_000
+    const { call, cookie } = await boardSession({ orgs: [org] })
+    const read = (path: string, repoId: string) =>
+      call(`${path}&repoId=${repoId}`, { headers: { cookie } })
+
+    const detail = await read("/api/board/issue?org=acme&repo=api&number=7", "1000000000000000")
+    const options = await read("/api/board/issue-options?org=acme&repo=api", "1000000000000000")
+    const largest = await read("/api/board/issue?org=acme&repo=api&number=7", "9007199254740991")
+    const unsafe = await read("/api/board/issue?org=acme&repo=api&number=7", "9007199254740992")
+
+    expect([detail.status, options.status, largest.status, unsafe.status]).toEqual([
+      200, 200, 409, 400,
+    ])
+    expect(await largest.json()).toMatchObject({ code: "issue_replaced" })
+  })
+
   it("answers with the description rendered by Forgejo, to anyone who can read the issue", async () => {
     const { forgejo, call, cookie } = await boardSession({ orgs: [detailOrg()] })
     const outsiderCookie = await signIn(call, forgejo, "linus")

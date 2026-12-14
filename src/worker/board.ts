@@ -441,7 +441,7 @@ const parseLogin = (value: string) =>
     : Effect.fail(new BoardRequestInvalid({ message: "login is not a valid login" }))
 
 const ISSUE_NUMBER = /^[1-9][0-9]{0,9}$/
-const REPO_ID = /^[1-9][0-9]{0,14}$/
+const REPO_ID = /^[1-9][0-9]*$/
 
 /** The repository a request names. */
 export const parseRepoQuery = (org: string | undefined, repo: string | undefined) =>
@@ -477,10 +477,13 @@ export const parseCardQuery = (
     } satisfies CardQuery
   })
 
-const parseRepoId = (repoId: string | undefined) =>
-  repoId !== undefined && REPO_ID.test(repoId)
-    ? Effect.succeed(Number(repoId))
+/** A repository's Forgejo id: a positive integer up to the largest safe one, as `Schema.Int` reads. */
+const parseRepoId = (repoId: string | undefined) => {
+  const id = repoId !== undefined && REPO_ID.test(repoId) ? Number(repoId) : Number.NaN
+  return Number.isSafeInteger(id)
+    ? Effect.succeed(id)
     : Effect.fail(new BoardRequestInvalid({ message: "repoId is not a repository id" }))
+}
 
 /**
  * A repository a panel reads: by its name, and the Forgejo id of the repository the member saw,
