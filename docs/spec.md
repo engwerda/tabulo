@@ -324,7 +324,11 @@ the board.
     and plan of the organization that the page holds shows them as it will show the answers, in the
     same order on every board and plan: a moved card in its column on a board that shows that column
     and its repository, also one that did not show the card before, and off a board that hides the
-    column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
+    column. A move into Done closes an open issue when the server takes it, after every read the
+    page has, so the page shows it closed since no earlier than the start of any window of closed
+    issues a read's clock gives, whatever earlier time the page's clock gave the move: in Done, and
+    in each sprint list that holds it. A new issue on its way shows first in its column, marked
+    Saving, and nothing opens,
     moves, or changes it until the server answers with its number; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
     until a read succeeds. A drop on any board or plan saves what the member saw. A write names
@@ -504,8 +508,9 @@ the board.
     an issue is also where such a write may still put it, whatever list a read shows it in: in the
     column of a move of its card, for the session, since the server applies the move whenever the
     card is in the column it names, and when the move closes the open issue, in Done and each
-    sprint it may be in by every window, since the server closes it when the move comes, which may
-    be just before that later write, whatever time the page's clock gave the move; in the sprint or backlog of a placement of it, until a plan of
+    sprint it may be in by every window, since the issue closes when the move comes (**Writes on
+    their way**), which may be just before that later write; in the sprint or backlog of a
+    placement of it, until a plan of
     the issue shows it changed lists more times than in every list the placement named, since the
     server places it only from one of those; and, while the page has it in a sprint, in each list
     a deletion or close of that sprint sends it to, until the page has the sprint at a later version
@@ -668,16 +673,23 @@ the board.
   page has of the board, from either read, never by what one read alone listed: the later clock of
   the two, which each names (`closedSince` of the board's and `doneSince` of the plan's, with their
   `sprintLimit`), since a window only shrinks as time passes, and the active sprint of the read
-  the page sent later, as the member's writes on their way change it. So a sprint that a read of
-  either view shows started, changed, or ended since the other's read shows so on both. A sprint
-  that any read of either view showed active this session, and that is not the active sprint by
-  that word, has ended, also once a later read of that view replaced the one that showed it so,
-  since the server never makes an active sprint planned again: it leaves the Plan page and takes no
-  placement, and while it held any issue the Plan page counts no sprint's issues, since a close may
-  have rolled them over to any of them. It held one when the plan's read counted one it left out,
-  or when any plan the page has of an issue, from a read as it listed the issue or from the
-  server's answer to a write, has the issue in it, whatever name the issue shows under now, or
-  none. Everything the page
+  the page sent later, unless it has ended, as the member's writes on their way change it. So a
+  sprint that a read of either view shows started, changed, or ended since the other's read shows
+  so on both. A sprint has ended, closed or deleted, once anything the page learned this session
+  says so, also once a later read replaced the one that did, since the server never makes an
+  active sprint planned again nor opens one it closed or deleted: a read of either view showed it
+  active and it is not the active sprint by that word; History listed it closed; a read of the plan
+  or of History, which each list every open sprint of the board, sent after the page first knew of
+  the sprint, lists it no more; the server refused a placement into it as closed or gone, or a
+  write of it as gone (404); or it saved the member's deletion or close of it. An ended sprint
+  leaves the Plan page and takes no placement, and while one that may have ended after the plan's
+  read was answered held any issue, the Plan page counts no sprint's issues, since a close may have
+  rolled them over to any of them. One may have when the plan's read lists it, or when the page
+  first knew of it only after it sent that read, as of a sprint someone added, started, and closed
+  since; one the page knew of before, which the read leaves out, had ended before. It held one when
+  the plan's read counted one it left out, or when any plan the page has of an issue, from a read
+  as it listed the issue or from the server's answer to a write, has the issue in it, whatever name
+  the issue shows under now, or none. Everything the page
   decides of the board's sprints goes by that word too, never by one read: which sprints a
   placement or its Retry may go into, each sprint's newest version, and which ended
   (**Failures**). Done shows a closed issue, and a sprint of the

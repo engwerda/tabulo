@@ -111,8 +111,8 @@ export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
  * newest plan the server answered of each issue this session, by its identity (`identityOf`),
  * also once no cached read lists it so (`keepNewestPlans`); which repository has each name, by
  * the newest word of it the server answered this session, also once no cached read says so
- * (`keepNameOwners`); and each sprint a read of a board or its plan answered active this session,
- * by board id, also once no cached read shows it so (`keepActiveSprints`).
+ * (`keepNameOwners`); and what the session knows of each board's sprints, by board id, also once no
+ * cached read says so (`KnownSprint`, `keepKnownSprints`).
  */
 export type OrgReads = {
   readonly boards: ReadonlyMap<string, Read<Board>>
@@ -120,7 +120,77 @@ export type OrgReads = {
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
   readonly owners: NameOwners
-  readonly wereActive: ReadonlyMap<string, ReadonlySet<number>>
+  readonly knownSprints: ReadonlyMap<string, ReadonlyMap<number, KnownSprint>>
+}
+
+/**
+ * What the session knows of a sprint of a board, by every source it has, also once no cached read
+ * says so (`keepKnownSprints`): when the page first knew of it (`since`), on the clock that dates
+ * reads, as a read that listed it, open or closed, or an answer that named it was stored; whether a
+ * read of the board or its plan showed it active (`started`), which the server never makes planned
+ * again; and whether the server said it ended, closed or deleted (`ended`), which it never undoes:
+ * the board's History listed it closed, a read of every open sprint of the board, its plan's or its
+ * History's, sent after the page first knew of it lists it no more, the server refused a placement
+ * into it as closed or gone, or it saved the member's deletion or close of it.
+ */
+export type KnownSprint = {
+  readonly since: number
+  readonly started: boolean
+  readonly ended: boolean
+}
+
+/**
+ * What a read of a board's sprints, or an answer about one, says of them (`withSprintsSeen`): when
+ * the page learned it (`at`); the ids of the sprints it lists open, of which `started` is the one a
+ * read of the board or its plan shows active; those it says ended (`ended`); and, of a read of
+ * every open sprint of the board, its plan's or its History's, when it was sent (`listedAll`).
+ */
+export type SprintsSeen = {
+  readonly at: number
+  readonly open: ReadonlyArray<number>
+  readonly started: number | null
+  readonly ended: ReadonlyArray<number>
+  readonly listedAll?: number | undefined
+}
+
+/**
+ * `known`, what the session knows of a board's sprints (`KnownSprint`), with what `seen` says of
+ * them; `known` itself when it says nothing new. A read of every open sprint of the board sent after
+ * the page first knew of a sprint, which does not list it, was answered after the sprint ended,
+ * since no read lists a sprint before the server stores it.
+ */
+export const withSprintsSeen = (
+  known: ReadonlyMap<number, KnownSprint>,
+  { at, open, started, ended, listedAll }: SprintsSeen,
+): ReadonlyMap<number, KnownSprint> => {
+  const next = new Map(known)
+  let changed = false
+  const learn = (id: number, fact: { readonly started?: boolean; readonly ended?: boolean }) => {
+    const was = next.get(id)
+    const now = {
+      since: Math.min(was?.since ?? at, at),
+      started: was?.started === true || fact.started === true,
+      ended: was?.ended === true || fact.ended === true,
+    }
+    if (
+      was !== undefined &&
+      now.since === was.since &&
+      now.started === was.started &&
+      now.ended === was.ended
+    ) {
+      return
+    }
+    next.set(id, now)
+    changed = true
+  }
+  for (const id of open) learn(id, { started: id === started })
+  for (const id of ended) learn(id, { ended: true })
+  if (listedAll !== undefined) {
+    for (const [id, sprint] of next) {
+      if (sprint.since < listedAll && !open.includes(id)) learn(id, { ended: true })
+    }
+  }
+  return changed ? next : known
 }
 
 /**
@@ -1051,6 +1121,13 @@ type Projecting = {
   /** Where issues may be, whatever list a read shows them in (`Elsewhere`). */
   readonly elsewhere: Elsewhere
   /**
+   * The latest start of a window of closed issues any board's clock gives (`BoardFacts.clock`),
+   * Done's or the limit of a sprint's, in epoch milliseconds, no later than the server's clock when
+   * a later write comes: the server closes a card that a move of the member's closes no earlier
+   * (`closesAt`). Without a clock, no time.
+   */
+  readonly closesFrom: number
+  /**
    * Each sprint the boards' facts show ended, with the lists its issues may have gone to
    * (`endedSprints`).
    */
@@ -1240,13 +1317,23 @@ const showsColumn = (board: ShownBoard, column: string) =>
   board.columns.some((each) => each.key === column)
 
 /**
+ * When the server closes an open card that a move of the member's to Done closes, as the projection
+ * has it: when the move comes, after every read the page has, so no earlier than the start of any
+ * window of closed issues a read's clock gives (`Projecting.closesFrom`), whatever earlier time the
+ * page's clock gave the move (`madeAt`).
+ */
+const closesAt = ({ closesFrom }: Pick<Projecting, "closesFrom">, madeAt: string) =>
+  new Date(Math.max(Date.parse(madeAt), closesFrom)).toISOString()
+
+/**
  * A move, with its neighbours as the pages show them so far, ranked among every plan, and its
  * card placed on every board and plan: its column and plan from the move, the rest as the newest
- * read of it has it. The server checks only that the board reads the card's repository and shows
- * the column it goes to, that the card is in the column the request names, and that each
- * neighbour is in the column it goes to, so a move from a column the board hides since it was made
- * goes too, and so does one beside an issue of a repository the board no longer reads, which the
- * move keeps when no read lists it (`neighbourOf`). A move goes from the column its request names
+ * read of it has it, and a card it closes closed when the server takes the move (`closesAt`).
+ * The server checks only that the board reads the card's repository and shows the column it goes
+ * to, that the card is in the column the request names, and that each neighbour is in the column
+ * it goes to, so a move from a column the board hides since it was made goes too, and so does one
+ * beside an issue of a repository the board no longer reads, which the move keeps when no read
+ * lists it (`neighbourOf`). A move goes from the column its request names
  * (`sentFrom`): the one the member's last earlier move of the card puts it in, else the one the
  * member saw it in, or an Undo's or Retry's notice names. One whose card is in another column so
  * far shows nowhere: the server refuses it, as when someone moved or closed the card since and a
@@ -1268,7 +1355,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   const rank = place === undefined ? undefined : projectedRank(projecting, card, place)
   if (place === undefined || rank === undefined) return false
   const fields = { ...card, plan: plans.get(rankRef(card))?.plan ?? null }
-  const moved = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
+  const moved = movedCard(fields, write.cardMove.toColumn, rank, closesAt(projecting, write.madeAt))
   placeCard(projecting, moved, made, givesRank(projecting, card, place))
   return true
 }
@@ -1737,7 +1824,7 @@ const mayStillApply = (
   const board = facts.get(write.board)
   return !(
     board !== undefined &&
-    (board.ended.includes(write.sprint) ||
+    (board.ended.has(write.sprint) ||
       board.sprints.some((sprint) => sprint.id === write.sprint && sprint.version > write.version))
   )
 }
@@ -1858,10 +1945,11 @@ const mayBeIn = ({ bySprint, sprintsOf }: Elsewhere, card: ShownCard) => {
  * holds a closed one that a window it may then have shows (`doneMayShow`), and a sprint one closed
  * since the earliest its plan's window may then start (`planSinceIf`), each by a sprint that may
  * then be active and the write on its way that must come first to make it so (`BoardWindows`). An
- * unsettled move that closes the open card closes it when it lands, which may be just before that
- * later write, so within every window, whatever time the client's clock gave it (`madeAt`).
+ * unsettled move that closes the open card closes it when it lands (`closesAt`), as one on its way
+ * does, which may be just before that later write.
  */
-const listedOn = ({ settings, windows, elsewhere }: Projecting, card: ShownCard): ListedIn => {
+const listedOn = (projecting: Projecting, card: ShownCard): ListedIn => {
+  const { settings, windows, elsewhere } = projecting
   const listed = new Map<string, Array<SprintWrite | null>>()
   const add = (list: string, by: SprintWrite | null) => {
     const known = listed.get(list) ?? []
@@ -1870,7 +1958,12 @@ const listedOn = ({ settings, windows, elsewhere }: Projecting, card: ShownCard)
   const repo = card.repo.toLowerCase()
   const sprints = mayBeIn(elsewhere, card)
   const moves = isAnswered(card) ? (elsewhere.movesOf.get(identityOf(card)) ?? []) : []
-  const states = [card, ...moves.map((move) => inColumn(card, move.cardMove.toColumn, move.madeAt))]
+  const states = [
+    card,
+    ...moves.map((move) =>
+      inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)),
+    ),
+  ]
   for (const [id, { saved }] of settings) {
     if (!saved.repos.some((each) => each.toLowerCase() === repo)) continue
     const board = windows.get(id) ?? UNREAD
@@ -1879,11 +1972,6 @@ const listedOn = ({ settings, windows, elsewhere }: Projecting, card: ShownCard)
       if (each.state !== "closed") {
         add(column, null)
         for (const sprint of sprints) add(listOn(id, { sprint }), null)
-        continue
-      }
-      if (card.state === "open") {
-        add(column, null)
-        for (const sprint of sprints) if (sprint !== null) add(listOn(id, { sprint }), null)
         continue
       }
       for (const { sprint: active, by } of board.actives) {
@@ -1908,12 +1996,14 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * plan's: the later clock of the two (`laterClock`), which each read answers (`Board.closedSince`
  * and `Plan.doneSince`, with their `sprintLimit`), so either read alone tells every window, since
  * the server's windows only shrink as time passes; the active sprint of the read sent later, or the
- * other's at a higher version of the same sprint, as an answer stored on it has it (`storeSprint`);
- * each sprint a read of the board or its plan showed active this session that is not that one, the
- * cached reads' own among them (`OrgReads.wereActive`), which ended since, closed or deleted, as no
- * sprint the server started is ever planned again (`ended`); and the board's open sprints, its
- * plan's as those leave them (`openSprints`), each at the newest version either read has. A read
- * that replaces the one that showed a sprint active never takes back that it ended. Every reader of
+ * other's at a higher version of the same sprint, as an answer stored on it has it (`storeSprint`),
+ * unless the server said it ended; each sprint that ended, closed or deleted, by every source the
+ * session has (`KnownSprint`), with when the page first knew of it (`ended`): each a read of the
+ * board or its plan showed active this session that is not that one, the cached reads' own among
+ * them, as no sprint the server started is ever planned again, and each the server said ended; and
+ * the board's open sprints, its plan's as those leave them (`openSprints`), each at the newest
+ * version either read has. A read that replaces one that showed a sprint active or listed it never
+ * takes back that it ended. Every reader of
  * a board's sprints takes them from here, never from one read, as the server finds things when a
  * later write comes: its columns and the closed issues Done shows (`boardBy`), its plan's lists,
  * their counts, and the sprints that take a placement (`withOpenSprints`), the closed issues its
@@ -1927,35 +2017,36 @@ export type BoardFacts = {
   readonly clock: WindowClock | undefined
   readonly active: Sprint | null
   readonly sprints: ReadonlyArray<Sprint>
-  readonly ended: ReadonlyArray<number>
+  readonly ended: ReadonlyMap<number, number>
 }
 
 /** What a board and its plan show by (`showByFacts`): the clock and active sprint of its facts. */
 type ShownBy = Pick<BoardFacts, "clock" | "active">
 
-const NO_SPRINTS: ReadonlySet<number> = new Set()
+const NO_SPRINTS: ReadonlyMap<number, KnownSprint> = new Map()
 
 /**
- * The facts of a board with the read `board`, its plan's read `plan`, and the sprints a read of
- * either showed active this session, `wereActive` (`BoardFacts`).
+ * The facts of a board with the read `board`, its plan's read `plan`, and what the session knows of
+ * its sprints, `known` (`BoardFacts`).
  */
 const boardFacts = (
   board: Read<Board> | undefined,
   plan: Read<CachedPlan> | undefined,
-  wereActive: ReadonlySet<number> = NO_SPRINTS,
+  known: ReadonlyMap<number, KnownSprint> = NO_SPRINTS,
 ): BoardFacts => {
   const ofBoard = board?.data.sprint
   const ofPlan = plan && (plan.data.sprints.find((sprint) => sprint.state === "active") ?? null)
   const planNewer = board === undefined || (plan !== undefined && plan.readAt > board.readAt)
   const [newer = null, older = null] = planNewer ? [ofPlan, ofBoard] : [ofBoard, ofPlan]
-  const active =
+  const newest =
     newer !== null && older?.id === newer.id && older.version > newer.version ? older : newer
-  const ended = [
-    ...new Set([
-      ...wereActive,
-      ...[ofBoard, ofPlan].flatMap((sprint) => (sprint == null ? [] : [sprint.id])),
-    ]),
-  ].filter((id) => id !== active?.id)
+  const active = newest !== null && known.get(newest.id)?.ended === true ? null : newest
+  const ended = new Map<number, number>()
+  const end = (id: number, since: number) => ended.set(id, Math.min(ended.get(id) ?? since, since))
+  for (const [id, sprint] of known) if (sprint.started || sprint.ended) end(id, sprint.since)
+  if (board !== undefined && ofBoard != null) end(ofBoard.id, board.landedAt ?? board.readAt)
+  if (plan !== undefined && ofPlan != null) end(ofPlan.id, plan.landedAt ?? plan.readAt)
+  if (active !== null) ended.delete(active.id)
   return {
     clock: laterClock(
       board && {
@@ -1979,13 +2070,13 @@ const boardFacts = (
 }
 
 /** The facts of every board the page holds a read of, or of its plan, by id (`BoardFacts`). */
-export const everyBoardFacts = (reads: Pick<OrgReads, "boards" | "plans" | "wereActive">) =>
+export const everyBoardFacts = (reads: Pick<OrgReads, "boards" | "plans" | "knownSprints">) =>
   new Map(
     [...new Set([...reads.boards.keys(), ...reads.plans.keys()])].map(
       (id) =>
         [
           id,
-          boardFacts(reads.boards.get(id), reads.plans.get(id), reads.wereActive.get(id)),
+          boardFacts(reads.boards.get(id), reads.plans.get(id), reads.knownSprints.get(id)),
         ] as const,
     ),
   )
@@ -2000,7 +2091,7 @@ export const everyBoardFacts = (reads: Pick<OrgReads, "boards" | "plans" | "were
 const endedSprints = (facts: ReadonlyMap<string, BoardFacts>) => {
   const ended = new Map<number, ReadonlyArray<number | null>>()
   for (const { ended: ids, sprints } of facts.values()) {
-    for (const id of ids) ended.set(id, [null, ...sprints.map((sprint) => sprint.id)])
+    for (const id of ids.keys()) ended.set(id, [null, ...sprints.map((sprint) => sprint.id)])
   }
   return ended
 }
@@ -2045,14 +2136,14 @@ const planBy = <P extends ShownPlan>(plan: P, { clock, active }: ShownBy): P => 
 const openSprints = (
   listed: ReadonlyArray<Sprint>,
   active: Sprint | null,
-  ended: ReadonlyArray<number>,
+  ended: ReadonlyMap<number, number>,
 ) => {
   const known = active && listed.find((sprint) => sprint.id === active.id)
   const newer =
     active !== null && (known == null || known.state !== "active" || known.version < active.version)
-  if (!newer && !listed.some((sprint) => ended.includes(sprint.id))) return listed
+  if (!newer && !listed.some((sprint) => ended.has(sprint.id))) return listed
   const kept = listed.filter(
-    (sprint) => !ended.includes(sprint.id) && (!newer || sprint.id !== active.id),
+    (sprint) => !ended.has(sprint.id) && (!newer || sprint.id !== active.id),
   )
   return [...kept, ...(newer ? [active] : [])].sort(compareSprints)
 }
@@ -2060,27 +2151,31 @@ const openSprints = (
 /**
  * `view`, a plan as its read `read` lists it, with its board's open sprints (`BoardFacts.sprints`),
  * so no placement names a sprint that ended since (`takesPlacement`) and no list shows one. A close
- * may have rolled any issue of a sprint `read` lists that ended since (`BoardFacts.ended`) over to
- * a sprint the page cannot tell (`endedSprints`), so unless each held none, no sprint's count is
- * known. Each held none only when `read` counted none it left out (`unlisted`), and no plan the
- * session knows has an issue in it (`known`, `newestPlans`): of every read as it lists it, whatever
- * name each issue shows under now or none, of each issue an answer took off a read
+ * may have rolled any issue of a sprint that ended (`BoardFacts.ended`) over to a sprint the page
+ * cannot tell (`endedSprints`), so unless each that may have ended after the server answered `read`
+ * held none, no sprint's count is known. Those are each `read` lists, and each it does not that the
+ * page first knew of only after it sent `read`, which may have been added, started, and ended
+ * since; one the page knew of before ended before. Each held none only when `read` counted none it
+ * left out (`unlisted`), as it counts none of a sprint it does not list, and no plan the session
+ * knows has an issue in it (`known`, `newestPlans`): of every read as it lists it, whatever name
+ * each issue shows under now or none, of each issue an answer took off a read
  * (`CachedPlan.takenOff`), and of each the server answered, also once no cached read lists it, so
  * never as a view shows it. A sprint added since has no count known either.
  */
 const withOpenSprints = <P extends ShownPlan>(
   view: P,
-  read: CachedPlan,
+  { data: read, readAt }: Read<CachedPlan>,
   { sprints, ended }: BoardFacts,
   known: ReadonlyMap<string, CardPlan | null>,
 ): P => {
-  if (sprints === read.sprints) return view
-  const gone = read.sprints.filter((sprint) => ended.includes(sprint.id))
+  const lists = (id: number) => read.sprints.some((sprint) => sprint.id === id)
+  const endedAfter = [...ended].flatMap(([id, first]) => (lists(id) || first >= readAt ? [id] : []))
   const held = new Set([...known.values()].map((plan) => plan?.sprint))
-  const counted = gone.every((sprint) => read.unlisted[sprint.id] === 0 && !held.has(sprint.id))
+  const counted = endedAfter.every((id) => (!lists(id) || read.unlisted[id] === 0) && !held.has(id))
+  if (sprints === read.sprints && counted) return view
   const unlisted = counted
     ? Object.fromEntries(
-        Object.entries(view.unlisted).filter(([id]) => !gone.some((each) => `${each.id}` === id)),
+        Object.entries(view.unlisted).filter(([id]) => !endedAfter.includes(Number(id))),
       )
     : {}
   return { ...view, sprints, unlisted }
@@ -2241,7 +2336,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const read = reads.plans.get(id)
     const plan = lists.get(id)
     if (read !== undefined && plan !== undefined) {
-      lists.set(id, withOpenSprints(plan, read.data, each, newestPlanned))
+      lists.set(id, withOpenSprints(plan, read, each, newestPlanned))
     }
     showByFacts({ boards, lists }, id, each, shown)
   }
@@ -2309,6 +2404,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     listedIn: new Map(),
     windows,
     elsewhere: elsewhereBy(facts, endedLists, newestPlanned, queue.unsettled),
+    closesFrom: Math.max(
+      ...[...facts.values()].flatMap(({ clock }) =>
+        clock === undefined ? [] : [clock.doneSince, clock.sprintLimit],
+      ),
+    ),
     ended: endedLists,
     showing,
     ending,

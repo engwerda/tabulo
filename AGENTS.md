@@ -332,9 +332,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     sprint or backlog it may be in (`mayBeIn`), and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
-    the board or plan, and of an open card that an unsettled move closes, Done and each sprint it
-    may be in by every window, since the move may land just before the later write, whatever its
-    `madeAt`. The windows it may have are each board's `BoardWindows` (`boardWindows`):
+    the board or plan. A move on its way or unsettled closes an open card when the server takes it,
+    no earlier than the latest start of a window any board's clock gives, whatever its `madeAt`
+    (`closesAt`, `Projecting.closesFrom`), as `projectMove` shows it and `listedOn` lists it.
+    The windows it may have are each board's `BoardWindows` (`boardWindows`):
     its facts' clock, which only shrinks, and every sprint that may then be active
     (`MayBeActive`), its facts' and each a start or change of the member's on its way or unsettled
     makes active or moves. An unsettled write
@@ -352,11 +353,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `everyBoardFacts`), never from one read: the later clock of its board's read and its plan's
     read, which each name one (`Board.closedSince`, `Plan.doneSince`, with their `sprintLimit`;
     `laterClock`); the active sprint of the read sent later, or the other's at a higher version of
-    that sprint; the board's open sprints, its plan read's as that active sprint leaves them
-    (`openSprints`), each at the newest version either read has; and each sprint a read of the board
-    or its plan answered active this session that it is not, also once a later read replaced that
-    one, which ended since, as the server never makes an active sprint planned again (`ended`,
-    `OrgReads.wereActive`). The board's sprint and windows (`boardBy`),
+    that sprint, unless it ended; the board's open sprints, its plan read's as that active sprint
+    leaves them (`openSprints`), each at the newest version either read has; and each sprint that
+    ended by every source the session has, with when the page first knew of it (`ended`,
+    `OrgReads.knownSprints`, `KnownSprint`): each a read of the board or its plan answered active
+    that is not the active one, also once a later read replaced that one, and each the server said
+    ended. The board's sprint and windows (`boardBy`),
     the plan's sprints (`withOpenSprints`) and window (`planBy`), so the ends of every column and list
     and the sprints a placement may name (`takesPlacement`), `boardWindows`, `mayStillApply`, and
     whether a Retry's sprint is there (`sprintNow`) all take them (`showByFacts`), and after each
@@ -365,8 +367,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     sprint of the board, since the page tells neither a deletion from a close nor a close's
     rollover (`endedSprints`, `Projecting.ended`): `mayBeIn` counts it in each, a placement on its
     way that names none of those, as one from that sprint alone, shows nowhere
-    (`projectPlacement`), and the plan counts no sprint's issues while an ended sprint held any
-    (`withOpenSprints`): one its plan read counted unlisted, or one a plan the session knows has in
+    (`projectPlacement`), and the plan counts no sprint's issues while an ended sprint that may have
+    ended after its read was answered held any (`withOpenSprints`: one the read lists, or one the
+    page first knew of only after it sent the read): one its plan read counted unlisted, or one
+    a plan the session knows has in
     it (`newestPlans`: every read's as it lists it, `takenOff`, and answers), never as a view shows
     it. They decide which issues a list holds, of those any read lists;
     whether the reads listed every one is apart: `unloadedColumns` compares the board's read with
@@ -442,9 +446,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`identityOf`), the first of one revision; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
   it.
-- `keepActiveSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the
-  session, by board id, each sprint a board or plan read answered active; `orgReads` answers it
-  (`wereActive`).
+- `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the
+  session, by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSeen`):
+  each board, plan, and History read, which list the sprints they show open, the board's or plan's
+  active one started, and History's closed ones ended; each plan or History read, which lists every
+  open sprint, ends each sprint the page knew of before it was sent that it leaves out; each
+  placement the server refused as `sprint_closed` or `sprint_not_found` into a sprint of the plan it
+  was made on (`placeWrites`), each sprint write it refused as 404 `sprint_not_found`
+  (`sprintWrites`), and each deletion or close it saved (`storeSprintEnded`) end theirs. `orgReads`
+  answers it (`knownSprints`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,

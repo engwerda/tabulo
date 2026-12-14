@@ -566,16 +566,16 @@ export const moveNeighbours = (
 }
 
 /**
- * `card` in `toColumn` as a move made at `madeAt` puts it there: closed in Done, since `madeAt`,
- * unless it was closed already, and open elsewhere.
+ * `card` in `toColumn` as a move puts it there: closed in Done, since `closesAt`, when the server
+ * closes it, unless it was closed already, and open elsewhere.
  */
-export const inColumn = <C extends ShownCard>(card: C, toColumn: string, madeAt: string): C => {
+export const inColumn = <C extends ShownCard>(card: C, toColumn: string, closesAt: string): C => {
   const closed = toColumn === "done"
   return {
     ...card,
     column: toColumn,
     state: closed ? "closed" : "open",
-    closedAt: closed ? (card.closedAt ?? madeAt) : null,
+    closedAt: closed ? (card.closedAt ?? closesAt) : null,
   }
 }
 
@@ -584,9 +584,9 @@ export const movedCard = (
   card: ShownCard,
   toColumn: string,
   rank: string,
-  madeAt: string,
+  closesAt: string,
 ): ShownCard & { readonly plan: CardPlan } => ({
-  ...inColumn(card, toColumn, madeAt),
+  ...inColumn(card, toColumn, closesAt),
   plan: rankedPlan(card.plan, rank),
 })
 

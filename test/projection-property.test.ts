@@ -2316,7 +2316,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
             owners: NO_NAME_CLAIMS,
-            wereActive: new Map(),
+            knownSprints: new Map(),
           }
         : {
             boards: new Map([[write.board, await client.fetchBoard(write.board)]]),
@@ -2325,7 +2325,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             movesNone: new Set<OrgWrite>(),
             listedIn: new Map(),
             owners: NO_NAME_CLAIMS,
-            wereActive: new Map(),
+            knownSprints: new Map(),
           }
     return {
       shown: endNeighbour(shown, write, writtenKey(write), end),

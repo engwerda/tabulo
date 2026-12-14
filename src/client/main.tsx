@@ -4,8 +4,8 @@ import { createRoot } from "react-dom/client"
 import { App } from "./App.tsx"
 import { RequestFailed, Unauthenticated } from "./api.ts"
 import {
-  keepActiveSprints,
   keepBoardReads,
+  keepKnownSprints,
   keepNameOwners,
   keepNewestPlans,
   settleOverlappingReads,
@@ -46,7 +46,7 @@ keepReplacedReads(queryClient)
 // and the sprints that were active as a read lands.
 keepNewestPlans(queryClient)
 keepNameOwners(queryClient)
-keepActiveSprints(queryClient)
+keepKnownSprints(queryClient)
 syncBoardsWithWrites(queryClient)
 settleOverlappingReads(queryClient)
 

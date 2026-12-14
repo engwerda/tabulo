@@ -9,6 +9,7 @@ import {
 import type {
   Board,
   BoardCard,
+  BoardSprintList,
   CardPlan,
   CloseSprintRequest,
   CloseSprintResult,
@@ -92,6 +93,7 @@ import {
   everyBoardFacts,
   fieldMovesNone,
   identityOf,
+  type KnownSprint,
   type NameOwners,
   NO_NAME_CLAIMS,
   newestBoardSettings,
@@ -104,7 +106,9 @@ import {
   type Read,
   type ReadRef,
   type RepoName,
+  type SprintsSeen,
   withNameClaims,
+  withSprintsSeen,
 } from "./projection.ts"
 import {
   type Ahead,
@@ -417,50 +421,100 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 }
 
 /**
- * By query client, organization (`orgKey`), and board id, each sprint a read of the board or its
- * plan answered active this session (`keepActiveSprints`). Each organization's map is replaced,
- * never changed, so a view can tell whether it is the one it projected from.
+ * By query client, organization (`orgKey`), and board id, what the session knows of each sprint of
+ * the board (`KnownSprint`, `keepKnownSprints`). Each organization's map is replaced, never
+ * changed, so a view can tell whether it is the one it projected from.
  */
-const activeSprints = new WeakMap<
+const sessionSprints = new WeakMap<
   QueryClient,
-  Map<string, ReadonlyMap<string, ReadonlySet<number>>>
+  Map<string, ReadonlyMap<string, ReadonlyMap<number, KnownSprint>>>
 >()
 
-const NO_ACTIVE_SPRINTS: ReadonlyMap<string, ReadonlySet<number>> = new Map()
+const NO_KNOWN_SPRINTS: ReadonlyMap<string, ReadonlyMap<number, KnownSprint>> = new Map()
+const NO_SPRINT_KNOWN: ReadonlyMap<number, KnownSprint> = new Map()
 
-/** Each sprint a read of each board of `org` answered active this session (`keepActiveSprints`). */
-const knownActive = (queryClient: QueryClient, org: string) =>
-  activeSprints.get(queryClient)?.get(orgKey(org)) ?? NO_ACTIVE_SPRINTS
+/** What the session knows of the sprints of each board of `org` (`keepKnownSprints`). */
+const knownSprints = (queryClient: QueryClient, org: string) =>
+  sessionSprints.get(queryClient)?.get(orgKey(org)) ?? NO_KNOWN_SPRINTS
 
 /**
- * Keeps, for the session, each sprint a read of a board or its plan answered active, by board id,
- * an answer stored on a read among them (`storeSprint`). The server never plans a sprint again once
- * it started it, so once the newest read of the board shows another sprint active, or none, the
- * sprint ended, closed or deleted, also once no read the cache holds shows it active, as when a
- * read of the board replaced the one that did while the plan's read still lists it planned
- * (`OrgReads.wereActive`, `BoardFacts.ended`). It only grows, and lives as long as `queryClient`,
+ * Learns what `seen` says of the sprints of `org`'s board `board`, as the page learns it now
+ * (`withSprintsSeen`), when `keepKnownSprints` keeps them for `queryClient`.
+ */
+const learnSprints = (
+  queryClient: QueryClient,
+  org: string,
+  board: string,
+  seen: Omit<SprintsSeen, "at">,
+) => {
+  const orgs = sessionSprints.get(queryClient)
+  if (orgs === undefined) return
+  const kept = knownSprints(queryClient, org)
+  const known = kept.get(board) ?? NO_SPRINT_KNOWN
+  const learned = withSprintsSeen(known, { ...seen, at: readClock() })
+  if (learned !== known) orgs.set(orgKey(org), new Map(kept).set(board, learned))
+}
+
+/** Learns that the sprint `sprint` of `org`'s board `board` ended, closed or deleted. */
+const learnEnded = (queryClient: QueryClient, org: string, board: string, sprint: number) =>
+  learnSprints(queryClient, org, board, { open: [], started: null, ended: [sprint] })
+
+/**
+ * Keeps, for the session, what every source says of each board's sprints (`KnownSprint`), by board
+ * id: each read of the board, of its plan, and of its History, an answer stored on a read among
+ * them (`storeSprint`), which list the sprints they show open, the board's or plan's active one
+ * started, and History's closed ones ended, and each of the plan's and History's, which list every
+ * open sprint, sent when; each placement the server refused as `sprint_closed` or
+ * `sprint_not_found`, into a sprint of the plan it was made on (`placeWrites`), and each sprint
+ * write it refused as 404 `sprint_not_found` (`sprintWrites`); and each deletion or close of the
+ * member's it saved (`storeSprintEnded`). The server never plans a sprint again once it started it
+ * nor opens one it closed or deleted, so a sprint that started and is not the active one of the
+ * newest read, or that the server said ended, ended, also once no read the cache holds shows it so,
+ * as when a read replaced the one that did while another still lists it open
+ * (`OrgReads.knownSprints`, `BoardFacts.ended`). It only grows, and lives as long as `queryClient`,
  * whose cache nothing clears; answers what stops it.
  */
-export const keepActiveSprints = (queryClient: QueryClient) => {
-  if (!activeSprints.has(queryClient)) activeSprints.set(queryClient, new Map())
+export const keepKnownSprints = (queryClient: QueryClient) => {
+  if (!sessionSprints.has(queryClient)) sessionSprints.set(queryClient, new Map())
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const { queryKey, queryHash, state } = event.query
     const [scope, org] = queryKey
     if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
     const id = String(queryKey.at(-1))
-    const active =
-      queryHash === hashKey(boardQueryKey(org, id))
-        ? (state.data as Board).sprint
-        : queryHash === hashKey(planQueryKey(org, id))
-          ? (state.data as Plan).sprints.find((sprint) => sprint.state === "active")
-          : undefined
-    const orgs = activeSprints.get(queryClient)
-    const kept = knownActive(queryClient, org)
-    if (orgs === undefined || active == null || kept.get(id)?.has(active.id) === true) return
-    orgs.set(orgKey(org), new Map(kept).set(id, new Set(kept.get(id)).add(active.id)))
+    const listedAll = readTimesOf(state.data)?.sentAt
+    if (queryHash === hashKey(boardQueryKey(org, id))) {
+      const { sprint } = state.data as Board
+      if (sprint === null) return
+      learnSprints(queryClient, org, id, { open: [sprint.id], started: sprint.id, ended: [] })
+    } else if (queryHash === hashKey(planQueryKey(org, id))) {
+      const { sprints } = state.data as Plan
+      learnSprints(queryClient, org, id, {
+        open: sprints.map((sprint) => sprint.id),
+        started: sprints.find((sprint) => sprint.state === "active")?.id ?? null,
+        ended: [],
+        listedAll,
+      })
+    } else if (queryHash === hashKey(historyQueryKey(org, id))) {
+      // History's active sprint starts no sprint for the session: the board's facts take the
+      // active sprint from its board's and plan's reads alone.
+      const { sprints, closed } = state.data as BoardSprintList
+      learnSprints(queryClient, org, id, {
+        open: sprints.map((sprint) => sprint.id),
+        started: null,
+        ended: closed.map((sprint) => sprint.id),
+        listedAll,
+      })
+    }
   })
 }
+
+/** Whether `error` is the server's refusal of a write because its sprint is closed or gone. */
+const sprintRefused = (error: unknown, codes: ReadonlyArray<string>, status: number) =>
+  error instanceof RequestFailed &&
+  error.status === status &&
+  error.code !== undefined &&
+  codes.includes(error.code)
 
 /**
  * By query client and organization (`orgKey`), which repository has each name and which name each
@@ -996,6 +1050,7 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
+  learnEnded(queryClient, org, ended.board, sprint)
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
@@ -1101,7 +1156,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     saved,
     known: knownPlans(queryClient, org),
     owners: knownOwners(queryClient, org),
-    wereActive: knownActive(queryClient, org),
+    knownSprints: knownSprints(queryClient, org),
   }
 }
 
@@ -1582,6 +1637,14 @@ export const placeWrites = (
           if (failedRequestAs(error) === "unknown") {
             keepUnsettled(queryClient, { ...write, sent: request.from })
           }
+          const { toSprint } = write.placement
+          if (
+            toSprint !== null &&
+            write.sprints.some((sprint) => sprint.id === toSprint) &&
+            sprintRefused(error, ["sprint_closed", "sprint_not_found"], 409)
+          ) {
+            learnEnded(queryClient, org, write.board, toSprint)
+          }
           throw error
         }
       },
@@ -1803,6 +1866,9 @@ export const sprintWrites = (
       } catch (error) {
         if (write._tag !== "SprintCreate" && failedRequestAs(error) === "unknown") {
           keepUnsettled(queryClient, write)
+        }
+        if (write._tag !== "SprintCreate" && sprintRefused(error, ["sprint_not_found"], 404)) {
+          learnEnded(queryClient, org, write.board, write.sprint)
         }
         throw error
       }
