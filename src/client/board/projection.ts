@@ -1033,16 +1033,16 @@ type Projecting = {
   /** Each issue the reads and the writes' kept neighbours have, by key, as the newest read has it. */
   readonly identities: ReadonlyMap<string, BoardCard>
   /**
-   * Each issue no read shows that a move or placement so far put somewhere, by identity
+   * Each issue no read shows that a write so far put somewhere or gave a plan, by identity
    * (`identityOf`), where the server will have it, by which the counts take it (`planOf`).
    */
   readonly unseen: Map<string, BoardCard>
   /**
-   * The issue `issue` names when no read shows it, as the page knows it: as a move or placement so
-   * far put it (`unseen`), else as the drops beside it kept it (`kept`), else as `otherwise` has
-   * it, with its plan as the writes so far leave it (`planOf`). The server finds it where it is, so
-   * a move or placement of it is checked by it, and each end of its column or list counts it
-   * (`unshownCards`, `unshownItems`), though it shows nowhere.
+   * The issue `issue` names when no read shows it, as the page knows it: as a write so far put it
+   * (`unseen`), else as the drops beside it kept it (`kept`), else as the write that names it
+   * showed it to the member (`otherwise`), with its plan as the writes so far leave it (`planOf`).
+   * The server finds it where it is, so a move or placement of it is checked by it, and each end
+   * of its column or list counts it (`unshownCards`, `unshownItems`), though it shows nowhere.
    */
   readonly hidden: (issue: IssueIdentity, otherwise?: BoardCard) => BoardCard | undefined
   /**
@@ -1227,8 +1227,8 @@ const showsColumn = (board: ShownBoard, column: string) =>
  * card there. Answers whether the server refuses it (`Refused`), so that no write that rests on it
  * shows either; one on a board no read shows says nothing. A card no read shows, as when its
  * repository's listing failed, shows nowhere, but the server finds it where it is, so the move is
- * checked by the issue as the page knows it (`Projecting.hidden`), when it knows it, and by the
- * neighbours and the column the page shows, and puts the issue where it goes for the writes after
+ * checked by the issue as the page knows it, else as the member saw it (`Projecting.hidden`,
+ * `MoveWrite.shown`), and by the neighbours and the column the page shows, and puts the issue where it goes for the writes after
  * it (`Projecting.unseen`), in the drops' copies of it, and in the counts, so a drop beside it or
  * at an end of its column rests on it.
  */
@@ -1245,7 +1245,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   if (projecting.archived({ repoId: write.repoId, readOnlyReason })) return true
   // An issue of another repository that took the name since: the server refuses the move.
   if (card !== undefined && isAnswered(card) && card.repoId !== write.repoId) return true
-  const unseen = card === undefined ? projecting.hidden(write) : undefined
+  const unseen = card === undefined ? projecting.hidden(write, write.shown) : undefined
   const moving = card ?? unseen
   if (moving !== undefined && sentFrom(write) !== moving.column) return true
   // The server finds an end of the column among every issue it lists there, one the board does not
@@ -1500,8 +1500,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
  * for an issue without a plan, a plan in the backlog ranked after every plan the client knows, as
  * the server ranks it after every plan of the organization. Clearing the field of an issue without
  * a plan changes nothing, and an issue that shows nowhere shows nowhere still, but one no read
- * shows takes the field where the page knows it to be (`Projecting.hidden`), for the writes after
- * it (`Projecting.unseen`). Answers whether the server refuses it (`Refused`), as for an issue the
+ * shows takes the field where the page knows it to be, else where the member saw it
+ * (`Projecting.hidden`, `shown`), for the writes after it (`Projecting.unseen`), so one that gives
+ * it its first plan puts it at the bottom of the backlog for them. Answers whether the server refuses it (`Refused`), as for an issue the
  * newest read shows archived.
  */
 const projectField = (projecting: Projecting, write: FieldWrite): Refused => {
@@ -1516,7 +1517,9 @@ const projectField = (projecting: Projecting, write: FieldWrite): Refused => {
   // An issue no read shows, as the page knows it, with its plan as the writes so far leave it.
   const listed = cards.get(write.key)
   const unseen =
-    listed !== undefined && sameIssue(listed, write) ? undefined : projecting.hidden(write)
+    listed !== undefined && sameIssue(listed, write)
+      ? undefined
+      : projecting.hidden(write, write.shown)
   const plan = unseen !== undefined ? unseen.plan : shows ? (plans.get(write.key) ?? null) : null
   const value = write._tag === "Points" ? write.points : write.epic
   if (plan === null && value === null) return false

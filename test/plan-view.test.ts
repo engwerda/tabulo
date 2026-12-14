@@ -1900,6 +1900,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         number: 9,
         fromColumn: "todo",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+        shown: { ...keptWeb, column: "todo" },
       },
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
@@ -1963,6 +1964,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         number: 9,
         fromColumn: "todo",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+        shown: { ...keptWeb, column: "todo" },
       },
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
@@ -2028,6 +2030,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         number: 9,
         fromColumn: "todo",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+        shown: { ...keptWeb, column: "todo" },
       },
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
@@ -2101,6 +2104,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         number: 9,
         fromColumn: "done",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+        shown: { ...keptWeb, column: "done" },
       },
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
@@ -3013,6 +3017,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         number: 9,
         fromColumn: "done",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
+        shown: { ...closedWeb, column: "done" },
       },
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
@@ -3210,6 +3215,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           number: 9,
           fromColumn: "todo",
           cardMove: { key: "acme/web#9", toColumn: "done", target: { _tag: "End", end: "top" } },
+          shown: { ...keptWeb, column: "todo" },
         },
         { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
       )
@@ -3466,6 +3472,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           toColumn: "todo",
           target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#1" },
         },
+        shown: card(3, "a0", "done"),
       },
       {
         ahead: { ...NOTHING_AHEAD, read: new Map([["acme/web#9", { data: webCard, readAt: 1 }]]) },

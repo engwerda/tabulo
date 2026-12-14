@@ -466,7 +466,9 @@ the board.
     move of a card whose repository the board's newest read failed to list, on every other board
     that shows the card, and so does a placement of such an issue. When no read shows the issue,
     the move or placement shows nowhere, but the page checks it as it checks one of an issue that
-    shows, by where the page last knew the issue to be, as its writes since leave it, so a drop
+    shows, by where the page last knew the issue to be, as its writes since leave it, also when
+    the page knows it only from the write, as the member saw it then; an estimate or epic choice
+    that gives it its first plan puts it so at the bottom of the backlog. So a drop
     beside the issue or at an end of its column or list shows where the server puts it, and one
     from another column or list than that, beside an issue the page shows in another list, or into
     a full sprint, shows nowhere, with every write that rests on it. An end of a column or list is

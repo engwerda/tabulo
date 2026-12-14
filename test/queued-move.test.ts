@@ -4057,6 +4057,69 @@ describe("a write of an issue whose repository's newest read failed", () => {
     expect(unlistedOf(plan, [s7, s8])).toEqual([1, 0])
     await saved(client)
   })
+
+  // Round 137: the server finds web#1 where a move or an estimate of it before put it, though no
+  // read shows it then and no drop kept it.
+  it("shows a move to the top of a column above it once a move of it put it there", async () => {
+    // The order is web#1, api#2, api#1, all in Review: web#1 goes to the top of the empty Todo,
+    // keeping its rank, then api#1 to the top, above it.
+    const { client, order, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW), issue("api", 2, REVIEW)]),
+      repo("web", WEB, [issue("web", 1, REVIEW)]),
+    ])
+    await order(["acme/web#1", "acme/api#2", "acme/api#1"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.move("default", toTop("acme/web#1", "todo"))
+    client.move("default", toTop("acme/api#1", "todo"))
+    await readFailing(async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    })
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+    await saved(client)
+    await client.readPlan("default")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "web#1", "api#2"])
+  })
+
+  it("shows a placement at the bottom of the backlog below it once an estimate gave it its first plan", async () => {
+    // The order is api#1, api#3, api#2, all in Review, with only api#2 in the sprint S: web#1 has no
+    // plan, so its estimate puts it last, after api#2, and api#1 goes to the bottom of the backlog,
+    // below it.
+    const { client, ok, order, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW), issue("api", 2, REVIEW), issue("api", 3, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/api#1", "acme/api#3", "acme/api#2"])
+    const s = await sprintNamed(ok, "S", "2026-11-09", "2026-11-20")
+    await into(ok, "api", 2, API, s)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.estimate("default", "acme/web#1", 3)
+    client.place("default", {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "End", end: "bottom" },
+    })
+    await readFailing(async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    })
+
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual([
+      "api#3",
+      "api#2",
+      "api#1",
+    ])
+    await saved(client)
+    await client.readBoard("default")
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual([
+      "api#3",
+      "api#2",
+      "api#1",
+    ])
+  })
 })
 
 describe("a placement into a sprint once a saved placement took out an issue the sprint's plan counts without naming it", () => {

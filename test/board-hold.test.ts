@@ -860,6 +860,7 @@ describe("the card the board's panel shows", () => {
         number: 2,
         fromColumn: "todo",
         cardMove: { key: "acme/api#2", toColumn: "done", target: { _tag: "End", end: "top" } },
+        shown: card(2, "todo", "a1"),
       },
       { ahead: NOTHING_AHEAD, origin: "board", madeAt: "2026-11-09T12:00:00Z" },
     )
