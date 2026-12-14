@@ -366,8 +366,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `withLeftCounted`), so an issue that leaves, comes back, or changes sprints counts once, where its
   plan now has it, and one under no key moves with a sprint's deletion or close on its way. A plan
   whose read counted the answered issue without naming it keeps the sprint it counted it in
-  (`CachedPlan.unnamed`, `withUnnamed` in `storePlan`, `storeBoardCard`, and, with the closed
-  sprint, `storeSprintEnded`). The
+  (`CachedPlan.unnamed`, `withUnnamed` in `storePlan` and `storeBoardCard`); a plan read before a
+  saved close keeps so each issue the close names in its rollover that the plan names nowhere, one
+  of a repository its read failed to list with the closed sprint, one that came since with none
+  (`storeSprintEnded`). The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates. No store lowers a

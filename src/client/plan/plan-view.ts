@@ -155,8 +155,8 @@ export type UnnamedIssue = {
  * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), the issues that
  * answers stored since took off its items under every name (`takenOff`), each with its own plan
  * then, at most once each, which the views count in their sprints (`withLeftCounted`), and the
- * issues answers moved since that its read counted without naming them (`unnamed`, `withUnnamed`),
- * which the views count where their plans have them now. A read of the plan has neither, and its
+ * issues answers moved since that its read counted without naming them, or did not count (`unnamed`,
+ * `withUnnamed`, `storeSprintEnded`), which the views count where their plans have them now. A read of the plan has neither, and its
  * counts count them.
  */
 export type CachedPlan = Plan & {

@@ -673,10 +673,22 @@ describe("a confirmed card move or new issue", () => {
     expect(shown?.unlisted).toEqual({ 5: 1 })
   })
 
-  it("counts in its rollover an issue a close answered of a repository the plan's read failed to list", () => {
-    // Round 162: the plan's read failed to list web, so it counted web#7 in Sprint 5 without naming
-    // it. A close of Sprint 5 into Sprint 6 rolls web#7 over and names it, so Sprint 6 holds its
-    // 199 issues and web#7, and the server refuses another (400 sprint_full).
+  it.each([
+    {
+      // Round 162: the plan's read failed to list web, so it counted web#7 in Sprint 5 without
+      // naming it.
+      case: "of a repository the plan's read failed to list",
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+    },
+    {
+      // Round 163: the plan's read listed web, and another member made web#7 in Sprint 5 since, so
+      // the read counted it nowhere.
+      case: "that came since the plan's read of its repository",
+      failedRepos: [],
+    },
+  ])("counts in its rollover an issue a close answered $case", ({ failedRepos }) => {
+    // A close of Sprint 5 into Sprint 6 rolls web#7 over and names it, so Sprint 6 holds its 199
+    // issues and web#7, and the server refuses another (400 sprint_full).
     const queryClient = new QueryClient()
     keepNewestPlans(queryClient)
     const sprintOf = (id: number, state: Sprint["state"]): Sprint => ({
@@ -693,8 +705,9 @@ describe("a confirmed card move or new issue", () => {
       ...planOf([]),
       board: { ...SAVED, repos: ["api", "web"] },
       sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
-      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
-      unlisted: { 5: 1, 6: 199 },
+      failedRepos,
+      readRepos: testReadRepos(failedRepos.length === 0 ? ["api", "web"] : ["api"]),
+      unlisted: { 5: failedRepos.length, 6: 199 },
     })
     const rolled = {
       key: "acme/web#7",

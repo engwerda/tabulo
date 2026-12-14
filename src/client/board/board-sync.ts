@@ -1233,9 +1233,10 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
- * them already. Such a plan keeps each issue the answer names that it counted without naming it,
- * as one of a repository its read failed to list, with the sprint it counted it in, the closed one
- * (`withUnnamed`), so the views count it where the answer moved it. An
+ * them already. Such a plan keeps each issue the answer names in the rollover that it names
+ * nowhere (`CachedPlan.unnamed`): one of a repository its read failed to list, which it counted in
+ * the closed sprint, and one that came since, which it counted in none, so the views count it in
+ * the rollover. An
  * answer that was lost (undefined), once a read shows the write saved, names no issue. The board's
  * cached reads show no active sprint then, nor its issues closed before the Done window
  * (`withSprintEnded`). A saved deletion or close changes the board's sprint history, which reads
@@ -1290,13 +1291,24 @@ export const storeSprintEnded = (
       }),
     )
     const stored = withBoardCards(without, cards)
-    // Such a plan counted each issue it names nowhere, as one of a repository its read failed to
-    // list, in the sprint, which the views count it out of (`withUnnamed`).
-    if (!before) return stored
-    return answered.reduce<CachedPlan>(
-      (each, issue) => withUnnamed(each, issue, { ...issue.plan, sprint }, issue.plan),
-      stored,
-    )
+    if (!before || rollover === null || !Object.hasOwn(stored.unlisted, rollover)) return stored
+    // Such a plan counted each issue it rolled over that the plan names nowhere in the sprint, as
+    // one of a repository its read failed to list, or in none, as one that came since; the views
+    // count it in the rollover (`CachedPlan.unnamed`, `withUnnamedMoved`).
+    const named = [...stored.items, ...(stored.takenOff ?? []), ...(stored.unnamed ?? [])]
+    const readIds = new Set(stored.readRepos.map((repo) => repo.repoId))
+    const rolled = answered
+      .filter(
+        (issue) => issue.plan.sprint === rollover && !named.some((each) => sameIssue(each, issue)),
+      )
+      .map(({ repoId, number }) => ({
+        repoId,
+        number,
+        sprint: readIds.has(repoId) ? null : sprint,
+      }))
+    return rolled.length === 0
+      ? stored
+      : { ...stored, unnamed: [...(stored.unnamed ?? []), ...rolled] }
   })
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
     const cards = board.cards.map(returned)
