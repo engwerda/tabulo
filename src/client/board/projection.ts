@@ -1856,6 +1856,12 @@ const projectSave = (projecting: Projecting, request: UpdateBoardRequest) => {
   if (plan !== undefined) lists.set(request.board, withBoardCards(planWith(plan, next), cards))
 }
 
+/** `plan` with `sprints` as the sprints it counts only at least (`ShownPlan.undercounted`). */
+const undercountedAs = (plan: ShownPlan, sprints: ReadonlyArray<number>): ShownPlan => {
+  const { undercounted: _, ...counted } = plan
+  return sprints.length === 0 ? counted : { ...counted, undercounted: sprints }
+}
+
 /** `plan` with `sprints` in place of its own, in the order the server answers them. */
 const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan => ({
   ...plan,
@@ -1922,14 +1928,18 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     if (write.rollover !== null && into === undefined) return
     rollover = write.rollover
   }
-  const { [known.id]: closedUnlisted, ...kept } = plan.unlisted
-  // The sprint's issues the plan leaves out may roll over too, so the rollover's count is unknown.
-  const unlisted = Object.fromEntries(
-    Object.entries(kept).filter(
-      ([id]) => rollover === null || closedUnlisted === 0 || Number(id) !== rollover,
-    ),
-  )
-  lists.set(write.board, { ...withSprints(plan, others), unlisted })
+  const { [known.id]: closedUnlisted, ...unlisted } = plan.unlisted
+  // The sprint's issues the plan leaves out may roll over too, so the rollover holds at least the
+  // issues it held.
+  const kept = (plan.undercounted ?? []).filter((id) => id !== known.id)
+  const unsure =
+    rollover !== null &&
+    Object.hasOwn(unlisted, rollover) &&
+    (closedUnlisted !== 0 || plan.undercounted?.includes(known.id) === true)
+      ? rollover
+      : null
+  const undercounted = unsure === null || kept.includes(unsure) ? kept : [...kept, unsure]
+  lists.set(write.board, undercountedAs({ ...withSprints(plan, others), unlisted }, undercounted))
   const moves = new Map<string, InList>()
   projecting.ending.set(write, moves)
   /**
@@ -1979,8 +1989,9 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
  * counts every issue of the sprint that is no item. Where the board's newest settings, as a save on
  * its way or newer settings have them, read other repositories than its own `read`, or the page
  * names an issue the read may have counted without naming it (`countedUnnamed`): the page cannot
- * tell which of those issues it names now, and a sprint the read counted any issue of leaves
- * `unlisted` until a read counts them again, while one it counted none of still has none. Each issue
+ * tell which of those issues it names now, so a sprint the read counted any issue of counts only
+ * those the page knows in it, at least (`ShownPlan.undercounted`, `withUnnamedMoved`), until a read
+ * counts them again, while one it counted none of still has none. Each issue
  * the read lists that the view lists under no name counts in its sprint (`withLeftCounted`), as its
  * own plan has it (`planOf`), whyever the view leaves it out: the board no longer reads its
  * repository, it is under another key than the read's or none, as once a newer read lists it under
@@ -1999,13 +2010,17 @@ const withUnlistedOff = (
     (!settled &&
       view.board.repos.some((repo) => readsRepo(view, repo) && !readsRepo(read, repo))) ||
     countedUnnamed(view, read)
+  const unsure = Object.keys(view.unlisted)
+    .filter((id) => (read.unlisted[id] ?? 0) !== 0)
+    .map(Number)
   const counted = enters
-    ? {
-        ...view,
-        unlisted: Object.fromEntries(
-          Object.entries(view.unlisted).filter(([id]) => (read.unlisted[id] ?? 0) === 0),
-        ),
-      }
+    ? undercountedAs(
+        {
+          ...view,
+          unlisted: { ...view.unlisted, ...Object.fromEntries(unsure.map((id) => [id, 0])) },
+        },
+        [...new Set([...(view.undercounted ?? []), ...unsure])],
+      )
     : view
   return withLeftCounted(counted, [...read.items, ...(read.takenOff ?? [])], planOf)
 }
@@ -2040,8 +2055,7 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * the read lists (`withLeftCounted`), and those the page knows only by their newest plan
  * (`plannedIssues`), as once every listing of one was left out, since the read may have counted
  * one in none that came since, as another member's placement a newer read shows. The server counts every issue of a
- * sprint that is no item. A count the page cannot tell, which `view` leaves out, stays out, and
- * that number of issues is its least count (`ShownPlan.leastUnlisted`).
+ * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2111,28 +2125,14 @@ const withUnnamedMoved = (
     if (!inView.has(id)) holds(planOf(issue)?.sprint, id)
   }
   // A sprint holds at least each of them, also one the read counted in none though its newest plan
-  // has it there now, as one another member put there after the read, which a newer read shows; and
-  // so does one whose count the page cannot tell.
-  const board = new Set(view.sprints.map((each) => each.id))
-  let least: Record<string, number> | undefined
+  // has it there now, as one another member put there after the read, which a newer read shows.
   for (const [sprint, ids] of inSprint) {
     const counts = unlisted ?? view.unlisted
-    if (!Object.hasOwn(counts, sprint)) {
-      if (board.has(sprint)) {
-        least ??= {}
-        least[sprint] = ids.size
-      }
-    } else if ((counts[sprint] ?? 0) < ids.size) {
-      unlisted ??= { ...view.unlisted }
-      unlisted[sprint] = ids.size
-    }
+    if (!Object.hasOwn(counts, sprint) || (counts[sprint] ?? 0) >= ids.size) continue
+    unlisted ??= { ...view.unlisted }
+    unlisted[sprint] = ids.size
   }
-  if (unlisted === undefined && least === undefined) return view
-  return {
-    ...view,
-    ...(unlisted === undefined ? {} : { unlisted }),
-    ...(least === undefined ? {} : { leastUnlisted: least }),
-  }
+  return unlisted === undefined ? view : { ...view, unlisted }
 }
 
 /**

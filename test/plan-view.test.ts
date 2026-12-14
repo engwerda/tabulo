@@ -4456,8 +4456,10 @@ describe("sprints on the Plan page", () => {
     const into = close(2)
 
     expect(into.sprints.map((each) => each.id)).toEqual([2])
-    // Sprint 1's two issues the plan leaves out may roll over, so sprint 2's count is unknown.
-    expect(into.unlisted).toEqual({})
+    // Sprint 1's two issues the plan leaves out may roll over, so sprint 2's count is unknown, and
+    // it holds at least the none it held.
+    expect(sprintIssues(planLists(into), 2)).toBeNull()
+    expect(planLists(into).planned[0]?.leastUnlisted).toBe(0)
     expect(numbers(planLists(into).planned[0]?.items ?? [])).toEqual([1, 2])
     expect(planLists(into).active).toBeNull()
     expect(into.items.find((each) => each.number === 1)?.plan).toEqual(
@@ -4492,10 +4494,11 @@ describe("sprints on the Plan page", () => {
     expect(closePreview(active)).toEqual({ finished: 1, points: 2, unfinished: 1, unlisted: 2 })
     expect(rolloverMayOverflow(next, active)).toBe(false)
     // 197 held, the one open issue and the two the plan leaves out pass 200.
-    expect(rolloverMayOverflow({ ...next, unlisted: 196 }, active)).toBe(false)
-    expect(rolloverMayOverflow({ ...next, unlisted: 197 }, active)).toBe(true)
-    // A rollover the page cannot count may hold anything; the server decides.
-    expect(rolloverMayOverflow({ ...next, unlisted: null }, active)).toBe(false)
+    expect(rolloverMayOverflow({ ...next, unlisted: 196, leastUnlisted: 196 }, active)).toBe(false)
+    expect(rolloverMayOverflow({ ...next, unlisted: 197, leastUnlisted: 197 }, active)).toBe(true)
+    // A rollover the page cannot count holds at least the issues it knows of; the server decides.
+    expect(rolloverMayOverflow({ ...next, unlisted: null, leastUnlisted: 0 }, active)).toBe(false)
+    expect(rolloverMayOverflow({ ...next, unlisted: null, leastUnlisted: 197 }, active)).toBe(true)
   })
 
   it("promises a close's totals only when the plan lists every issue of the sprint", () => {
@@ -5144,27 +5147,37 @@ describe("sprintFailedNotice", () => {
 })
 
 describe("a sprint close on its way", () => {
+  const active: Sprint = {
+    id: 7,
+    board: "default",
+    name: "Sprint 7",
+    startsOn: "2026-11-02",
+    endsOn: "2026-11-13",
+    state: "active",
+    version: 1,
+    done: null,
+  }
+  const next: Sprint = {
+    ...active,
+    id: 8,
+    name: "Sprint 8",
+    startsOn: "2026-11-16",
+    state: "planned",
+  }
+  /** A close of Sprint 7 that rolls its unfinished issues over into Sprint 8. */
+  const close: SprintClose = {
+    _tag: "SprintClose",
+    org: "acme",
+    board: "default",
+    sprint: 7,
+    version: 1,
+    rollover: 8,
+  }
+
   it("finishes a closed issue of a repository its board names, though the plan's read of it failed", () => {
     // Round 156: the default board reads api and web, and its plan's read of api failed. Another
     // board lists api#7 closed in Sprint 7. A close of Sprint 7 into Sprint 8 reads api again: it
     // finishes api#7 to the backlog once that read lists it closed, and changes nothing otherwise.
-    const active: Sprint = {
-      id: 7,
-      board: "default",
-      name: "Sprint 7",
-      startsOn: "2026-11-02",
-      endsOn: "2026-11-13",
-      state: "active",
-      version: 1,
-      done: null,
-    }
-    const next: Sprint = {
-      ...active,
-      id: 8,
-      name: "Sprint 8",
-      startsOn: "2026-11-16",
-      state: "planned",
-    }
     const base = planOf([])
     const plan: Plan = {
       ...base,
@@ -5193,14 +5206,6 @@ describe("a sprint close on its way", () => {
       sprintSince: null,
       sprintLimit: "2026-08-09T09:00:00.000Z",
     }
-    const close: SprintClose = {
-      _tag: "SprintClose",
-      org: "acme",
-      board: "default",
-      sprint: 7,
-      version: 1,
-      rollover: 8,
-    }
 
     const views = project(
       {
@@ -5219,5 +5224,53 @@ describe("a sprint close on its way", () => {
 
     const shown = views.boards.get("side")?.cards.find((card) => card.key === "acme/api#7")
     expect(shown?.plan?.sprint).toBeNull()
+  })
+
+  it("leaves its rollover holding at least the issues it held, though it cannot count them", () => {
+    // Round 161: Sprint 8 holds 200 issues the plan leaves out, and Sprint 7 one, which the close
+    // may roll over too. Sprint 8 is full however the close ends, so the server refuses api#1 there
+    // (400 sprint_full).
+    const backlogApi = item(1, planned("a1"))
+    const plan: Plan = {
+      ...planOf([backlogApi]),
+      sprints: [active, next],
+      unlisted: { 7: 1, 8: MAX_SPRINT_ISSUES },
+    }
+    const into8 = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: backlogApi,
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: { key: "acme/api#1", toSprint: 8, target: { _tag: "End", end: "bottom" } },
+      },
+      {
+        ...NOTHING_AHEAD,
+        read: new Map([["acme/api#1", { data: backlogApi, readAt: 1, landedAt: 1 }]]),
+      },
+    )
+
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", { data: plan, readAt: 1 }]]),
+        saved: new Map(),
+        known: new Map(),
+        seen: new Map(),
+        dead: new Map(),
+        archived: new Map(),
+        owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending: [into8], changing: [{ _tag: "Sprint", write: close, after: 0 }] },
+    )
+    const lists = planLists(views.plans.get("default") as Plan)
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(sprintIssues(lists, 8)).toBeNull()
+    expect(lists.planned[0] && sprintFullNote(lists.planned[0])).toBe(
+      "Sprint 8 is full: a sprint holds at most 200 issues, so an issue must leave it before another can join.",
+    )
   })
 })

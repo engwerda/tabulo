@@ -132,10 +132,12 @@ export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":"
 export type ShownPlan = Omit<Plan, "items"> & {
   readonly items: ReadonlyArray<ShownCard>
   /**
-   * Of each sprint `unlisted` leaves out, how many of its issues the plan leaves out at least: those
-   * the page knows in it that it does not list, as `project` counts them.
+   * The sprints whose count in `unlisted` is only how many of their issues the plan leaves out at
+   * least, which the page cannot count until the plan reads itself again: as `project` counts them,
+   * once a close on its way may roll more into one, or a save on its way or an answer stored makes
+   * the read's count of one unsure.
    */
-  readonly leastUnlisted?: Readonly<Record<string, number>>
+  readonly undercounted?: ReadonlyArray<number>
 }
 
 /**
@@ -177,7 +179,7 @@ export type SprintList = {
   readonly unlisted: number | null
   /**
    * How many of its issues the plan leaves out at least: `unlisted` when the page counts them, else
-   * those the page knows in it (`ShownPlan.leastUnlisted`).
+   * those the page knows of (`ShownPlan.undercounted`).
    */
   readonly leastUnlisted: number
 }
@@ -235,14 +237,14 @@ const listOf = (items: ReadonlyArray<ShownCard>, sprint: number | null) =>
  * counts.
  */
 export const planLists = (
-  plan: Pick<ShownPlan, "items" | "sprints" | "unlisted" | "leastUnlisted">,
+  plan: Pick<ShownPlan, "items" | "sprints" | "unlisted" | "undercounted">,
 ): PlanLists => {
   const sprints = [...plan.sprints].sort(compareSprints).map(
     (sprint): SprintList => ({
       sprint,
       items: listOf(plan.items, sprint.id),
-      unlisted: plan.unlisted[sprint.id] ?? null,
-      leastUnlisted: plan.unlisted[sprint.id] ?? plan.leastUnlisted?.[sprint.id] ?? 0,
+      unlisted: plan.undercounted?.includes(sprint.id) ? null : (plan.unlisted[sprint.id] ?? null),
+      leastUnlisted: plan.unlisted[sprint.id] ?? 0,
     }),
   )
   const shown = new Set(plan.sprints.map((sprint) => sprint.id))
@@ -1512,15 +1514,13 @@ export const rolloverFallbackNote = (gone: string, into: string) =>
 
 /**
  * Whether the planned sprint `into` may lack room for the issues a close of `closing` rolls over:
- * the issues it holds and those that roll over as the page counts them, the ones the plan leaves
- * out of the closing sprint among them, pass the most a sprint holds. The server decides, and
- * refuses a close that would pass it (400 `sprint_full`); the page only warns, since an issue the
- * plan leaves out may be finished.
+ * the issues it holds at least (`holdsAtLeast`) and those that roll over as the page counts them,
+ * the ones it knows the plan leaves out of the closing sprint among them, pass the most a sprint
+ * holds. The server decides, and refuses a close that would pass it (400 `sprint_full`); the page
+ * only warns, since an issue the plan leaves out may be finished.
  */
 export const rolloverMayOverflow = (into: SprintList, closing: SprintList) =>
-  into.unlisted !== null &&
-  into.items.length + into.unlisted + closePreview(closing).unfinished + (closing.unlisted ?? 0) >
-    MAX_SPRINT_ISSUES
+  holdsAtLeast(into) + closePreview(closing).unfinished + closing.leastUnlisted > MAX_SPRINT_ISSUES
 
 /** What History shows of the board's sprint history as the page read it. */
 export type HistoryView =

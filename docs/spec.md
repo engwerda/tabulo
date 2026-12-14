@@ -374,7 +374,9 @@ the board.
     of another board shows, since that read may have counted it in no sprint, also once no read
     lists it any more and the page knows it only by its newest plan, since no statement deletes a
     plan. That holds also while the page cannot count the sprint's other issues, as once a settings
-    save on its way reads another repository, so a sprint it knows that many issues in is full.
+    save on its way reads another repository, so a sprint it knows that many issues in is full. A
+    close on its way that may roll issues the plan leaves out into a planned sprint leaves that
+    sprint holding at least the issues it held, so one full before is still full.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no
@@ -1278,8 +1280,8 @@ backlog without one, and says so ("Sprint 3 is no longer planned, so unfinished 
 Sprint 2."), as screen readers hear it too, with focus where it was, or on the new choice when the
 option that had it is gone, or on Keep it open when no planned sprint is left; the close sends what
 it shows. The confirmation says how many issues of the sprint the plan does not list, which move
-on too unless finished, and, when the sprint they go to may lack room, that the server refuses a
-close that would pass 200 issues there. Once closed,
+on too unless finished, and, when the sprint they go to may lack room, by the issues the page
+knows it holds at least, that the server refuses a close that would pass 200 issues there. Once closed,
 a notice says how many unfinished issues moved and where, and what the sprint finished, such as
 "Closed Sprint 1. 2 unfinished issues moved to Sprint 2. It finished 1 issue for 3 points, which
 History keeps.", or, when its answer was lost, only that it closed. A close on its way shows at

@@ -331,8 +331,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     it names nowhere that came since, a new issue on its way among them, in its sprint, each
     sprint at least as many distinct issues the view does not list as the page knows in it now,
     those its read lists and one known only by its newest plan among them (`withUnnamedMoved`,
-    `plannedIssues`), also one whose count the page cannot tell (`ShownPlan.leastUnlisted`). A new issue on its way into a sprint full at its turn shows there, and
-    the writes after it count it and find it as a neighbour or end in the backlog, where the
+    `plannedIssues`), also one whose count the page cannot tell, which holds at least them, and a
+    close's rollover at least the issues it held (`ShownPlan.undercounted`). A new issue on its
+    way into a sprint full at its turn shows there, and the writes after it count it and find it as a neighbour or end in the backlog, where the
     server saves it (`Projecting.backlogged`, `asSaved`, `counted`'s `saved`); one that no rank
     fits above its column's first planned issue shows without a plan, as the server creates it
     (`projectCreate`).
