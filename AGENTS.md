@@ -317,7 +317,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     plan and rank (`Projecting.hidden`), each drop's copy of it as the newer of that and the drop's
     own (`keptNeighbours`), and every write ranked among it (`Projecting.hiddenIssues`,
     `projectedRank`), as an estimate or epic choice of it leaves its plan, its first among
-    them, though it shows nowhere (`Projecting.unseen`); every end of a column or list counts each issue the
+    them, though it shows nowhere (`Projecting.unseen`), and among the newest plan of every other
+    issue the page knows one of, one a read left out since among them (`Projecting.planned`); every end of a column or list counts each issue the
     server lists there that the view does not show, one no read shows or one other reads show of
     a repository whose read on the view failed (`unshownCards`, `unshownItems`); a plan whose read
     of the repository failed takes the issue as other reads show it), and every write that rests

@@ -1158,11 +1158,13 @@ const onlyShown = (cards: ReadonlyArray<BoardCard>, shown: ReadonlyMap<string, B
 /**
  * The rank the server gives `moving` once a write names `place` for it, worked out as
  * `placementRank` does among every plan the client knows: the plans so far, each drop's own
- * copies (`kept`), which a write may have planned apart from them, and every issue no read shows
- * (`hiddenIssues`), as the page knows it. Each issue counts once at each
- * rank, under the name `place` gives it, though a drop kept it under the name it had before its
- * repository was renamed. Undefined when the server answers 409 instead, as when a neighbour or the
- * named rank shares its rank with another plan.
+ * copies (`kept`), which a write may have planned apart from them, every issue no read shows
+ * (`hiddenIssues`), as the page knows it, and the newest plan of every other issue the page knows
+ * one of (`planned`), as of an issue a read left out since: the server ranks among every plan of
+ * the organization, whatever shows. Each issue counts once at each rank, under the name `place`
+ * gives it, though a drop kept it under the name it had before its repository was renamed.
+ * Undefined when the server answers 409 instead, as when a neighbour or the named rank shares its
+ * rank with another plan.
  */
 const projectedRank = (
   {
@@ -1171,7 +1173,8 @@ const projectedRank = (
     cards,
     identities,
     hiddenIssues,
-  }: Pick<Projecting, "plans" | "kept" | "cards" | "identities" | "hiddenIssues">,
+    planned,
+  }: Pick<Projecting, "plans" | "kept" | "cards" | "identities" | "hiddenIssues" | "planned">,
   moving: { readonly key: string } & Partial<IssueIdentity>,
   place: MovePlacement,
   current: string | null = plans.get(moving.key)?.rank ?? null,
@@ -1185,7 +1188,9 @@ const projectedRank = (
       ? sameIssue(issue, { repoId, number })
       : key === moving.key
   const known = new Map<string, RankedKey>()
+  const counted = new Set<string>()
   const add = (key: string, issue: IssueIdentity | undefined, plan: CardPlan | null) => {
+    if (issue !== undefined) counted.add(identityOf(issue))
     if (plan === null || isMoving(key, issue)) return
     const id = JSON.stringify([issue === undefined ? key : identityOf(issue), plan.rank])
     const had = known.get(id)
@@ -1200,6 +1205,12 @@ const projectedRank = (
   }
   for (const each of kept.values()) for (const [key, copy] of each) add(key, copy, copy.plan)
   for (const issue of hidden) add(issue.key, issue, issue.plan)
+  const movingId = repoId != null && number !== undefined ? identityOf({ repoId, number }) : null
+  for (const [id, plan] of planned) {
+    if (plan !== null && !counted.has(id) && id !== movingId) {
+      known.set(JSON.stringify([id, plan.rank]), { key: id, rank: plan.rank })
+    }
+  }
   return optimisticRank(rankOrder([...known.values()]), { ...place, current })
 }
 
@@ -1282,6 +1293,12 @@ type Projecting = {
    * every write among their plans too (`projectedRank`).
    */
   readonly hiddenIssues: () => ReadonlyArray<BoardCard>
+  /**
+   * Each issue's newest plan the page knows, by identity (`newestPlans`), also of one that shows
+   * nowhere and that no drop kept: no statement deletes a plan, so the server ranks every write among
+   * them too (`projectedRank`).
+   */
+  readonly planned: ReadonlyMap<string, CardPlan | null>
   /**
    * The issues the server finds on `board` as it shows that it does not show: those no read shows
    * (`hidden`), and those other reads show of a repository whose read on the board failed; of a
@@ -2318,6 +2335,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     unseen,
     hidden,
     hiddenIssues,
+    planned: newestPlanned,
     unshownCards: (board) =>
       unshownOn(
         board,

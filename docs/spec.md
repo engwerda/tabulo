@@ -1426,7 +1426,10 @@ copy's read or not, is newer than the copy, and the drop finds the issue as that
 only its own issue, by repository id and number where both are known, so a copy of another
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
 drop's copies' included, each issue once at each rank whatever name a copy has it under, and a
-copy of an issue that shows under another name at the rank the writes so far give it. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
+copy of an issue that shows under another name at the rank the writes so far give it. That
+includes the newest plan of an issue that no read lists any more and that no drop kept, as one
+closed since on a board that does not show Done: no statement deletes a plan, and the server
+ranks among every plan of the organization. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
 issue's repository, by the name the drop names it by or the one it took since, says the member can
 no longer read it, so the drop shows nowhere, whatever another board's read lists; of a neighbour
 the drop kept no copy of, the newest read of it is its sight; of a new issue the drop was made

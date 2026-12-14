@@ -1591,6 +1591,54 @@ describe("a confirmed card move or new issue", () => {
     expect(cards?.find(({ key }) => key === "acme/web#4")?.column).toBe("todo")
   })
 
+  it("ranks a move among the plan of an issue no read lists any more", async () => {
+    // Round 154: api#1 and web#2 share rank a1 in Todo, and web#4 is in Blocked. api#1 is closed,
+    // and the board, which has no Done, reads again without it. Its plan stays, so the server
+    // finds no rank above web#2 for web#4 at the top of Todo (409 `rank_tie`).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const webIssue = (number: number, rank: string, column: string) => ({
+      ...issue(number, rank),
+      key: `acme/web#${number}`,
+      repo: "web",
+      repoId: testRepoId("web"),
+      column,
+      labels: column === BLOCKED.key ? [BLOCKED.label] : [],
+    })
+    const read = (cards: ReadonlyArray<BoardCard>) => ({
+      ...boardOf(cards),
+      board: { ...SAVED, repos: ["api", "web"] },
+      readRepos: testReadRepos(["api", "web"]),
+    })
+    const others = [webIssue(2, "a1", "todo"), webIssue(4, "a4", BLOCKED.key)]
+    const key = boardQueryKey("acme", "default")
+    queryClient.setQueryData(key, await sentRead(async () => read([issue(1, "a1"), ...others])))
+    queryClient.setQueryData(key, await sentRead(async () => read(others)))
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("default")
+    if (shown === undefined) throw new Error("no board")
+    const move = boardMove(shown, {
+      key: "acme/web#4",
+      toColumn: "todo",
+      target: { _tag: "End", end: "top" },
+    })
+    if (move === undefined) throw new Error("no card acme/web#4")
+    const top = madeMove(move, {
+      ahead: writesAhead(queryClient, "acme"),
+      origin: "board",
+      madeAt: "2026-11-09T12:00:00Z",
+    })
+
+    const cards = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [top],
+    }).boards.get("default")?.cards
+
+    expect(shown.cards.map((card) => card.key)).toEqual(["acme/web#2", "acme/web#4"])
+    expect(cards?.find((card) => card.key === "acme/web#4")?.column).toBe(BLOCKED.key)
+  })
+
   it("counts a comment on each listing the session keeps of the issue", async () => {
     // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then Z's, which hides
     // Todo, was sent, and R's answered api#1 in Todo, and R's next read failed to list api. The member
