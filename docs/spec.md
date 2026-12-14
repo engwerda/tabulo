@@ -527,23 +527,29 @@ the board.
     lists the sprint, since the server places no issue into an ended sprint, so that read has the
     issue where every request of the placement left it;
     and, while the page has it in a
-    sprint, where a deletion or close of that sprint sends it as it is there, open or closed, until
-    the page has the sprint at a later version or ended (**Sprint**), since the server applies a
+    sprint, where a deletion or close of that sprint sends it as it is there, open or closed (below),
+    with the board reading any repository, since the page keeps none of its settings from when the
+    write came, until the page has the sprint at a later version or ended (**Sprint**), since the server applies a
     sprint write only to an open sprint at the version it names, and a close also until the page
     knows its rollover ended or started and a read or answer has the closing sprint open after the
     rollover ended, one sent after the page knew of that end or one that itself shows it, since the
-    server closes a sprint only into a planned rollover, so that close did not come before. So does a saved deletion or close whose answer left out an
-    issue the page had in its sprint, until a plan of the issue shows it in another list. The server
+    server closes a sprint only into a planned rollover, so that close did not come before. The server
     applied each write whose answer was lost once or never, so the page takes it one way throughout:
     it put the issue somewhere only should it have applied as the member's writes on their way at
     its version let it, so a deletion or close whose answer was lost moves no issue should a change
     of that sprint at that version on its way be saved, and a window shows the issue there only
     should it agree, so an issue that a close whose answer was lost rolled over is in no list that
     only the closed sprint's window shows. An issue
-    the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is in the backlog or in any open sprint of that board until a read lists it, since the
-    page can tell neither a deletion from a close nor a close's rollover; a placement on its way
-    that names none of those lists, as one from that sprint alone, shows nowhere, since the server
-    refuses it.
+    the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is where
+    that end sent it until a read lists it: in the backlog once the page knows the sprint was
+    deleted, by the member's saved deletion, or by History, which lists every closed sprint of the
+    board while it lists fewer than 12, and never a deleted one, so a sprint that ended before it
+    was sent and that it does not list was deleted; in the rollover of the member's saved close, or
+    the backlog for a close without one, since its answer names every issue it finished, so it
+    rolled over each the answer leaves out; and otherwise in the backlog or in any open sprint of
+    that board, since the page can tell neither a deletion from a close nor a close's rollover. A
+    placement on its way that names none of those lists, as one from that sprint alone, shows
+    nowhere, since the server refuses it.
     Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
@@ -556,10 +562,12 @@ the board.
     and its plan were before those changes, should each of them change nothing, and as each leaves
     it, should it be saved: a save that names the issue's repository puts it in the board's lists,
     and one that no longer names it takes it out; a deletion of the sprint its plan has it in sends it
-    to the backlog, and a close an open issue to the sprint it rolls over to, and a closed one there
-    or to the backlog, since the server finishes it only once its read of the repository answers it
-    closed, unless the page knows the rollover ended or started, since the server closes a sprint
-    only into a planned rollover. Each does so by the issue's list and state at its own turn: as the
+    to the backlog, and a close an open issue to the sprint it rolls over to, and a closed one there,
+    or to the backlog should the board read the issue's repository at the close's turn, as the saves
+    of its settings made before the close leave them, since the server finishes only a closed issue
+    of a repository the board reads, once its own read of the issue answers it closed, and rolls
+    every other over, unless the page knows the rollover ended or started, since the server closes a
+    sprint only into a planned rollover. Each does so by the issue's list and state at its own turn: as the
     member's writes of the issue made before it leave them, should each be saved or not, and as each
     write whose answer was lost may, since that one may reach the server before or after it. A
     write of the issue on its way leaves it as one whose answer was lost does, only from where the

@@ -56,6 +56,7 @@ import type {
   SavedBoard,
   Sprint,
 } from "../src/shared/api.ts"
+import { MAX_SPRINT_HISTORY } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
   createFakeForgejo,
@@ -2059,13 +2060,40 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   }
 
   /**
+   * Adds, starts, and closes `count` sprints of `board` that hold no issue, which History then lists
+   * closed: with `MAX_SPRINT_HISTORY` of them, History lists that many, so it may leave out an older
+   * closed one, and tells no deletion from a close.
+   */
+  const closeSprints = async (
+    ok: (path: string, body: unknown) => Promise<unknown>,
+    count: number,
+    board = "default",
+  ) => {
+    for (let each = 1; each <= count; each += 1) {
+      const sprint = await addSprint(
+        ok,
+        { name: `Sprint 0.${each}`, startsOn: "2026-09-01", endsOn: "2026-09-14" },
+        board,
+      )
+      await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
+      await ok("/api/sprints/close", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version + 1,
+        rollover: null,
+      })
+    }
+  }
+
+  /**
    * The default board's active sprint, from 1 October, holds api#1, closed on 10 October, before
    * the Done window from 24 October, and the open api#5; its planned sprint holds api#7 and api#8.
    * api#2 to api#4, closed within the Done window, show in Done with api#1; api#9, api#6, and
    * api#10 of Review are in the backlog. The plans rank api#5, api#7, api#8, api#9, api#6, api#10,
-   * api#2, api#3, api#4, and api#1, read on the board and its plan.
+   * api#2, api#3, api#4, and api#1, read on the board and its plan. The board closed `closedBefore`
+   * other sprints first, which held no issue (`closeSprints`).
    */
-  const sprintsToEnd = async () => {
+  const sprintsToEnd = async (closedBefore = 0) => {
     const { client, ok, seed, forgejo } = await session([
       repo(
         "api",
@@ -2075,6 +2103,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           .concat(issue("api", 10, REVIEW), ...[2, 3, 4].map((n) => issue("api", n, "done"))),
       ),
     ])
+    await closeSprints(ok, closedBefore)
     const active = await addSprint(ok, {
       name: "Sprint 1",
       startsOn: "2026-10-01",
@@ -3561,9 +3590,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * sprint is open, and the sprint is gone since, which the page learnt as `learnt` says:
    * - `never`: the member's deletion of it was saved, and a read of the plan sent since shows api#6
    *   in the backlog with no list change, so the placement never took it, and never will.
-   * - `unknown`: someone deleted it, and a read of History shows it gone, with no read of the plan
-   *   since, so the placement may have taken api#6 first, and the end, a close for all the page
-   *   knows, rolled it over to the rollover.
+   * - `deleted, in History`: someone deleted it, and a read of History shows it gone, with no read of
+   *   the plan since. History lists every closed sprint of the board, and not this one, so it was
+   *   deleted, which sends every issue to the backlog: api#6 is there whether or not the placement
+   *   took it first.
+   * - `unknown`: the same, once the board closed `MAX_SPRINT_HISTORY` other sprints, so History may
+   *   leave out an older closed one, and tells no deletion from a close: the placement may have
+   *   taken api#6 first, and the end, a close for all the page knows, rolled it over to the
+   *   rollover.
    * - `in the read that shows it gone`: someone deleted it, and the one read of the plan since shows
    *   it gone and api#6 in the backlog with no list change. That read reached the server after the
    *   deletion, as it shows, so the placement never took it, and never will, though the page sent
@@ -3575,10 +3609,15 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * its plan.
    */
   const placedIntoGone = (
-    learnt: "never" | "unknown" | "in the read that shows it gone" | "applied",
+    learnt:
+      | "never"
+      | "deleted, in History"
+      | "unknown"
+      | "in the read that shows it gone"
+      | "applied",
   ): LostCase => {
     const setUp = async () => {
-      const fixture = await sprintsToEnd()
+      const fixture = await sprintsToEnd(learnt === "unknown" ? MAX_SPRINT_HISTORY : 0)
       const { client, ok } = fixture
       const gone = await addSprint(ok, {
         name: "Sprint 3",
@@ -3590,10 +3629,12 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(await client.failAtGateway()).toMatchObject(REJECTED)
       const [lost] = client.failedRequests
       if (learnt === "applied") await ok("/api/plan/place", lost?.body)
-      if (learnt === "unknown" || learnt === "in the read that shows it gone") {
+      if (learnt !== "never" && learnt !== "applied") {
         await ok("/api/sprints/delete", { org: "acme", sprint: gone.id, version: gone.version })
-        if (learnt === "unknown") await client.readHistory("default")
-        else {
+        if (learnt !== "in the read that shows it gone") {
+          const history = await client.readHistory("default")
+          expect(history.closed).toHaveLength(learnt === "unknown" ? MAX_SPRINT_HISTORY : 0)
+        } else {
           const read = await client.readPlan("default")
           expect(read.sprints.map(({ id }) => id)).not.toContain(gone.id)
           const shown = backlogOf(read)
@@ -3690,7 +3731,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   /**
    * The reorder of api#6 to the bottom of Todo, once a gateway lost the answer to its placement from
    * the backlog into a new sprint, before it reached the server, and someone deleted that sprint
-   * since, which a read of History showed. Board B, which reads api too, was read (`readSince`)
+   * since, which a read of History showed, which lists `MAX_SPRINT_HISTORY` closed sprints, so it may
+   * leave out an older one, and tells no deletion from a close. Board B, which reads api too, was
+   * read (`readSince`)
    * after that, listing api#6 in the backlog at no list change, so the placement never took it and
    * never will, or only before the placement; either way someone deleted B since, which the member
    * learnt as their move on B answered 404 `board_not_found`, and the cache holds no read of B. On
@@ -3700,7 +3743,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    */
   const placedIntoGoneSeenOnGoneBoard = (readSince: boolean): LostCase => {
     const setUp = async () => {
-      const fixture = await sprintsToEnd()
+      const fixture = await sprintsToEnd(MAX_SPRINT_HISTORY)
       const { client, ok } = fixture
       const b = (await ok("/api/boards", { org: "acme", name: "B", repos: ["api"] })).board
       if (!readSince) await client.readBoard(b.id)
@@ -3943,6 +3986,432 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     }
   }
 
+  /**
+   * Boards A, over api and web, and B, over web, each read on the board and its plan. A's active
+   * sprint holds web#1, closed on 5 November, within the Done window, so B's Done shows it whatever
+   * its plan, and A's planned sprint holds api#1; web#2 to web#4 are open in B's Todo and in the
+   * backlog, ranked after web#1. Unless A still reads web (`stillReads`), someone took web off A
+   * since, which the reads show. Offline, A's active sprint closes into its planned one, and on B
+   * web#1 goes from Done to the top of Todo; both are saved before the reorder of web#1 to the
+   * bottom of Todo, which fails. With `saved`, the close is saved before the member makes the
+   * reopen, and the reads that follow at once fail, so only its answer tells where web#1 went. The
+   * server's close finishes, to the backlog, only a closed issue of a repository the closing board
+   * reads, as its own read answers it closed (`confirmIssue`), and rolls every other over; its
+   * answer names each it finished. So on B's plan the drop at the top of the backlog rests on the
+   * reorder only while A reads web, and the reopen then leaves web#1 open there; on B's board, the
+   * drop at the top of Todo always does, as the column holds web#1 whatever its plan.
+   */
+  const closedOfUnreadRepo = (
+    stillReads: boolean,
+    close: "on its way" | "saved" = "on its way",
+  ): LostCase => {
+    const setUp = async () => {
+      let [down, downNext] = [false, false]
+      const { client, ok, seed, forgejo } = await session(
+        [
+          repo("api", API, [issue("api", 1)]),
+          repo(
+            "web",
+            WEB,
+            [1, 2, 3, 4].map((n) => issue("web", n)),
+          ),
+        ],
+        () => (down ? Response.json({ message: "unavailable" }, { status: 503 }) : undefined),
+        {
+          answered: () => {
+            ;[down, downNext] = [downNext, false]
+          },
+        },
+      )
+      const a = (await ok("/api/boards", { org: "acme", name: "A", repos: ["api", "web"] })).board
+      const b = (await ok("/api/boards", { org: "acme", name: "B", repos: ["web"] })).board.id
+      const active = await addSprint(ok, FIELDS, a.id)
+      const rollover = await addSprint(
+        ok,
+        { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+        a.id,
+      )
+      for (const [name, repoId, toSprint] of [
+        ["web", WEB, active.id],
+        ["api", API, rollover.id],
+      ] as const) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: a.id,
+          repo: name,
+          number: 1,
+          repoId,
+          from: [{ sprint: null, listChanges: 0 }],
+          toSprint,
+          place: BOTTOM_END,
+        })
+      }
+      for (const number of [1, 2, 3, 4]) await seed(WEB, number, `a${number}`)
+      await ok("/api/sprints/start", { org: "acme", sprint: active.id, version: active.version })
+      const closed = forgejo.issue("acme", "web", 1)
+      if (closed === undefined) throw new Error("acme/web#1 is not in the fake")
+      Object.assign(closed, {
+        state: "closed",
+        closed_at: "2026-11-05T00:00:00Z",
+        updated_at: "2026-11-05T00:00:00Z",
+      })
+      if (!stillReads) {
+        await ok("/api/boards/update", {
+          org: "acme",
+          board: a.id,
+          version: a.version,
+          name: "A",
+          repos: ["api"],
+          columns: [],
+          hidden: [],
+          dropUnreadable: false,
+        })
+      }
+      for (const board of [a.id, b]) {
+        await client.readBoard(board)
+        await client.readPlan(board)
+      }
+      expect(column(client.views().boards.get(b), "done")).toEqual(["web#1"])
+      expect(backlogOf(client.views().plans.get(b))).toEqual(["web#2", "web#3", "web#4"])
+      client.changeSprint(a.id, active.id, { rollover: rollover.id })
+      if (close === "saved") {
+        downNext = true
+        expect(await client.step()).toMatchObject(fulfilled)
+        down = false
+        const plan = client.views().plans.get(a.id)
+        expect(plan?.sprints.map(({ id }) => id)).toEqual([rollover.id])
+        expect(sprintItems(plan, rollover.id)).toEqual(["api#1"])
+      }
+      client.move(b, toTop("acme/web#1", "todo"))
+      const fail = () => client.move(b, { key: "acme/web#1", toColumn: "todo", target: BOTTOM_END })
+      return { client, b, fail }
+    }
+    const ahead = close === "saved" ? 1 : 2
+    return {
+      board: {
+        rests: true,
+        ahead,
+        drop: async () => {
+          const { client, b, fail } = await setUp()
+          return {
+            client,
+            fail,
+            change: () => undefined,
+            toEnd: () => client.move(b, toTop("acme/web#4", "todo")),
+            drop: () =>
+              client.drop(b, {
+                key: "acme/web#3",
+                toColumn: "todo",
+                afterKey: "acme/web#4",
+                beforeKey: "acme/web#2",
+              }),
+            shown: () => column(client.views().boards.get(b)),
+            saved: async () => column(await client.fetchBoard(b)),
+            between: ["web#4", "web#3", "web#2"],
+          }
+        },
+      },
+      plan: {
+        rests: stillReads,
+        ahead,
+        drop: async () => {
+          const { client, b, fail } = await setUp()
+          return {
+            client,
+            fail,
+            change: () => undefined,
+            toEnd: () => client.place(b, { key: "acme/web#4", toSprint: null, target: TOP_END }),
+            drop: () => {
+              client.place(b, {
+                key: "acme/web#3",
+                toSprint: null,
+                target: { _tag: "Between", afterKey: "acme/web#4", beforeKey: "acme/web#2" },
+              })
+            },
+            shown: () => backlogOf(client.views().plans.get(b)),
+            saved: async () => backlogOf(await client.fetchPlan(b)),
+            between: ["web#4", "web#3", "web#2"],
+          }
+        },
+      },
+    }
+  }
+
+  /**
+   * Boards A, over api and web, and B, over web, each read on the board and its plan. A's active
+   * sprint holds the open web#1, its planned Sprint 2 api#1, and its planned Sprint 3 none; web#2
+   * to web#4 are open in the backlog, ranked after web#1, all in B's Todo. Someone took web off A
+   * since, which the reads show. On A's Plan page, the member's close of the active sprint into
+   * Sprint 2 fails at a gateway before it reaches the server, so may have been saved; someone
+   * closes it into Sprint 3, which takes web#1 over, as A reads no web; A's plan read then leaves
+   * web#1 out, and History read after it lists the sprint closed, which decides the member's close
+   * as `closed`. History names no rollover, and a close whose answer was lost tells nothing of how
+   * the sprint ended, so web#1 may be in the backlog or any open sprint of A. Then web#1's reorder
+   * to the bottom of B's Todo fails. On B's plan the drop at the top of the backlog rests on the
+   * reorder, as web#1 may be there; on B's board the drop at the top of Todo does too, as the
+   * column holds web#1 whatever its plan.
+   */
+  const lostCloseOfClosed: LostCase = (() => {
+    const setUp = async () => {
+      const { client, ok, seed } = await session([
+        repo("api", API, [issue("api", 1)]),
+        repo(
+          "web",
+          WEB,
+          [1, 2, 3, 4].map((n) => issue("web", n)),
+        ),
+      ])
+      const a = (await ok("/api/boards", { org: "acme", name: "A", repos: ["api", "web"] })).board
+      const b = (await ok("/api/boards", { org: "acme", name: "B", repos: ["web"] })).board.id
+      const active = await addSprint(ok, FIELDS, a.id)
+      const rollover = await addSprint(
+        ok,
+        { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+        a.id,
+      )
+      const other = await addSprint(
+        ok,
+        { name: "Sprint 3", startsOn: "2026-12-07", endsOn: "2026-12-18" },
+        a.id,
+      )
+      for (const [name, repoId, toSprint] of [
+        ["web", WEB, active.id],
+        ["api", API, rollover.id],
+      ] as const) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: a.id,
+          repo: name,
+          number: 1,
+          repoId,
+          from: [{ sprint: null, listChanges: 0 }],
+          toSprint,
+          place: BOTTOM_END,
+        })
+      }
+      for (const number of [1, 2, 3, 4]) await seed(WEB, number, `a${number}`)
+      await ok("/api/sprints/start", { org: "acme", sprint: active.id, version: active.version })
+      await ok("/api/boards/update", {
+        org: "acme",
+        board: a.id,
+        version: a.version,
+        name: "A",
+        repos: ["api"],
+        columns: [],
+        hidden: [],
+        dropUnreadable: false,
+      })
+      for (const board of [a.id, b]) {
+        await client.readBoard(board)
+        await client.readPlan(board)
+      }
+      expect(backlogOf(client.views().plans.get(b))).toEqual(["web#2", "web#3", "web#4"])
+      await client.openPlanPage(a.id)
+      await client.landAll()
+      const close = client.changeSprint(a.id, active.id, { rollover: rollover.id })
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      await client.landAll()
+      expect(client.lostEnds()).toEqual([close])
+      await ok("/api/sprints/close", {
+        org: "acme",
+        sprint: active.id,
+        version: active.version + 1,
+        rollover: other.id,
+      })
+      void client.queryClient.refetchQueries({
+        queryKey: planQueryKey("acme", a.id),
+        exact: true,
+      })
+      await client.land({ kind: "plan", board: a.id })
+      await client.landAll()
+      expect(client.endsTold()).toEqual([{ write: close, outcome: "closed" }])
+      client.leavePlanPage(a.id)
+      expect(column(client.views().boards.get(b), "todo")).toContain("web#1")
+      const fail = () => client.move(b, { key: "acme/web#1", toColumn: "todo", target: BOTTOM_END })
+      return { client, b, fail }
+    }
+    return {
+      board: {
+        rests: true,
+        drop: async () => {
+          const { client, b, fail } = await setUp()
+          return {
+            client,
+            fail,
+            change: () => undefined,
+            toEnd: () => client.move(b, toTop("acme/web#4", "todo")),
+            drop: () =>
+              client.drop(b, {
+                key: "acme/web#3",
+                toColumn: "todo",
+                afterKey: "acme/web#4",
+                beforeKey: "acme/web#2",
+              }),
+            shown: () => column(client.views().boards.get(b)),
+            saved: async () => column(await client.fetchBoard(b)),
+            between: ["web#4", "web#3", "web#2"],
+          }
+        },
+      },
+      plan: {
+        rests: true,
+        drop: async () => {
+          const { client, b, fail } = await setUp()
+          return {
+            client,
+            fail,
+            change: () => undefined,
+            toEnd: () => client.place(b, { key: "acme/web#4", toSprint: null, target: TOP_END }),
+            drop: () => {
+              client.place(b, {
+                key: "acme/web#3",
+                toSprint: null,
+                target: { _tag: "Between", afterKey: "acme/web#4", beforeKey: "acme/web#2" },
+              })
+            },
+            shown: () => backlogOf(client.views().plans.get(b)),
+            saved: async () => backlogOf(await client.fetchPlan(b)),
+            between: ["web#4", "web#3", "web#2"],
+          }
+        },
+      },
+    }
+  })()
+
+  /**
+   * The default board's active sprint holds the open api#1, ranked after api#2 in the backlog, and
+   * its planned one api#5, ranked after api#1; api#3 and api#4 are New, all in Todo. The page reads
+   * the board and its plan; then the active sprint ends, and the page learns it as `learnt` says,
+   * with no read since that lists api#1:
+   * - `saved deletion its answer left it out of`: the member's deletion is saved while Forgejo
+   *   answers 404 to its read of api by its id, so its answer names no issue it moved, and the reads
+   *   that follow fail (`unconfirmedEnding`); one write made before it is on its way still.
+   * - `deleted, in History`: someone deleted it, and a read of History, which lists every closed
+   *   sprint of the board, none, shows it gone.
+   * - `gone, in a History of MAX_SPRINT_HISTORY closed sprints`: the same, once the board closed
+   *   `MAX_SPRINT_HISTORY` other sprints, so History may leave out an older closed one, and tells no
+   *   deletion from a close.
+   * A deletion sends every issue to the backlog. On the plan, the drop at the bottom of the planned
+   * sprint rests on the reorder of api#1 to the bottom of Todo, after api#5, only while the page
+   * cannot tell a deletion from a close, which may have rolled api#1 over there; on the board, the
+   * drop at the top of Todo always does, as the column holds api#1 whatever its plan.
+   */
+  const plannedBesideEnded = (
+    learnt:
+      | "saved deletion its answer left it out of"
+      | "deleted, in History"
+      | "gone, in a History of MAX_SPRINT_HISTORY closed sprints",
+  ): LostCase => {
+    const setUp = async () => {
+      if (learnt === "saved deletion its answer left it out of") {
+        const { client, rollover } = await unconfirmedEnding("deletion", "omit", true)
+        return { client, planned: rollover }
+      }
+      const { client, ok, seed } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4, 5].map((n) => issue("api", n)),
+        ),
+      ])
+      const closedBefore = learnt === "deleted, in History" ? 0 : MAX_SPRINT_HISTORY
+      await closeSprints(ok, closedBefore)
+      const sprint = await addSprint(ok)
+      const planned = await addSprint(ok, {
+        name: "Sprint 2",
+        startsOn: "2026-11-23",
+        endsOn: "2026-12-04",
+      })
+      for (const [number, toSprint] of [
+        [1, sprint.id],
+        [2, null],
+        [5, planned.id],
+      ] as const) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number,
+          repoId: API,
+          from: [{ sprint: null, listChanges: 0 }],
+          toSprint,
+          place: BOTTOM_END,
+        })
+      }
+      for (const [number, rank] of [
+        [2, "a1"],
+        [1, "a2"],
+        [5, "a3"],
+      ] as const) {
+        await seed(API, number, rank)
+      }
+      await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
+      await client.readBoard("default")
+      expect(sprintItems(await client.readPlan("default"), sprint.id)).toEqual(["api#1"])
+      await ok("/api/sprints/delete", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version + 1,
+      })
+      const history = await client.readHistory("default")
+      expect(history.closed).toHaveLength(closedBefore)
+      expect(history.sprints.map(({ id }) => id)).toEqual([planned.id])
+      return { client, planned: planned.id }
+    }
+    const ahead = learnt === "saved deletion its answer left it out of" ? 1 : 0
+    const fail = (client: OrgClient) => () =>
+      client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
+    return {
+      board: {
+        rests: true,
+        ahead,
+        drop: async () => {
+          const { client } = await setUp()
+          return {
+            client,
+            fail: fail(client),
+            change: () => undefined,
+            toEnd: () => client.move("default", toTop("acme/api#3", "todo")),
+            drop: () =>
+              client.drop("default", {
+                key: "acme/api#4",
+                toColumn: "todo",
+                afterKey: "acme/api#3",
+                beforeKey: "acme/api#2",
+              }),
+            shown: () => column(client.views().boards.get("default")),
+            saved: async () => column(await client.fetchBoard("default")),
+            between: ["api#3", "api#4", "api#2"],
+          }
+        },
+      },
+      plan: {
+        rests: learnt === "gone, in a History of MAX_SPRINT_HISTORY closed sprints",
+        ahead,
+        drop: async () => {
+          const { client, planned } = await setUp()
+          return {
+            client,
+            fail: fail(client),
+            change: () => undefined,
+            toEnd: () =>
+              client.place("default", { key: "acme/api#3", toSprint: planned, target: BOTTOM_END }),
+            drop: () => {
+              client.place("default", {
+                key: "acme/api#4",
+                toSprint: planned,
+                target: { _tag: "Between", afterKey: "acme/api#5", beforeKey: "acme/api#3" },
+              })
+            },
+            shown: () => sprintItems(client.views().plans.get("default"), planned),
+            saved: async () => sprintItems(await client.fetchPlan("default"), planned),
+            between: ["api#5", "api#4", "api#3"],
+          }
+        },
+      },
+    }
+  }
+
   const LOST: Record<string, LostCase> = {
     "a close whose answer was lost rolls over only by ending the sprint whose window alone lists that closed issue":
       windowOnlyOfClose,
@@ -3978,12 +4447,30 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       startLostBeside(true),
     "a placement whose answer was lost put into a sprint the member deleted since, which a read of the plan since shows it never did":
       placedIntoGone("never"),
-    "a placement whose answer was lost may have put into a sprint someone deleted since, which only History read since shows gone":
+    "a placement whose answer was lost put into a sprint someone deleted since, which only History read since shows deleted, as it lists every closed sprint of the board and not that one":
+      placedIntoGone("deleted, in History"),
+    "a placement whose answer was lost may have put into a sprint someone deleted since, which only History read since shows gone, as it lists MAX_SPRINT_HISTORY closed sprints and tells no deletion from a close":
       placedIntoGone("unknown"),
     "a placement whose answer was lost put into a sprint someone deleted since, which the one read of the plan since, sent before the page knew it gone, shows gone and that it never did":
       placedIntoGone("in the read that shows it gone"),
     "a placement whose answer was lost put into a sprint the member deleted since, which a read of the plan since shows it did":
       placedIntoGone("applied"),
+    "a close on its way, made before the reopen of that closed issue on another board, rolls over, as its board no longer reads the issue's repository":
+      closedOfUnreadRepo(false),
+    "a close on its way, made before the reopen of that closed issue on another board, may finish to the backlog, as its board still reads the issue's repository":
+      closedOfUnreadRepo(true),
+    "a saved close, made before the reopen of that closed issue on another board, rolled over, as its answer did not name it, and its board no longer reads the issue's repository":
+      closedOfUnreadRepo(false, "saved"),
+    "a saved close, made before the reopen of that closed issue on another board, finished to the backlog, as its answer named it, and its board still reads the issue's repository":
+      closedOfUnreadRepo(true, "saved"),
+    "a saved deletion of its sprint, whose answer left it out, sent to the backlog, not to the board's planned sprint":
+      plannedBesideEnded("saved deletion its answer left it out of"),
+    "a deletion of its sprint, which only History read since shows, as it lists every closed sprint of the board and not that one, sent to the backlog, not to the board's planned sprint":
+      plannedBesideEnded("deleted, in History"),
+    "an end of its sprint, which only History read since shows, as it lists MAX_SPRINT_HISTORY closed sprints and tells no deletion from a close, may have rolled over to the board's planned sprint":
+      plannedBesideEnded("gone, in a History of MAX_SPRINT_HISTORY closed sprints"),
+    "a close of its sprint that History lists, beside the member's close of it into one planned sprint whose answer was lost, which tells nothing of how it ended, may have sent it to the backlog, though someone closed it into another":
+      lostCloseOfClosed,
   }
 
   describe.each(Object.keys(LOST))(
@@ -4458,11 +4945,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * offline, the sprint ends as `ending` says, and api#2 is estimated, which keeps the writes going
    * once the ending's request ends as `how` says: lost, failed at a gateway, or, with `omit`, saved
    * while Forgejo answers 404 to the ending's read of api by its id, so its answer names no issue
-   * it moved. The reads that follow at once fail, as when Forgejo does not answer.
+   * it moved. The reads that follow at once fail, as when Forgejo does not answer. With `planned`,
+   * the planned sprint of a deletion holds api#5, ranked after api#1.
    */
   const unconfirmedEnding = async (
     ending: "deletion" | "close",
     how: "lose" | "failAtGateway" | "omit",
+    planned = false,
   ) => {
     let [down, downNext, hidden, hideNext] = [false, false, false, false]
     const { client, ok, seed, call, cookie } = await session(
@@ -4470,7 +4959,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         repo(
           "api",
           API,
-          [1, 2, 3, 4].map((n) => issue("api", n)),
+          (planned ? [1, 2, 3, 4, 5] : [1, 2, 3, 4]).map((n) => issue("api", n)),
         ),
       ],
       (_, path) =>
@@ -4498,6 +4987,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     for (const [number, toSprint] of [
       [1, sprint.id],
       [2, into],
+      ...(planned && into === null ? ([[5, rollover.id]] as const) : []),
     ] as const) {
       await ok("/api/plan/place", {
         org: "acme",
@@ -4512,6 +5002,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     }
     await seed(API, 2, "a1")
     await seed(API, 1, "a2")
+    if (planned) await seed(API, 5, "a3")
     await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
     await client.readBoard("default")
     await client.readPlan("default")
@@ -4535,6 +5026,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       client,
       ok,
       request,
+      rollover: rollover.id,
       /** The ending's request, as the member made it, sent again; answers the worker's status. */
       endAgain: async () =>
         (

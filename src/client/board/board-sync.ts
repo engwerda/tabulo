@@ -42,6 +42,7 @@ import {
   type IssueIdentity,
   identityKey,
   laterPlan,
+  MAX_SPRINT_HISTORY,
   sameIssue,
 } from "../../shared/api.ts"
 import {
@@ -109,6 +110,7 @@ import {
   type ReadRef,
   type RepoName,
   recordBehind,
+  type SprintEndedBy,
   type SprintsSeen,
   versionPassed,
   withNameClaims,
@@ -517,7 +519,7 @@ const learnSprints = (
 
 /**
  * Learns that the sprint `sprint` of `org`'s board `board` ended: closed, so it started before, or
- * deleted or gone, which says nothing of a start.
+ * deleted or gone, which says nothing of a start; and how, when the source tells (`by`).
  */
 const learnEnded = (
   queryClient: QueryClient,
@@ -525,12 +527,14 @@ const learnEnded = (
   board: string,
   sprint: number,
   how: "closed" | "gone",
+  by?: SprintEndedBy,
 ) =>
   learnSprints(queryClient, org, board, {
     open: [],
     started: [],
     closed: how === "closed" ? [sprint] : [],
     ended: how === "gone" ? [sprint] : [],
+    endedBy: by === undefined ? [] : [{ id: sprint, by }],
   })
 
 /** The issues a board or plan read lists, by identity, as `learnListed` keeps them. */
@@ -608,7 +612,7 @@ const sprintsSeenIn = {
   },
   /**
    * A History read: every open sprint of its board, the active one among them, and the closed ones,
-   * which each started before it closed.
+   * which each started before it closed, every one when it lists fewer than `MAX_SPRINT_HISTORY`.
    */
   history: (id: string, { sprints, closed }: BoardSprintList, sentAt: number) =>
     new Map([
@@ -622,6 +626,7 @@ const sprintsSeenIn = {
           whole: [...sprints, ...closed],
           listedAll: sentAt,
           namedActive: sentAt,
+          closedWhole: closed.length < MAX_SPRINT_HISTORY,
         },
       ],
     ]),
@@ -1275,12 +1280,19 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
+  // Only an answer tells how the sprint ended: reads that decided a write whose answer was lost
+  // tell it themselves, as History does, whichever way it ended.
   learnEnded(
     queryClient,
     org,
     ended.board,
     sprint,
     ended._tag === "SprintClose" ? "closed" : "gone",
+    answer === undefined
+      ? undefined
+      : ended._tag === "SprintClose"
+        ? { _tag: "closed", rollover: ended.rollover }
+        : { _tag: "deleted" },
   )
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))

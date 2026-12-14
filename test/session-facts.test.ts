@@ -477,7 +477,8 @@ describe("every source the session has that a sprint ended, which every reader o
    * bottom of `ending`, and api#4 from it to the bottom of the backlog. Someone closes `ending` into
    * `rollover`, which takes api#4, or with "History, read after the plan, lists it no more" or "the
    * server refused a write of it as gone" deletes it, which returns api#4 to the backlog; then the
-   * page learns of it by `source`, and no read lists api#4 since.
+   * page learns of it by `source`, and no read lists api#4 since. History lists every closed sprint
+   * of the board, none, so of those sources only it tells a deletion.
    */
   const ended = async (source: Source) => {
     const setting = await session([1, 2, 3, 4].map((number) => boardIssue("api", number)))
@@ -542,7 +543,7 @@ describe("every source the session has that a sprint ended, which every reader o
   }
 
   it.each(SOURCES)(
-    "takes the sprint ended once %s: no placement shows into it or out of it alone, its Retry is withheld, and no sprint's count is known while it held an issue",
+    "takes the sprint ended once %s: no placement shows into it or out of it alone, its Retry is withheld, and no count is known of a sprint its end may have sent an issue to",
     async (source) => {
       const { client, ending, rollover, refused, deletes } = await ended(source)
 
@@ -550,7 +551,9 @@ describe("every source the session has that a sprint ended, which every reader o
       expect(sprintItems(client, rollover)).toEqual([])
       expect(backlog(client)).toEqual([])
       expect(client.retry(refused)).toBeNull()
-      expect(counted(client, rollover)).toBeNull()
+      expect(counted(client, rollover)).toBe(
+        source === "History, read after the plan, lists it no more" ? 0 : null,
+      )
       expect(counted(client, ending)).toBe(0)
 
       expect(await client.step()).toMatchObject({
