@@ -1234,10 +1234,10 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
  * them already. The views may name one of them since, which they count where its newest plan has
- * it, so such a plan keeps, of each close apart, how many there were, and which issues it had
- * there by name and the answer named there, none of them, as they were when the close was stored
- * (`CachedPlan.rolledUnnamed`), by which the views count the rollover at least once one may be
- * such an issue (`withUnnamedMoved`). Such a plan keeps each issue the answer names in the rollover that it names
+ * it, so such a plan keeps, of each close apart, how many there were, the issues the answer named,
+ * none of them, and how many list changes each issue has at least once the close moved it, by the
+ * plans the page knew before (`CachedPlan.rolledUnnamed`), by which the views count the rollover at
+ * least once one may be such an issue (`withUnnamedMoved`). Such a plan keeps each issue the answer names in the rollover that it names
  * nowhere (`CachedPlan.unnamed`): one of a repository its read failed to list, which it counted in
  * the closed sprint, and one that came since, which it counted in none, so the views count it in
  * the rollover. An
@@ -1253,6 +1253,8 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
+  // The plans the page knew before the close, which the answer has not taught it yet.
+  const knownBefore = [...knownPlans(queryClient, org)]
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
@@ -1283,14 +1285,31 @@ export const storeSprintEnded = (
     const unlisted =
       counts && rollover !== null ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed } : rest
     const kept = (plan.rolledUnnamed ?? []).filter((each) => each.sprint !== sprint)
-    const hadThere = [
-      ...answered.filter((each) => each.plan.sprint === rollover),
-      ...[...plan.items, ...(plan.takenOff ?? [])].filter((each) => each.plan?.sprint === rollover),
-      ...(plan.unnamed ?? []).filter((each) => each.sprint === rollover),
-    ].map((each) => identityOf(each))
+    const least = () =>
+      Object.fromEntries(
+        [
+          ...new Map<string, CardPlan | null>([
+            ...[...plan.items, ...(plan.takenOff ?? [])].map(
+              (item) => [identityOf(item), item.plan] as const,
+            ),
+            ...knownBefore,
+          ]),
+        ].flatMap(([id, known]) => {
+          const changes = known === null ? 2 : known.listChanges + (known.sprint === sprint ? 1 : 2)
+          return changes > 2 ? [[id, changes] as const] : []
+        }),
+      )
     const rolledUnnamed =
       counts && rollover !== null && unnamed > 0
-        ? [...kept, { sprint: rollover, from: sprint, count: unnamed, had: [...new Set(hadThere)] }]
+        ? [
+            ...kept,
+            {
+              sprint: rollover,
+              count: unnamed,
+              named: answered.map((each) => identityOf(each)),
+              least: least(),
+            },
+          ]
         : kept
     const { rolledUnnamed: _rolled, ...counted } = plan
     const without = {

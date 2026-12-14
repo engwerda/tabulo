@@ -152,16 +152,18 @@ export type UnnamedIssue = {
 }
 
 /**
- * The issues a saved close of `from` rolled into `sprint` without naming them, which a plan read
- * before it counts among those it leaves out (`unlisted`): how many (`count`), and by identity
- * (`had`, `identityOf`) the issues the plan had there by name as the close was stored and those the
- * close named there, which are none of them.
+ * The issues a saved close rolled into `sprint` without naming them, which a plan read before it
+ * counts among those it leaves out (`unlisted`): how many (`count`); the issues the close named, by
+ * identity (`named`, `identityOf`), which are none of them; and how many list changes an issue has
+ * at least once the close moved it (`least`, by identity, 2 for any other), by the plan the page
+ * knew of it before: one more than then for one in the closed sprint, which the close moved, else
+ * two more, one into that sprint and one out, since no other statement moves an issue there.
  */
 export type RolledUnnamed = {
   readonly sprint: number
-  readonly from: number
   readonly count: number
-  readonly had: ReadonlyArray<string>
+  readonly named: ReadonlyArray<string>
+  readonly least: Readonly<Record<string, number>>
 }
 
 /**
