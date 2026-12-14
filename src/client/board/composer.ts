@@ -3,7 +3,7 @@ import { RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
 import { type CreatableRepo, composerRepo, type ShownBoard } from "./board-view.ts"
-import { columnDraftKey, drafts, repoDraftKey, titleDraftKey } from "./drafts.ts"
+import { columnDraftKey, drafts, titleDraftKey } from "./drafts.ts"
 import type { CreateWrite } from "./writes.ts"
 
 // The new-issue composer's state that outlives the board page: the titles typed in each column of
@@ -43,51 +43,105 @@ const signal = () => {
 }
 
 const titlesChanged = signal()
-/** The titles typed, also where storage keeps no draft. */
-const typed = new Map<string, string>()
 let titlesVersion = 0
+
+/** A composer's draft: its title, and the repository it was typed for, if it keeps one. */
+type Draft = { readonly title: string; readonly repo: CreatableRepo | null }
+
+/** The drafts typed, also where storage keeps none. */
+const typed = new Map<string, Draft>()
+
+/** Whether `title` is no title, as the drafts keep none of only spaces (`drafts`). */
+const noTitle = (title: string) => title.trim() === ""
+
+/** A repository kept by name and id; none for anything else, as a name kept without its id. */
+const repoOf = (kept: unknown): CreatableRepo | null =>
+  typeof kept === "object" &&
+  kept !== null &&
+  "name" in kept &&
+  typeof kept.name === "string" &&
+  "repoId" in kept &&
+  typeof kept.repoId === "number"
+    ? { name: kept.name, repoId: kept.repoId }
+    : null
+
+/**
+ * A draft as storage keeps it: its title and repository in one record, so a write that fails leaves
+ * the two from before together. A title kept alone, as before composers kept a repository, has
+ * none.
+ */
+const storedDraft = (text: string): Draft => {
+  try {
+    const kept: unknown = JSON.parse(text)
+    if (typeof kept === "object" && kept !== null && "title" in kept && "repo" in kept) {
+      if (typeof kept.title === "string") return { title: kept.title, repo: repoOf(kept.repo) }
+    }
+  } catch {}
+  return { title: text, repo: null }
+}
+
+const writeDraft = (at: ComposerAt, draft: Draft) => {
+  typed.set(keyOf(at), draft)
+  drafts.write(keyOf(at), noTitle(draft.title) ? "" : JSON.stringify(draft))
+}
 
 /**
  * The title kept for the organization and column of `at` before drafts named their board, which
  * the first composer there without a title of its own takes: it becomes that composer's draft.
  */
-const takeColumnDraft = (at: ComposerAt) => {
+const takeColumnDraft = (at: ComposerAt): Draft => {
   const kept = columnDraftKey(at.org, at.column)
   const title = drafts.read(kept)
-  if (title === "") return ""
+  if (title === "") return { title: "", repo: null }
   drafts.write(kept, "")
-  drafts.write(keyOf(at), title)
-  typed.set(keyOf(at), title)
-  return title
+  const draft = { title, repo: null }
+  writeDraft(at, draft)
+  return draft
+}
+
+const readDraft = (at: ComposerAt): Draft => {
+  const known = typed.get(keyOf(at))
+  if (known !== undefined) return known
+  const text = drafts.read(keyOf(at))
+  return text === "" ? takeColumnDraft(at) : storedDraft(text)
 }
 
 /**
  * The titles typed in the composers, by board and column, kept while the tab is open (`drafts`).
  * A title typed on one board never shows in another board's composer.
  */
-/** Whether `title` is no title, as the drafts keep none of only spaces (`drafts`). */
-const noTitle = (title: string) => title.trim() === ""
-
 export const composerTitles = {
-  read: (at: ComposerAt) => {
-    const title = typed.get(keyOf(at)) ?? drafts.read(keyOf(at))
-    return title === "" && !typed.has(keyOf(at)) ? takeColumnDraft(at) : title
-  },
-  /** Changes the title at `at` to what `edit` makes of it. */
+  read: (at: ComposerAt) => readDraft(at).title,
+  /**
+   * Changes the title at `at` to what `edit` makes of it. A title begun or gone has no repository
+   * (`draftRepos`), whatever was kept before: the composer keeps the one it holds as the member
+   * types.
+   */
   edit: (at: ComposerAt, edit: (title: string) => string) => {
-    const before = composerTitles.read(at)
-    const next = edit(before)
-    drafts.write(keyOf(at), next)
-    typed.set(keyOf(at), next)
-    // A title begun or gone has no repository (`draftRepos`), whatever storage kept from before: the
-    // composer keeps the one it holds as the member types.
-    if (noTitle(before) || noTitle(next)) draftRepos.drop(at)
+    const before = readDraft(at)
+    const title = edit(before.title)
+    const kept = noTitle(before.title) || noTitle(title) ? null : before.repo
+    writeDraft(at, { title, repo: kept })
     titlesVersion += 1
     titlesChanged.notify()
   },
   subscribe: titlesChanged.subscribe,
   /** Changes whenever a title does, for `useSyncExternalStore`. */
   version: () => titlesVersion,
+}
+
+/**
+ * The repository each composer's title was typed for, by name and id, kept with the title in one
+ * draft (`composerTitles`): the one the composer held as the member typed it, or the one the member
+ * chose in that composer since. Only a title keeps one, so a title begun while the composer asks
+ * has none, whatever an earlier title had.
+ */
+export const draftRepos = {
+  read: (at: ComposerAt): CreatableRepo | null => readDraft(at).repo,
+  keep: (at: ComposerAt, { name, repoId }: CreatableRepo) => {
+    const { title } = readDraft(at)
+    if (!noTitle(title)) writeDraft(at, { title, repo: { name, repoId } })
+  },
 }
 
 /**
@@ -207,47 +261,6 @@ export const editOnBoard = (
 const local = browserStorage("localStorage")
 const repoKey = (org: string) => `tabulo.board.new-issue-repo.${org.toLowerCase()}`
 
-/** A repository kept by name and id; none for anything else, as a name kept without its id. */
-const keptRepo = (text: string | null): CreatableRepo | null => {
-  try {
-    const kept: unknown = JSON.parse(text ?? "null")
-    return typeof kept === "object" &&
-      kept !== null &&
-      "name" in kept &&
-      typeof kept.name === "string" &&
-      "repoId" in kept &&
-      typeof kept.repoId === "number"
-      ? { name: kept.name, repoId: kept.repoId }
-      : null
-  } catch {
-    return null
-  }
-}
-
-const session = browserStorage("sessionStorage")
-/** The repositories titles were typed for, also where storage keeps none. */
-const typedFor = new Map<string, CreatableRepo>()
-
-/**
- * The repository each composer's title was typed for, by name and id, kept while the tab is open
- * as the title is (`composerTitles`): the one the composer held as the member typed it, or the one
- * the member chose in that composer since. Only a title keeps one, and it goes with its title, so a
- * title begun while the composer asks has none, whatever an earlier title had.
- */
-export const draftRepos = {
-  read: (at: ComposerAt): CreatableRepo | null =>
-    typedFor.get(keyOf(at)) ?? keptRepo(session.read(repoDraftKey(at.org, at.board, at.column))),
-  keep: (at: ComposerAt, { name, repoId }: CreatableRepo) => {
-    if (noTitle(composerTitles.read(at))) return
-    typedFor.set(keyOf(at), { name, repoId })
-    session.write(repoDraftKey(at.org, at.board, at.column), JSON.stringify({ name, repoId }))
-  },
-  drop: (at: ComposerAt) => {
-    typedFor.delete(keyOf(at))
-    session.write(repoDraftKey(at.org, at.board, at.column), null)
-  },
-}
-
 /**
  * The repository the composer at `at` sends a new issue to, among `creatable` (`composerRepo`). A
  * title kept there goes only to the repository it was typed for or the member chose in that
@@ -273,7 +286,13 @@ export const composerHolds = (
  * the id was kept, is no repository remembered.
  */
 export const rememberedComposerRepo = {
-  read: (org: string): CreatableRepo | null => keptRepo(local.read(repoKey(org))),
+  read: (org: string): CreatableRepo | null => {
+    try {
+      return repoOf(JSON.parse(local.read(repoKey(org)) ?? "null"))
+    } catch {
+      return null
+    }
+  },
   write: (org: string, { name, repoId }: CreatableRepo) =>
     local.write(repoKey(org), JSON.stringify({ name, repoId })),
 }

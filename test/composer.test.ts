@@ -165,7 +165,10 @@ describe("a title typed before drafts named their board", () => {
       expect(composerTitles.read({ ...at, board: "z1x3c5v7" })).toBe("")
       expect(composerTitles.read(at)).toBe("Fix the login")
       expect(Object.fromEntries(items)).toEqual({
-        "tabulo.board.draft.acme/q8w2e4r6.Status/Blocked": "Fix the login",
+        "tabulo.board.draft.acme/q8w2e4r6.Status/Blocked": JSON.stringify({
+          title: "Fix the login",
+          repo: null,
+        }),
       })
     } finally {
       delete global.sessionStorage
@@ -174,8 +177,10 @@ describe("a title typed before drafts named their board", () => {
 })
 
 describe("the repository a title keeps across a reload", () => {
-  it("is none for a title of only spaces, and none for a title begun after storage kept one alone", () => {
-    // Round 106: storage keeps no title of only spaces, but kept its repository, which a title
+  const key = (column: string) => `tabulo.board.draft.acme/y7u9i1o3.${column}`
+
+  it("is none for a title of only spaces, and none for a title kept before composers kept one", () => {
+    // Round 106: storage kept no title of only spaces, but kept its repository, which a title
     // begun after a reload then went to while the composer asked.
     const items = new Map<string, string>()
     const global = globalThis as { sessionStorage?: KeyValueStorage }
@@ -185,18 +190,51 @@ describe("the repository a title keeps across a reload", () => {
       composerTitles.edit(spaces, () => " ")
       draftRepos.keep(spaces, API)
       expect(draftRepos.read(spaces)).toBeNull()
+      expect(items.has(key("todo"))).toBe(false)
 
-      // A reload left a repository kept with no title, and another repository took web's name.
+      // A title the tab kept before composers kept a repository: the composer asks for one, also
+      // once another repository took web's name.
       const at = { org: "acme", board: "y7u9i1o3", column: "Status/Blocked" }
-      items.set("tabulo.board.draft-repo.acme/y7u9i1o3.Status/Blocked", JSON.stringify(API))
-      const replacement = { name: "web", repoId: 99 }
-      expect(composerHolds(at, [API, replacement], WEB, null)).toBeUndefined()
-      // The member begins a title while the composer asks: it goes nowhere until they choose.
-      composerTitles.edit(at, () => "F")
-      expect(composerHolds(at, [API, replacement], WEB, null)).toBeUndefined()
-      expect(items.has("tabulo.board.draft-repo.acme/y7u9i1o3.Status/Blocked")).toBe(false)
+      items.set(key("Status/Blocked"), "Fix the login")
+      expect(composerTitles.read(at)).toBe("Fix the login")
+      expect(composerHolds(at, [API, { name: "web", repoId: 99 }], WEB, API)).toBeUndefined()
       discardTitle(at)
       discardTitle(spaces)
+    } finally {
+      delete global.sessionStorage
+    }
+  })
+
+  it("is the one kept with that title, whichever write storage refused since", () => {
+    // Round 107: the title and its repository were kept apart, so a longer title that did not fit
+    // kept the old title, and the repository chosen next, which did, went with it.
+    const items = new Map<string, string>()
+    const quota = { ...storageOf(items) }
+    const global = globalThis as { sessionStorage?: KeyValueStorage }
+    global.sessionStorage = {
+      ...quota,
+      get length() {
+        return items.size
+      },
+      setItem: (name: string, value: string) => {
+        if (value.length > 80) throw new Error("QuotaExceededError")
+        items.set(name, value)
+      },
+    }
+    try {
+      const at = { org: "acme", board: "y7u9i1o3", column: "Status/Review" }
+      const privateRepo = { name: "private", repoId: 21 }
+      composerTitles.edit(at, () => "Private fix")
+      draftRepos.keep(at, privateRepo)
+      composerTitles.edit(at, () => "Private fix of the login page for every member of the team")
+      draftRepos.keep(at, { name: "public", repoId: 22 })
+
+      // A reload reads what storage kept: the first title with its own repository.
+      expect(JSON.parse(items.get(key("Status/Review")) ?? "null")).toEqual({
+        title: "Private fix",
+        repo: privateRepo,
+      })
+      discardTitle(at)
     } finally {
       delete global.sessionStorage
     }

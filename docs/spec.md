@@ -413,7 +413,8 @@ the board.
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories that the organization's repository listing
     names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
-    sends; while the listing loads it offers none. A title it keeps goes only to the repository it
+    sends; while the listing loads it offers none. A title it keeps, which the tab keeps together
+    with its repository, goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
     and the composer asks for one when the title has none, as one typed before composers kept it
     or begun while the composer asked; a repository chosen in a composer with no title, one of only

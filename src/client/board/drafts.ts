@@ -12,13 +12,9 @@ export const drafts = {
   write: (key: string, text: string) => session.write(key, text.trim() === "" ? null : text),
 }
 
-/** The draft of a new issue's title in a column of a board. */
+/** The draft of a new issue in a column of a board: its title and its repository (`composerTitles`). */
 export const titleDraftKey = (org: string, board: string, column: string) =>
   `tabulo.board.draft.${org.toLowerCase()}/${board}.${column}`
-
-/** The repository a new issue's title in a column of a board was typed for (`draftRepos`). */
-export const repoDraftKey = (org: string, board: string, column: string) =>
-  `tabulo.board.draft-repo.${org.toLowerCase()}/${board}.${column}`
 
 /**
  * Where a tab kept a new issue's title before drafts named their board: by organization and column

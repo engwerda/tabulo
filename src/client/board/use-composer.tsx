@@ -6,7 +6,7 @@ import { boardViewHref } from "../scope/views.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { createWrites, orgViews, storeBoardCard } from "./board-sync.ts"
-import { type CreatableRepo, composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
+import type { CreatableRepo, ShownBoard, ShownCard } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import {
   afterCreateFailure,
@@ -90,7 +90,10 @@ export const useComposer = (org: string, board: string) => {
 
   const open = (column: string, from: HTMLElement | null = null) => {
     opener.current = from
-    setOpenedRepo(composerRepo(page.current?.repos ?? [], null, rememberedRepo) ?? null)
+    // The repository the composer shows as it opens: its title's own, when it keeps one.
+    setOpenedRepo(
+      composerHolds(at(column), page.current?.repos ?? [], null, rememberedRepo) ?? null,
+    )
     setComposing(column)
     page.current?.expand(column)
   }
