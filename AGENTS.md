@@ -522,7 +522,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   palette (`takenAmong` its repositories, by `OrgRepo.repoId`, cards, work, and search results,
   besides the claims, whatever a stale or failed listing says), its repository commands
   included (`repositoryLinks` in
-  `src/client/palette/repositories.ts`, a repository's address with no number). A memoized row takes
+  `src/client/palette/repositories.ts`, a repository's address with no number, each remembered by
+  its repository's id). A memoized row takes
   the address as a `string | null` prop, never the function. The board and the Plan page pass no
   `NameTaken`: their reads claim every name they list (`keepNameOwners`), so the claims decide,
   whatever issues or columns the reads show. The dashboard's

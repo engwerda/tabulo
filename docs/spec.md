@@ -99,11 +99,14 @@ browser; a tab whose session changes to another user reloads.
   cards, work, and search results do, or the organization's repository listing names another
   repository by it (`repoId`). It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
-  name, and the palette offers no command that opens that repository in Forgejo.
+  name, and the palette offers no command that opens that repository in Forgejo. The palette
+  remembers a repository's command, as its recent commands, by the repository's id, so it opens
+  that repository under its name now and never another that took the name.
   Tabulo reads an address by its path alone, never its query or fragment: Forgejo's own path,
   then a repository's `owner/name` and its page. Forgejo builds each address as its own followed
   by the page's path, so its own path is what comes before that page's path in an address Forgejo
-  gave of a page Tabulo knows, whatever that path names, as on a Forgejo served under
+  gave of a page Tabulo knows, whatever that path names and however the address writes the
+  page's number (`/issues/+12`, `/issues/012`), as on a Forgejo served under
   `/acme/web/issues/42`: a notification's address is read past its repository's address, which
   Forgejo lists with it, and an issue panel's links past the issue's own address. The address of
   an issue's or pull request's own page (`/issues/12`, `/pulls/12`), or of any page under it
