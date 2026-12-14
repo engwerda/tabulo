@@ -620,11 +620,17 @@ export const placedPlan = <P extends ShownPlan>(
  * and active sprints closed within the window of its read (`listedSince`).
  */
 export const listsCard = (plan: ShownPlan, card: ShownCard) =>
-  readsRepo(plan, card.repo) &&
-  (card.state !== "closed" ||
-    (card.plan?.sprint != null &&
-      plan.sprints.some((sprint) => sprint.id === card.plan?.sprint) &&
-      listedSince(card, plan.closedSince)))
+  readsRepo(plan, card.repo) && listsInWindow(plan, card)
+
+/**
+ * Whether the plan lists `card` of a repository it reads: open, or closed in one of its planned
+ * and active sprints within the window of its read (`listedSince`).
+ */
+export const listsInWindow = (plan: ShownPlan, card: ShownCard) =>
+  card.state !== "closed" ||
+  (card.plan?.sprint != null &&
+    plan.sprints.some((sprint) => sprint.id === card.plan?.sprint) &&
+    listedSince(card, plan.closedSince))
 
 /**
  * The plan with each of `cards`, by key, as a board move or new issue answered it, or for a move
