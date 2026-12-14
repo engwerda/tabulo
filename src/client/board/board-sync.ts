@@ -490,10 +490,11 @@ const latestDeaths = (deaths: ReadonlyArray<LeftOut>) =>
  * that left out a listing since says no more of (`dead`, `refutedBy`). Each card is also kept as
  * one its issue had, unless a listing sent later had it (`places`). And, for a read, which would
  * show a card as `shows` says, each card an issue had that it leaves the issue out where it would
- * show, or under whose name it lists another repository's issue, if it was sent after the answer
- * of the listing sent last that had it came, as `keptGone` decides: the session keeps when that
- * listing's read and this one were sent, and lets go of every listing kept of the issue sent no
- * later than that listing and answered before this read was sent (`keepLastSeen`).
+ * show with the issue's newest plan (`knownPlans`, the cards' own), or under whose name it lists
+ * another repository's issue, if it was sent after the answer of the listing sent last that had it
+ * came, as `keptGone` decides: the session keeps when that listing's read and this one were sent,
+ * and lets go of every listing kept of the issue sent no later than that listing and answered
+ * before this read was sent (`keepLastSeen`).
  */
 const learnSeen = (
   queryClient: QueryClient,
@@ -536,11 +537,19 @@ const learnSeen = (
   if (shows !== undefined) {
     const listed = new Set(cards.map(identityOf))
     const keys = new Set(cards.map((card) => card.key))
+    const known = knownPlans(queryClient, org)
     for (const [id, placed] of places ?? kept.places) {
       if (listed.has(id)) continue
+      // Each card with the issue's newest plan, which decides the lists it is in, as the views show
+      // it (`newestPlans`); Forgejo's facts as the card had them.
+      let plan = known.get(id) ?? null
+      for (const { listing } of placed) {
+        if (laterPlan(listing.data.plan, plan)) plan = listing.data.plan
+      }
       const refuted = placed.filter(
         ({ listing: { data, readAt, landedAt = readAt } }) =>
-          at.readAt > landedAt && (shows(data) || keys.has(data.key)),
+          at.readAt > landedAt &&
+          (shows(data.plan === plan ? data : { ...data, plan }) || keys.has(data.key)),
       )
       if (refuted.length === 0) continue
       const before = (dead ?? kept.dead).get(id) ?? []
