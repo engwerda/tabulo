@@ -20,6 +20,7 @@ import {
   previewNow,
 } from "../src/client/issue/preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
+import { toNotificationItem } from "../src/worker/dashboard.ts"
 import { testRepoId } from "./fixtures.ts"
 
 const item = (
@@ -41,21 +42,23 @@ const item = (
   ...fields,
 })
 
+/**
+ * The unread notification Forgejo lists about the page `url` of `repo`, as Tabulo answers it, on
+ * the Forgejo whose own address is `forgejo`.
+ */
 const notification = (
   id: number,
   subjectType: string,
   repo: string,
   url: string,
-  title = `Notification ${id}`,
-): NotificationItem => ({
-  id,
-  title,
-  subjectType,
-  repo,
-  repoId: testRepoId(repo),
-  url,
-  updatedAt: "2026-11-07T08:00:00Z",
-})
+  { title = `Notification ${id}`, forgejo = "https://forgejo.example" } = {},
+): NotificationItem =>
+  toNotificationItem({
+    id,
+    subject: { title, type: subjectType, html_url: url },
+    repository: { id: testRepoId(repo), full_name: repo, html_url: `${forgejo}/${repo}` },
+    updated_at: "2026-11-07T08:00:00Z",
+  })
 
 const loaded = <A>(items: ReadonlyArray<A>): Section<A> => ({
   _tag: "Loaded",
@@ -85,7 +88,6 @@ describe("notificationRef", () => {
   it.each([
     ["Issue", "https://forgejo.example/acme/web/issues/12", "acme/web#12"],
     ["Pull", "https://forgejo.example/acme/web/pulls/3#issuecomment-9", "acme/web#3"],
-    ["Issue", "https://forgejo.example/issues/41/acme/web/issues/9#issuecomment-2", "acme/web#9"],
     ["Issue", "https://forgejo.example/acme/web/issues/9?page=41", "acme/web#9"],
   ])(
     "names the issue or pull request of a %s notification, as %s ends",
@@ -93,6 +95,15 @@ describe("notificationRef", () => {
       expect(notificationRef(notification(1, subjectType, "acme/web", url))).toBe(ref)
     },
   )
+
+  it("names the issue of a notification on a Forgejo under a path that looks like an issue's", () => {
+    const forgejo = "https://forgejo.example/issues/41"
+    const url = `${forgejo}/acme/web/issues/9#issuecomment-2`
+
+    expect(notificationRef(notification(1, "Issue", "acme/web", url, { forgejo }))).toBe(
+      "acme/web#9",
+    )
+  })
 
   it.each([
     ["a commit", "Commit", "https://forgejo.example/acme/web/issues/12"],
@@ -118,12 +129,6 @@ describe("notificationPage", () => {
     ["an issue's comment", "https://forgejo.example/acme/web/issues/9#issuecomment-2", 9],
     ["a pull request's files", "https://forgejo.example/acme/web/pulls/9/files", 9],
     ["a pull request's diff", "https://forgejo.example/acme/web/pulls/9.diff", 9],
-    ["an issue under a path", "https://forgejo.example/issues/41/acme/web/issues/9", 9],
-    [
-      "a pull request's files under a path",
-      "https://forgejo.example/forgejo/acme/web/pulls/9/files",
-      9,
-    ],
     [
       "an issue, whose query holds another's path",
       "https://forgejo.example/acme/web/issues/9?to=/issues/8",
@@ -159,6 +164,21 @@ describe("notificationPage", () => {
       })
     },
   )
+
+  it.each([
+    ["an issue", "https://forgejo.example/issues/41", "/acme/web/issues/9"],
+    ["a pull request's files", "https://forgejo.example/forgejo", "/acme/web/pulls/9/files"],
+  ])("links %s on a Forgejo under a path by its number past that path", (_, forgejo, path) => {
+    const url = `${forgejo}${path}`
+
+    expect(notificationPage(notification(1, "Pull", "acme/web", url, { forgejo }))).toEqual({
+      owner: "acme",
+      repo: "web",
+      repoId: testRepoId("acme/web"),
+      number: 9,
+      url,
+    })
+  })
 })
 
 describe("findPreview", () => {
@@ -545,7 +565,9 @@ describe("findPreview", () => {
     ["Issue", "issue", "https://forgejo.example/acme/web/issues/9"],
     ["Pull", "pull", "https://forgejo.example/acme/web/pulls/9"],
   ] as const)("builds a preview from a %s notification alone", (subjectType, kind, url) => {
-    const alone = notification(56, subjectType, "acme/web", url, "Translate the sign-in page")
+    const alone = notification(56, subjectType, "acme/web", url, {
+      title: "Translate the sign-in page",
+    })
 
     expect(findPreview(dashboard({ notifications: loaded([alone]) }), "acme/web#9")).toEqual({
       ref: "acme/web#9",

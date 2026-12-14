@@ -69,6 +69,7 @@ const insights: Insights = {
       repo: "api",
       fullName: "acme/api",
       repoId: 1,
+      number: null,
       title: "ci on main",
       url: "https://forgejo.example/acme/api/actions/runs/9",
       detail: "The latest run failed",
@@ -154,13 +155,14 @@ describe("an attention item's Forgejo page", () => {
     repo: "web",
     fullName: "acme/web",
     repoId: testRepoId("web"),
+    number: 9,
     title: "Fix the login",
     url: "https://forgejo.example/acme/web/issues/9",
     detail: "#9, assigned to @ada",
     ageDays: 21,
   } as const
 
-  it("is of the repository as its read answered it, by the number its address names, if any", () => {
+  it("is of the repository as its read answered it, by the item's number, if any", () => {
     expect(attentionPage(idle)).toEqual({
       owner: "acme",
       repo: "web",

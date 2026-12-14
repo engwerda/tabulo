@@ -222,13 +222,13 @@ export type RenderedUnder = { readonly repo: string; readonly repoId: number }
  * panel shows `issue` under now, once `linkOf` links nothing to that page (`forgejoUrl`), by that
  * name, that repository's id, and the number of the issue or pull request the link opens, or none
  * for another page of the repository, as for any other link to it. A link elsewhere stays: Tabulo
- * cannot tell which repository its author meant. The Forgejo is the one `issue`'s address names
- * its repository on, by that address's path alone (`forgejoBase`).
+ * cannot tell which repository its author meant. The Forgejo is the one `issue`'s own address is
+ * on, by that address's path alone (`linkedRepoPage`).
  */
 export const unlinkedIn =
   (
     linkOf: (page: ForgejoPage) => string | null,
-    issue: Pick<PanelIssue, "owner" | "repo" | "url">,
+    issue: Pick<PanelIssue, "owner" | "repo" | "number" | "kind" | "url">,
     rendered: RenderedUnder,
   ) =>
   (href: string) => {

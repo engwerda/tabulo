@@ -2,7 +2,6 @@ import type { ReactNode } from "react"
 import type { DashboardItem, NotificationItem } from "../shared/api.ts"
 import { itemRef, notificationRef } from "./dashboard-preview.ts"
 import { absoluteTime, relativeTime } from "./format.ts"
-import { issueNumberIn } from "./issue/forgejo-address.ts"
 import { type OpenPreview, previewLink } from "./issue/use-issue-preview.tsx"
 import { IssueRef } from "./ui/IssueRef.tsx"
 import { BellIcon, CommentIcon, IssueOpenIcon, PullIcon } from "./ui/icons.tsx"
@@ -138,7 +137,7 @@ export const NotificationRow = ({
   url: string | null
   onPreview: OpenPreview
 }) => {
-  const number = issueNumberIn(notification.url, notification.repo)
+  const number = notification.issue?.number ?? null
   const ref = notificationRef(notification)
   return (
     <div className={rowClass}>

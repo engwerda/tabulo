@@ -484,18 +484,20 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   of the issue, whatever name it was read under, with the name it was rendered under, a read of one
   on its way going again after it (`storeDetailComment`), and empties every box of the issue that
   still shows its text (`clearSentDraft`, `onDraftSent`).
-- `src/client/issue/forgejo-address.ts` alone reads a Forgejo address, by its path alone, never
-  its query or fragment: Forgejo's own origin and path, before the first place the address of a
-  page of a known repository names that repository (`forgejoBase`), and after them a repository's
+- `src/shared/forgejo-address.ts` alone reads a Forgejo address, on the server and the client, by
+  its path alone, never its query or fragment: Forgejo's own origin and path, which Forgejo builds
+  each address from, so they are what comes before a known page's path in the address Forgejo gave
+  of that page, whatever that path names (`forgejoBase`), and after them a repository's
   `owner/name` and the page it opens (`forgejoAddress`): an issue's or pull request's by its number,
   its own page or one under it (`IssuePage.own`), else another page of the repository. Every
-  repository or number taken out of an address comes from it: a rendered link's
-  (`linkedRepoPage`, on the panel issue's Forgejo), a notification's (`notificationPage`,
-  `notificationRef`, `NotificationRow`), and an attention item's by its `fullName`
-  (`attentionPage`, `AttentionList`), through `repoAddress` and `issueNumberIn`. A link goes by the
-  number of every page under an issue, since each opens that issue's of whichever repository has
-  the name; a notification opens a preview only for an issue's or pull request's own page, the one
-  the preview shows.
+  repository or number taken out of an address comes from it: a notification's, past its
+  repository's address, on the server (`toNotificationItem`, `NotificationItem.issue`), which
+  `notificationRef`, `notificationPage`, `isAbout`, and `NotificationRow` take; and a rendered
+  link's, past the panel issue's own address by its name, kind, and number (`linkedRepoPage`). An
+  attention item names its issue's number (`AttentionItem.number`), never read from its address.
+  A link goes by the number of every page under an issue, since each opens that issue's of
+  whichever repository has the name; a notification opens a preview only for an issue's or pull
+  request's own page, the one the preview shows.
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
   panel's read of any issue of the repository under that name answered `Replaced`, which

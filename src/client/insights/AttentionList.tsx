@@ -2,7 +2,6 @@ import { useState } from "react"
 import { Link } from "wouter"
 import type { AttentionItem, AttentionKind } from "../../shared/api.ts"
 import { ShowAll } from "../charts/ShowAll.tsx"
-import { issueNumberIn } from "../issue/forgejo-address.ts"
 import { useForgejoLinks } from "../issue/use-forgejo-links.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon } from "../ui/icons.tsx"
@@ -80,7 +79,7 @@ export const AllClear = () => (
  */
 const ItemText = ({ item }: { readonly item: AttentionItem }) => {
   // Idle issues and pull requests link to them, and their detail starts with "#12".
-  const number = issueNumberIn(item.url, item.fullName)
+  const { number } = item
   return (
     <span className="min-w-0 flex-1">
       <span className="line-clamp-2 text-sm font-medium text-zinc-900 dark:text-zinc-100">
@@ -138,7 +137,7 @@ const Row = ({
   readonly url: string | null
   readonly boardHref: BoardHref
 }) => {
-  const number = issueNumberIn(item.url, item.fullName)
+  const { number } = item
   const onBoard =
     item.kind === "stale_issue" && number !== null
       ? boardHref({ repo: item.repo, repoId: item.repoId, number })
