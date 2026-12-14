@@ -90,12 +90,16 @@ export const panelRead = <A extends object>(read: () => Promise<A>): Promise<A |
   })
 
 /**
- * Whether `href`, a link in the issue's rendered text, opens a page of the issue's repository by
- * the name its address has, which another repository may have taken: a page of its Forgejo
- * address up to its number, whatever the case or percent-encoding. An address of another form,
- * and a link to Forgejo whose path does not decode, count as such a page.
+ * Whether `href`, a link in the issue's rendered text, opens a page of a repository by the name
+ * `fullName`, its `owner/name`, which another repository may have taken: a page under that name
+ * on the Forgejo of the issue's address, whatever the case or percent-encoding. An issue address
+ * of another form, and a link to that Forgejo whose path does not decode, count as such a page.
  */
-export const linksIntoRepo = (href: string, issue: Pick<PanelIssue, "kind" | "url">) => {
+export const linksIntoRepo = (
+  href: string,
+  fullName: string,
+  issue: Pick<PanelIssue, "kind" | "url">,
+) => {
   const at = issue.url.lastIndexOf(issue.kind === "pull" ? "/pulls/" : "/issues/")
   if (at === -1) return true
   let target: URL
@@ -104,11 +108,13 @@ export const linksIntoRepo = (href: string, issue: Pick<PanelIssue, "kind" | "ur
   } catch {
     return false
   }
-  const repo = new URL(issue.url.slice(0, at))
-  if (target.origin !== repo.origin) return false
+  const ownRepo = new URL(issue.url.slice(0, at))
+  if (target.origin !== ownRepo.origin) return false
   try {
+    // Forgejo's own path, as when it is served under one, then `owner/name`.
+    const repo = [...pathSegments(ownRepo).slice(0, -2), ...fullName.toLowerCase().split("/")]
     const path = pathSegments(target)
-    return pathSegments(repo).every((segment, index) => path[index] === segment)
+    return repo.every((segment, index) => path[index] === segment)
   } catch {
     return true
   }
@@ -259,7 +265,9 @@ export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its
- * repository's id and number, whatever name a panel read it under, once. A read of one on its way
+ * repository's id and number, whatever name a panel read it under, once. It keeps the name Forgejo
+ * rendered it under (`CardComment.repo`), which a panel decides its links by (`unlinkedIn`), not
+ * the name the detail was read under. A read of one on its way
  * may have read the comments before the comment was saved, and would put them back as they were,
  * or bring none at all to a panel that had none yet: each such read stops, and goes again once the
  * comment shows.

@@ -447,6 +447,13 @@ export const CardComment = Schema.Struct({
   author: Schema.Struct({ login: Schema.String, avatarUrl: Schema.String }),
   createdAt: Schema.String,
   bodyHtml: Schema.String,
+  /**
+   * The `owner/name` Forgejo rendered `bodyHtml` under: the name the request read the issue by,
+   * which the HTML's links into the issue's repository carry, such as a `#12` reference's.
+   */
+  repo: Schema.String,
+  /** The Forgejo id of the repository that had the name `repo` then. */
+  repoId: Schema.Number,
 })
 export type CardComment = typeof CardComment.Type
 

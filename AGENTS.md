@@ -471,10 +471,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   answer, `Replaced`, which stays until a read sent after it came answers the issue, for the session
   once the cache lets the read go, a panel's reads starting from it: `keepReplacedReads`, installed
   in `main.tsx`, `panelQuery`, `readAsReplaced`; each answer keeps when its read was sent,
-  `sentRead`, through structural sharing, `sharedAsRead`), the panel and `O` link nothing to Forgejo, nor its text's links into the repository by that name
-  (`linksIntoRepo`); and the comment draft, kept by the issue's repository id and number
-  (`commentDraftKey`). A saved comment shows on every detail read of the issue, whatever name it was
-  read under, a read of one on its way going again after it (`storeDetailComment`), and empties every box of the issue that still shows its text
+  `sentRead`, through structural sharing, `sharedAsRead`), the panel and `O` link nothing to
+  Forgejo; and the comment draft, kept by the issue's repository id and number
+  (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
+  rendered it under, the description the name the panel reads the issue by and a comment its own
+  (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides them by that name
+  and id alone, whichever name the panel shows: once `forgejoUrl` links nothing by it, they show
+  as text (`linksIntoRepo`). A saved comment shows on every detail read of the issue, whatever name
+  it was read under, with the name it was rendered under, a read of one on its way going again
+  after it (`storeDetailComment`), and empties every box of the issue that still shows its text
   (`clearSentDraft`, `onDraftSent`).
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a

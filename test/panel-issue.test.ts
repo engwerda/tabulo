@@ -35,6 +35,8 @@ const comment = (id: number): CardComment => ({
   author: { login: "ada", avatarUrl: "https://forgejo.example/a" },
   createdAt: "2026-11-09T12:00:00Z",
   bodyHtml: `<p>Comment ${id}</p>`,
+  repo: "acme/web",
+  repoId: 12,
 })
 
 describe("a comment the member made, in the cached details", () => {
@@ -430,7 +432,22 @@ describe("linksIntoRepo", () => {
     ["another repository under an escaped name", "https://forgejo.example/acme/%61pi", false],
     ["a path on its host that does not decode", "https://forgejo.example/acme/%E0%A4%A", true],
   ])("tells whether a link to %s opens a page of the repository", (_, href, into) => {
-    expect(linksIntoRepo(href, web)).toBe(into)
+    expect(linksIntoRepo(href, "acme/web", web)).toBe(into)
+  })
+
+  it("finds the repository by the name the text was rendered under, whatever name the issue has", () => {
+    const frontend = issue("acme/frontend", 12, 9)
+
+    expect(linksIntoRepo("https://forgejo.example/acme/web/issues/10", "acme/web", frontend)).toBe(
+      true,
+    )
+    expect(linksIntoRepo("https://forgejo.example/Acme/WEB", "ACME/web", frontend)).toBe(true)
+    expect(
+      linksIntoRepo("https://forgejo.example/acme/frontend/issues/10", "acme/web", frontend),
+    ).toBe(false)
+    expect(linksIntoRepo("https://example.com/acme/web/issues/10", "acme/web", frontend)).toBe(
+      false,
+    )
   })
 
   it("finds the repository of a Forgejo under a path, and of a pull request", () => {
@@ -441,8 +458,12 @@ describe("linksIntoRepo", () => {
       closed: false,
     })
 
-    expect(linksIntoRepo("https://example.com/forgejo/acme/web/wiki", pull)).toBe(true)
-    expect(linksIntoRepo("https://example.com/forgejo/acme/webx", pull)).toBe(false)
-    expect(linksIntoRepo("https://example.com/acme/web", pull)).toBe(false)
+    expect(linksIntoRepo("https://example.com/forgejo/acme/web/wiki", "acme/web", pull)).toBe(true)
+    expect(linksIntoRepo("https://example.com/forgejo/acme/webx", "acme/web", pull)).toBe(false)
+    expect(linksIntoRepo("https://example.com/acme/web", "acme/web", pull)).toBe(false)
+    expect(linksIntoRepo("https://example.com/forgejo/acme/site/pulls/1", "acme/site", pull)).toBe(
+      true,
+    )
+    expect(linksIntoRepo("https://example.com/acme/site/pulls/1", "acme/site", pull)).toBe(false)
   })
 })

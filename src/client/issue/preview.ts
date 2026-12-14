@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { claimedOwnerIds } from "../board/board-sync.ts"
-import { nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import { linksIntoRepo, nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
 import { repoIdsByName } from "./repo-ids.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
@@ -206,6 +206,35 @@ export const forgejoUrl = (
     taken(fullName, page.repoId)
     ? null
     : page.url
+}
+
+/**
+ * The `owner/name` Forgejo rendered an issue's HTML under, and the id of the repository that had
+ * it then: a comment's own (`CardComment.repo`), or the name a detail read read the description
+ * by. The HTML's links into the issue's repository, such as a `#12` reference's, carry that name
+ * for good, whatever name the repository has since.
+ */
+export type RenderedUnder = { readonly repo: string; readonly repoId: number }
+
+/**
+ * Which links of `issue`'s HTML that Forgejo rendered under `rendered` an issue panel shows as
+ * text: once `linkOf` links nothing by that name for that repository (`forgejoUrl`), every link
+ * into a page by that name (`linksIntoRepo`), which opens another repository's page, whichever
+ * name the panel shows the issue under now; none while it links the name (undefined).
+ */
+export const unlinkedIn = (
+  linkOf: (page: ForgejoPage) => string | null,
+  issue: PanelIssue,
+  rendered: RenderedUnder,
+) => {
+  const page = forgejoPage(rendered.repo, {
+    repoId: rendered.repoId,
+    number: issue.number,
+    url: issue.url,
+  })
+  return linkOf(page) === null
+    ? (href: string) => linksIntoRepo(href, rendered.repo, issue)
+    : undefined
 }
 
 /** The notice that closes a preview the page does not list. */
