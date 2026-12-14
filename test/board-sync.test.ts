@@ -927,12 +927,17 @@ describe("a confirmed card move or new issue", () => {
       closeInto6(queryClient, 199, [])
       const first = placing(queryClient, one, 6)
       if (saved) {
-        storePlan(queryClient, "acme", {
-          key: "acme/api#1",
-          repoId: testRepoId("api"),
-          number: 1,
-          plan: { rank: "a1", sprint: 6, points: null, epic: null, listChanges: 1, revision: 1 },
-        })
+        storePlan(
+          queryClient,
+          "acme",
+          {
+            key: "acme/api#1",
+            repoId: testRepoId("api"),
+            number: 1,
+            plan: { rank: "a1", sprint: 6, points: null, epic: null, listChanges: 1, revision: 1 },
+          },
+          first.placement,
+        )
       }
 
       const shown = project(orgReads(queryClient, "acme"), {
@@ -978,12 +983,17 @@ describe("a confirmed card move or new issue", () => {
       )
       const out = placing(queryClient, one, null, [{ sprint: 6, listChanges: 2 }])
       if (saved) {
-        storePlan(queryClient, "acme", {
-          key: "acme/api#1",
-          repoId: testRepoId("api"),
-          number: 1,
-          plan: { ...one.plan, sprint: null, listChanges: 3, revision: 3 },
-        })
+        storePlan(
+          queryClient,
+          "acme",
+          {
+            key: "acme/api#1",
+            repoId: testRepoId("api"),
+            number: 1,
+            plan: { ...one.plan, sprint: null, listChanges: 3, revision: 3 },
+          },
+          out.placement,
+        )
       }
 
       const shown = project(orgReads(queryClient, "acme"), {
@@ -994,6 +1004,93 @@ describe("a confirmed card move or new issue", () => {
       expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#2"])
     },
   )
+
+  it.each([
+    { case: "on its way", saved: false },
+    { case: "saved", saved: true },
+  ])(
+    "counts in its rollover an issue the member placed there through another sprint, the last placement $case",
+    ({ saved }) => {
+      // Round 169: a close of Sprint 5 into empty Sprint 6 rolls its 199 issues over without naming
+      // them. The member places api#1, which has no plan, into Sprint 7, saved, and then into Sprint
+      // 6, and places api#2 into Sprint 6: api#1 changed lists only by the member's placements, so
+      // it is none of them, it fills Sprint 6, and the server refuses api#2 (400 sprint_full).
+      const queryClient = new QueryClient()
+      keepNewestPlans(queryClient)
+      const [one, two] = [issue(1, null), issue(2, null)]
+      queryClient.setQueryData(
+        planQueryKey("acme", "default"),
+        {
+          ...planOf([one, two]),
+          sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+          unlisted: { 5: 199, 6: 0, 7: 0 },
+        },
+        { updatedAt: 1 },
+      )
+
+      closeInto6(queryClient, 199, [])
+      const answer = (sprint: number, listChanges: number, revision: number) => ({
+        key: "acme/api#1",
+        repoId: testRepoId("api"),
+        number: 1,
+        plan: { rank: "a1", sprint, points: null, epic: null, listChanges, revision },
+      })
+      storePlan(queryClient, "acme", answer(7, 1, 1), placing(queryClient, one, 7).placement)
+      const into6 = placing(queryClient, { ...one, plan: answer(7, 1, 1).plan }, 6, [
+        { sprint: 7, listChanges: 1 },
+      ])
+      if (saved) storePlan(queryClient, "acme", answer(6, 2, 2), into6.placement)
+
+      const shown = project(orgReads(queryClient, "acme"), {
+        ...NO_WRITES,
+        pending: saved ? [placing(queryClient, two, 6)] : [into6, placing(queryClient, two, 6)],
+      }).plans.get("default")
+      const lists = planLists(shown as Plan)
+      expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+      expect(knownFull(lists, 6)).toBe(true)
+    },
+  )
+
+  it("counts in its rollover once an issue it moved unnamed from before list changes were counted", () => {
+    // Round 169: the plan lists api#1 in Sprint 5 with no list change, as the migration that
+    // counts them left a plan already in a sprint, and Sprint 5 holds 198 issues more. A close of
+    // Sprint 5 into empty Sprint 6 rolls all 199 over without naming them, and a newer read of
+    // another board shows api#1 in Sprint 6 with one change, so it may be one of them. The member
+    // places api#2, which has no plan, into Sprint 6, which holds 199 issues, and the server takes it.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const one = { ...issue(1, null), plan: { ...inSprint(1), listChanges: 0 } }
+    const two = issue(2, null)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 198, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 199, [])
+    queryClient.setQueryData(
+      boardQueryKey("acme", "other"),
+      {
+        ...boardOf([
+          { ...one, plan: { ...one.plan, sprint: 6, listChanges: 1, revision: 2 } },
+          two,
+        ]),
+        board: { ...SAVED, id: "other" },
+      },
+      { updatedAt: 2 },
+    )
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
 
   it("counts in its rollover once an issue one of two closes moved unnamed", () => {
     // Round 167: Sprint 6 holds 197 issues the plan leaves out, and the plan lists api#7 in Sprint 5.

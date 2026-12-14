@@ -370,12 +370,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   saved close keeps so each issue the close names in its rollover that the plan names nowhere, one
   of a repository its read failed to list with the closed sprint, one that came since with none
   (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
-  keeping, of each close apart, how many, the issues it named, and how many list changes each issue
-  has at least once the close moved it, by the plans the page knew before (`CachedPlan.rolledUnnamed`,
-  `RolledUnnamed.least`). An issue the close did not name whose plan now has that many may be one of
-  them when the views count it in the rollover one by one, and so may one elsewhere with one more,
-  so the views count the sprint as many fewer as the closes' counts can hold of them, only at least
-  (`withUnnamedMoved`, `assigned`). The
+  keeping, of each close apart, how many, the issues none of them (those it named and the new
+  issues the member made since), and how many list changes each issue has at least once the close
+  moved it, by the plans the page knew before, raised by one for each change a saved write of the
+  member's made since, which also says which took it out of the rollover
+  (`CachedPlan.rolledUnnamed`, `RolledUnnamed.least`, `movedByMember`: `storePlan` of a placement,
+  `storeSprintEnded`). An issue whose plan before the writes on their way has that many changes may
+  be one of them when the views count it in the rollover one by one, and so may one elsewhere with
+  one more, or that many when the member's own write took it out, so the views count the sprint as
+  many fewer as the closes' counts can hold of them, only at least (`withUnnamedMoved`, `assigned`).
+  The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates. No store lowers a

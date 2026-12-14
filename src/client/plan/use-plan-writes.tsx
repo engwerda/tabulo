@@ -146,7 +146,7 @@ export const usePlanWrites = (
     ),
     onSuccess: (result, { shown, placement }) => {
       // Every plan and board of the organization shares the one order.
-      storePlan(queryClient, org, result)
+      storePlan(queryClient, org, result, placement)
       if (shown.plan !== null) return
       toast({
         tone: "success",

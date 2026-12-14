@@ -59,9 +59,11 @@ import { replacedReadsOf, sentAbout } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
+  editRolled,
   everyPlanQueryKey,
   historyQueryKey,
   listsCard,
+  movedByMember,
   openEpicsRead,
   placedPlan,
   placeMutationKey,
@@ -1053,7 +1055,14 @@ export const storeBoardCard = (
     const kept = keepingLaterPlan(plan.items)
     const stored = ours ? withBoardCard(listed, kept) : listed
     const taken = withTakenOff(stored, plan.items, newestOf(kept, known))
-    return withUnnamed(taken, card, before, card.plan)
+    const counted = withUnnamed(taken, card, before, card.plan)
+    // A new issue the member made is none of the issues a close rolled over before.
+    return "planSaved" in answer
+      ? editRolled(counted, (rolled) => ({
+          ...rolled,
+          noneOf: [...rolled.noneOf, identityOf(card)],
+        }))
+      : counted
   })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
@@ -1125,10 +1134,25 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
 /**
  * Shows the plan the server stored for a placement or an estimate on every cached plan and board of
  * the organization whose card of the key is the same issue (`sameIssue`). A plan whose read counted
- * the issue without naming it keeps the sprint it counted it in (`withUnnamed`).
+ * the issue without naming it keeps the sprint it counted it in (`withUnnamed`). A placement
+ * (`placement`) into another list than the page knew the issue in is a list change of the member's
+ * own, which no close the plan keeps unnamed issues of made (`movedByMember`).
  */
-export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
+export const storePlan = (
+  queryClient: QueryClient,
+  org: string,
+  result: PlanResult,
+  placement?: { readonly toSprint: number | null },
+) => {
   const before = knownPlans(queryClient, org).get(identityOf(result)) ?? null
+  const from = before?.sprint ?? null
+  const moved =
+    placement === undefined || placement.toSprint === from
+      ? (plan: CachedPlan) => plan
+      : (plan: CachedPlan) =>
+          editRolled(plan, (rolled) =>
+            movedByMember(rolled, identityOf(result), from, placement.toSprint),
+          )
   learnPlans(queryClient, org, [result])
   learnAnsweredNames(queryClient, org, result, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
@@ -1139,7 +1163,9 @@ export const storePlan = (queryClient: QueryClient, org: string, result: PlanRes
         card.key === result.key && (!sameIssue(card, result) || laterPlan(card.plan, result.plan)),
     )
   editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    withUnnamed(keeps(plan.items) ? plan : placedPlan(plan, result), result, before, result.plan),
+    moved(
+      withUnnamed(keeps(plan.items) ? plan : placedPlan(plan, result), result, before, result.plan),
+    ),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
     keeps(board.cards) ? board : withCardPlan(board, result.key, result.plan),
@@ -1284,7 +1310,15 @@ export const storeSprintEnded = (
     const counts = before && rollover !== null && rest[rollover] !== undefined
     const unlisted =
       counts && rollover !== null ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed } : rest
-    const kept = (plan.rolledUnnamed ?? []).filter((each) => each.sprint !== sprint)
+    // An earlier close's issues the member's write moves change lists once more.
+    const kept = (plan.rolledUnnamed ?? [])
+      .filter((each) => each.sprint !== sprint)
+      .map((rolled) =>
+        answered.reduce(
+          (each, issue) => movedByMember(each, identityOf(issue), sprint, issue.plan.sprint),
+          rolled,
+        ),
+      )
     const least = () =>
       Object.fromEntries(
         [
@@ -1296,7 +1330,7 @@ export const storeSprintEnded = (
           ]),
         ].flatMap(([id, known]) => {
           const changes = known === null ? 2 : known.listChanges + (known.sprint === sprint ? 1 : 2)
-          return changes > 2 ? [[id, changes] as const] : []
+          return changes === 1 ? [] : [[id, changes] as const]
         }),
       )
     const rolledUnnamed =
@@ -1306,8 +1340,9 @@ export const storeSprintEnded = (
             {
               sprint: rollover,
               count: unnamed,
-              named: answered.map((each) => identityOf(each)),
+              noneOf: answered.map((each) => identityOf(each)),
               least: least(),
+              left: [],
             },
           ]
         : kept

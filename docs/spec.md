@@ -1297,9 +1297,10 @@ close is saved, an issue it rolled over counts in the sprint it rolled over to, 
 names the issue or not, also one of a repository whose read on the plan failed and one made since
 the plan's read, and once: once the page counts an issue in that sprint by itself, or knows one
 elsewhere, that the answer does not name and that changed lists often enough since the page last
-knew it before the close to be one it rolled over without naming it, and for one elsewhere to have
-left again, the page counts that sprint only at least until the plan reads itself again. An issue
-that changed lists too few times for that, as one the member placed there from New, counts in full. A new sprint shows at once, marked Saving, and takes no issues until
+knew it before the close, besides the member's own changes, to be one it rolled over without naming
+it, and for one elsewhere to have left again, the page counts that sprint only at least until the
+plan reads itself again. An issue that changed lists too few times for that, as one the member
+placed there from New, or a new issue the member made, counts in full. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the

@@ -153,18 +153,43 @@ export type UnnamedIssue = {
 
 /**
  * The issues a saved close rolled into `sprint` without naming them, which a plan read before it
- * counts among those it leaves out (`unlisted`): how many (`count`); the issues the close named, by
- * identity (`named`, `identityOf`), which are none of them; and how many list changes an issue has
- * at least once the close moved it (`least`, by identity, 2 for any other), by the plan the page
- * knew of it before: one more than then for one in the closed sprint, which the close moved, else
- * two more, one into that sprint and one out, since no other statement moves an issue there.
+ * counts among those it leaves out (`unlisted`): how many (`count`); the issues none of them, by
+ * identity (`noneOf`, `identityOf`): those the close named and those the member made since; and how
+ * many list changes an issue has at least once the close moved it, by the plan the page knew of it
+ * before (`least`, by identity, 1 for any other, since a plan of a sprint from before list changes
+ * were counted starts at none): one more than then for one in the closed sprint, two more for one
+ * elsewhere, into that sprint and out, and two for one without a plan. Each list change a write of
+ * the member's made since adds one, and `left` names the issues one of them moved out of `sprint`.
  */
 export type RolledUnnamed = {
   readonly sprint: number
   readonly count: number
-  readonly named: ReadonlyArray<string>
+  readonly noneOf: ReadonlyArray<string>
   readonly least: Readonly<Record<string, number>>
+  readonly left: ReadonlyArray<string>
 }
+
+/**
+ * `rolled` once a write of the member's moved the issue `id` from the sprint `from` to `to` since
+ * its close: it has one list change more, and it left the close's rollover when `from` is that.
+ */
+export const movedByMember = (
+  rolled: RolledUnnamed,
+  id: string,
+  from: number | null,
+  to: number | null,
+): RolledUnnamed => ({
+  ...rolled,
+  least: { ...rolled.least, [id]: (rolled.least[id] ?? 1) + 1 },
+  left: from === rolled.sprint && to !== rolled.sprint ? [...rolled.left, id] : rolled.left,
+})
+
+/** `plan` with each record of a saved close's issues rolled over unnamed as `edit` leaves it. */
+export const editRolled = (
+  plan: CachedPlan,
+  edit: (rolled: RolledUnnamed) => RolledUnnamed,
+): CachedPlan =>
+  plan.rolledUnnamed === undefined ? plan : { ...plan, rolledUnnamed: plan.rolledUnnamed.map(edit) }
 
 /**
  * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), the issues that

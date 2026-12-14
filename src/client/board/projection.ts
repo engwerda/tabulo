@@ -2090,13 +2090,14 @@ const assigned = (
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  *
  * A close saved since the read rolled issues into a sprint without naming them, which the read's
- * count of it holds (`CachedPlan.rolledUnnamed`). An issue the close did not name, whose plan now
- * (`planOf`) has at least the list changes being one of them needs (`RolledUnnamed.least`), may be
- * one, when the view counts it in that sprint one by one (an item, one the read lists that the view
- * does not, or one whose count moved there); so may one elsewhere now with one change more, which
- * left it, unless its count moved out already. Each close's issues are at most its count, so the
- * sprint counts as many fewer as the closes' counts can hold of them (`assigned`), and only at
- * least (`ShownPlan.undercounted`).
+ * count of it holds (`CachedPlan.rolledUnnamed`). An issue no record rules out (`noneOf`), whose
+ * plan before the writes on their way (`before`) has at least the list changes being one of them
+ * needs (`RolledUnnamed.least`, which counts the member's saved changes), may be one, when the view
+ * counts it in that sprint one by one (an item, one the read lists that the view does not, or one
+ * whose count moved there); so may one elsewhere now, with one change more unless the member's own
+ * took it out, a write on its way or a saved one (`left`), and unless its count moved out already.
+ * Each close's issues are at most its count, so the sprint counts as many fewer as the closes'
+ * counts can hold of them (`assigned`), and only at least (`ShownPlan.undercounted`).
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2178,16 +2179,17 @@ const withUnnamedMoved = (
   }
   for (const [sprint, closes] of rolledInto) {
     if (!Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
-    const named = closes.map((close) => new Set(close.named))
+    const noneOf = closes.map((close) => new Set(close.noneOf))
     /**
-     * The closes `issue` may be one of the issues of: one that did not name it, since which it
-     * changed lists at least as often as being one needs, and `more` times after.
+     * The closes `issue` may be one of the issues of: one that `noneOf` does not rule it out of,
+     * since which it changed lists at least as often as being one needs, and `more` times after,
+     * as the page knows its plan before the writes on their way, which are the member's changes.
      */
-    const closesOf = (issue: IssueIdentity, more: number) => {
+    const closesOf = (issue: IssueIdentity, more: (close: RolledUnnamed) => number) => {
       const id = identityOf(issue)
-      const changes = planOf(issue)?.listChanges ?? 0
+      const changes = before(issue)?.listChanges ?? 0
       return closes.flatMap((close, at) =>
-        !named[at]?.has(id) && changes >= (close.least[id] ?? 2) + more ? [at] : [],
+        !noneOf[at]?.has(id) && changes >= (close.least[id] ?? 1) + more(close) ? [at] : [],
       )
     }
     const mayBe = new Map<string, ReadonlyArray<number>>()
@@ -2199,7 +2201,7 @@ const withUnnamedMoved = (
       ...shifted.flatMap(([issue, , now]) => (now === sprint ? [issue] : [])),
     ]
     for (const issue of oneByOne) {
-      const of = closesOf(issue, 0)
+      const of = closesOf(issue, () => 0)
       if (of.length > 0) mayBe.set(identityOf(issue), of)
     }
     // One out of the sprint whose count moved out of it already counts no more there.
@@ -2210,7 +2212,9 @@ const withUnnamedMoved = (
       const id = identityOf(issue)
       const plan = planOf(issue)
       if (plan == null || plan.sprint === sprint || mayBe.has(id) || leftAlready.has(id)) continue
-      const of = closesOf(issue, 1)
+      // One more change took it out, unless the member's own did, which its count holds.
+      const movedOut = before(issue)?.sprint === sprint
+      const of = closesOf(issue, (close) => (movedOut || close.left.includes(id) ? 0 : 1))
       if (of.length > 0) mayBe.set(id, of)
     }
     const off = assigned(
