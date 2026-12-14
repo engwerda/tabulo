@@ -154,11 +154,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/shared/card-order.ts` owns the order rules server and client share.
   `compareCardOrder` sorts a board column and a plan's lists. `rankBetween` and `rankSuffix` build
   a rank. `optimisticRank` ranks a drop on the client as `placementRank` ranks it on the server.
-- `sprintWindowStart` in `src/worker/board.ts` alone decides how far back a plan lists its sprints'
-  closed issues: the earlier of the Done window's start and the active sprint's first day, at most
-  90 days back (`loadPlan`, `readNeighbour`, a sprint's end in `plannedEnd`). The board's,
-  `boardWindowStart` (`readBoardCards`), reads the Done window whole, and the sprint's first day at
-  most 90 days back. A plan read names its window (`closedSince`), and a board read the Done window,
+- `planWindowStart` in `src/shared/closed-window.ts` alone decides how far back a plan lists its
+  sprints' closed issues, by a clock of the Done window's start and the 90-day limit
+  (`WindowClock`) and the active sprint: the earlier of the Done window's start and the sprint's
+  first day, at most 90 days back. The server applies it by its clock (`sprintWindowStart` in
+  `src/worker/board.ts`: `loadPlan`, `readNeighbour`, a sprint's end in `plannedEnd`), the client
+  by a board read's (`withPlanWindow`, `planSinceIf`). The board's, `boardListingStart`
+  (`boardWindowStart`, `readBoardCards`; `boardWindowAt` on the client), reads the Done window
+  whole, and the sprint's first day at most 90 days back. Each window only shrinks as time passes
+  until the board's active sprint changes. A plan read names its window (`closedSince`), and a board read the Done window,
   its active sprint, and since when Done shows that sprint's issues (`sprintSince`, from
   `sprintListedSince`); `listedSince` and `inBoardWindow` in `src/shared/closed-window.ts` decide by
   them whether a read lists a closed issue, on the server and the client (`listsCard`, `showsCard`),
@@ -310,17 +314,25 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and its rank as `rankedBy` has it), `movesNone`: the writes it leaves out as not sent
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
     them leave it, or that clear their field (`fieldMovesNone`), and `listedIn`: the lists each
-    write that shows had its issue in, just before and after it, on each board whose settings read
-    its repository (`listedOn`, of the issue `writtenShown` finds under the write's key or by its
-    identity): its column, and of a closed issue no backlog, Done only as the board's window shows
-    it (`inBoardWindow`), and its sprint only from the board's plan's `closedSince` on
-    (`listedSince`), each also where the page cannot tell that window: no read of the board or
-    plan, a read short of the first day of the board's active sprint as the projection has it
-    (`coversSprint`, `planCoversSprint`), or a board whose active sprint the page cannot tell
-    (`sprintUnknown`): with a start or change of one of its sprints on its way, or one whose answer
-    was lost since every read of the board and its plan was sent (`OrgQueue.lostStarts`). The
-    board's active sprint, which every view of the board shows, is the one of the later read of the
-    board and its plan (`withSprintOf`), as the writes on their way change it.
+    write that shows may have had its issue in, just before and after it, when a later write comes,
+    on each board whose settings read its repository (`listedOn`, of the issue `writtenShown` finds
+    under the write's key or by its identity): its column, and each sprint or backlog it may be in
+    (`mayBeIn`), and of a closed issue no backlog, Done only as a window the board may then have
+    shows it (`doneMayShow`, `boardWindowAt`), and a sprint only from the earliest its plan's
+    window may then start on (`planSinceIf`), always without a read of the board or plan. The
+    windows it may have are each board's `BoardWindows` (`boardWindows`): the clock of its newest
+    read and its plan's read's window, which only shrink, and every sprint that may then be active,
+    the newest read's and each a start or change of the member's on its way, or whose answer was
+    lost, makes active or moves. A deletion or close whose answer was lost may also have sent its
+    sprint's issues to the backlog or its rollover (`lostEndings`, `endingLists`). A lost write
+    (`OrgQueue.lostSprints`) counts until a read of its board's plan lists its sprint at a later
+    version (`mayStillApply`), since the server applies a sprint write only at the version it names
+    and a read sent after it may still come before it. The board's active sprint, which every view
+    of the board shows, is the one of the later read of the board and its plan (`withSprintOf`), as
+    the writes on their way change it, and the plan lists its sprints' closed issues by the window
+    that sprint gives by the board read's clock, when that starts later than its read's
+    (`withPlanWindow`, `listByWindow` after each sprint write on its way), counting those it then
+    leaves out (`withUnlistedOff`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write plans the issue whatever key shows it, or none, and later writes
     rank around and keep that plan (`projectedRank`, `projectField`). It starts from every
@@ -428,8 +440,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   one at a time, in order. `orgQueue` reads from the mutation cache the settings saves and sprint
   writes on their way, and each `OrgWrite` and sprint deletion and close, kept with how it ended
   until no write of the organization is pending (`KEPT_WRITES`), however long a write waits;
-  `syncBoardsWithWrites` then lets them go. A start or change of a sprint whose answer was lost is
-  kept for the session instead, by its board, with when it ended (`keepLostStart`, `lostStarts`).
+  `syncBoardsWithWrites` then lets them go. A start, change, deletion, or close of a sprint whose
+  answer was lost is kept for the session instead (`keepLostSprint`, `lostSprints`).
   Undo and its Retry start only once no write is pending (`undoWhenSaved`). After a move, plan, or
   sprint write that may have been saved (`failedRequestAs`, `readAgainUnlessNotSaved`), a move
   Forgejo applied in part among them, an epic rename or deletion (`changesChips`), or a saved

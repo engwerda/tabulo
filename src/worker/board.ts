@@ -22,7 +22,13 @@ import type {
 } from "../shared/api.ts"
 import { MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
-import { dayStart, inBoardWindow, listedSince, sprintListedSince } from "../shared/closed-window.ts"
+import {
+  boardListingStart,
+  inBoardWindow,
+  listedSince,
+  planWindowStart,
+  sprintListedSince,
+} from "../shared/closed-window.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -198,34 +204,24 @@ const oldestForSprint = Effect.map(
   (now) => now - MAX_SPRINT_WINDOW_DAYS * DAY_MS,
 )
 
-/**
- * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
- * milliseconds, given the board's active sprint: the earlier of the Done window's start and the
- * active sprint's first day (UTC), so the sprint's finished work stays in it, though never more
- * than 90 days back, so neither a sprint with a wrong year nor a long Done window lists a year of
- * closed issues.
- */
-export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
-  Effect.gen(function* () {
-    const done = yield* doneWindowStart
-    const oldest = yield* oldestForSprint
-    const earliest = active === undefined ? done : Math.min(done, dayStart(active.startsOn))
-    return Math.max(earliest, oldest)
-  })
+/** The starts of the windows of closed issues by the clock now (`WindowClock`). */
+const windowClock = Effect.gen(function* () {
+  return { doneSince: yield* doneWindowStart, sprintLimit: yield* oldestForSprint }
+})
 
 /**
- * Since when a board lists closed issues, in epoch milliseconds, given its active sprint: the
- * earlier of the Done window's start, which it reads whole however long `BOARD_DONE_DAYS` makes
- * it, and the active sprint's first day (UTC), so the sprint's finished work stays in Done. The
- * sprint's first day reaches back at most 90 days, as it does for the plan (`sprintWindowStart`),
- * so a sprint with a wrong year does not list a year of closed issues.
+ * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
+ * milliseconds, given the board's active sprint (`planWindowStart`).
+ */
+export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
+  Effect.map(windowClock, (clock) => planWindowStart(clock, active))
+
+/**
+ * Since when a board lists closed issues, in epoch milliseconds, given its active sprint
+ * (`boardListingStart`).
  */
 export const boardWindowStart = (active: { readonly startsOn: string } | undefined) =>
-  Effect.gen(function* () {
-    const done = yield* doneWindowStart
-    if (active === undefined) return done
-    return Math.min(done, Math.max(dayStart(active.startsOn), yield* oldestForSprint))
-  })
+  Effect.map(windowClock, (clock) => boardListingStart(clock, active))
 
 /** Whether a board shows the issue: open, or closed since `windowStart` (`listedSince`). */
 export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>

@@ -12,6 +12,7 @@ import {
   NeighbourNotSaved,
   NOTHING_AHEAD,
   notSavedBeside,
+  type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
   placedAgain,
@@ -3083,11 +3084,14 @@ describe("sprints on the Plan page", () => {
   })
 
   it("shows an issue the active sprint closed before the board's Done window only on the plan", () => {
-    // The plan lists closed sprint issues back to the active sprint's first day, the board only
-    // those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+    // The plan lists closed sprint issues back to the active sprint's first day, and a board read
+    // whose listing of them did not reach back that far, as when the sprint started while it read,
+    // only those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+    const active = sprint(1, { state: "active", startsOn: "2026-10-18" })
     const early = { ...closed(7, planned("a0", { sprint: 1 })), closedAt: "2026-10-20T09:00:00Z" }
     const read: Plan = {
       ...sprinted,
+      sprints: sprinted.sprints.map((each) => (each.id === 1 ? active : each)),
       items: sprinted.items.map((each) => (each.number === 7 ? early : each)),
       closedSince: "2026-10-18T00:00:00.000Z",
     }
@@ -3101,8 +3105,8 @@ describe("sprints on the Plan page", () => {
       failedRepos: [],
       readRepos: read.readRepos,
       closedSince: "2026-10-24T09:00:00.000Z",
-      sprint: null,
-      sprintSince: null,
+      sprint: active,
+      sprintSince: "2026-10-24T09:00:00.000Z",
       sprintLimit: "2026-08-09T09:00:00.000Z",
     }
 
@@ -3121,6 +3125,60 @@ describe("sprints on the Plan page", () => {
       7, 1,
     ])
     expect(views.boards.get("default")?.cards.map((each) => each.number)).not.toContain(7)
+  })
+
+  it("takes an issue closed before the Done window out of a planned sprint while a close of the active one is on its way, and counts it", () => {
+    // The server lists a planned sprint's closed issues back to the active sprint's first day only
+    // while that sprint is active, so once it closes, #8, closed before the Done window, leaves.
+    const active = sprint(1, { state: "active", startsOn: "2026-10-18" })
+    const early = { ...closed(8, planned("a5", { sprint: 2 })), closedAt: "2026-10-20T09:00:00Z" }
+    const read: Plan = {
+      ...sprinted,
+      sprints: sprinted.sprints.map((each) => (each.id === 1 ? active : each)),
+      items: [...sprinted.items, early],
+      closedSince: "2026-10-18T00:00:00.000Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: read.board,
+      viewerCanArrange: true,
+      columns: read.columns,
+      allColumns: read.columns,
+      cards: read.items.filter((each) => each.number !== 8 && each.number !== 4),
+      failedRepos: [],
+      readRepos: read.readRepos,
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: active,
+      sprintSince: "2026-10-18T00:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 1,
+      version: 1,
+      rollover: null,
+    }
+    const planWith = (changing: OrgQueue["changing"]) =>
+      project(
+        {
+          boards: new Map([["default", { data: board, readAt: 2 }]]),
+          plans: new Map([["default", { data: read, readAt: 1 }]]),
+          saved: new Map(),
+          known: new Map(),
+          owners: NO_NAME_CLAIMS,
+        },
+        { ...NO_WRITES, changing },
+      ).plans.get("default") as Plan
+
+    const before = planWith([])
+    const closing = planWith([{ _tag: "Sprint", write: close, after: 0 }])
+
+    expect(numbers(before.items)).toContain(8)
+    expect(before.unlisted).toEqual({ 1: 2, 2: 0 })
+    expect(numbers(closing.items)).not.toContain(8)
+    expect(closing.unlisted).toEqual({ 2: 1 })
   })
 
   it("returns a deleted sprint's issues to the backlog at their ranks and drops its closed ones", () => {

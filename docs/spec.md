@@ -476,13 +476,16 @@ the board.
     closed within the Done window or, of its active sprint, since that sprint's first day, and a
     sprint also those closed since the plan's window starts, as the server finds an end of each, so
     a closed issue in no sprint is in no list of the plan, and one only another board's sprint
-    keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever the
-    page cannot tell the window: it holds no read of the board or of its plan, the read does not
-    reach back to the first day of the board's active sprint as the page has it (**Sprint**), as
-    after a start the server answered or the board's other read showed, or the page cannot tell
-    that sprint: a start or change of a sprint of the board is on its way, which may widen the
-    window before the write to the end comes, or one's answer was lost, and the page has sent no
-    read of the board or its plan since. Ranks are shared by every list, so a placement or an estimate of an issue
+    keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever a
+    window the server may have when the write to the end comes shows it, and always when the page
+    holds no read of the board or of its plan: by the clock of the board's newest read and its
+    plan's read's window, since a window only shrinks as time passes, whichever sprint may then be
+    the board's active one, the one the page has active (**Sprint**) or one that a start or change
+    of the member's on its way, or whose answer was lost, makes active or moves. An issue of a
+    sprint that a deletion or close of the member's whose answer was lost ended is also in each
+    list that ending sends it to. Such a write may reach the server after any read sent since, so
+    it counts until a read of the board's plan lists its sprint at a later version, since the
+    server applies a sprint write only at the version it names. Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
@@ -623,7 +626,11 @@ the board.
   first day takes out those closed before both. The board's active sprint is the one the later of
   its own read and its plan's names, as the member's writes on their way change it, so a sprint
   that a read of the Plan page shows started or ended since the board's read shows so on the board
-  too. Without an active sprint, the board shows every issue, offers no switch, and says nothing of
+  too. The plan lists its sprints' closed issues no further back than that sprint lets the server
+  list them by the clock of the board's read (**Plan**), so a close or deletion on its way, or a
+  newer read of the board without the sprint active, takes out of the plan's sprints those closed
+  before the Done window, and the plan counts them among the issues it leaves out. Without an
+  active sprint, the board shows every issue, offers no switch, and says nothing of
   sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,

@@ -1468,7 +1468,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     intercept?: FakeForgejoFixtures["intercept"],
     hooks?: TurnHooks,
   ) => {
-    const { client, ok, seed, forgejo, boardOver, clock } = await session(
+    const { client, ok, seed, forgejo, boardOver, clock, call, cookie } = await session(
       [
         repo(
           "api",
@@ -1523,7 +1523,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     clock.advance(2 * 24 * 60 * 60 * 1000)
     expect(column(await client.readBoard(other), "done")).toEqual(["api#2", "api#3", "api#4"])
     expect(sprintItems(await client.readPlan(other), sprint.id)).toEqual(["api#7"])
-    return { client, ok, other, sprint: sprint.id, version: sprint.version }
+    /** Sends `body` to `path` as someone, and answers the worker's response, whatever its status. */
+    const post = (path: string, body: unknown) => postJson(call, cookie, path, body)
+    return { client, ok, post, other, sprint: sprint.id, version: sprint.version }
   }
 
   /**
@@ -1682,12 +1684,47 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   it.each(["Done", "the sprint"] as const)(
-    "is sent beside an issue at the bottom of %s once a reorder failed, after a start whose request failed unsaved, once a read of the board since shows it",
+    "is not sent beside an issue at the bottom of %s once a reorder failed, after a start a gateway answered 502, though a read of the board since shows no sprint, since the start may reach the server after it",
     async (list) => {
       const read = await unconfirmedStart("failAtGateway", true)
-      const { client, other } = read
-      // The start never reached the server, and the page reads the other board once more.
+      const { client, ok, other, sprint, version } = read
+      // The page reads the other board once more, before the start reaches the server, which then
+      // starts the sprint at the version the start named.
       expect((await client.readBoard(other)).sprint).toBeNull()
+      await ok("/api/sprints/start", { org: "acme", sprint, version })
+      const reorder = client.move("default", toTop("acme/api#1", "done"))
+      const { toEnd, shown, saved } = dropAtBottom(list, read)
+      expect(shown).toEqual(SHOWN[list])
+
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+      })
+      expect(await saved()).toEqual(SAVED[list])
+    },
+  )
+
+  it.each(["Done", "the sprint"] as const)(
+    "is sent beside an issue at the bottom of %s once a reorder failed, after a start a gateway answered 502, once a read of the plan shows the sprint at a later version, at which the start never applies",
+    async (list) => {
+      const read = await unconfirmedStart("failAtGateway", true)
+      const { client, ok, post, other, sprint, version } = read
+      // Someone renames the sprint, and the page reads the other board's plan once more, which shows
+      // it planned at the version after the one the start named.
+      await ok("/api/sprints/update", {
+        org: "acme",
+        sprint,
+        version,
+        name: "Renamed",
+        startsOn: "2026-09-28",
+        endsOn: FIELDS.endsOn,
+      })
+      expect(
+        (await client.readPlan(other)).sprints.find((each) => each.id === sprint),
+      ).toMatchObject({ state: "planned", version: version + 1 })
       client.move("default", toTop("acme/api#1", "done"))
       const { shown, saved } = dropAtBottom(list, read)
       expect(shown).toEqual(SHOWN[list])
@@ -1699,8 +1736,72 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(await client.step()).toMatchObject(fulfilled)
       expect(await client.step()).toMatchObject(fulfilled)
       expect(await saved()).toEqual(SHOWN[list])
+      // Should the start reach the server now, it starts nothing.
+      expect((await post("/api/sprints/start", { org: "acme", sprint, version })).status).toBe(409)
     },
   )
+
+  /**
+   * `readBeforeWindow`, then someone adds a sprint to the other board from 28 September and starts
+   * it, and the page reads the other board's plan, whose window then reaches back to that day, so
+   * the planned sprint lists api#1 too. Then someone closes the started sprint when `closed`, and
+   * the page reads the other board, whose Done window starts after api#1 closed.
+   */
+  const planReadBeforeClose = async (closed: boolean) => {
+    const read = await readBeforeWindow()
+    const { client, ok, other, sprint } = read
+    const started = await addSprint(
+      ok,
+      { name: "Sprint 0", startsOn: "2026-09-28", endsOn: "2026-11-30" },
+      other,
+    )
+    await ok("/api/sprints/start", { org: "acme", sprint: started.id, version: started.version })
+    expect(sprintItems(await client.readPlan(other), sprint)).toEqual(["api#7", "api#1"])
+    if (closed) {
+      await ok("/api/sprints/close", {
+        org: "acme",
+        sprint: started.id,
+        version: started.version + 1,
+        rollover: null,
+      })
+    }
+    expect((await client.readBoard(other)).sprint?.id ?? null).toBe(closed ? null : started.id)
+    return read
+  }
+
+  it("is sent beside an issue at the bottom of a sprint once a reorder failed of an issue only the plan's window from before a newer read of its board ended the active sprint has in it", async () => {
+    const read = await planReadBeforeClose(true)
+    const { client } = read
+    // Offline, on the default board as read two days ago, api#1 goes to the top of Done, and the
+    // placements on the other board's plan follow.
+    client.move("default", toTop("acme/api#1", "done"))
+    const { shown, saved } = dropAtBottom("the sprint", read)
+    expect(shown).toEqual(SHOWN["the sprint"])
+
+    // The board has no active sprint, so the server finds the sprint's bottom among its open issues
+    // and those closed within the Done window, which leaves out api#1, wherever the reorder left it.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await saved()).toEqual(SHOWN["the sprint"])
+  })
+
+  it("is not sent beside an issue at the bottom of a sprint once a reorder failed of an issue the plan's window has in it, while a newer read of its board shows the active sprint", async () => {
+    const read = await planReadBeforeClose(false)
+    const { client } = read
+    const reorder = client.move("default", toTop("acme/api#1", "done"))
+    const { toEnd, saved } = dropAtBottom("the sprint", read)
+
+    // The active sprint keeps the plan's window back to its first day, so the server finds the
+    // sprint's bottom at api#1, which the failed reorder left last.
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+    })
+    expect(await saved()).toEqual(SAVED["the sprint"])
+  })
 
   it.each([
     ["Done", "plan"],
@@ -1730,6 +1831,159 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reason: { neighbour: reorder, outcome: "failed", end: toEnd },
       })
       expect(await saved()).toEqual(SAVED[list])
+    },
+  )
+
+  /**
+   * The default board's active sprint holds the open api#1, ranked directly after api#2, which is in
+   * the list the sprint's `ending` sends it to: the backlog for a deletion, and for a close a planned
+   * sprint, its rollover. api#3 and api#4 are New. The page reads the board and its plan; then,
+   * offline, the sprint ends as `ending` says, and api#2 is estimated, which keeps the writes going
+   * once the ending's request ends as `how` says. The reads that follow at once fail, as when
+   * Forgejo does not answer.
+   */
+  const unconfirmedEnding = async (ending: "deletion" | "close", how: "lose" | "failAtGateway") => {
+    let [down, downNext] = [false, false]
+    const { client, ok, seed, call, cookie } = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4].map((n) => issue("api", n)),
+        ),
+      ],
+      () => (down ? Response.json({ message: "unavailable" }, { status: 503 }) : undefined),
+      {
+        answered: () => {
+          ;[down, downNext] = [downNext, false]
+        },
+      },
+    )
+    const sprint = await addSprint(ok)
+    const rollover = await addSprint(ok, {
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    const into = ending === "deletion" ? null : rollover.id
+    for (const [number, toSprint] of [
+      [1, sprint.id],
+      [2, into],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    await seed(API, 2, "a1")
+    await seed(API, 1, "a2")
+    await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.changeSprint(
+      "default",
+      sprint.id,
+      ending === "deletion" ? "SprintDelete" : { rollover: rollover.id },
+    )
+    client.estimate("default", "acme/api#2", 3)
+    downNext = true
+    expect(await client[how]()).toMatchObject({ status: "rejected" })
+    down = false
+    /** The list the ending sends api#1 to, as `plan` shows it. */
+    const listOf = (plan: ShownPlan | undefined) =>
+      into === null ? backlogOf(plan) : sprintItems(plan, into)
+    const request = { org: "acme", sprint: sprint.id, version: sprint.version + 1 }
+    return {
+      client,
+      ok,
+      request,
+      /** The ending's request, as the member made it, sent again; answers the worker's status. */
+      endAgain: async () =>
+        (
+          await postJson(
+            call,
+            cookie,
+            ending === "deletion" ? "/api/sprints/delete" : "/api/sprints/close",
+            ending === "deletion" ? request : { ...request, rollover: rollover.id },
+          )
+        ).status,
+      shownList: () => listOf(client.views().plans.get("default")),
+      savedList: async () => listOf(await client.fetchPlan("default")),
+      /**
+       * On the plan, api#3 goes to the bottom of that list, and api#4 between api#2 and it; answers
+       * the write to the end.
+       */
+      dropAtBottomOfInto: () => {
+        const toEnd = client.place("default", {
+          key: "acme/api#3",
+          toSprint: into,
+          target: BOTTOM_END,
+        })
+        client.place("default", {
+          key: "acme/api#4",
+          toSprint: into,
+          target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+        })
+        return toEnd
+      },
+    }
+  }
+
+  it.each(["deletion", "close"] as const)(
+    "is not sent beside an issue at the bottom of the list a sprint's %s whose answer was lost sent an issue to, once a reorder of that issue failed",
+    async (ending) => {
+      const { client, shownList, savedList, dropAtBottomOfInto } = await unconfirmedEnding(
+        ending,
+        "lose",
+      )
+      // The server ended the sprint, which sent api#1 after api#2; no read since says so. Offline,
+      // api#1 goes to the top of Todo on the board, and the placements follow on the plan.
+      const reorder = client.move("default", toTop("acme/api#1", "todo"))
+      const toEnd = dropAtBottomOfInto()
+      expect(shownList()).toEqual(["api#2", "api#4", "api#3"])
+
+      // api#1 is still last in that list on the server, so api#3 goes below it.
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+      })
+      expect(await savedList()).toEqual(["api#2", "api#1", "api#3"])
+    },
+  )
+
+  it.each(["deletion", "close"] as const)(
+    "is sent beside an issue at the bottom of a list once a reorder failed of an issue a sprint's %s a gateway answered 502 would send there, once a read of the plan shows the sprint at a later version",
+    async (ending) => {
+      const { client, ok, request, endAgain, shownList, savedList, dropAtBottomOfInto } =
+        await unconfirmedEnding(ending, "failAtGateway")
+      // Someone renames the sprint, and the page reads the plan again, which shows it at the version
+      // after the one the ending named.
+      await ok("/api/sprints/update", { ...request, ...FIELDS, name: "Renamed" })
+      expect(
+        (await client.readPlan("default")).sprints.find((each) => each.id === request.sprint),
+      ).toMatchObject({ version: request.version + 1 })
+      client.move("default", toTop("acme/api#1", "todo"))
+      dropAtBottomOfInto()
+      expect(shownList()).toEqual(["api#2", "api#4", "api#3"])
+
+      // api#1 is still in the sprint, so the server finds the bottom at api#2, wherever the reorder
+      // left api#1.
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await savedList()).toEqual(["api#2", "api#4", "api#3"])
+      // Should the ending reach the server now, it changes nothing.
+      expect(await endAgain()).toBe(409)
     },
   )
 

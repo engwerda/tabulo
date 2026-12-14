@@ -17,7 +17,14 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
-import { coversSprint, dayStart, inBoardWindow, listedSince } from "../../shared/closed-window.ts"
+import {
+  boardWindowAt,
+  dayStart,
+  inBoardWindow,
+  listedSince,
+  planWindowStart,
+  type WindowClock,
+} from "../../shared/closed-window.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -52,6 +59,8 @@ import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   type CreateWrite,
   endedAs,
+  endingLists,
+  endsSprint,
   type FieldWrite,
   isFieldWrite,
   listOn,
@@ -134,12 +143,12 @@ export type OrgViews = {
    */
   readonly movesNone: ReadonlySet<OrgWrite>
   /**
-   * The lists each write on its way that shows had its issue in just before or just after it, by
-   * `listOn`: its column and its plan's sprint or backlog on every board whose settings read its
-   * repository, whether or not a read of the board lists it, the backlog only while it is open, and
-   * Done and a sprint while it is open or closed within their window, or the page cannot tell that
-   * window (`listedOn`). A write that the views show nowhere, or whose issue they show nowhere, has
-   * none, as its issue may be in any list.
+   * The lists each write on its way that shows may have had its issue in just before or just after
+   * it when a later write comes, by `listOn`: its column and each sprint or backlog it may be in on
+   * every board whose settings read its repository, whether or not a read of the board lists it,
+   * the backlog only while it is open, and Done and a sprint while it is open or closed within any
+   * window the server may then have (`listedOn`). A write that the views show nowhere, or whose
+   * issue they show nowhere, has none, as its issue may be in any list.
    */
   readonly listedIn: ReadonlyMap<OrgWrite, ReadonlySet<string>>
   readonly owners: NameOwners
@@ -1031,13 +1040,13 @@ type Projecting = {
   /** The lists each write so far that shows had its issue in (`OrgViews.listedIn`). */
   readonly listedIn: Map<OrgWrite, ReadonlySet<string>>
   /**
-   * The boards, by id, whose active sprint the page cannot tell, and with it which closed issues
-   * Done and the plan's sprints hold: those with a start or change of one of their sprints on its
-   * way, made before or after the write at hand, which may move their active sprint or its first
-   * day before a later write comes, or whose answer was lost since every read of the board and its
-   * plan was sent (`OrgQueue.lostStarts`).
+   * Each board's windows of closed issues as the page can tell them when a later write comes, by
+   * id (`boardWindows`): whatever the member's sprint writes on their way, made before or after the
+   * write at hand, or whose answer was lost, do meanwhile.
    */
-  readonly sprintUnknown: ReadonlySet<string>
+  readonly windows: ReadonlyMap<string, BoardWindows>
+  /** The lists each sprint's issues may be in besides it (`lostEndings`). */
+  readonly leftFor: ReadonlyMap<number, ReadonlyArray<number | null>>
   /** The placements on their way so far that show, each saved in the list it shows its issue in. */
   readonly showing: Map<PlaceWrite, Ended>
   /**
@@ -1600,6 +1609,19 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
 }
 
 /**
+ * The plan of the board `id` with its window by its board's active sprint as the projection has it
+ * so far (`withPlanWindow`), as a write of a sprint may change it, and each issue so far where it
+ * then lists it (`withBoardCards`).
+ */
+const listByWindow = (projecting: Projecting, id: string) => {
+  const plan = projecting.lists.get(id)
+  if (plan === undefined) return
+  const active = shownActive(projecting.boards, plan, id)
+  const windowed = withPlanWindow(plan, projecting.windows.get(id), active)
+  if (windowed !== plan) projecting.lists.set(id, withBoardCards(windowed, projecting.cards))
+}
+
+/**
  * The issue `write` writes as the projection has it so far: under the key it names, or by its
  * identity under another (`writtenIssue`); undefined where none shows it, as before a new issue.
  */
@@ -1614,51 +1636,201 @@ const writtenShown = ({ cards }: Projecting, write: OrgWrite) => {
 }
 
 /**
- * The lists `card` is in as the projection has it so far, by `listOn`: its column and its plan's
- * sprint or backlog on every board whose settings read its repository, whether or not a read of
- * the board lists it, as the server finds an end among every issue of the board's repositories.
- * The backlog holds only open issues. Done holds a closed one that the board's window shows
- * (`inBoardWindow`), and a sprint one closed since its plan's window starts (`listedSince`,
- * `ShownPlan.closedSince`), as the server finds an end of either: a window only shrinks until a
- * later write comes. A closed issue may be in a list whose window the page cannot tell: of a board
- * or plan the views hold no read of, of one whose read does not reach back to the first day of the
- * board's active sprint as the projection has it (`coversSprint`, `planCoversSprint`), as after a
- * start the server answered or a read of the board's other view since showed (`withSprintOf`), and
- * of a board whose active sprint the page cannot tell (`sprintUnknown`).
+ * What the page can tell, of a board, of the windows of closed issues the server will find an end
+ * by when a later write comes, each no later than the server's, since the server's windows only
+ * shrink as time passes (`WindowClock`): the clock its board's read answered (`clock`), and its
+ * plan's read's window (`planSince`); and every sprint that may then be its active one
+ * (`actives`). Those are the one its newest read has active (`withSprintOf`), and each a start or
+ * change of the member's on its way or whose answer was lost makes active or moves, while it may
+ * still apply (`mayStillApply`): one that keeps no sprint active, as a close, only narrows them.
  */
-const listedOn = ({ settings, boards, lists, sprintUnknown }: Projecting, card: ShownCard) => {
+type BoardWindows = {
+  readonly clock: WindowClock | undefined
+  readonly planSince: number | undefined
+  readonly actives: ReadonlyArray<Sprint>
+}
+
+/** A board the page holds no read of, whose windows it cannot tell. */
+const UNREAD: BoardWindows = { clock: undefined, planSince: undefined, actives: [] }
+
+/**
+ * No later than the start of the window the server lists a board's sprints' closed issues by
+ * (`planWindowStart`), should `active` be the board's active sprint when a later write comes: by
+ * the clock of the board's read, and by its plan's read's window, which a sprint whose first day is
+ * earlier reaches back before.
+ */
+const planSinceIf = ({ clock, planSince }: BoardWindows, active: Sprint | null) =>
+  Math.max(
+    clock === undefined ? Number.NEGATIVE_INFINITY : planWindowStart(clock, active),
+    planSince === undefined || active === null
+      ? (planSince ?? Number.NEGATIVE_INFINITY)
+      : Math.min(planSince, dayStart(active.startsOn)),
+  )
+
+/**
+ * Whether Done may show `card`, a closed issue whose plan may have it in any of `sprints`, when a
+ * later write comes, whichever of `windows.actives` is then the board's active sprint, if any
+ * (`boardWindowAt`, `inBoardWindow`): always without a read of the board.
+ */
+const doneMayShow = (
+  { clock, actives }: BoardWindows,
+  card: ShownCard,
+  sprints: ReadonlyArray<number | null>,
+) =>
+  clock === undefined ||
+  [null, ...actives].some((active) => {
+    const window = boardWindowAt(clock, active)
+    return sprints.some((sprint) => inBoardWindow({ ...card, plan: { sprint } }, window))
+  })
+
+/**
+ * Whether `write`, a write of an existing sprint of the member's on its way or whose answer was
+ * lost, may still apply: the server applies it only while the sprint is at the version it names, so
+ * once a read of its board's plan lists the sprint at a later one, it applied before that read or
+ * never will, and the read shows which.
+ */
+const mayStillApply = (reads: OrgReads, write: Pick<SprintEnd, "board" | "sprint" | "version">) =>
+  !(
+    reads.plans
+      .get(write.board)
+      ?.data.sprints.some(
+        (sprint) => sprint.id === write.sprint && sprint.version > write.version,
+      ) ?? false
+  )
+
+/**
+ * Each board's windows (`BoardWindows`) by its reads, its active sprint as `boards`, its reads as
+ * they show, has it, and `writes`, the member's writes of sprints on their way or whose answer was
+ * lost: each sprint a start of them may make active, as the board's plan's read lists it, and each
+ * such sprint, or the active one, with the days a change of them gives it.
+ */
+const boardWindows = (
+  reads: OrgReads,
+  boards: ReadonlyMap<string, ShownBoard>,
+  writes: ReadonlyArray<SprintWrite>,
+) => {
+  const windows = new Map<string, BoardWindows>()
+  for (const id of new Set([...reads.boards.keys(), ...reads.plans.keys()])) {
+    const board = reads.boards.get(id)?.data
+    const plan = reads.plans.get(id)?.data
+    const newest =
+      board === undefined
+        ? (plan?.sprints.find((sprint) => sprint.state === "active") ?? null)
+        : (boards.get(id)?.sprint ?? null)
+    const moving = writes.flatMap((write) => {
+      if (write.board !== id || !movesWindow(write) || !mayStillApply(reads, write)) return []
+      const listed = plan?.sprints.find((sprint) => sprint.id === write.sprint)
+      return listed === undefined ? [] : [{ write, listed }]
+    })
+    const started = moving.flatMap(({ write, listed }) =>
+      write._tag === "SprintStart" ? [listed] : [],
+    )
+    const activeIds = new Set([newest?.id, ...started.map((sprint) => sprint.id)])
+    const changed = moving.flatMap(({ write, listed }) =>
+      write._tag === "SprintUpdate" && activeIds.has(listed.id)
+        ? [{ ...listed, ...write.fields }]
+        : [],
+    )
+    windows.set(id, {
+      clock: board && {
+        doneSince: Date.parse(board.closedSince),
+        sprintLimit: Date.parse(board.sprintLimit),
+      },
+      planSince: plan && Date.parse(plan.closedSince),
+      actives: [...(newest === null ? [] : [newest]), ...started, ...changed],
+    })
+  }
+  return windows
+}
+
+/**
+ * The lists the issues of each sprint may be in besides it, by sprint id: each a deletion or close
+ * of the member's whose answer was lost, and that may still apply, sends them to (`endingLists`),
+ * whatever list a read shows them in, since it may apply after the read.
+ */
+const lostEndings = (reads: OrgReads, lost: ReadonlyArray<SprintWrite>) => {
+  const leftFor = new Map<number, ReadonlyArray<number | null>>()
+  for (const write of lost) {
+    if (!endsSprint(write) || !mayStillApply(reads, write)) continue
+    leftFor.set(write.sprint, [...(leftFor.get(write.sprint) ?? []), ...endingLists(write)])
+  }
+  return leftFor
+}
+
+/**
+ * The sprints an issue whose plan has it in `sprint`, or null for none, may be in, by `leftFor`
+ * (`lostEndings`): `sprint`, and each list an ending of it sends its issues to, in turn.
+ */
+const mayBeIn = (
+  leftFor: ReadonlyMap<number, ReadonlyArray<number | null>>,
+  sprint: number | null,
+) => {
+  const lists = [sprint]
+  for (const at of lists) {
+    for (const to of at === null ? [] : (leftFor.get(at) ?? [])) {
+      if (!lists.includes(to)) lists.push(to)
+    }
+  }
+  return lists
+}
+
+/**
+ * The lists `card` may be in when a later write comes, as the projection has it so far, by
+ * `listOn`: its column and each sprint, or the backlog, it may be in (`mayBeIn`), on every board
+ * whose settings read its repository, whether or not a read of the board lists it, as the server
+ * finds an end among every issue of the board's repositories. The backlog holds only open issues.
+ * Done holds a closed one that a window it may then have shows (`doneMayShow`), and a sprint one
+ * closed since the earliest its plan's window may then start (`planSinceIf`), whichever sprint may
+ * then be active (`BoardWindows`), as the server finds an end of either.
+ */
+const listedOn = ({ settings, windows, leftFor }: Projecting, card: ShownCard) => {
   const repo = card.repo.toLowerCase()
-  const sprint = card.plan?.sprint ?? null
+  const sprints = mayBeIn(leftFor, card.plan?.sprint ?? null)
   return [...settings].flatMap(([id, { saved }]) => {
     if (!saved.repos.some((each) => each.toLowerCase() === repo)) return []
-    const [column, planned] = [listOn(id, { column: card.column }), listOn(id, { sprint })]
-    if (card.state !== "closed") return [column, planned]
-    const [board, plan, unsure] = [boards.get(id), lists.get(id), sprintUnknown.has(id)]
-    const done =
-      unsure ||
-      board === undefined ||
-      inBoardWindow(card, board) ||
-      (board.sprint?.id === sprint && !coversSprint(board))
-    const inSprint =
-      sprint !== null &&
-      (unsure ||
-        plan === undefined ||
-        !planCoversSprint(plan, board) ||
-        listedSince(card, plan.closedSince))
-    return [...(done ? [column] : []), ...(inSprint ? [planned] : [])]
+    const column = listOn(id, { column: card.column })
+    if (card.state !== "closed") return [column, ...sprints.map((sprint) => listOn(id, { sprint }))]
+    const board = windows.get(id) ?? UNREAD
+    const actives = board.actives.length === 0 ? [null] : board.actives
+    const since = Math.min(...actives.map((active) => planSinceIf(board, active)))
+    const inSprints = sprints.flatMap((sprint) => (sprint === null ? [] : [listOn(id, { sprint })]))
+    return [
+      ...(doneMayShow(board, card, sprints) ? [column] : []),
+      ...(listedSince(card, since) ? inSprints : []),
+    ]
   })
 }
 
 /**
- * Whether the window of closed issues of `plan`'s read (`closedSince`) reaches back to the first day
- * of the board's active sprint as the projection has it, as the server's does: `board`'s, which has
- * the newest word of it (`withSprintOf`), or the plan's own when the views hold no read of the
- * board. A sprint started or moved earlier since the read may hold issues closed before it.
+ * The active sprint of the board `id` as the views have it so far: its board's, which has the
+ * newest word of it (`withSprintOf`), else that of `plan`, its plan.
  */
-const planCoversSprint = (plan: ShownPlan, board: ShownBoard | undefined) => {
-  const active =
-    board === undefined ? plan.sprints.find((sprint) => sprint.state === "active") : board.sprint
-  return active == null || Date.parse(plan.closedSince) <= dayStart(active.startsOn)
+const shownActive = (
+  boards: ReadonlyMap<string, ShownBoard>,
+  plan: ShownPlan | undefined,
+  id: string,
+) => {
+  const board = boards.get(id)
+  if (board !== undefined) return board.sprint
+  return plan?.sprints.find((sprint) => sprint.state === "active") ?? null
+}
+
+/**
+ * `plan` with the window its sprints show closed issues by while `active` is its board's active
+ * sprint: its read's, or the server's by the clock of the board's read (`planWindowStart`) when
+ * that starts later, as its next read leaves out what it leaves out, but never earlier, as a board
+ * shows its sprint's closed issues no further back than its read listed them (`withActiveSprint`).
+ * It decides where the plan lists a closed issue (`listsCard`), the ends of its lists, and the
+ * neighbours a placement on it may name. `windows` are its board's (`BoardWindows`).
+ */
+const withPlanWindow = <P extends ShownPlan>(
+  plan: P,
+  { clock, planSince = Date.parse(plan.closedSince) }: BoardWindows = UNREAD,
+  active: Sprint | null,
+): P => {
+  const later = clock === undefined ? planSince : planWindowStart(clock, active)
+  const since = new Date(Math.max(planSince, later)).toISOString()
+  return since === plan.closedSince ? plan : { ...plan, closedSince: since }
 }
 
 /**
@@ -1687,7 +1859,9 @@ const withSprintOf = <B extends ShownBoard>(board: B, plan: Plan): B => {
  * another key than the read's or none (`renamed`): a newer read lists it under its repository's new
  * name, or another repository's issue under the key. So does each issue an answer took off the
  * read (`CachedPlan.takenOff`), which the read's counts do not count, once, and none the view lists
- * again, as once its repository took its old name back.
+ * again, as once its repository took its old name back. So does each issue the read lists closed
+ * before the view's window, which starts later than the read's once the board's newest read, or a
+ * write on its way, ends the active sprint the read listed by (`withPlanWindow`).
  */
 const withUnlistedOff = (
   view: ShownPlan,
@@ -1709,7 +1883,10 @@ const withUnlistedOff = (
       }
     : view
   const left = read.items.filter(
-    (item) => renamed(item) !== item.key || (!settled && !readsRepo(view, item.repo)),
+    (item) =>
+      renamed(item) !== item.key ||
+      (!settled && !readsRepo(view, item.repo)) ||
+      !listedSince(item, view.closedSince),
   )
   return withLeftCounted(counted, [...left, ...(read.takenOff ?? [])], planOf)
 }
@@ -1798,11 +1975,17 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const board = plan !== undefined && plan.readAt > readAt ? withSprintOf(read, plan.data) : read
     boards.set(id, withCards(board, shown))
   }
+  const sprintWrites = [
+    ...queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
+    ...queue.lostSprints,
+  ]
+  const windows = boardWindows(reads, boards, sprintWrites)
   const lists = new Map<string, ShownPlan>()
   for (const [id, { data }] of reads.plans) {
     const items = onlyShown(data.items, shown)
     const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))
-    lists.set(id, withBoardCards(plan, shown))
+    const windowed = withPlanWindow(plan, windows.get(id), shownActive(boards, plan, id))
+    lists.set(id, withBoardCards(windowed, shown))
   }
   const plans = everyPlan(newest, keptRead, keptBy, newestPlanned)
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
@@ -1859,16 +2042,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     placedBy: new Map(),
     movesNone: new Set(),
     listedIn: new Map(),
-    sprintUnknown: new Set([
-      ...queue.changing.flatMap((change) =>
-        change._tag === "Sprint" && movesWindow(change.write) ? [change.write.board] : [],
-      ),
-      ...[...queue.lostStarts].flatMap(([id, lostAt]) =>
-        [reads.boards.get(id), reads.plans.get(id)].some((read) => (read?.readAt ?? 0) > lostAt)
-          ? []
-          : [id],
-      ),
-    ]),
+    windows,
+    leftFor: lostEndings(reads, queue.lostSprints),
     showing,
     ending,
     identities,
@@ -1890,7 +2065,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       if (change.after > count) return
       changed += 1
       if (change._tag === "Settings") projectSave(projecting, change.request)
-      else projectSprint(projecting, change.write)
+      else {
+        projectSprint(projecting, change.write)
+        listByWindow(projecting, change.write.board)
+      }
     }
   }
   // A write refused at its turn has failed by the turns of the writes after it, so a write that

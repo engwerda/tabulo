@@ -61,6 +61,54 @@ export const sprintListedSince = (listedFrom: number | string, startsOn: string)
   ).toISOString()
 
 /**
+ * When the server's windows of closed issues start by its clock, in epoch milliseconds: the Done
+ * window's, `BOARD_DONE_DAYS` back, and the limit of a sprint's, 90 days back. Both move later as
+ * time passes, so a window only shrinks until the board's active sprint changes.
+ */
+export type WindowClock = { readonly doneSince: number; readonly sprintLimit: number }
+
+/** A sprint's first day, which decides how far back its board's windows reach while it is active. */
+type ActiveSprint = { readonly startsOn: string }
+
+/**
+ * Since when a board's plan lists its sprints' closed issues, by `clock`, given its active sprint:
+ * the earlier of the Done window's start and the active sprint's first day (UTC), so the sprint's
+ * finished work stays in it, though never past the limit, so neither a sprint with a wrong year nor
+ * a long Done window lists a year of closed issues. The one rule for the server's plans
+ * (`sprintWindowStart`) and the client's (`withPlanWindow`, `planSinceIf`).
+ */
+export const planWindowStart = (clock: WindowClock, active: ActiveSprint | null | undefined) =>
+  Math.max(
+    active == null ? clock.doneSince : Math.min(clock.doneSince, dayStart(active.startsOn)),
+    clock.sprintLimit,
+  )
+
+/**
+ * Since when a board lists closed issues, by `clock`, given its active sprint: the earlier of the
+ * Done window's start, which it reads whole however long it is, and the active sprint's first day
+ * (UTC), which reaches back no further than the limit. The one rule for the server's board reads
+ * (`boardWindowStart`) and the client's (`boardWindowAt`).
+ */
+export const boardListingStart = (clock: WindowClock, active: ActiveSprint | null | undefined) =>
+  active == null
+    ? clock.doneSince
+    : Math.min(clock.doneSince, Math.max(dayStart(active.startsOn), clock.sprintLimit))
+
+/**
+ * The window a board read by `clock` shows closed issues by while `active` is its active sprint:
+ * Done's, and since when the sprint's own show (`sprintListedSince` of `boardListingStart`).
+ */
+export const boardWindowAt = (
+  clock: WindowClock,
+  active: (ActiveSprint & { readonly id: number }) | null,
+): BoardWindow => ({
+  closedSince: clock.doneSince,
+  sprint: active,
+  sprintSince:
+    active === null ? null : sprintListedSince(boardListingStart(clock, active), active.startsOn),
+})
+
+/**
  * Whether a board read by `window` lists every closed issue of its active sprint that Done shows:
  * its closed listings reached back to the sprint's first day, or to `sprintLimit`, 90 days back,
  * when the sprint began earlier. A sprint that started or moved its first day earlier while the
