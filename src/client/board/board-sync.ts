@@ -418,9 +418,10 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 
 /**
  * What the reads and answers of an organization said this session of each issue, by its identity
- * (`identityOf`): as the newest read or answer that had it had it (`cards`), or, once a read sent
- * after that one came left it out where it would show it, when that read was sent (`omitted`), until
- * a read or answer that came after then has it again (`keepLastSeen`); and whether each repository
+ * (`identityOf`): as the newest read or answer that had it had it (`cards`); once a read sent after
+ * that one came left it out where it would show it, when that read was sent (`omitted`), so no
+ * listing whose answer came before then shows it, and a read or answer that came after then has it
+ * again (`keepLastSeen`); and whether each repository
  * is archived, by its id, as the newest read or answer that had any issue of it had it
  * (`archived`), which no omission takes away.
  */
@@ -481,9 +482,6 @@ const learnSeen = (
     if (left !== undefined && left > at.landedAt) continue
     seen ??= new Map(kept.cards)
     seen.set(id, { data, ...at })
-    if (left === undefined) continue
-    omitted ??= new Map(kept.omitted)
-    omitted.delete(id)
   }
   if (shows !== undefined) {
     const listed = new Set(cards.map(identityOf))

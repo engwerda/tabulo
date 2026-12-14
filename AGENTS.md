@@ -379,12 +379,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`storeBoardCard`), had it, by identity, so a read that no longer lists the issue, as once its
   repository's listing failed, does not take away where the server has it; only a read sent after
   that one came that leaves it out where it would show it does, and the session keeps when it was
-  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`), until a
-  read whose answer came after it was sent has it, as one on its way with it. A newer
+  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`): the
+  issue shows as the newest listing whose answer came after then, as one on its way with it, and
+  never as one whose answer came before (`newestListings`' `leftOut`). A newer
   read dates the issue anew, also when the cache kept the card it had, and an edit keeps its date;
   `storeComment` counts a saved comment on it too (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),
-  which no omission of that issue takes away.
+  which no omission of that issue takes away, and every card of it shows so (`withRepoState`).
   `orgReads` answers them (`seen`, `omitted`, `archived`), and `project` finds there each issue no
   read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
   or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).

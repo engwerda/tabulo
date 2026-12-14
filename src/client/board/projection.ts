@@ -365,7 +365,10 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
   for (const { data, readAt, landedAt = readAt, from } of reads.seen.values()) {
     if (from !== undefined) listings.push({ data, readAt, landedAt, from })
   }
-  const { byIssue, byKey, shown } = newestListings(listings, reads.owners, reads.replaced)
+  // A listing whose answer came before a read that left its issue out was sent (`OrgReads.omitted`).
+  const leftOut = ({ data, landedAt }: NewestCard) =>
+    (reads.omitted.get(identityOf(data)) ?? Number.NEGATIVE_INFINITY) > landedAt
+  const { byIssue, byKey, shown } = newestListings(listings, reads.owners, reads.replaced, leftOut)
   const sighted: ReadonlyMap<string, NewestCard> = new Map(byIssue)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
   for (const [id, seen] of byIssue) {
@@ -409,8 +412,8 @@ export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | nul
 }
 
 /**
- * `listings` resolved: each issue's newest listing by its identity, whatever key it has
- * (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and, by key, each
+ * `listings` resolved: each issue's newest listing by its identity, whatever key it has, one a read
+ * sent after its answer came left out (`leftOut`) only when every listing of it is (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and, by key, each
  * issue's newest listing under a name its repository has (`hasName`), which are the issues the
  * views show (`shown`). An issue whose newest listing is under a name another repository has, or
  * under a name its repository had before a newer one, shows under no key: the server said since
@@ -428,16 +431,19 @@ export const newestListings = <
   listings: ReadonlyArray<L>,
   owners: NameOwners,
   replaced: ReadonlyMap<string, number>,
+  leftOut: (listing: L) => boolean = () => false,
 ) => {
   const byIssue = new Map<string, L>()
   const byKey = new Map<string, L>()
-  const newer = (map: Map<string, L>, id: string, listing: L) => {
-    const known = map.get(id)
-    if (known === undefined || listing.readAt > known.readAt) map.set(id, listing)
-  }
   for (const listing of listings) {
-    newer(byIssue, identityOf(listing.data), listing)
-    newer(byKey, listing.data.key, listing)
+    const id = identityOf(listing.data)
+    const issue = byIssue.get(id)
+    const later =
+      issue === undefined ||
+      (leftOut(issue) === leftOut(listing) ? listing.readAt > issue.readAt : leftOut(issue))
+    if (later) byIssue.set(id, listing)
+    const atKey = byKey.get(listing.data.key)
+    if (atKey === undefined || listing.readAt > atKey.readAt) byKey.set(listing.data.key, listing)
   }
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
@@ -466,6 +472,19 @@ const archivedRepos = (listings: Iterable<SeenCard>, seen: ReadonlyMap<number, A
     }
   }
   return newest
+}
+
+/**
+ * `card` with its repository archived or open as the newest read or answer of any of its issues
+ * has it (`archivedRepos`), which the server goes by.
+ */
+const withRepoState = (
+  card: BoardCard,
+  archived: ReadonlyMap<number, ArchivedAsSeen>,
+): BoardCard => {
+  const now = archived.get(card.repoId)?.archived
+  if (now === undefined || now === (card.readOnlyReason !== null)) return card
+  return { ...card, readOnlyReason: now ? "archived" : null }
 }
 
 /**
@@ -1969,8 +1988,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const keptBy = keptNeighbours(queue, listings, newestPlanned, reads.seen)
   const keptRead = newestKept(keptBy)
   const { gone } = goneIssues(reads, listings.byIssue.values())
+  const archivedNow = archivedRepos(listings.byIssue.values(), reads.archived)
   const shown = new Map(
-    [...newest].flatMap(([key, seen]) => (gone.has(seen) ? [] : [[key, seen.data] as const])),
+    [...newest].flatMap(([key, seen]) =>
+      gone.has(seen) ? [] : [[key, withRepoState(seen.data, archivedNow)] as const],
+    ),
   )
   const settings = newestSettings(reads)
   const boards = new Map<string, ShownBoard>()
@@ -2120,7 +2142,6 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       ...[...cards.values()].filter((card) => card.plan !== null && !readsRepo(view, card.repo)),
     ].filter((issue) => namesRepo(view.board, issue.repo) && !keys.has(issue.key) && lists(issue))
   }
-  const archivedNow = archivedRepos(listings.byIssue.values(), reads.archived)
   const projecting: Projecting = {
     plans,
     cards,

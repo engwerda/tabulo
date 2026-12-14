@@ -4434,6 +4434,36 @@ describe("a write of an issue whose repository's newest read failed", () => {
     expect(column(client.views().boards.get("default"))).toEqual([short(created.key), "web#1"])
     expect(await client.step()).toMatchObject(fulfilled)
   })
+
+  it.each([
+    ["open", true, null, fulfilled],
+    ["archived", false, "archived", { status: "rejected", reason: { status: 403 } }],
+  ] as const)(
+    "shows each issue of a repository %s as a newer read of another of its issues found it",
+    async (_, before, now, step) => {
+      // Round 143: the default board lists web#1 and web#2; then web is archived or opened again,
+      // and the Review board, which hides Todo, lists web#2 so, which the server goes by.
+      const { client, boardOver, forgejo } = await withWebFailing([
+        repo("api", API, []),
+        repo("web", WEB, [issue("web", 1), issue("web", 2, REVIEW)]),
+      ])
+      const inReview = await boardOver("Review", ["web"], ["todo"])
+      forgejo.repo("acme", "web").archived = before
+      await client.readBoard("default")
+      forgejo.repo("acme", "web").archived = !before
+      await client.readBoard(inReview)
+
+      const card = (key: string) =>
+        client
+          .views()
+          .boards.get("default")
+          ?.cards.find((each) => each.key === key)
+      expect(card("acme/web#1")?.readOnlyReason).toBe(now)
+      expect(card("acme/web#2")?.readOnlyReason).toBe(now)
+      client.move("default", toTop("acme/web#1", REVIEW))
+      expect(await client.step()).toMatchObject(step)
+    },
+  )
 })
 
 describe("a placement into a sprint once a saved placement took out an issue the sprint's plan counts without naming it", () => {

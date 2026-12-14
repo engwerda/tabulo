@@ -752,6 +752,35 @@ describe("a confirmed card move or new issue", () => {
     expect(shown()).toEqual(["acme/api#1"])
   })
 
+  it("shows an issue as a read on its way with one that left it out had it, never as an older read that one left out", async () => {
+    // Round 143: Y's read was sent, then X's, which answered api#1 titled X, then Z's, which
+    // answered without it, then Y's answered it titled Y. Then Z's and X's next reads fail to list
+    // api, one after the other.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    const answer = deferred<Board>()
+    const onItsWay = sentRead(() => answer.promise)
+    const x = await sentRead(async () => boardOf([{ ...issue(1, "a1"), title: "X" }]))
+    queryClient.setQueryData(boardQueryKey("acme", "x"), x)
+    queryClient.setQueryData(boardQueryKey("acme", "z"), await sentRead(async () => boardOf([])))
+    answer.resolve(boardOf([{ ...issue(1, "a1"), title: "Y" }]))
+    queryClient.setQueryData(boardQueryKey("acme", "y"), await onItsWay)
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    const titles = () => {
+      const views = project(orgReads(queryClient, "acme"), NO_WRITES)
+      return ["x", "y", "z"].map((board) =>
+        views.boards.get(board)?.cards.map(({ title }) => title),
+      )
+    }
+    expect(titles()).toEqual([["Y"], ["Y"], ["Y"]])
+
+    queryClient.setQueryData(boardQueryKey("acme", "z"), await sentRead(async () => failed))
+    expect(titles()).toEqual([["Y"], ["Y"], []])
+
+    queryClient.setQueryData(boardQueryKey("acme", "x"), await sentRead(async () => failed))
+    expect(titles()).toEqual([[], ["Y"], []])
+  })
+
   it("counts a comment on no card of its key that another repository's issue holds", () => {
     const queryClient = new QueryClient()
     const commented = issue(1, "a1")
