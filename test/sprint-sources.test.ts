@@ -1,7 +1,7 @@
 import { Schema, type SchemaAST } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { orgReads } from "../src/client/board/board-sync.ts"
-import type { KnownSprint } from "../src/client/board/projection.ts"
+import { everyBoardFacts, type KnownSprint } from "../src/client/board/projection.ts"
 import type { Sprint } from "../src/shared/api.ts"
 import * as api from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -11,35 +11,53 @@ import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
 import { clearPlanTables, stay } from "./plan-session.ts"
 
-// Every field of the server's answers that names a sprint, and what the session's store of each
-// board's sprints takes from it (`keepKnownSprints`). The walk finds the fields in the schemas the
-// client decodes answers with, so an answer that comes to name a sprint fails here until the store
-// takes it, or it is said why it tells nothing of a board's sprints.
+// Every field of the server's answers that names a sprint, what it says of each sprint it names,
+// and what the session's store of each board's sprints takes from it (`keepKnownSprints`). The walk
+// finds the fields in the schemas the client decodes answers with, so an answer that comes to name a
+// sprint fails here until it says what it tells, or why it tells nothing of a board's sprints; and
+// each fact a field says has a scenario here that shows the store takes it, and a record the facts
+// every reader of a board's sprints takes (`everyBoardFacts`).
+
+/**
+ * What a source can say of a sprint it names: that it is open on its board (`open`); that it
+ * started (`started`); that it is its board's active sprint, so every other the page knew started
+ * before the source was sent ended (`active`); that it lists every open sprint of the board, so
+ * every other the page knew of before it was sent ended (`every`); that it ended (`ended`); and its
+ * whole record at a version (`record`), which every reader takes once it is the newest the session
+ * knows.
+ */
+type Fact = "open" | "started" | "active" | "every" | "ended" | "record"
 
 /** A plan names the sprint its issue is in, but not the sprint's board. */
 const NO_BOARD = "an issue's plan, which names no board"
 /** A schema that is part of the answers here, never an answer alone. */
 const PART = "a part of the answers"
 
-/** Each field of an answer that names a sprint, by path, and how the session takes it. */
-const TAKEN: Record<string, string> = {
-  "Board.sprint": "the board's active sprint, or that it has none (`sprintsSeenIn.board`)",
+/** Each field of an answer that names a sprint, by path, and what it says of the sprints it names. */
+const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> = {
+  // The board's active sprint, or that it has none.
+  "Board.sprint": ["open", "started", "active", "record"],
   "Board.cards[].plan.sprint": NO_BOARD,
-  "Plan.sprints": "every open sprint of the board and its active one (`sprintsSeenIn.plan`)",
+  // Every open sprint of the board, and its active one or that it has none.
+  "Plan.sprints": ["open", "started", "active", "every", "record"],
   "Plan.items[].plan.sprint": NO_BOARD,
-  "Plan.otherSprints": "the other boards' open sprints its issues are in, each on its own board",
-  "BoardSprintList.sprints":
-    "every open sprint of the board and its active one (`sprintsSeenIn.history`)",
-  "BoardSprintList.closed[]": "closed sprints of the board (`sprintsSeenIn.history`)",
-  "SprintResult.sprint": "a sprint write's answer (`storeSprint`)",
+  // Other boards' open sprints that its issues are in, each on its own board: never every one of a
+  // board, nor that one has none active, but its active one when it names one so. No days or
+  // version, so no record.
+  "Plan.otherSprints": ["open", "started", "active"],
+  "BoardSprintList.sprints": ["open", "started", "active", "every", "record"],
+  "BoardSprintList.closed[]": ["ended", "record"],
+  // A sprint write's answer: the sprint as saved, its board's active sprint once it is active.
+  "SprintResult.sprint": ["open", "started", "active", "record"],
   "SprintDeleted.returned[].plan.sprint": NO_BOARD,
-  "CloseSprintResult.sprint": "a saved close (`storeSprintEnded`)",
+  // A saved close. No reader takes an ended sprint's record.
+  "CloseSprintResult.sprint": ["ended"],
   "CloseSprintResult.moved[].plan.sprint": NO_BOARD,
-  "CreateCardResult.card.plan.sprint": "the sprint a new issue joined (`sprintsSeenIn.created`)",
-  "CreateCardResult.sprintState":
-    "the state of the sprint a new issue joined (`sprintsSeenIn.created`)",
-  "CreateCardResult.activeSprint":
-    "the board's active sprint as the write read it (`sprintsSeenIn.created`)",
+  // The sprint a new issue joined and its state as the write of its plan read it, and the board's
+  // active sprint then; null says nothing, since no write of the plan may have answered.
+  "CreateCardResult.card.plan.sprint": ["open", "started", "active"],
+  "CreateCardResult.sprintState": ["open", "started", "active"],
+  "CreateCardResult.activeSprint": ["open", "started", "active"],
   "MoveCardResult.card.plan.sprint": NO_BOARD,
   "CardUpdateResult.card.plan.sprint": NO_BOARD,
   "PlanResult.plan.sprint": NO_BOARD,
@@ -89,11 +107,11 @@ const sprintPaths = (ast: SchemaAST.AST, path: string): ReadonlyArray<string> =>
 }
 
 describe("the fields of the server's answers that name a sprint", () => {
-  it("are each taken by the session's store of sprints, or said to tell nothing of a board's", () => {
+  it("each say what they tell of a board's sprints, or why they tell nothing", () => {
     const found = Object.entries(api).flatMap(([name, value]) =>
       name.endsWith("Request") || !Schema.isSchema(value) ? [] : sprintPaths(value.ast, name),
     )
-    expect([...new Set(found)].sort()).toEqual(Object.keys(TAKEN).sort())
+    expect([...new Set(found)].sort()).toEqual(Object.keys(SAYS).sort())
   })
 })
 
@@ -104,7 +122,9 @@ const API = 11
 /**
  * A member of acme whose default board, and the board Other, read api, holding api#1 and api#2,
  * with the default board's planned sprint `s` and Other's planned sprint `elsewhere`, which holds
- * api#1.
+ * api#1. Answers what someone else does: adds a sprint, moves its days a week on, starts it, closes
+ * it into the backlog, deletes it, and puts api#1 in a sprint of Other from the backlog after `from`
+ * changes of list.
  */
 const session = async () => {
   const forgejo = createFakeForgejo({
@@ -120,45 +140,25 @@ const session = async () => {
     expect(response.status, path).toBe(200)
     return (await response.json()) as A
   }
-  const sprint = async (board: string) =>
-    (
-      await ok<{ sprint: Sprint }>("/api/sprints", {
-        org: "acme",
-        board,
-        name: "Sprint",
-        startsOn: "2026-11-09",
-        endsOn: "2026-11-20",
-      })
-    ).sprint
-  const other = (
-    await ok<{ board: { id: string } }>("/api/boards", {
-      org: "acme",
-      name: "Other",
-      repos: ["api"],
+  const answered = async (path: string, body: object) =>
+    (await ok<{ sprint: Sprint }>(path, { org: "acme", ...body })).sprint
+  const sprint = (board: string) =>
+    answered("/api/sprints", {
+      board,
+      name: "Sprint",
+      startsOn: "2026-11-09",
+      endsOn: "2026-11-20",
     })
-  ).board.id
-  const s = await sprint("default")
-  const elsewhere = await sprint(other)
-  await ok("/api/plan/place", {
-    org: "acme",
-    board: other,
-    repo: "api",
-    number: 1,
-    repoId: API,
-    from: [stay(null, 0)],
-    toSprint: elsewhere.id,
-    place: { _tag: "End", end: "bottom" },
-  })
-  /** Starts `planned` as someone else does, and answers it started. */
-  const start = async (planned: Sprint) =>
-    (
-      await ok<{ sprint: Sprint }>("/api/sprints/start", {
-        org: "acme",
-        sprint: planned.id,
-        version: planned.version,
-      })
-    ).sprint
-  /** Closes `active` into the backlog as someone else does. */
+  const moveOn = (each: Sprint) =>
+    answered("/api/sprints/update", {
+      sprint: each.id,
+      version: each.version,
+      name: each.name,
+      startsOn: "2026-11-16",
+      endsOn: "2026-11-27",
+    })
+  const start = (planned: Sprint) =>
+    answered("/api/sprints/start", { sprint: planned.id, version: planned.version })
   const close = (active: Sprint) =>
     ok("/api/sprints/close", {
       org: "acme",
@@ -166,78 +166,301 @@ const session = async () => {
       version: active.version,
       rollover: null,
     })
-  return { client: orgClient(call, cookie), other, s, elsewhere, start, close }
+  const remove = (open: Sprint) =>
+    ok("/api/sprints/delete", { org: "acme", sprint: open.id, version: open.version })
+  const other = (
+    await ok<{ board: { id: string } }>("/api/boards", {
+      org: "acme",
+      name: "Other",
+      repos: ["api"],
+    })
+  ).board.id
+  const placeInOther = (toSprint: number, from: number) =>
+    ok("/api/plan/place", {
+      org: "acme",
+      board: other,
+      repo: "api",
+      number: 1,
+      repoId: API,
+      from: [stay(null, from)],
+      toSprint,
+      place: { _tag: "End", end: "bottom" },
+    })
+  const s = await sprint("default")
+  const elsewhere = await sprint(other)
+  await placeInOther(elsewhere.id, 0)
+  return {
+    client: orgClient(call, cookie),
+    other,
+    s,
+    elsewhere,
+    sprint,
+    moveOn,
+    start,
+    close,
+    remove,
+    placeInOther,
+  }
 }
+
+type Setting = Awaited<ReturnType<typeof session>>
 
 /** What the session knows of the sprint `id` of `board`. */
 const known = (client: OrgClient, board: string, id: number): KnownSprint | undefined =>
   orgReads(client.queryClient, "acme").knownSprints.get(board)?.get(id)
 
+/**
+ * The record of the sprint `id` in the facts of `board` that every reader of its sprints takes
+ * (`everyBoardFacts`): its open sprints, its active one, and the ended ones.
+ */
+const inFacts = (client: OrgClient, board: string, id: number) => {
+  const facts = everyBoardFacts(orgReads(client.queryClient, "acme")).get(board)
+  return {
+    listed: facts?.sprints.find((each) => each.id === id),
+    active: facts?.active?.id === id ? facts.active : undefined,
+    ended: facts?.ended.has(id) === true,
+  }
+}
+
 const OPEN = { started: null, ended: false }
 const STARTED = { started: expect.any(Number), ended: false }
 const ENDED = { ended: true }
+const fulfilled = { status: "fulfilled" }
+
+type Read = (client: OrgClient) => Promise<unknown>
+const boardRead: Read = (client) => client.readBoard("default")
+const planRead: Read = (client) => client.readPlan("default")
+const historyRead: Read = (client) => client.readHistory("default")
+
+/** `read` lists `s`, which the store takes open. */
+const opensBy =
+  (read: Read) =>
+  async ({ client, s }: Setting) => {
+    await read(client)
+    expect(known(client, "default", s.id)).toMatchObject(OPEN)
+  }
+
+/** Once someone starts `s`, `read` shows it active, which the store takes started. */
+const startsBy =
+  (read: Read) =>
+  async ({ client, s, start }: Setting) => {
+    await start(s)
+    await read(client)
+    expect(known(client, "default", s.id)).toMatchObject(STARTED)
+  }
+
+/**
+ * The board's read shows `s` active; someone closes it and starts another, which `read` shows
+ * active, so `s` ended.
+ */
+const replacesBy =
+  (read: Read) =>
+  async ({ client, s, sprint, start, close }: Setting) => {
+    const active = await start(s)
+    await client.readBoard("default")
+    await close(active)
+    await start(await sprint("default"))
+    await read(client)
+    expect(known(client, "default", s.id)).toMatchObject(ENDED)
+    expect(inFacts(client, "default", s.id).ended).toBe(true)
+  }
+
+/** The plan's read lists `s`; someone deletes it, and `read` lists it no more, so it ended. */
+const leavesOutBy =
+  (read: Read) =>
+  async ({ client, s, remove }: Setting) => {
+    await client.readPlan("default")
+    await remove(s)
+    await read(client)
+    expect(known(client, "default", s.id)).toMatchObject(ENDED)
+  }
+
+/**
+ * Each fact each field says, by path, and a scenario that shows the store takes it; a record, as
+ * the newest version the session knows, also in the facts every reader takes.
+ */
+const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promise<void>>>> = {
+  "Board.sprint": {
+    open: startsBy(boardRead),
+    started: startsBy(boardRead),
+    active: replacesBy(boardRead),
+    // The plan read lists `s` active; someone moves its days, and the board's read shows that.
+    record: async ({ client, s, start, moveOn }) => {
+      const active = await start(s)
+      await client.readPlan("default")
+      const moved = await moveOn(active)
+      await client.readBoard("default")
+      expect(known(client, "default", s.id)?.sprint).toEqual(moved)
+      expect(inFacts(client, "default", s.id)).toMatchObject({ listed: moved, active: moved })
+      expect(client.views().plans.get("default")?.sprints).toContainEqual(moved)
+    },
+  },
+  "Plan.sprints": {
+    open: opensBy(planRead),
+    started: startsBy(planRead),
+    active: replacesBy(planRead),
+    every: leavesOutBy(planRead),
+    // The board's read shows `s` active; someone moves its days, and the plan's read lists that.
+    record: async ({ client, s, start, moveOn }) => {
+      const active = await start(s)
+      await client.readBoard("default")
+      const moved = await moveOn(active)
+      await client.readPlan("default")
+      expect(known(client, "default", s.id)?.sprint).toEqual(moved)
+      expect(inFacts(client, "default", s.id)).toMatchObject({ listed: moved, active: moved })
+      expect(client.views().boards.get("default")?.sprint).toEqual(moved)
+    },
+  },
+  "Plan.otherSprints": {
+    open: async ({ client, other, elsewhere }) => {
+      await client.readPlan("default")
+      expect(known(client, other, elsewhere.id)).toMatchObject(OPEN)
+    },
+    started: async ({ client, other, elsewhere, start }) => {
+      await start(elsewhere)
+      await client.readPlan("default")
+      expect(known(client, other, elsewhere.id)).toMatchObject(STARTED)
+    },
+    // Other's plan read shows `elsewhere` active; someone closes it, puts api#1 in another of
+    // Other's sprints, and starts that, which the default plan's read names active.
+    active: async ({ client, other, elsewhere, sprint, start, close, placeInOther }) => {
+      const active = await start(elsewhere)
+      await client.readPlan(other)
+      await close(active)
+      const next = await sprint(other)
+      await placeInOther(next.id, 2)
+      await start(next)
+      expect((await client.readPlan("default")).otherSprints).toMatchObject([
+        { id: next.id, board: other, state: "active" },
+      ])
+      expect(known(client, other, elsewhere.id)).toMatchObject(ENDED)
+      expect(inFacts(client, other, elsewhere.id).ended).toBe(true)
+    },
+  },
+  "BoardSprintList.sprints": {
+    open: opensBy(historyRead),
+    started: startsBy(historyRead),
+    active: replacesBy(historyRead),
+    every: leavesOutBy(historyRead),
+    // The plan's read lists `s` planned; someone moves its days, and History lists that.
+    record: async ({ client, s, moveOn }) => {
+      await client.readPlan("default")
+      const moved = await moveOn(s)
+      await client.readHistory("default")
+      expect(known(client, "default", s.id)?.sprint).toEqual(moved)
+      expect(inFacts(client, "default", s.id).listed).toEqual(moved)
+      expect(client.views().plans.get("default")?.sprints).toEqual([moved])
+    },
+  },
+  "BoardSprintList.closed[]": {
+    ended: async ({ client, s, start, close }) => {
+      await client.readPlan("default")
+      await close(await start(s))
+      await client.readHistory("default")
+      expect(known(client, "default", s.id)).toMatchObject(ENDED)
+    },
+    record: async ({ client, s, start, close }) => {
+      await close(await start(s))
+      const { closed } = await client.readHistory("default")
+      expect(known(client, "default", s.id)?.sprint).toEqual(closed[0])
+      expect(inFacts(client, "default", s.id)).toMatchObject({ listed: undefined, ended: true })
+    },
+  },
+  "SprintResult.sprint": {
+    open: async ({ client }) => {
+      await client.readPlan("default")
+      client.addSprint("default", { name: "Added", startsOn: "2026-11-23", endsOn: "2026-12-04" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      const [added] = client.addedSprints("default")
+      expect(added === undefined ? undefined : known(client, "default", added)).toMatchObject(OPEN)
+    },
+    started: async ({ client, s }) => {
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, "SprintStart")
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(known(client, "default", s.id)).toMatchObject(STARTED)
+    },
+    // The plan's read lists another sprint active; the member starts `s`, which the server takes
+    // once someone closed that one.
+    active: async ({ client, s, sprint, start, close }) => {
+      const before = await start(await sprint("default"))
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, "SprintStart")
+      await close(before)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(known(client, "default", before.id)).toMatchObject(ENDED)
+      expect(inFacts(client, "default", s.id).active).toMatchObject({ state: "active" })
+    },
+    record: async ({ client, s }) => {
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, {
+        name: s.name,
+        startsOn: "2026-11-16",
+        endsOn: "2026-11-27",
+      })
+      expect(await client.step()).toMatchObject(fulfilled)
+      const saved = known(client, "default", s.id)?.sprint
+      expect(saved).toMatchObject({ version: s.version + 1, startsOn: "2026-11-16" })
+      expect(inFacts(client, "default", s.id).listed).toEqual(saved)
+    },
+  },
+  "CloseSprintResult.sprint": {
+    ended: async ({ client, s }) => {
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, "SprintStart")
+      expect(await client.step()).toMatchObject(fulfilled)
+      client.changeSprint("default", s.id, { rollover: null })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(known(client, "default", s.id)).toMatchObject(ENDED)
+    },
+  },
+}
+
+/**
+ * The board's read shows no active sprint, or `s` active with `startFirst`. Someone then starts
+ * `s`, or closes it and starts another; the member adds an issue on the board, which joins the
+ * sprint the board shows, as the page knows it, and the answer names the board's active sprint.
+ */
+const createdWith = (startFirst: boolean) => async (setting: Setting) => {
+  const { client, s, sprint, start, close } = setting
+  const shown = startFirst ? await start(s) : null
+  await client.readBoard("default")
+  if (shown !== null) await close(shown)
+  const now = await start(shown === null ? s : await sprint("default"))
+  client.create("default", { repo: "api", repoId: API, title: "New", column: "todo" })
+  expect(await client.step()).toMatchObject(fulfilled)
+  expect(known(client, "default", now.id)).toMatchObject(STARTED)
+  if (shown !== null) expect(known(client, "default", shown.id)).toMatchObject(ENDED)
+}
+
+for (const path of [
+  "CreateCardResult.card.plan.sprint",
+  "CreateCardResult.sprintState",
+  "CreateCardResult.activeSprint",
+]) {
+  SCENARIOS[path] = {
+    open: createdWith(false),
+    started: createdWith(false),
+    active: createdWith(true),
+  }
+}
 
 describe("the session's store of each board's sprints", () => {
-  it("takes a board read's active sprint, and ends it once a board read sent since names none", async () => {
-    const { client, s, start, close } = await session()
-    const active = await start(s)
-    expect((await client.readBoard("default")).sprint?.id).toBe(s.id)
-    expect(known(client, "default", s.id)).toMatchObject(STARTED)
-    await close(active)
-    expect((await client.readBoard("default")).sprint).toBeNull()
-    expect(known(client, "default", s.id)).toMatchObject(ENDED)
+  const claims = Object.entries(SAYS).flatMap(([path, says]) =>
+    typeof says === "string" ? [] : says.map((fact) => [path, fact] as const),
+  )
+
+  it.each(claims)("takes what %s says: %s", async (path, fact) => {
+    const scenario = SCENARIOS[path]?.[fact]
+    expect(scenario, `a scenario of what ${path} says: ${fact}`).toBeDefined()
+    await scenario?.(await session())
   })
 
-  it("takes a plan read's open sprints and its active one, and ends one a plan read sent since lists no more", async () => {
-    const { client, s, start, close } = await session()
-    await client.readPlan("default")
-    expect(known(client, "default", s.id)).toMatchObject(OPEN)
-    const active = await start(s)
-    await client.readPlan("default")
-    expect(known(client, "default", s.id)).toMatchObject(STARTED)
-    await close(active)
-    await client.readPlan("default")
-    expect(known(client, "default", s.id)).toMatchObject(ENDED)
-  })
-
-  it("takes the other boards' sprints a plan read names, each on its board", async () => {
-    const { client, other, elsewhere, start } = await session()
-    expect((await client.readPlan("default")).otherSprints.map((each) => each.id)).toEqual([
-      elsewhere.id,
-    ])
-    expect(known(client, other, elsewhere.id)).toMatchObject(OPEN)
-    await start(elsewhere)
-    await client.readPlan("default")
-    expect(known(client, other, elsewhere.id)).toMatchObject(STARTED)
-  })
-
-  it("takes History's open sprints, its active one, and its closed ones", async () => {
-    const { client, s, start, close } = await session()
-    const active = await start(s)
-    await client.readHistory("default")
-    expect(known(client, "default", s.id)).toMatchObject(STARTED)
-    await close(active)
-    await client.readHistory("default")
-    expect(known(client, "default", s.id)).toMatchObject(ENDED)
-  })
-
-  it("takes a sprint write's answer and a saved close's", async () => {
-    const { client, s } = await session()
-    await client.readPlan("default")
-    client.changeSprint("default", s.id, "SprintStart")
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(known(client, "default", s.id)).toMatchObject(STARTED)
-    client.changeSprint("default", s.id, { rollover: null })
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(known(client, "default", s.id)).toMatchObject(ENDED)
-  })
-
-  it("takes the board's active sprint as a new issue's write read it", async () => {
-    const { client, s, start } = await session()
-    expect((await client.readBoard("default")).sprint).toBeNull()
-    await start(s)
-    client.create("default", { repo: "api", repoId: API, title: "New", column: "todo" })
-    expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(known(client, "default", s.id)).toMatchObject(STARTED)
+  it("has a scenario only of what a field says", () => {
+    const said = new Set(claims.map(([path, fact]) => `${path} ${fact}`))
+    const shown = Object.entries(SCENARIOS).flatMap(([path, facts]) =>
+      Object.keys(facts).map((fact) => `${path} ${fact}`),
+    )
+    expect(shown.filter((each) => !said.has(each))).toEqual([])
   })
 })

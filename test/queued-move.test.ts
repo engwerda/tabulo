@@ -1617,6 +1617,44 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each(["Done", "the sprint"] as const)(
+    "is sent beside an issue at the bottom of %s once a reorder failed, and lands where the server puts it, when History lists the sprint moved past the issue's close since a start on its way named it, which the server refuses",
+    async (list) => {
+      const read = await readBeforeWindow()
+      const { client, ok, other, sprint, version } = read
+      // Offline, on the default board as read two days ago, api#1 goes to the top of Done; then the
+      // other board's sprint starts, at the version its plan lists. Someone moves the sprint's first
+      // day past api#1's close, and the other board's History lists it so; then the writes on the
+      // other board follow.
+      client.move("default", toTop("acme/api#1", "done"))
+      client.changeSprint(other, sprint, "SprintStart")
+      await ok("/api/sprints/update", {
+        org: "acme",
+        sprint,
+        version,
+        name: FIELDS.name,
+        startsOn: "2026-11-02",
+        endsOn: FIELDS.endsOn,
+      })
+      expect((await client.readHistory(other)).sprints).toMatchObject([
+        { id: sprint, version: version + 1, startsOn: "2026-11-02" },
+      ])
+      const { shown, saved } = dropAtBottom(list, read)
+      expect(shown).toEqual(SHOWN[list])
+
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(client.sent.map(({ path }) => path)).toEqual([
+        "/api/sprints/start",
+        list === "Done" ? "/api/board/move" : "/api/plan/place",
+        list === "Done" ? "/api/board/move" : "/api/plan/place",
+      ])
+      expect(await saved()).toEqual(SHOWN[list])
+    },
+  )
+
   it("is sent beside an issue at the bottom of a sprint once a reorder failed of an issue that only a start made after the write to that end puts there", async () => {
     const read = await readBeforeWindow()
     const { client, other, sprint } = read

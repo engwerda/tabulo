@@ -459,19 +459,12 @@ const learnSprints = (
 const learnEnded = (queryClient: QueryClient, org: string, board: string, sprint: number) =>
   learnSprints(queryClient, org, board, { open: [], started: [], ended: [sprint] })
 
-/** Learns that `sprint`, as the server answered it, is open or ended, and whether it started. */
-const learnSprint = (queryClient: QueryClient, org: string, sprint: Sprint) =>
-  learnSprints(queryClient, org, sprint.board, {
-    open: sprint.state === "closed" ? [] : [sprint.id],
-    started: sprint.state === "active" ? [sprint.id] : [],
-    ended: sprint.state === "closed" ? [sprint.id] : [],
-    whole: [sprint],
-  })
-
 /**
  * What each source says of the sprints of its board (`SprintsSeen`), each field of a read or answer
  * that names a sprint, by board id; the clock's time is added as it is learnt (`learnSprints`).
- * `sentAt` is when the read was sent.
+ * `sentAt` is when the read or write was sent. A source that names a board's active sprint names it
+ * as the server had it after then (`namedActive`), as one that names none does only when it says
+ * so: a board, plan, or History read.
  */
 const sprintsSeenIn = {
   /** A board read: its active sprint, or that it has none. */
@@ -490,7 +483,8 @@ const sprintsSeenIn = {
     ]),
   /**
    * A plan read: every open sprint of its board, the active one among them, and the other boards'
-   * open sprints its issues are in (`otherSprints`), which are not each board's every one.
+   * open sprints its issues are in (`otherSprints`), which are not each board's every one, but name
+   * its active sprint when they name one active, as the read of their plans found them.
    */
   plan: (id: string, { sprints, otherSprints }: Plan, sentAt: number | undefined) => {
     const seen = new Map<string, Omit<SprintsSeen, "at">>([
@@ -508,10 +502,12 @@ const sprintsSeenIn = {
     ])
     for (const sprint of otherSprints) {
       const known = seen.get(sprint.board) ?? { open: [], started: [], ended: [] }
+      const active = sprint.state === "active"
       seen.set(sprint.board, {
         ...known,
         open: [...known.open, sprint.id],
-        started: sprint.state === "active" ? [...known.started, sprint.id] : known.started,
+        started: active ? [...known.started, sprint.id] : known.started,
+        namedActive: active ? sentAt : known.namedActive,
       })
     }
     return seen
@@ -532,17 +528,39 @@ const sprintsSeenIn = {
       ],
     ]),
   /**
-   * A new issue's answer, on the board the request named: the state of the sprint its plan joined,
-   * and the board's active sprint as the write of its plan read it.
+   * A sprint write's answer, on the sprint's board: the sprint as the server saved it, which is the
+   * board's active sprint once it is active.
    */
-  created: (id: string, { card, sprintState, activeSprint }: CreateCardResult) => {
+  answered: (sprint: Sprint, sentAt: number) => {
+    const active = sprint.state === "active"
+    return new Map([
+      [
+        sprint.board,
+        {
+          open: sprint.state === "closed" ? [] : [sprint.id],
+          started: active ? [sprint.id] : [],
+          ended: sprint.state === "closed" ? [sprint.id] : [],
+          whole: [sprint],
+          namedActive: active ? sentAt : undefined,
+        },
+      ],
+    ])
+  },
+  /**
+   * A new issue's answer, on the board the request named: the state of the sprint its plan joined,
+   * and the board's active sprint as the write of its plan read it, null also when no write of the
+   * plan answered, so naming none says nothing.
+   */
+  created: (id: string, { card, sprintState, activeSprint }: CreateCardResult, sentAt: number) => {
     const joined = sprintState === null ? null : (card.plan?.sprint ?? null)
     const open = [...(joined === null ? [] : [joined]), ...(activeSprint ? [activeSprint.id] : [])]
     const started = [
       ...(joined !== null && sprintState === "active" ? [joined] : []),
       ...(activeSprint ? [activeSprint.id] : []),
     ]
-    return new Map([[id, { open, started, ended: [] }]])
+    return new Map([
+      [id, { open, started, ended: [], namedActive: started.length > 0 ? sentAt : undefined }],
+    ])
   },
 }
 
@@ -559,13 +577,14 @@ const learnSeen = (
  * Keeps, for the session, what every source says of each board's sprints (`KnownSprint`), by board
  * id (`sprintsSeenIn`): each read of the board, of its plan, and of its History, an answer stored on
  * a read among them; each other board's sprint a plan read names (`Plan.otherSprints`); each sprint
- * write's answer (`storeSprint`) and each new issue's (`createWrites`); each placement the server
+ * write's answer (`sprintWrites`) and each new issue's (`createWrites`); each placement the server
  * refused as `sprint_closed` or `sprint_not_found`, into a sprint of the plan it was made on
  * (`placeWrites`), and each sprint write it refused as 404 `sprint_not_found` (`sprintWrites`); and
  * each deletion or close of the member's it saved (`storeSprintEnded`). A sprint ended once the
- * server said so, or a read sent after the page knew of it, or knew it started, says otherwise
- * (`withSprintsSeen`), also once no read the cache holds shows it so, as when a read replaced the
- * one that did while another still lists it open (`OrgReads.knownSprints`, `BoardFacts.ended`). An
+ * server said so, or a read or write sent after the page knew of it, or knew it started, says
+ * otherwise (`withSprintsSeen`), also once no read the cache holds shows it so, as when a read
+ * replaced the one that did while another still lists it open (`OrgReads.knownSprints`,
+ * `BoardFacts.ended`). The facts take each sprint at the newest version any source answered. An
  * issue's plan names its sprint but not its board, so tells nothing of it here. It only grows, and
  * lives as long as `queryClient`, whose cache nothing clears; answers what stops it.
  */
@@ -1036,11 +1055,9 @@ export const storePlan = (queryClient: QueryClient, org: string, result: PlanRes
  * Shows a sprint as the server answered a write of it on every cached plan of its board: added,
  * or in place of the sprint with its id, in the order the server answers sprints in; and on its
  * board's cached reads, which show it once it started and its changes while it is active
- * (`withActiveSprint`). The session knows it as answered, whatever reads the cache holds
- * (`keepKnownSprints`).
+ * (`withActiveSprint`).
  */
 export const storeSprint = (queryClient: QueryClient, org: string, sprint: Sprint) => {
-  learnSprint(queryClient, org, sprint)
   editEveryCached<Plan>(queryClient, { queryKey: planQueryKey(org, sprint.board) }, (plan) => ({
     ...plan,
     sprints: [...plan.sprints.filter((known) => known.id !== sprint.id), sprint].sort(
@@ -1945,7 +1962,10 @@ export const sprintWrites = (
     const changed = endsSprint(write) ? inEnded(queryClient, org, write) : () => false
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, async () => {
       try {
-        return await sendTo(queryClient, write, () => sendSprint(write, sends))
+        const sentAt = readClock()
+        const saved = await sendTo(queryClient, write, () => sendSprint(write, sends))
+        if ("state" in saved) learnSeen(queryClient, org, sprintsSeenIn.answered(saved, sentAt))
+        return saved
       } catch (error) {
         if (write._tag !== "SprintCreate" && failedRequestAs(error) === "unknown") {
           keepUnsettled(queryClient, write)
@@ -1993,10 +2013,11 @@ export const createWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: async (write: CreateWrite) => {
+    const sentAt = readClock()
     const answer = await sendTo(queryClient, write, () =>
       sendNamed(queryClient, sentCreate(write), send),
     )
-    learnSeen(queryClient, org, sprintsSeenIn.created(write.board, answer))
+    learnSeen(queryClient, org, sprintsSeenIn.created(write.board, answer, sentAt))
     return answer
   },
 })

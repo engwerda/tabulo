@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { boardQueryKey, columnCards, type ShownBoard } from "../src/client/board/board-view.ts"
 import {
   planLists,
+  planQueryKey,
   type ShownPlan,
   sprintIssues,
   sprintLists,
@@ -744,5 +745,146 @@ describe("another board's sprint a plan read no longer names among its other spr
         .plans.get(other)
         ?.sprints.map((each) => each.id),
     ).toEqual([s.id])
+  })
+})
+
+describe("another board's plan read that names a sprint of the default board active", () => {
+  /**
+   * The default board and the board Other read api. The default board's sprint `s` is active, and
+   * the page reads its plan. Offline, api#1 goes to the bottom of `s`. Someone adds the default
+   * board's sprint `t` and puts api#2 in it; with `ends`, someone first closes `s` into the
+   * backlog, and starts `t` after. The page then reads Other's plan, which lists api#2 and names `t`
+   * among its other sprints, active with `ends` and planned otherwise; no read of the default board
+   * or its plan lands since.
+   */
+  const namedElsewhere = async (ends: boolean) => {
+    const setting = await session([1, 2].map((number) => boardIssue("api", number)))
+    const { client, sprint, place, otherBoard, start, close } = setting
+    const other = await otherBoard("Other")
+    const s = await start(await sprint("Sprint 1", "2026-11-02", "2026-11-13"))
+    await client.readPlan("default")
+    expect(activeSprint(client)).toBe(s.id)
+    const into = client.place("default", { key: "acme/api#1", toSprint: s.id, target: BOTTOM_END })
+    expect(sprintItems(client, s.id)).toEqual(["api#1"])
+    if (ends) await close(s, null)
+    const t = await sprint("Sprint 2", "2026-11-16", "2026-11-27")
+    await place(2, t.id)
+    if (ends) await start(t)
+    const named = await client.readPlan(other)
+    expect(named.otherSprints).toEqual([
+      { id: t.id, board: "default", name: t.name, state: ends ? "active" : "planned" },
+    ])
+    return { ...setting, s: s.id, t: t.id, into }
+  }
+
+  it("shows nowhere a placement on its way into the sprint the page knew active before, as someone closed it, and the server refuses it", async () => {
+    const { client, s } = await namedElsewhere(true)
+
+    expect(shownSprints(client)).not.toContain(s)
+    expect(activeSprint(client)).not.toBe(s)
+    expect(
+      planLists(shownPlan(client) ?? { items: [], sprints: [], unlisted: {} }).fresh.map((item) =>
+        short(item.key),
+      ),
+    ).toContain("api#1")
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_closed" },
+    })
+  })
+
+  it("still shows and saves a placement on its way into the active sprint when it names another of the board's sprints planned", async () => {
+    const { client, s } = await namedElsewhere(false)
+
+    expect(activeSprint(client)).toBe(s)
+    expect(sprintItems(client, s)).toEqual(["api#1"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = await client.fetchPlan("default")
+    expect(read.items.filter((item) => item.plan?.sprint === s).map((item) => item.key)).toEqual([
+      "acme/api#1",
+    ])
+  })
+
+  it("still shows and saves a placement on its way into the active sprint when it names another active but was sent before the page knew the sprint started", async () => {
+    const setting = await session([1, 2].map((number) => boardIssue("api", number)))
+    const { client, sprint, place, otherBoard, start, close } = setting
+    const other = await otherBoard("Other")
+    const t = await sprint("Sprint 1", "2026-11-02", "2026-11-13")
+    await place(2, t.id)
+    const active = await start(t)
+    const older = await client.fetchPlan(other)
+    expect(older.otherSprints).toMatchObject([{ id: t.id, board: "default", state: "active" }])
+    await close(active, null)
+    const s = await start(await sprint("Sprint 2", "2026-11-09", "2026-11-20"))
+    await client.readPlan("default")
+    expect(activeSprint(client)).toBe(s.id)
+    client.place("default", { key: "acme/api#1", toSprint: s.id, target: BOTTOM_END })
+    client.queryClient.setQueryData(planQueryKey("acme", other), older)
+
+    expect(activeSprint(client)).toBe(s.id)
+    expect(sprintItems(client, s.id)).toEqual(["api#1"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = await client.fetchPlan("default")
+    expect(read.items.filter((item) => item.plan?.sprint === s.id).map((item) => item.key)).toEqual(
+      ["acme/api#1"],
+    )
+  })
+})
+
+describe("a sprint the board's History lists at a newer version than the cached plan", () => {
+  /**
+   * The default board's planned sprint `s` holds no issue, api#1 and api#2 are New, and the page
+   * reads the plan, which lists `s` at version 1. With `startFirst`, the member starts `s` from the
+   * plan, offline. Someone moves `s` a week later, to version 2, and the page reads History, which
+   * lists it so; no read of the plan lands since, as when its refresh failed.
+   */
+  const redatedInHistory = async (startFirst: boolean) => {
+    const setting = await session([1, 2].map((number) => boardIssue("api", number)))
+    const { client, ok, sprint } = setting
+    const planned = await sprint("Sprint 1", "2026-11-09", "2026-11-20")
+    await client.readPlan("default")
+    const started = startFirst ? client.changeSprint("default", planned.id, "SprintStart") : null
+    const { sprint: moved } = await ok<{ sprint: Sprint }>("/api/sprints/update", {
+      org: "acme",
+      sprint: planned.id,
+      version: planned.version,
+      name: planned.name,
+      startsOn: "2026-11-16",
+      endsOn: "2026-11-27",
+    })
+    expect(moved.version).toBe(planned.version + 1)
+    const history = await client.readHistory("default")
+    expect(history.sprints).toMatchObject([{ id: planned.id, version: moved.version }])
+    return { ...setting, s: planned.id, moved, started }
+  }
+
+  /** The sprint `id` as the default plan shows it. */
+  const shownSprint = (client: OrgClient, id: number) =>
+    shownPlan(client)?.sprints.find((each) => each.id === id)
+
+  it("shows the sprint as History has it, and starts it at that version, which the server saves", async () => {
+    const { client, s, moved } = await redatedInHistory(false)
+
+    expect(shownSprint(client, s)).toMatchObject({
+      version: moved.version,
+      startsOn: "2026-11-16",
+      endsOn: "2026-11-27",
+    })
+    client.changeSprint("default", s, "SprintStart")
+    expect(shownSprint(client, s)).toMatchObject({ state: "active", startsOn: "2026-11-16" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(shownSprint(client, s)).toMatchObject({ state: "active", startsOn: "2026-11-16" })
+    expect(client.sent.map(({ path, body }) => [path, body])).toEqual([
+      ["/api/sprints/start", expect.objectContaining({ sprint: s, version: moved.version })],
+    ])
+  })
+
+  it("shows nowhere a start on its way at the version the plan listed, as the server refuses it", async () => {
+    const { client, s } = await redatedInHistory(true)
+
+    expect(activeSprint(client)).toBeNull()
+    expect(shownSprint(client, s)).toMatchObject({ state: "planned", startsOn: "2026-11-16" })
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+    expect(activeSprint(client)).toBeNull()
   })
 })
