@@ -417,6 +417,52 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 }
 
 /**
+ * By query client, organization (`orgKey`), and board id, each sprint a read of the board or its
+ * plan answered active this session (`keepActiveSprints`). Each organization's map is replaced,
+ * never changed, so a view can tell whether it is the one it projected from.
+ */
+const activeSprints = new WeakMap<
+  QueryClient,
+  Map<string, ReadonlyMap<string, ReadonlySet<number>>>
+>()
+
+const NO_ACTIVE_SPRINTS: ReadonlyMap<string, ReadonlySet<number>> = new Map()
+
+/** Each sprint a read of each board of `org` answered active this session (`keepActiveSprints`). */
+const knownActive = (queryClient: QueryClient, org: string) =>
+  activeSprints.get(queryClient)?.get(orgKey(org)) ?? NO_ACTIVE_SPRINTS
+
+/**
+ * Keeps, for the session, each sprint a read of a board or its plan answered active, by board id,
+ * an answer stored on a read among them (`storeSprint`). The server never plans a sprint again once
+ * it started it, so once the newest read of the board shows another sprint active, or none, the
+ * sprint ended, closed or deleted, also once no read the cache holds shows it active, as when a
+ * read of the board replaced the one that did while the plan's read still lists it planned
+ * (`OrgReads.wereActive`, `BoardFacts.ended`). It only grows, and lives as long as `queryClient`,
+ * whose cache nothing clears; answers what stops it.
+ */
+export const keepActiveSprints = (queryClient: QueryClient) => {
+  if (!activeSprints.has(queryClient)) activeSprints.set(queryClient, new Map())
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const { queryKey, queryHash, state } = event.query
+    const [scope, org] = queryKey
+    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    const id = String(queryKey.at(-1))
+    const active =
+      queryHash === hashKey(boardQueryKey(org, id))
+        ? (state.data as Board).sprint
+        : queryHash === hashKey(planQueryKey(org, id))
+          ? (state.data as Plan).sprints.find((sprint) => sprint.state === "active")
+          : undefined
+    const orgs = activeSprints.get(queryClient)
+    const kept = knownActive(queryClient, org)
+    if (orgs === undefined || active == null || kept.get(id)?.has(active.id) === true) return
+    orgs.set(orgKey(org), new Map(kept).set(id, new Set(kept.get(id)).add(active.id)))
+  })
+}
+
+/**
  * By query client and organization (`orgKey`), which repository has each name and which name each
  * repository has, by the newest claims the server answered this session (`keepNameOwners`). Each
  * organization's claims, and the map of them, are replaced, never changed, so a view can tell
@@ -1055,6 +1101,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     saved,
     known: knownPlans(queryClient, org),
     owners: knownOwners(queryClient, org),
+    wereActive: knownActive(queryClient, org),
   }
 }
 

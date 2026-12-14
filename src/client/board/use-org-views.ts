@@ -82,6 +82,7 @@ export const useOrgViews = (org: string): Snapshot => {
       sameReads(current.reads.saved, reads.saved) &&
       current.reads.known === reads.known &&
       current.reads.owners === reads.owners &&
+      current.reads.wereActive === reads.wereActive &&
       sameQueue(current.queue, queue)
     ) {
       return current

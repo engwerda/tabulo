@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client"
 import { App } from "./App.tsx"
 import { RequestFailed, Unauthenticated } from "./api.ts"
 import {
+  keepActiveSprints,
   keepBoardReads,
   keepNameOwners,
   keepNewestPlans,
@@ -41,10 +42,11 @@ keepDataToSessionUser(queryClient)
 keepBoardReads(queryClient)
 keepListingReads(queryClient)
 keepReplacedReads(queryClient)
-// Before every other reader of the cache, which may read the newest plans and the names'
-// owners as a read lands.
+// Before every other reader of the cache, which may read the newest plans, the names' owners,
+// and the sprints that were active as a read lands.
 keepNewestPlans(queryClient)
 keepNameOwners(queryClient)
+keepActiveSprints(queryClient)
 syncBoardsWithWrites(queryClient)
 settleOverlappingReads(queryClient)
 

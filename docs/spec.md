@@ -503,15 +503,16 @@ the board.
     write of the member's whose answer was lost may reach the server after any read sent since, so
     an issue is also where such a write may still put it, whatever list a read shows it in: in the
     column of a move of its card, for the session, since the server applies the move whenever the
-    card is in the column it names; in the sprint or backlog of a placement of it, until a plan of
+    card is in the column it names, and when the move closes the open issue, in Done and each
+    sprint it may be in by every window, since the server closes it when the move comes, which may
+    be just before that later write, whatever time the page's clock gave the move; in the sprint or backlog of a placement of it, until a plan of
     the issue shows it changed lists more times than in every list the placement named, since the
     server places it only from one of those; and, while the page has it in a sprint, in each list
-    a deletion or close of that sprint sends it to, until either read of the board shows the sprint
-    at a later version or ended (**Sprint**), since the server applies a sprint write only to an
+    a deletion or close of that sprint sends it to, until the page has the sprint at a later version
+    or ended (**Sprint**), since the server applies a sprint write only to an
     open sprint at the version it names. So does a saved deletion or close whose answer left out an
     issue the page had in its sprint, until a plan of the issue shows it in another list. An issue
-    the page has in a sprint that either read of its board shows ended since, closed or deleted by
-    anyone, is in the backlog or in any open sprint of that board until a read lists it, since the
+    the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is in the backlog or in any open sprint of that board until a read lists it, since the
     page can tell neither a deletion from a close nor a close's rollover; a placement on its way
     that names none of those lists, as one from that sprint alone, shows nowhere, since the server
     refuses it.
@@ -668,9 +669,15 @@ the board.
   the two, which each names (`closedSince` of the board's and `doneSince` of the plan's, with their
   `sprintLimit`), since a window only shrinks as time passes, and the active sprint of the read
   the page sent later, as the member's writes on their way change it. So a sprint that a read of
-  either view shows started, changed, or ended since the other's read shows so on both: an ended
-  one leaves the Plan page and takes no placement, and while it held any issue the Plan page counts
-  no sprint's issues, since a close may have rolled them over to any of them. Everything the page
+  either view shows started, changed, or ended since the other's read shows so on both. A sprint
+  that any read of either view showed active this session, and that is not the active sprint by
+  that word, has ended, also once a later read of that view replaced the one that showed it so,
+  since the server never makes an active sprint planned again: it leaves the Plan page and takes no
+  placement, and while it held any issue the Plan page counts no sprint's issues, since a close may
+  have rolled them over to any of them. It held one when the plan's read counted one it left out,
+  or when any plan the page has of an issue, from a read as it listed the issue or from the
+  server's answer to a write, has the issue in it, whatever name the issue shows under now, or
+  none. Everything the page
   decides of the board's sprints goes by that word too, never by one read: which sprints a
   placement or its Retry may go into, each sprint's newest version, and which ended
   (**Failures**). Done shows a closed issue, and a sprint of the
