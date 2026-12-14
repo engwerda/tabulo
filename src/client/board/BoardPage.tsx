@@ -94,6 +94,7 @@ import {
   matchesFilters,
   panelCard,
   panelCards,
+  panelRepoFailed,
   readFilters,
   type ShownBoard,
   type ShownCard,
@@ -864,8 +865,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
       return
     }
     // A repository that failed to load this time keeps its card open until it loads again.
-    const repo = selectedRef.split("#")[0]?.toLowerCase()
-    if (live.failedRepos.some((failure) => failure.repo.toLowerCase() === repo)) return
+    if (panelRepoFailed(live.failedRepos, views.owners, selectedRef, panelRepoId)) return
     toast({
       tone: "warning",
       title: `${selectedRef} is not on this board`,

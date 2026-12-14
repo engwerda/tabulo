@@ -6,6 +6,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import type { NameOwners } from "./projection.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
@@ -321,6 +322,24 @@ export const panelCard = (
       ? undefined
       : answered.find((each) => each.repoId === repoId && each.number === number))
   return { card, replaced: card === undefined && named.length > 0 }
+}
+
+/**
+ * Whether the board's read failed to load the repository of the panel's card `ref` (`failedRepos`),
+ * which keeps the panel open until a read loads it: the repository `repoId` that the address names,
+ * under the name the newest claim gives it (`NameOwners.byRepo`), as the panel follows the issue
+ * through a rename; or under the reference's name when no claim names that repository. One the
+ * claims put in another organization failed on no board of this one.
+ */
+export const panelRepoFailed = (
+  failedRepos: Board["failedRepos"],
+  owners: NameOwners,
+  ref: string,
+  repoId: number | undefined,
+) => {
+  const claim = repoId === undefined ? undefined : owners.byRepo.get(repoId)
+  const repo = claim === undefined ? ref.slice(0, ref.lastIndexOf("#")).toLowerCase() : claim.name
+  return repo !== null && failedRepos.some((failure) => failure.repo.toLowerCase() === repo)
 }
 
 /**
