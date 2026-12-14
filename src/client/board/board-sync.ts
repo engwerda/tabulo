@@ -505,7 +505,7 @@ const keepBatch = (
   const revisions = new Map<string, number>()
   const open = new Set<number>()
   for (const { sprint } of active) if (sprint !== null) open.add(sprint)
-  for (const sprint of planned) open.add(sprint)
+  for (const { sprint } of planned) open.add(sprint)
   for (const each of plans) {
     if (each.repoId === null) continue
     revisions.set(identityOf(each), each.plan?.revision ?? 0)
@@ -564,7 +564,9 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       const active = otherSprints.flatMap(({ id: sprint, board, state }) =>
         state === "active" ? [{ board, sprint }] : [],
       )
-      const planned = otherSprints.flatMap(({ id, state }) => (state === "planned" ? [id] : []))
+      const planned = otherSprints.flatMap(({ id: sprint, board, state }) =>
+        state === "planned" ? [{ board, sprint }] : [],
+      )
       if (batch !== undefined) keepBatch(queryClient, org, batch, items, active, planned)
     }
   })
@@ -1483,6 +1485,15 @@ export const storeSprintEnded = (
               board: plan.board.id,
               sent: known.at,
               at: came,
+              // The plan lists the closed sprint at the version the close named, which it closed
+              // active: so was it when the plan was read, and every sprint it lists planned was.
+              activeFrom: Math.min(known.at, readTimesOf(plan)?.landedAt ?? known.at),
+              unstarted: [
+                rollover,
+                ...plan.sprints.flatMap((listed) =>
+                  listed.state === "planned" && listed.id !== rollover ? [listed.id] : [],
+                ),
+              ],
               count: unnamed,
               noneOf: answered.map((each) => identityOf(each)),
               moved: Object.fromEntries(

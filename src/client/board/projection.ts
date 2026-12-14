@@ -157,7 +157,8 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * revision then, by identity, 0 for one without a plan (`revisions`); the sprints open then, as its
  * plans named them or as a board's active one (`open`); each board whose active sprint it found,
  * none null (`active`): a board read's own, and each other board's sprint a plan read's items are
- * in that it found active (`Plan.otherSprints`); and each such sprint it found planned (`planned`).
+ * in that it found active (`Plan.otherSprints`); and each such sprint it found planned, with its
+ * board (`planned`).
  */
 export type ReadBatch = {
   readonly sentAt: number
@@ -165,7 +166,7 @@ export type ReadBatch = {
   readonly revisions: ReadonlyMap<string, number>
   readonly open: ReadonlyArray<number>
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
-  readonly planned: ReadonlyArray<number>
+  readonly planned: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
 }
 
 /**
@@ -2172,12 +2173,18 @@ type CloseOrder = {
  *   `ReadBatch.sentAt` and `landedAt`), which orders the closes, since the member's writes reach
  *   the server one at a time;
  * - a batch found a close's sprint open, which no write opens again (`ReadBatch.open`);
- * - a batch sent after a close was sent found another sprint of the closing board active, or none:
- *   the closed sprint was active at the version the close named from before it was sent until the
- *   close, and a board has one active sprint (`ReadBatch.active`);
- * - a batch found the close's rollover active, which the close found planned (sprint-close-1.sql);
- * - a batch found a sprint planned that another found active, which no write plans again
- *   (`ReadBatch.planned`);
+ * - a batch sent once the page knew the closed sprint active at the version the close named found
+ *   another sprint of the closing board active, or none: the closed sprint was active from then
+ *   until the close, and a board has one active sprint (`RolledUnnamed.activeFrom`,
+ *   `ReadBatch.active`);
+ * - a batch found active a sprint that had not started when the close came
+ *   (`RolledUnnamed.unstarted`): its rollover, which the close found planned (sprint-close-1.sql),
+ *   or one the plan's read found planned beside the closed sprint active, which could start only
+ *   once the close ended that one;
+ * - a batch found a sprint planned that another found active, which no write plans again: one it
+ *   says it found planned (`ReadBatch.planned`), or another open sprint of a board it found another
+ *   sprint active of, or none, since a board has one active sprint, by the board any batch or close
+ *   names the sprint on, which no write changes;
  * - a batch has an issue the close moved at a revision before the one the close gave it, or at it or
  *   later (`RolledUnnamed.moved`);
  * - a batch has an issue at a revision before the one the page knew when the close was sent
@@ -2212,8 +2219,11 @@ const closeOrder = (
       const otherActive = batch.active.some(
         ({ board, sprint }) => board === close.board && sprint !== close.closed,
       )
-      if (otherActive && batch.sentAt > close.sent) precedes(at, read)
-      if (batch.active.some(({ sprint }) => sprint === close.sprint)) precedes(at, read)
+      if (otherActive && batch.sentAt > close.activeFrom) precedes(at, read)
+      const started = batch.active.some(
+        ({ sprint }) => sprint !== null && close.unstarted.includes(sprint),
+      )
+      if (started) precedes(at, read)
       for (const [id, revision] of batch.revisions) {
         const moved = close.moved[id]
         if (moved !== undefined) {
@@ -2225,13 +2235,31 @@ const closeOrder = (
       }
     })
   })
+  const boardOf = new Map<number, string>()
+  for (const { board, closed, unstarted } of closes) {
+    for (const sprint of [closed, ...unstarted]) boardOf.set(sprint, board)
+  }
+  for (const { active, planned } of batches) {
+    for (const { board, sprint } of [...active, ...planned]) {
+      if (sprint !== null) boardOf.set(sprint, board)
+    }
+  }
+  const plannedIn = batches.map(({ open, active, planned }) =>
+    open.filter(
+      (sprint) =>
+        planned.some((each) => each.sprint === sprint) ||
+        active.some((each) => each.board === boardOf.get(sprint) && each.sprint !== sprint),
+    ),
+  )
   batches.forEach((one, a) => {
     batches.forEach((other, b) => {
       const older = [...one.revisions].some(([id, revision]) => {
         const theirs = other.revisions.get(id)
         return theirs !== undefined && revision < theirs
       })
-      const started = one.planned.some((id) => other.active.some(({ sprint }) => sprint === id))
+      const started = (plannedIn[a] ?? []).some((id) =>
+        other.active.some(({ sprint }) => sprint === id),
+      )
       if (older || started) precedes(first + a, first + b)
     })
   })
