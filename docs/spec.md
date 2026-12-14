@@ -1308,9 +1308,10 @@ read found the closed sprint still open, holding an issue or as the board's acti
 an issue the close named before the revision the close gave it, or had an issue before the page
 knew it when the close was sent, and after the close when the read, sent after the close was,
 found another sprint of the board active, or none, as a read of the board or of another board's
-plan whose issues are in it, or had an issue the close named at that revision or later; and a read
-whose answer came before another was sent, or that had an issue before another read had it, came
-before it; a read the page cannot place came on one side of the close for every issue it shows,
+plan whose issues are in it, or found the sprint the close rolled into active, which the close
+found planned, or had an issue the close named at that revision or later; and a read whose answer
+came before another was sent, that had an issue before another read had it, or that found a sprint
+planned that another found active, came before it; a read the page cannot place came on one side of the close for every issue it shows,
 so the close could have rolled over only the issues of one way the reads came), the page counts
 that sprint only at least until the plan reads itself again. An issue two closes into the sprint could both have
 rolled over on one path counts once for each. A close keeps an issue's rank, points, and epic, so

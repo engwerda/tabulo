@@ -485,11 +485,10 @@ const NO_BATCHES: ReadonlyArray<ReadBatch> = []
 
 /**
  * Keeps the batch a read sent at `times` read `plans` in, with the active sprint it found of each
- * board it found one of, none null (`active`), when it was on its way with a close of the member's
- * (`closingUntil`): one sent
- * after the last close's answer came, or that came before the next was sent, tells nothing the
- * page does not know of when it was sent (`RolledUnnamed.knew`) or of a read sent after its answer
- * came (`PlanSeen.at`).
+ * board it found one of, none null (`active`), and the sprints it found planned (`planned`), when it
+ * was on its way with a close of the member's (`closingUntil`): one sent after the last close's
+ * answer came, or that came before the next was sent, tells nothing the page does not know of when
+ * it was sent (`RolledUnnamed.knew`) or of a read sent after its answer came (`PlanSeen.at`).
  */
 const keepBatch = (
   queryClient: QueryClient,
@@ -497,6 +496,7 @@ const keepBatch = (
   times: ReadTimes,
   plans: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
   active: ReadBatch["active"],
+  planned: ReadBatch["planned"] = [],
 ) => {
   const name = orgKey(org)
   const batches = readBatches.get(queryClient)
@@ -505,6 +505,7 @@ const keepBatch = (
   const revisions = new Map<string, number>()
   const open = new Set<number>()
   for (const { sprint } of active) if (sprint !== null) open.add(sprint)
+  for (const sprint of planned) open.add(sprint)
   for (const each of plans) {
     if (each.repoId === null) continue
     revisions.set(identityOf(each), each.plan?.revision ?? 0)
@@ -516,6 +517,7 @@ const keepBatch = (
     revisions,
     open: [...open],
     active,
+    planned,
   }
   batches.set(name, [...(batches.get(name) ?? NO_BATCHES), batch])
 }
@@ -562,7 +564,8 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       const active = otherSprints.flatMap(({ id: sprint, board, state }) =>
         state === "active" ? [{ board, sprint }] : [],
       )
-      if (batch !== undefined) keepBatch(queryClient, org, batch, items, active)
+      const planned = otherSprints.flatMap(({ id, state }) => (state === "planned" ? [id] : []))
+      if (batch !== undefined) keepBatch(queryClient, org, batch, items, active, planned)
     }
   })
 }

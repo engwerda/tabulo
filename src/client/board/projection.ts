@@ -155,9 +155,9 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * A board or plan read's own answer, which the server read in one batch, at one moment between when
  * it was sent and when it came (`sentAt`, `landedAt`, on the clock that dates reads): each issue's
  * revision then, by identity, 0 for one without a plan (`revisions`); the sprints open then, as its
- * plans named them or as a board's active one (`open`); and each board whose active sprint it
- * found, none null (`active`): a board read's own, and each other board's sprint a plan read's
- * items are in that it found active (`Plan.otherSprints`).
+ * plans named them or as a board's active one (`open`); each board whose active sprint it found,
+ * none null (`active`): a board read's own, and each other board's sprint a plan read's items are
+ * in that it found active (`Plan.otherSprints`); and each such sprint it found planned (`planned`).
  */
 export type ReadBatch = {
   readonly sentAt: number
@@ -165,6 +165,7 @@ export type ReadBatch = {
   readonly revisions: ReadonlyMap<string, number>
   readonly open: ReadonlyArray<number>
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
+  readonly planned: ReadonlyArray<number>
 }
 
 /**
@@ -2174,6 +2175,9 @@ type CloseOrder = {
  * - a batch sent after a close was sent found another sprint of the closing board active, or none:
  *   the closed sprint was active at the version the close named from before it was sent until the
  *   close, and a board has one active sprint (`ReadBatch.active`);
+ * - a batch found the close's rollover active, which the close found planned (sprint-close-1.sql);
+ * - a batch found a sprint planned that another found active, which no write plans again
+ *   (`ReadBatch.planned`);
  * - a batch has an issue the close moved at a revision before the one the close gave it, or at it or
  *   later (`RolledUnnamed.moved`);
  * - a batch has an issue at a revision before the one the page knew when the close was sent
@@ -2209,6 +2213,7 @@ const closeOrder = (
         ({ board, sprint }) => board === close.board && sprint !== close.closed,
       )
       if (otherActive && batch.sentAt > close.sent) precedes(at, read)
+      if (batch.active.some(({ sprint }) => sprint === close.sprint)) precedes(at, read)
       for (const [id, revision] of batch.revisions) {
         const moved = close.moved[id]
         if (moved !== undefined) {
@@ -2226,7 +2231,8 @@ const closeOrder = (
         const theirs = other.revisions.get(id)
         return theirs !== undefined && revision < theirs
       })
-      if (older) precedes(first + a, first + b)
+      const started = one.planned.some((id) => other.active.some(({ sprint }) => sprint === id))
+      if (older || started) precedes(first + a, first + b)
     })
   })
   /** Every moment a chain from `from` reaches. */
@@ -2382,10 +2388,12 @@ const rolledBy = (
           : last,
       0,
     )
+    // A plan learned after the close's answer came must show where the issue went.
+    if (!plans.some((each) => each.at > close.at)) return undefined
     const before = plans.findIndex(
       (each) => each.at > close.at || revisionOf(each.plan) >= readAfter,
     )
-    return before === -1 || before < after ? undefined : ([after, before] as const)
+    return before < after ? undefined : ([after, before] as const)
   })
   const holds = (stretch: number, at: ReadonlyArray<number>) =>
     holdsCloses(
