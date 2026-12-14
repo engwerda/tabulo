@@ -1417,8 +1417,10 @@ read lists it under; the copy then takes the newest plan the page knows. A drop 
 too, and otherwise as the server answered it; a newer read that lists only another repository's issue under the name leaves the
 issue out, whatever columns it shows. So does a newer read that would show the issue, one sent after the answer of the read
 the drop's copy came from came, since one on its way with that read may have reached the server
-first: it leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when
-it lists no issue of that repository id and number, under whatever name. A write's projected rank leaves out
+first: it leaves the issue out, so the drop shows nowhere, whatever a read sent no later than the
+copy's and answered before it was sent lists, only when it lists no issue of that repository id and
+number, under whatever name. A read that lists the issue and was on its way with it, sent before the
+copy's read or not, is newer than the copy, and the drop finds the issue as that read lists it. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
 drop's copies' included, each issue once at each rank whatever name a copy has it under. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the

@@ -15,6 +15,7 @@ import {
   storeSprintEnded,
   syncBoardsWithWrites,
   undoWhenSaved,
+  writesAhead,
 } from "../src/client/board/board-sync.ts"
 import {
   boardListQueryKey,
@@ -1107,6 +1108,80 @@ describe("a confirmed card move or new issue", () => {
     expect(
       views.boards.get("r")?.cards.map((card) => `${card.title} ${card.plan?.revision}`),
     ).toEqual(["Revision 1 2"])
+  })
+
+  it("keeps a drop beside an issue a newer plan shows as a read on its way with a plan read has it", async () => {
+    // Round 149: Y's read was sent, then X's, which answered closed api#1 in Done and the backlog at
+    // revision 1. A plan read listing sprint 7 lists api#2 alone, as it should; then Y's answers
+    // api#1 as X's did. The member moves api#2 into Done below api#1 on X, whose listing, sent later
+    // than Y's, the drop keeps. Then an estimate's answer has api#1 in sprint 7 at revision 2: the
+    // plan read leaves out X's listing where it would show it, and Y's, on its way with that read,
+    // still shows it, so the drop goes beside it, as one made now does.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const closed = { ...inColumn(issue(1, "a1"), "done"), closedAt: "2026-11-02T00:00:00Z" }
+    const cards = [closed, issue(2, "a2")]
+    const answerY = deferred<Board>()
+    const y = sentRead(() => answerY.promise)
+    const x = boardQueryKey("acme", "x")
+    const board = (id: string) => ({ ...fullBoard(cards), board: { ...fullBoard([]).board, id } })
+    queryClient.setQueryData(x, await sentRead(async () => board("x")))
+    const seven = {
+      id: 7,
+      board: "default",
+      name: "Sprint 7",
+      startsOn: "2026-10-26",
+      endsOn: "2026-11-08",
+      state: "active" as const,
+      version: 1,
+      done: null,
+    }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      await sentRead(async () => ({ ...planOf([issue(2, "a2")]), sprints: [seven] })),
+    )
+    answerY.resolve(board("y"))
+    queryClient.setQueryData(boardQueryKey("acme", "y"), await y)
+    const cardMove: CardMove = {
+      key: "acme/api#2",
+      toColumn: "done",
+      target: {
+        _tag: "Between",
+        afterKey: "acme/api#1",
+        afterRepoId: testRepoId("api"),
+        beforeKey: null,
+      },
+    }
+    const moveNow = () => {
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("x")
+      const move = shown === undefined ? undefined : boardMove(shown, cardMove)
+      if (move === undefined) throw new Error("no card acme/api#2 on x")
+      return madeMove(move, {
+        ahead: writesAhead(queryClient, "acme"),
+        origin: "board",
+        madeAt: "2026-11-09T12:00:00Z",
+      })
+    }
+    const made = moveNow()
+    const doneWith = (move: MoveWrite) =>
+      project(orgReads(queryClient, "acme"), { ...NO_WRITES, pending: [move] })
+        .boards.get("x")
+        ?.cards.filter(({ column }) => column === "done")
+        .map(({ number }) => number)
+    expect(doneWith(made)).toEqual([1, 2])
+
+    const estimated = { rank: "a1", sprint: 7, points: 3, epic: null, listChanges: 1, revision: 2 }
+    storePlan(queryClient, "acme", {
+      key: "acme/api#1",
+      repoId: testRepoId("api"),
+      number: 1,
+      plan: estimated,
+    })
+
+    expect(doneWith(moveNow())).toEqual([1, 2])
+    expect(doneWith(made)).toEqual([1, 2])
   })
 
   it("counts a comment on each listing the session keeps of the issue", async () => {

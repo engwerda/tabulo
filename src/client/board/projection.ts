@@ -544,15 +544,27 @@ type NewestCard = SeenCard & { readonly landedAt: number; readonly from?: ReadRe
  * `listing`'s answer came too, so `listing` says no more of where it is now (`OrgReads.dead`,
  * `leftOutWith`, `refutedBy`).
  */
-const deadIn =
+const deadIn = (reads: OrgReads, plans: ReadonlyMap<string, CardPlan | null>) => {
+  const at = deadAt(reads, plans)
+  return (listing: SeenCard) => at(listing) !== undefined
+}
+
+/** When the last read that `deadIn` says left out `listing` was sent, or undefined if none. */
+const deadAt =
   (reads: OrgReads, plans: ReadonlyMap<string, CardPlan | null>) =>
   ({ data, readAt, landedAt = readAt }: SeenCard) => {
     const id = identityOf(data)
     const plan = plans.get(id) ?? null
-    return (reads.dead.get(id) ?? []).some(
-      (death) => leftOutWith(death, plan) && refutedBy({ readAt, landedAt }, death),
+    return latest(
+      (reads.dead.get(id) ?? []).flatMap((death) =>
+        leftOutWith(death, plan) && refutedBy({ readAt, landedAt }, death) ? [death.leftAt] : [],
+      ),
     )
   }
+
+/** The latest of `times`, or undefined if none. */
+const latest = (times: ReadonlyArray<number>) =>
+  times.length === 0 ? undefined : Math.max(...times)
 
 /**
  * The key each issue shows under (`Listings.shown`), by its identity, for a card a read lists:
@@ -586,17 +598,37 @@ const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
  * and never its name (`sightedAs`), and one that lists only another repository's issue under the
  * name does not. A read a newer read of its view replaced still gives the copy when it is newer
  * than every read that lists the issue now, as the session keeps it (`OrgReads.seen`), as once
- * its repository's listing failed. A drop beside a new issue
+ * its repository's listing failed. A copy a read left out since, by the issue's newest plan
+ * (`goneAt`, `keptGone`), is older than a listing none left out, whenever each was sent, unless
+ * that listing was sent no later than the copy and answered before that read was sent, which
+ * that read says no more of too (`newerCopy`, `refuted`); so the drop finds the issue as a read on
+ * its way with that one lists it. A drop beside a new issue
  * on its way finds the saved issue so too, under the key the server answered.
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
   { byKey, shown, sighted }: Listings,
   plans: ReadonlyMap<string, CardPlan | null>,
+  goneAt: (copy: SeenCard) => number | undefined,
 ) => {
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   /** The newest sighting of the issue `id`, a read or answer the session keeps among them. */
   const sightingOf = (id: string): SeenCard | undefined => sighted.get(id)
+  /**
+   * Whether `card` says no more of where its issue is, beside `other`: a read left it out since
+   * (`goneAt`), or left out `other`, sent no earlier, after `card`'s answer came (`refutedBy`).
+   */
+  const refuted = (card: SeenCard, other: SeenCard) => {
+    if (goneAt(card) !== undefined) return true
+    const leftAt = goneAt(other)
+    const { readAt, landedAt = readAt } = card
+    return leftAt !== undefined && readAt <= other.readAt && landedAt < leftAt
+  }
+  /** Whether `copy` is newer than `than`: one that says no more of the issue is older (`refuted`). */
+  const newerCopy = (copy: SeenCard, than: SeenCard) => {
+    const gone = refuted(copy, than)
+    return gone === refuted(than, copy) ? than.readAt < copy.readAt : !gone
+  }
   /** Whether the newest claims put a listing under no key (`Listings.shown`). */
   const hidden = ({ data }: SeenCard) => {
     const showsAs = shown.get(data.key)
@@ -609,7 +641,7 @@ const keptNeighbours = (
       const sighting = sightingOf(identityOf(seen.data))
       const known = kept.get(key) ?? sighting
       const listed = byKey.get(key)
-      if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
+      if (known === undefined || newerCopy(seen, known)) kept.set(key, { ...seen, by })
       else if (
         sighting !== undefined &&
         !kept.has(key) &&
@@ -894,8 +926,9 @@ const goneIssues = (
 }
 
 /**
- * Whether a read sent after the answer of the read that a copy of an issue came from came, or after
- * the answer that gave it, leaves out its issue although it would show it as the copy has it, or
+ * When the last read was sent, or undefined if none, that was sent after the answer of the read
+ * that a copy of an issue came from came, or after the answer that gave it, and leaves out its
+ * issue although it would show it as the copy has it, or
  * lists another repository's issue under its name, as once its repository was renamed and another
  * took the name: someone moved or closed it since, and no read has shown where it went
  * (`goneIssues`), also once a newer read of its view replaced it (`OrgReads.dead`). One on its
@@ -914,14 +947,19 @@ const keptGone = (reads: OrgReads, plans: ReadonlyMap<string, CardPlan | null>) 
       read.readAt > landedAt &&
       !issues.has(identityOf(data)) &&
       (shows(read.data, data) || keys.has(data.key))
+        ? [read.readAt]
+        : []
   }
   const each = [
     ...[...reads.boards.values()].map((read) => omits(read, read.data.cards, showsCard)),
     ...[...reads.plans.values()].map((read) => omits(read, read.data.items, listsCard)),
   ]
   // A read that left it out so stays said, though a newer read of its view replaced it.
-  const dead = deadIn(reads, plans)
-  return (copy: SeenCard) => dead(copy) || each.some((omitted) => omitted(copy))
+  const dead = deadAt(reads, plans)
+  return (copy: SeenCard) => {
+    const at = dead(copy)
+    return latest([...(at === undefined ? [] : [at]), ...each.flatMap((omitted) => omitted(copy))])
+  }
 }
 
 /**
@@ -2045,7 +2083,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newestPlanned = newestPlans(reads)
   const listings = resolveListings(reads, newestPlanned)
   const newest = listings.shown
-  const keptBy = keptNeighbours(queue, listings, newestPlanned)
+  const goneAt = keptGone(reads, newestPlanned)
+  const leftOut = (copy: SeenCard) => goneAt(copy) !== undefined
+  const keptBy = keptNeighbours(queue, listings, newestPlanned, goneAt)
   const keptRead = newestKept(keptBy)
   const { gone } = goneIssues(reads, listings.byIssue.values(), newestPlanned)
   const archivedNow = archivedRepos(listings.byIssue.values(), reads.archived)
@@ -2073,7 +2113,6 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ),
   )
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
-  const leftOut = keptGone(reads, newestPlanned)
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
   // or whose copy a newer read left out, whatever read supplies them now.
   const lost = new Map<OrgWrite, Set<string>>()
