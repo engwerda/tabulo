@@ -428,7 +428,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
-      omitted: new Map(),
+      dead: new Map(),
       archived: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
@@ -779,6 +779,116 @@ describe("a confirmed card move or new issue", () => {
 
     queryClient.setQueryData(boardQueryKey("acme", "x"), await sentRead(async () => failed))
     expect(titles()).toEqual([[], ["Y"], []])
+  })
+
+  it("keeps an issue as a read on its way had it, though one sent later left it out last", async () => {
+    // Round 144: Y's read was sent, then X's, which answered api#1 titled X, then Z's; Y's answered
+    // it titled Y, and then Z's without it. Then Y's next read fails to list api.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const answerY = deferred<Board>()
+    const y = sentRead(() => answerY.promise)
+    const x = await sentRead(async () => boardOf([{ ...issue(1, "a1"), title: "X" }]))
+    queryClient.setQueryData(boardQueryKey("acme", "x"), x)
+    const answerZ = deferred<Board>()
+    const z = sentRead(() => answerZ.promise)
+    answerY.resolve(boardOf([{ ...issue(1, "a1"), title: "Y" }]))
+    queryClient.setQueryData(boardQueryKey("acme", "y"), await y)
+    answerZ.resolve(boardOf([]))
+    queryClient.setQueryData(boardQueryKey("acme", "z"), await z)
+    const titles = () => {
+      const views = project(orgReads(queryClient, "acme"), NO_WRITES)
+      return ["x", "y", "z"].map((board) =>
+        views.boards.get(board)?.cards.map(({ title }) => title),
+      )
+    }
+    expect(titles()).toEqual([["Y"], ["Y"], ["Y"]])
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+
+    queryClient.setQueryData(boardQueryKey("acme", "y"), await sentRead(async () => failed))
+
+    expect(titles()).toEqual([["Y"], [], ["Y"]])
+  })
+
+  it("shows an issue as a read sent later had it, though its answer came first and a read since left out the other", async () => {
+    // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then R's answered it
+    // in Todo. Z's read, which hides Blocked, was sent after both came and lists nothing.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const answerR = deferred<Board>()
+    const r = sentRead(() => answerR.promise)
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const c = await sentRead(async () => boardOf([blocked]))
+    queryClient.setQueryData(boardQueryKey("acme", "c"), c)
+    answerR.resolve(boardOf([issue(1, "a1")]))
+    queryClient.setQueryData(boardQueryKey("acme", "r"), await r)
+    const todoOnly = { ...boardOf([]), board: { ...SAVED, hidden: [BLOCKED.key] }, columns: [TODO] }
+
+    queryClient.setQueryData(boardQueryKey("acme", "z"), await sentRead(async () => todoOnly))
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("r")
+    expect(shown?.cards.map((card) => card.column)).toEqual([BLOCKED.key])
+  })
+
+  it("counts a comment on each listing the session keeps of the issue", async () => {
+    // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then R's answered it
+    // in Todo, and R's next read failed to list api. The member comments on api#1; then Z's read,
+    // which hides Todo, lists nothing, so the page shows the issue as R's read had it.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const answerR = deferred<Board>()
+    const onItsWay = sentRead(() => answerR.promise)
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const c = await sentRead(async () => boardOf([blocked]))
+    queryClient.setQueryData(boardQueryKey("acme", "c"), c)
+    answerR.resolve(boardOf([issue(1, "a1")]))
+    const r = boardQueryKey("acme", "r")
+    queryClient.setQueryData(r, await onItsWay)
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    queryClient.setQueryData(r, await sentRead(async () => failed))
+    storeComment(queryClient, "acme", blocked)
+    const blockedOnly = {
+      ...boardOf([]),
+      board: { ...SAVED, hidden: ["todo"] },
+      columns: [BLOCKED],
+    }
+
+    queryClient.setQueryData(boardQueryKey("acme", "z"), await sentRead(async () => blockedOnly))
+
+    const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("c")
+    expect(shown?.cards.map((card) => `${card.column} ${card.comments}`)).toEqual(["todo 1"])
+  })
+
+  it("shows a move the server confirmed of an issue only a read the cache replaced shows", async () => {
+    // Round 144: X lists api#1 in Todo. Z's read leaves it out, Z's next lists it again, and Z's
+    // next fails to list api; then the server confirms a move of api#1 to Blocked.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const todo = issue(1, "a1")
+    queryClient.setQueryData(
+      boardQueryKey("acme", "x"),
+      await sentRead(async () => boardOf([todo])),
+    )
+    const z = boardQueryKey("acme", "z")
+    queryClient.setQueryData(z, await sentRead(async () => boardOf([])))
+    queryClient.setQueryData(z, await sentRead(async () => boardOf([todo])))
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    queryClient.setQueryData(z, await sentRead(async () => failed))
+    const columns = () =>
+      project(orgReads(queryClient, "acme"), NO_WRITES)
+        .boards.get("x")
+        ?.cards.map((card) => `${card.key} ${card.column}`)
+    expect(columns()).toEqual(["acme/api#1 todo"])
+
+    storeBoardCard(queryClient, "acme", {
+      card: { ...todo, column: BLOCKED.key, labels: [BLOCKED.label] },
+    })
+
+    expect(columns()).toEqual(["acme/api#1 Status/Blocked"])
   })
 
   it("counts a comment on no card of its key that another repository's issue holds", () => {
@@ -1257,7 +1367,7 @@ describe("two reads on their way together that both list an issue", () => {
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
-      omitted: new Map(),
+      dead: new Map(),
       archived: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
@@ -1353,7 +1463,7 @@ describe("two reads on their way together that read a repository's name otherwis
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
-      omitted: new Map(),
+      dead: new Map(),
       archived: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),

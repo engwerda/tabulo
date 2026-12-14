@@ -90,6 +90,16 @@ export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string 
 export type Sighting = SeenCard & { readonly from?: ReadRef }
 
 /**
+ * When a listing of an issue was read: when its read was sent and its answer came, or when the
+ * answer to a write came (`OrgReads.dead`).
+ */
+export type ListedAt = { readonly readAt: number; readonly landedAt: number }
+
+/** Whether a listing read at `a` says no more than one read at `b`: sent and answered no later. */
+export const noNewerThan = (a: ListedAt, b: ListedAt) =>
+  a.readAt <= b.readAt && a.landedAt <= b.landedAt
+
+/**
  * Whether a repository is archived, as a read or answer that had an issue of it had it, with when
  * that read was sent or that answer came (`OrgReads.archived`).
  */
@@ -124,15 +134,17 @@ export type OrgReads = {
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
   /**
-   * Each issue as the newest read or answer this session had it, by identity (`keepLastSeen`),
-   * which a read that no longer lists it does not take away.
+   * Each issue's listings this session that may still be its newest, by identity (`keepLastSeen`):
+   * each read's or answer's that no other was both sent and answered after, and that no read left
+   * out since, also once a newer read of its view replaced it.
    */
-  readonly seen: ReadonlyMap<string, Sighting>
+  readonly seen: ReadonlyMap<string, ReadonlyArray<Sighting>>
   /**
-   * Each issue a read sent after the newest read or answer that had it came left out where it would
-   * show it, with when that read was sent, until a later one has it again (`keepLastSeen`).
+   * When each listing of an issue was read that a read sent after its answer came left out where it
+   * would show it, by the issue's identity (`keepLastSeen`): every listing of the issue read no later,
+   * sent and answered, says no more of where it is now, also once that read was replaced.
    */
-  readonly omitted: ReadonlyMap<string, number>
+  readonly dead: ReadonlyMap<string, ReadonlyArray<ListedAt>>
   /**
    * Whether each repository is archived, by its id, as the newest read or answer this session that
    * had any issue of it had it (`keepLastSeen`), which no read that leaves that issue out takes away.
@@ -361,14 +373,21 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
   // A read the cache replaced since, as once its repository's listing failed, still lists the
-  // issue as it did (`OrgReads.seen`); a cached read of the same time is met first.
-  for (const { data, readAt, landedAt = readAt, from } of reads.seen.values()) {
-    if (from !== undefined) listings.push({ data, readAt, landedAt, from })
+  // issue as it did, and an answer to a write as it came (`OrgReads.seen`); a cached read of the
+  // same time is met first.
+  for (const sightings of reads.seen.values()) {
+    for (const { data, readAt, landedAt = readAt, from } of sightings) {
+      listings.push(
+        from === undefined ? { data, readAt, landedAt } : { data, readAt, landedAt, from },
+      )
+    }
   }
-  // A listing whose answer came before a read that left its issue out was sent (`OrgReads.omitted`).
-  const leftOut = ({ data, landedAt }: NewestCard) =>
-    (reads.omitted.get(identityOf(data)) ?? Number.NEGATIVE_INFINITY) > landedAt
-  const { byIssue, byKey, shown } = newestListings(listings, reads.owners, reads.replaced, leftOut)
+  const { byIssue, byKey, shown } = newestListings(
+    listings,
+    reads.owners,
+    reads.replaced,
+    deadIn(reads),
+  )
   const sighted: ReadonlyMap<string, NewestCard> = new Map(byIssue)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
   for (const [id, seen] of byIssue) {
@@ -412,8 +431,9 @@ export const newestPlans = (reads: OrgReads): ReadonlyMap<string, CardPlan | nul
 }
 
 /**
- * `listings` resolved: each issue's newest listing by its identity, whatever key it has, one a read
- * sent after its answer came left out (`leftOut`) only when every listing of it is (`byIssue`); each key's newest listing, whichever issue it lists (`byKey`); and, by key, each
+ * `listings` resolved: each issue's newest listing by its identity, whatever key it has, one that
+ * says no more of where it is (`leftOut`) only when every listing of it is so (`byIssue`); each
+ * key's newest listing, whichever issue it lists (`byKey`); and, by key, each
  * issue's newest listing under a name its repository has (`hasName`), which are the issues the
  * views show (`shown`). An issue whose newest listing is under a name another repository has, or
  * under a name its repository had before a newer one, shows under no key: the server said since
@@ -490,7 +510,19 @@ const withRepoState = (
 /**
  * An issue as the newest read that lists it has it, when that read landed, and which read it is.
  */
-type NewestCard = SeenCard & { readonly landedAt: number; readonly from: ReadRef }
+type NewestCard = SeenCard & { readonly landedAt: number; readonly from?: ReadRef }
+
+/**
+ * Whether a read sent after the answer of a listing of the issue at least as new as `listing` came
+ * left the issue out where it would show it, so `listing` says no more of where it is now
+ * (`OrgReads.dead`).
+ */
+const deadIn =
+  (reads: OrgReads) =>
+  ({ data, readAt, landedAt = readAt }: SeenCard) =>
+    (reads.dead.get(identityOf(data)) ?? []).some((death) =>
+      noNewerThan({ readAt, landedAt }, death),
+    )
 
 /**
  * The key each issue shows under (`Listings.shown`), by its identity, for a card a read lists:
@@ -531,17 +563,10 @@ const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
   { byKey, shown, sighted }: Listings,
   plans: ReadonlyMap<string, CardPlan | null>,
-  session: ReadonlyMap<string, SeenCard>,
 ) => {
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
-  /** The newest sighting of the issue `id`, a read the session keeps among them. */
-  const sightingOf = (id: string): SeenCard | undefined => {
-    const listed = sighted.get(id)
-    const kept = session.get(id)
-    return kept !== undefined && (listed === undefined || listed.readAt < kept.readAt)
-      ? kept
-      : listed
-  }
+  /** The newest sighting of the issue `id`, a read or answer the session keeps among them. */
+  const sightingOf = (id: string): SeenCard | undefined => sighted.get(id)
   /** Whether the newest claims put a listing under no key (`Listings.shown`). */
   const hidden = ({ data }: SeenCard) => {
     const showsAs = shown.get(data.key)
@@ -775,7 +800,7 @@ const sameFacts = (a: BoardCard, b: BoardCard, columns: boolean) =>
  * on either side of its rename still overlap.
  */
 // A read a newer read of its view replaced that left the issue out so still says it is gone
-// (`OrgReads.omitted`).
+// (`OrgReads.dead`).
 const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
   const newest = [...listings]
   const gone = new Set<NewestCard>()
@@ -789,11 +814,11 @@ const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
     found.add(`${key} ${pair.join(" ")}`)
     overlaps.push({ key, other, newest: from })
   }
-  // A read that left the issue out where it would show it, sent after the listing's answer came,
-  // stays said once a newer read of its view replaced it (`OrgReads.omitted`).
+  // A read that left the issue out where it would show it, sent after the answer of a listing at
+  // least as new came, stays said once a newer read of its view replaced it (`OrgReads.dead`).
+  const dead = deadIn(reads)
   for (const card of newest) {
-    const omitted = reads.omitted.get(identityOf(card.data))
-    if (omitted !== undefined && omitted > card.landedAt) gone.add(card)
+    if (dead(card)) gone.add(card)
   }
   const compare = <A>(
     other: ReadRef,
@@ -813,9 +838,9 @@ const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
         if (own === undefined && shows(data, card.data)) gone.add(card)
         continue
       }
-      // The listing's own read, or one sent after this one's answer came.
+      // An answer to a write, the listing's own read, or one sent after this one's answer came.
       const { from } = card
-      if (sameRead(from, other) || card.readAt > landedAt) continue
+      if (from === undefined || sameRead(from, other) || card.readAt > landedAt) continue
       // Under another name, or another issue under its key, it differs whatever else it says.
       const differs =
         own === undefined
@@ -838,7 +863,7 @@ const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
  * the answer that gave it, leaves out its issue although it would show it as the copy has it, or
  * lists another repository's issue under its name, as once its repository was renamed and another
  * took the name: someone moved or closed it since, and no read has shown where it went
- * (`goneIssues`), also once a newer read of its view replaced it (`OrgReads.omitted`). One on its
+ * (`goneIssues`), also once a newer read of its view replaced it (`OrgReads.dead`). One on its
  * way with that read may have reached the server first. A read lists the issue by its identity,
  * under whatever name the copy has it. Each read is indexed once.
  */
@@ -860,9 +885,8 @@ const keptGone = (reads: OrgReads) => {
     ...[...reads.plans.values()].map((read) => omits(read, read.data.items, listsCard)),
   ]
   // A read that left it out so stays said, though a newer read of its view replaced it.
-  const omittedSince = ({ data, readAt, landedAt = readAt }: SeenCard) =>
-    (reads.omitted.get(identityOf(data)) ?? Number.NEGATIVE_INFINITY) > landedAt
-  return (copy: SeenCard) => omittedSince(copy) || each.some((omitted) => omitted(copy))
+  const dead = deadIn(reads)
+  return (copy: SeenCard) => dead(copy) || each.some((omitted) => omitted(copy))
 }
 
 /**
@@ -1985,7 +2009,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const newestPlanned = newestPlans(reads)
   const listings = resolveListings(reads, newestPlanned)
   const newest = listings.shown
-  const keptBy = keptNeighbours(queue, listings, newestPlanned, reads.seen)
+  const keptBy = keptNeighbours(queue, listings, newestPlanned)
   const keptRead = newestKept(keptBy)
   const { gone } = goneIssues(reads, listings.byIssue.values())
   const archivedNow = archivedRepos(listings.byIssue.values(), reads.archived)
@@ -2101,8 +2125,14 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     }
   }
   const lastKnown = new Map<string, SeenCard>()
-  for (const [id, seen] of reads.seen) {
-    if (!shownIssues.has(id) && !leftOut(seen)) lastKnown.set(id, seen)
+  for (const [id, sightings] of reads.seen) {
+    if (shownIssues.has(id)) continue
+    for (const seen of sightings) {
+      const known = lastKnown.get(id)
+      if (!leftOut(seen) && (known === undefined || known.readAt < seen.readAt)) {
+        lastKnown.set(id, seen)
+      }
+    }
   }
   for (const seen of lastKnown.values()) newer(seen)
   const hidden = (issue: IssueIdentity, otherwise?: BoardCard) => {

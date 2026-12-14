@@ -259,8 +259,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
     another repository's issue under it (`Overlap`), also by a read the cache replaced since
-    (`OrgReads.omitted`). `resolveListings` resolves every cached listing, and each read's listing
-    the session keeps of a read the cache replaced since (`OrgReads.seen`, `Sighting.from`), once, by which repository has each name and which name each repository has
+    (`OrgReads.dead`). `resolveListings` resolves every cached listing, and each listing the session
+    keeps of a read the cache replaced since or of an answer (`OrgReads.seen`, `Sighting.from`), once, by which repository has each name and which name each repository has
     (`OrgReads.owners`, `keepNameOwners`, `hasName`) and which names a refusal said another
     repository has (`OrgReads.replaced`, `refusedName`), and each
     consumer takes one of its maps (`newestListings`): each issue's newest listing across
@@ -307,7 +307,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     an issue no read shows is checked as one of an issue that shows, by the issue as the page
     knows it, where a write so far put it, else as the newest of the drops' copies and the
     newest read or answer this session that had it has it (`OrgReads.seen`), unless a read since
-    left it out where it would show it (`keptGone`, also by `OrgReads.omitted`), with its newest
+    left it out where it would show it (`keptGone`, also by `OrgReads.dead`), with its newest
     plan and rank (`Projecting.hidden`), each drop's copy of it as the newer of that and the drop's
     own (`keptNeighbours`), and every write ranked among it (`Projecting.hiddenIssues`,
     `projectedRank`), as an estimate or epic choice of it leaves its plan, its first among
@@ -374,19 +374,21 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   keeps for the session each issue's plan of the highest revision the server answered, by identity
   (`identityOf`), the first of one revision; every cache update and store feeds it.
   `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
-  it. `keepLastSeen`, installed beside it, keeps each issue as the newest board or plan read, by
-  when it was sent, or answer to a move, new issue, or card edit, by when it came
-  (`storeBoardCard`), had it, by identity, so a read that no longer lists the issue, as once its
-  repository's listing failed, does not take away where the server has it; only a read sent after
-  that one came that leaves it out where it would show it does, and the session keeps when it was
-  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`): the
-  issue shows as the newest listing whose answer came after then, as one on its way with it, and
-  never as one whose answer came before (`newestListings`' `leftOut`). A newer
-  read dates the issue anew, also when the cache kept the card it had, and an edit keeps its date;
-  `storeComment` counts a saved comment on it too (`countSeenComment`). It also keeps whether each
+  it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
+  still be its newest: each board or plan read's, dated by when it was sent and its answer came,
+  and each answer's to a move, new issue, or card edit, dated by when it came (`storeBoardCard`),
+  that no other was both sent and answered after (`noNewerThan`), so a read that no longer lists
+  the issue, as once its repository's listing failed, does not take away where the server has it,
+  nor one on its way with a read sent later. A read sent after a listing's answer came that leaves
+  the issue out where it would show it lets go of it, and the session keeps when it was read
+  (`dead`, `learnSeen`), so a read that replaces that read does not bring it back: every listing of
+  the issue read no later, sent and answered, says no more of where it is (`deadIn`), and the issue
+  shows as its newest listing that is not so (`newestListings`' `leftOut`), an answer's among them.
+  A newer read dates the issue anew, also when the cache kept the card it had, and an edit keeps
+  its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),
   which no omission of that issue takes away, and every card of it shows so (`withRepoState`).
-  `orgReads` answers them (`seen`, `omitted`, `archived`), and `project` finds there each issue no
+  `orgReads` answers them (`seen`, `dead`, `archived`), and `project` finds there each issue no
   read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
   or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session

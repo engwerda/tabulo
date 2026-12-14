@@ -52,7 +52,7 @@ const SAME_READS: { readonly [K in keyof OrgReads]: (a: OrgReads[K], b: OrgReads
     saved: sameReads,
     known: Object.is,
     seen: Object.is,
-    omitted: Object.is,
+    dead: Object.is,
     archived: Object.is,
     owners: Object.is,
     replaced: Object.is,
