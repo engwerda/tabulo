@@ -883,10 +883,9 @@ export const creatableRepos = (
  * none held, the one remembered from before, or else the first. Undefined once the held one left
  * the board, or so that the composer asks for one rather than pick another, once `creatable` or
  * `listed`, the organization's listing, names the held or remembered one under another id or its
- * id under another name: after a rename and another repository took the name, after a rename while
- * the board still names the old name, or in a listing read across a rename, which names one
- * repository under both. A repository so named is never the first either. Names compare whatever
- * the case, as Forgejo's do.
+ * id under another name: after a rename and another repository took the name, or after a rename
+ * while the board still names the old name. A repository so named is never the first either. Names
+ * compare whatever the case, as Forgejo's do.
  */
 export const composerRepo = (
   creatable: ReadonlyArray<CreatableRepo>,

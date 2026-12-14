@@ -391,9 +391,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it cannot (`afterCreateFailure`). The composer then asks for a repository when the board no longer
   takes that one, or another has its name, whatever another composer remembers. The remembered
   repository keeps its name and id (`rememberedComposerRepo`); a name kept without an id is none,
-  and one the organization's listing renamed, on the board or not, or names under two names, as
-  read across a rename, asks, held or remembered, and is never the first (`composerRepo`'s
-  `listed`). A title kept alone stays in storage until its draft is kept (`takenFrom`).
+  and one the organization's listing renamed, on the board or not, asks, held or remembered
+  (`composerRepo`'s `listed`). A title kept alone stays in storage until its draft is kept
+  (`takenFrom`). The listing (`listOrgRepos` in `src/worker/board.ts`) names each repository
+  once, and leaves out one a read across a rename names under two names or under another's name.
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen, opened, and remembered repository, and the create mutation.
 - `src/client/board/page-parts.tsx` holds what the board and Plan page share around them: notices,

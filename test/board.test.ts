@@ -885,6 +885,54 @@ describe("GET /api/orgs", () => {
   })
 })
 
+describe("GET /api/orgs/:org/repos", () => {
+  // Forgejo pages the listing, so a read across a rename between two pages lists a repository
+  // under its old name and its new, or one name for two repositories.
+  const acrossRename =
+    (
+      forgejo: ReturnType<typeof createFakeForgejo>,
+      extra: (repos: Array<ListedRepo>) => ListedRepo,
+    ) =>
+    async (request: Request) => {
+      const response = await forgejo.fetch(request)
+      if (new URL(request.url).pathname !== "/api/v1/orgs/acme/repos") return response
+      const repos = (await response.json()) as Array<ListedRepo>
+      const all = [...repos, extra(repos)]
+      return Response.json(all, { headers: { "x-total-count": String(all.length) } })
+    }
+  type ListedRepo = { readonly id: number; readonly name: string; readonly full_name: string }
+  const named = (repos: ReadonlyArray<ListedRepo>, name: string) => {
+    const repo = repos.find((each) => each.name === name)
+    if (repo === undefined) throw new Error(`no ${name}`)
+    return repo
+  }
+
+  it.each([
+    [
+      "one repository under two names",
+      (repos: Array<ListedRepo>) => ({
+        ...named(repos, "api"),
+        name: "service",
+        full_name: "acme/service",
+      }),
+    ],
+    [
+      "one name for two repositories",
+      (repos: Array<ListedRepo>) => ({ ...named(repos, "web"), id: 99, name: "API" }),
+    ],
+  ])("leaves out each repository of %s, as a read across a rename lists", async (_, extra) => {
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(acrossRename(forgejo, extra))
+    const cookie = await signIn(call, forgejo)
+
+    const repos = await call("/api/orgs/acme/repos", { headers: { cookie } })
+
+    expect(await repos.json()).toEqual([
+      expect.objectContaining({ name: "web", repoId: forgejo.repoId("acme", "web") }),
+    ])
+  })
+})
+
 const writes = (forgejo: ReturnType<typeof createFakeForgejo>) =>
   forgejo.requests
     .filter((r) => r.method !== "GET" && r.path.startsWith("/api/v1/"))
