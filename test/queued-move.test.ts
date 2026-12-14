@@ -3076,6 +3076,45 @@ describe("a move beside an issue whose repository's name a refusal said another 
   })
 })
 
+describe("a move beside an issue that another board's read shows in another column under its repository's new name", () => {
+  it("shows no later move of the card", async () => {
+    // Round 126: a move of api#2 from Done into Todo beside web#9, and a move of api#2 to the top
+    // of Todo, waited while web was renamed site and site#9 closed; a board over site read it in
+    // Done. The server reads web#9 at the old name, which Forgejo redirects, refuses the first move,
+    // and the page then does not send the second, though the board showed api#2 in Todo.
+    const { client, forgejo, order, boardOver } = await session([
+      repo("api", API, [issue("api", 2, "done")]),
+      repo("web", WEB, [issue("web", 9)]),
+    ])
+    await order(["acme/web#9"])
+    await client.readBoard("default")
+    client.move("default", {
+      key: "acme/api#2",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: null },
+    })
+    client.move("default", toTop("acme/api#2", "todo"))
+    expect(column(client.views().boards.get("default"))).toEqual(["api#2", "web#9"])
+    forgejo.renameRepo("acme", "web", "site")
+    Object.assign(forgejo.issue("acme", "site", 9) ?? {}, {
+      state: "closed",
+      closed_at: "2026-11-05T00:00:00Z",
+    })
+    await client.readBoard(await boardOver("Site", ["site"]))
+
+    expect(column(client.views().boards.get("default"))).not.toContain("api#2")
+    expect(column(client.views().boards.get("default"), "done")).toEqual(["api#2"])
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "board_changed" },
+    })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(MoveSkipped),
+    })
+  })
+})
+
 describe("a move of an issue whose repository's name a refusal said another repository took", () => {
   it("shows it nowhere once the server refused an estimate of the issue so", async () => {
     // Round 123: an estimate of api#3 came back 409 issue_replaced while a move of api#3 waited

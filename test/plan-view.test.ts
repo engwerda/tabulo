@@ -1203,7 +1203,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(later.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
-  it("shows nowhere a placement that rests on a drop beside a name the newest claims give to another repository", () => {
+  it("shows nowhere a placement that rests on a drop the server refuses, beside a name the newest claims give to another repository or an issue a newer read lists in another list", () => {
     // Round 125: a drop of api#2 beside api#1 rests on the drop of api#1 above web#9 in Sprint 7,
     // which the server refuses, since it reads web#9 as the issue of the repository that took the
     // name; the page then does not send the drop of api#2 (`NeighbourNotSaved`), though api#1 is in
@@ -1256,11 +1256,11 @@ describe("a drop beside an issue that no read lists any more", () => {
         read: visible,
       },
     )
-    const viewsWith = (owners: NameOwners) =>
+    const viewsWith = (owners: NameOwners, read = seen) =>
       project(
         {
           boards: new Map(),
-          plans: new Map([["default", seen]]),
+          plans: new Map([["default", read]]),
           saved: new Map(),
           known: new Map(),
           owners,
@@ -1274,6 +1274,19 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(taken.placedBy.get("acme/api#1")).toBeUndefined()
     expect(taken.placedBy.get("acme/api#2")).toBeUndefined()
     expect(sprintOf(taken)).toEqual(["acme/api#1"])
+    // Round 126: a newer read lists web#9 in the backlog, so the server refuses the drop of api#1
+    // above it (409 neighbour_moved), and the page then does not send the drop of api#2.
+    const left = viewsWith(
+      NO_NAME_CLAIMS,
+      readOf(
+        ["api", "web"],
+        [web(planned("a1", { revision: 2 })), item(1, inSprint), item(2, planned("a3"))],
+        2,
+      ),
+    )
+    expect(left.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(left.placedBy.get("acme/api#2")).toBeUndefined()
+    expect(sprintOf(left)).toEqual(["acme/api#1"])
   })
 
   it("takes the issue as a newer read lists it under its repository's new name over the answer to the write the drop rests on", () => {

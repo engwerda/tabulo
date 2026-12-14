@@ -330,7 +330,10 @@ the board.
     until a read succeeds. A write whose request names its issue's repository by a name the newest
     word the page has says that repository no longer has (**Newest reads**) shows nowhere, since
     the server refuses it, nor a drop beside an issue the server reads under its key as another
-    repository's (**Plan**), nor a write that rests on either. A drop on any board or plan
+    repository's (**Plan**). Nor does any write that rests on a move or placement that shows
+    nowhere because the server refuses it, by what the page knows, as one beside an issue a newer
+    read shows in another column or list: the page does not send that write once the server
+    refused the one it rests on. A drop on any board or plan
     saves what the member saw. What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server

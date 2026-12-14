@@ -1089,6 +1089,12 @@ const rankedIn = (plans: ReadonlyMap<string, CardPlan | null>, key: string | nul
 }
 
 /**
+ * Whether the server refuses a write the projection shows nowhere, by what the page knows: then the
+ * page sends no write that rests on it (`refusal`), so none of those shows either.
+ */
+type Refused = boolean
+
+/**
  * Puts `card` on every board and plan as the server's answer to `write`, a move or new issue, will
  * (`withCard`, `withBoardCard`): in its column, at its rank, which `write` gave it when `ranks`,
  * and an earlier write or a read otherwise. A move keeps the issue in its list, so each drop's copy
@@ -1142,26 +1148,30 @@ const showsColumn = (board: ShownBoard, column: string) =>
  * board no longer reads, which the move keeps when no read lists it (`neighbourOf`). An Undo or
  * Retry goes from the column its notice names, so one from another column than the card is in so
  * far shows nowhere: the server refuses it, as when someone closed the card since. `made` is the
- * move as the member made it, which put the card there.
+ * move as the member made it, which put the card there. Answers whether the server refuses it
+ * (`Refused`), so that no write that rests on it shows either; one of a card or on a board no read
+ * shows says nothing, since the page cannot tell.
  */
-const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite) => {
+const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): Refused => {
   const { plans, boards, cards } = projecting
   const madeOn = boards.get(write.board)
   const card = cards.get(write.cardMove.key)
-  if (madeOn === undefined || card === undefined || !readsRepo(madeOn, card.repo)) return
+  if (madeOn === undefined || card === undefined) return false
+  if (!readsRepo(madeOn, card.repo)) return true
   // An issue of another repository that took the name since: the server refuses the move.
-  if (isAnswered(card) && card.repoId !== write.repoId) return
-  if (!showsColumn(madeOn, write.cardMove.toColumn)) return
-  if (write.origin !== "board" && write.fromColumn !== card.column) return
+  if (isAnswered(card) && card.repoId !== write.repoId) return true
+  if (!showsColumn(madeOn, write.cardMove.toColumn)) return true
+  if (write.origin !== "board" && write.fromColumn !== card.column) return true
   const { target } = write.cardMove
   const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
     neighbourOf(projecting, made, target, key),
   )
   const rank = place === undefined ? undefined : projectedRank(projecting, card, place)
-  if (place === undefined || rank === undefined) return
+  if (place === undefined || rank === undefined) return true
   const fields = { ...card, plan: plans.get(card.key) ?? null }
   const moved = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
   placeCard(projecting, moved, made, givesRank(plans, card.key, place))
+  return false
 }
 
 /**
@@ -1256,32 +1266,31 @@ const placePlan = (
  * may leave the issue in (`placedFrom`), each as it ends so far (`endsAs`), as many as its request
  * names (`namedLists`), so one from another list than the issue is in so far on the plan it was
  * made on shows nowhere: the server refuses it, as it refuses one of an issue that is closed so
- * far, which a Retry may still name.
+ * far, which a Retry may still name. Answers whether the server refuses it (`Refused`); one on a
+ * plan no read shows, or of an issue its plan does not list as the member placed it, says nothing.
  */
-const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite) => {
+const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite): Refused => {
   const { plans, cards, lists } = projecting
   const madeOn = lists.get(write.board)
-  const place =
-    madeOn === undefined
-      ? undefined
-      : resolvePlace(madeOn, write.placement, (key) =>
-          neighbourOf(projecting, made, write.placement.target, key),
-        )
   // The issue the member placed, which the key may no longer name, as once another repository took
-  // the name of its own: the server refuses that placement (`issue_replaced`).
+  // the name of its own, which the claims say (`namedBy`).
   const item = madeOn?.items.find(
     (each) => each.key === write.placement.key && sameIssue(each, write.shown),
   )
-  if (place === undefined || item === undefined || item.state === "closed") return
+  if (madeOn === undefined || item === undefined) return false
+  const place = resolvePlace(madeOn, write.placement, (key) =>
+    neighbourOf(projecting, made, write.placement.target, key),
+  )
+  if (place === undefined || item.state === "closed") return true
   const from = planList(item.plan)
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
-  if (!named.some((list) => sameList(list, from))) return
+  if (!named.some((list) => sameList(list, from))) return true
   const after = neighbourRanked(projecting, made, write.placement.target, place.afterKey)
   const before = neighbourRanked(projecting, made, write.placement.target, place.beforeKey)
-  if (after === undefined || before === undefined) return
+  if (after === undefined || before === undefined) return true
   const beside = { after, before, at: null }
   const rank = projectedRank(projecting, item, beside)
-  if (rank === undefined) return
+  if (rank === undefined) return true
   const to = listMoved(from, write.placement.toSprint)
   const plan = {
     rank,
@@ -1305,6 +1314,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
       if (sameIssue(keptCard, item)) each.set(at, { ...keptCard, plan })
     }
   }
+  return false
 }
 
 /**
@@ -1731,10 +1741,12 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       continue
     }
     // A drop rests on the write as the member made it, not on the copy that names saved keys.
-    if (write._tag === "Move") projectMove(projecting, write, made)
+    let refuses: Refused = false
+    if (write._tag === "Move") refuses = projectMove(projecting, write, made)
     else if (write._tag === "Create") projectCreate(projecting, write)
     else if (isFieldWrite(write)) projectField(projecting, write)
-    else if (made._tag === "Place") projectPlacement(projecting, write, made)
+    else if (made._tag === "Place") refuses = projectPlacement(projecting, write, made)
+    if (refuses) failed.set(made, new RequestFailed("The server refuses it", 409, undefined))
   }
   changeBefore(queue.pending.length)
   const renamed = renamedIn(newest)
