@@ -426,6 +426,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
+      omitted: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     },
@@ -1156,6 +1157,7 @@ describe("two reads on their way together that both list an issue", () => {
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
+      omitted: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     })
@@ -1250,6 +1252,7 @@ describe("two reads on their way together that read a repository's name otherwis
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
+      omitted: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     })

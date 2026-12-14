@@ -467,9 +467,11 @@ the board.
     that shows the card, and so does a placement of such an issue. When no read shows the issue,
     the move or placement shows nowhere, but the page checks it as it checks one of an issue that
     shows, by where the page last knew the issue to be: as the newest read or answer this session
-    that had it had it, until a read since leaves it out where it would show it, and as its writes
-    since leave it; an estimate or epic choice that gives it its first plan puts it so at the
-    bottom of the backlog. So a drop
+    that had it had it, until a read since leaves it out where it would show it, which a newer
+    read that fails to list its repository does not undo, and as its writes since leave it; an
+    estimate or epic choice that gives it its first plan puts it so at the bottom of the backlog.
+    Every write is ranked among its plan, and a drop beside it is checked by where the page last
+    knew it to be, though the drop saw it elsewhere. So a drop
     beside the issue or at an end of its column or list shows where the server puts it, and one
     from another column or list than that, beside an issue the page shows in another list, or into
     a full sprint, shows nowhere, with every write that rests on it. An end of a column or list is
@@ -479,7 +481,8 @@ the board.
     so does a placement from another list into a sprint the page counts full, by its counts as the
     writes before it leave them, and a move, placement, or estimate of an issue, or a new issue,
     of a repository the newest read of any of its issues shows archived, also while no read
-    shows the issue, and every write that rests on it. A repository the
+    shows the issue or once the newest read of the repository failed, and every write that rests
+    on it. A repository the
     organization renamed since stays on its board under its new name, so a drop beside its issue
     still shows. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board

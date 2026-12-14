@@ -129,6 +129,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
+      omitted: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     },
@@ -734,6 +735,7 @@ describe("two reads that disagree on a card's plan", () => {
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
+      omitted: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     })
@@ -781,6 +783,7 @@ describe("two reads that disagree on a card's plan", () => {
       saved: new Map(),
       known: new Map(),
       seen: new Map(),
+      omitted: new Map(),
       owners: NO_NAME_CLAIMS,
       replaced: new Map(),
     }

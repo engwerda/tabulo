@@ -4184,6 +4184,127 @@ describe("a write of an issue whose repository's newest read failed", () => {
       "api#1",
     ])
   })
+
+  // Round 139: what the page last knew of web#1 decides each write's rank, neighbours, and checks,
+  // though no read shows it now.
+  it("ranks an estimate and a move among the plan of an issue no read shows", async () => {
+    // web#1, in Todo, is the only planned issue: api#1's estimate ranks it after web#1, and api#2
+    // goes to the top of Todo, above web#1.
+    const { client, seed, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW), issue("api", 2, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await seed(WEB, 1, "a21211")
+    await client.readBoard("default")
+    await client.readPlan("default")
+    await readFailing(async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    })
+    client.estimate("default", "acme/api#1", 3)
+    client.move("default", toTop("acme/api#2", "todo"))
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#2", "api#1"])
+    await saved(client)
+    await client.readPlan("default")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#2", "web#1", "api#1"])
+  })
+
+  it("shows no drop beside it once a read showed it in another column, though a newer read failed", async () => {
+    // api#1 goes after web#1 in Todo, and someone moves web#1 to Review: the server refuses the
+    // drop (409 neighbour_moved).
+    const { client, order, readFailing, changed } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#1"])
+    await client.readBoard("default")
+    client.move("default", {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: null },
+    })
+    changed("web", 1).labels = [review]
+    await client.readBoard("default")
+    await readFailing(() => client.readBoard("default"))
+
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: [],
+      [REVIEW]: ["api#1"],
+    })
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+  })
+
+  it("shows no drop beside it once a read left it out of the column the drop saw it in, though a newer read failed", async () => {
+    // A board that hides Review lists web#1 in Todo: api#1 goes after it, and someone moves web#1 to
+    // Review, which the server answers as 409 neighbour_moved.
+    const { client, order, readFailing, changed, boardOver } = await withWebFailing([
+      repo("api", API, [issue("api", 1, inProgress.name)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#1"])
+    const narrow = await boardOver("Narrow", ["api", "web"], [REVIEW])
+    await client.readBoard(narrow)
+    client.move(narrow, {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: null },
+    })
+    changed("web", 1).labels = [review]
+    await client.readBoard(narrow)
+    await readFailing(() => client.readBoard(narrow))
+
+    const board = client.views().boards.get(narrow)
+    expect([column(board, "todo"), column(board, inProgress.name)]).toEqual([[], ["api#1"]])
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+  })
+
+  it("finds no planned issue at the top of a column a read left it out of, though a newer read failed", async () => {
+    // A board that hides Review lists web#1 in Todo, and someone moves it to Review: api#1 goes to
+    // the top of the empty Todo, keeping its rank after api#2.
+    const { client, order, readFailing, changed, boardOver } = await withWebFailing([
+      repo("api", API, [issue("api", 1, inProgress.name), issue("api", 2, inProgress.name)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#2", "acme/api#1"])
+    const narrow = await boardOver("Narrow", ["api", "web"], [REVIEW])
+    await client.readBoard(narrow)
+    await readFailing(() => client.readPlan("default"))
+    changed("web", 1).labels = [review]
+    await client.readBoard(narrow)
+    await readFailing(() => client.readBoard(narrow))
+    client.move(narrow, toTop("acme/api#1", "todo"))
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#2", "api#1"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.readPlan("default")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["web#1", "api#2", "api#1"])
+  })
+
+  it("shows no move of it once a read showed its repository archived, though a newer read failed, nor a move beside it", async () => {
+    const { client, order, readFailing, forgejo } = await withWebFailing([
+      repo("api", API, [issue("api", 1)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#1"])
+    await client.readBoard("default")
+    client.move("default", toTop("acme/web#1", REVIEW))
+    client.move("default", {
+      key: "acme/api#1",
+      toColumn: REVIEW,
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: null },
+    })
+    forgejo.repo("acme", "web").archived = true
+    await client.readBoard("default")
+    await readFailing(() => client.readBoard("default"))
+
+    expect(layout(client.views().boards.get("default"))).toEqual({ todo: ["api#1"], [REVIEW]: [] })
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 403 } })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: expect.any(NeighbourNotSaved),
+    })
+  })
 })
 
 describe("a placement into a sprint once a saved placement took out an issue the sprint's plan counts without naming it", () => {

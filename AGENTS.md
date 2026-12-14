@@ -298,15 +298,17 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     it (`Refused`, which `projectMove`, `projectCreate`, `projectPlacement`, and `projectField`
     answer: a board's settings that do not name the repository, `namesRepo`, whatever its read
     did, or that hide a new issue's column, a card not in the column the move goes from,
-    `sentFrom`, a repository the newest read of any of its issues shows archived, by the
-    write's repository id, also for an issue no read shows (`Projecting.archived` by
-    `archivedRepos`), or a sprint the page knows is full, `knownFull` of the counts so
+    `sentFrom`, a repository the newest read or answer this session of any of its issues shows
+    archived, by the write's repository id, also for an issue no read shows (`Projecting.archived`
+    by `archivedRepos`, of the listings and `OrgReads.seen`), or a sprint the page knows is full, `knownFull` of the counts so
     far, `Projecting.counted`; not one on a board or plan no read shows; a move or placement of
     an issue no read shows is checked as one of an issue that shows, by the issue as the page
     knows it, where a write so far put it, else as the newest of the drops' copies and the
     newest read or answer this session that had it has it (`OrgReads.seen`), unless a read since
-    left it out where it would show it (`keptGone`), with its newest plan and rank
-    (`Projecting.hidden`), as an estimate or epic choice of it leaves its plan, its first among
+    left it out where it would show it (`keptGone`, also by `OrgReads.omitted`), with its newest
+    plan and rank (`Projecting.hidden`), each drop's copy of it as the newer of that and the drop's
+    own (`keptNeighbours`), and every write ranked among it (`Projecting.hiddenIssues`,
+    `projectedRank`), as an estimate or epic choice of it leaves its plan, its first among
     them, though it shows nowhere (`Projecting.unseen`); every end of a column or list counts each issue the
     server lists there that the view does not show, one no read shows or one other reads show of
     a repository whose read on the view failed (`unshownCards`, `unshownItems`); a plan whose read
@@ -373,8 +375,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it. `keepLastSeen`, installed beside it, keeps each issue as the newest board or plan read, by
   when it was sent, or answer to a move, new issue, or card edit, by when it came
   (`storeBoardCard`), had it, by identity, so a read that no longer lists the issue, as once its
-  repository's listing failed, does not take away where the server has it; `orgReads` answers it
-  (`seen`), and `project` finds there each issue no read shows (`Projecting.hidden`).
+  repository's listing failed, does not take away where the server has it; only a read sent after
+  that one came that leaves it out where it would show it does, and the session keeps when it was
+  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`).
+  `orgReads` answers both (`seen`, `omitted`), and `project` finds there each issue no read shows
+  (`Projecting.hidden`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,

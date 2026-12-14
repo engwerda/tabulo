@@ -61,6 +61,7 @@ import {
   compareSprints,
   everyPlanQueryKey,
   historyQueryKey,
+  listsCard,
   openEpicsRead,
   placedPlan,
   placeMutationKey,
@@ -415,41 +416,75 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 }
 
 /**
- * By query client, organization, and issue identity (`identityOf`), the issue as the newest read or
- * answer this session had it, with when (`keepLastSeen`). Each organization's map is replaced,
- * never changed, as the newest plans are.
+ * What the reads and answers of an organization said this session of each issue, by its identity
+ * (`identityOf`): as the newest read or answer that had it had it (`cards`), or, once a read sent
+ * after that one came left it out where it would show it, when that read was sent (`omitted`), until
+ * a read sent later or an answer that came later has it again (`keepLastSeen`).
  */
-const lastSeen = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, SeenCard>>>()
+type Sightings = {
+  readonly cards: ReadonlyMap<string, SeenCard>
+  readonly omitted: ReadonlyMap<string, number>
+}
+
+/**
+ * By query client and organization (`orgKey`), what the session's reads and answers said of each
+ * issue (`keepLastSeen`). Each organization's maps are replaced, never changed, as the newest plans
+ * are.
+ */
+const lastSeen = new WeakMap<QueryClient, Map<string, Sightings>>()
+
+const NOTHING_SEEN: Sightings = { cards: new Map(), omitted: new Map() }
 
 /**
  * Keeps each of `cards`, as a read sent `at.readAt` or an answer that came then had it, unless a
- * read sent later had its issue (`keepLastSeen`).
+ * read sent later had its issue or left it out; and, for a read, which would show a card as
+ * `shows` says, each issue it leaves out where it would show it as the newest read or answer that
+ * had it had it, or under whose name it lists another repository's issue, if it was sent after that
+ * one came, as `keptGone` decides (`keepLastSeen`).
  */
 const learnSeen = (
   queryClient: QueryClient,
   org: string,
-  cards: Iterable<BoardCard>,
+  cards: ReadonlyArray<BoardCard>,
   at: { readonly readAt: number; readonly landedAt: number },
+  shows?: (card: BoardCard) => boolean,
 ) => {
   const orgs = lastSeen.get(queryClient)
   if (orgs === undefined) return
   const name = orgKey(org)
-  const kept = orgs.get(name) ?? new Map<string, SeenCard>()
-  let learnt: Map<string, SeenCard> | undefined
+  const kept = orgs.get(name) ?? NOTHING_SEEN
+  let seen: Map<string, SeenCard> | undefined
+  let omitted: Map<string, number> | undefined
   for (const data of cards) {
     const id = identityOf(data)
-    const known = (learnt ?? kept).get(id)
+    const known = (seen ?? kept.cards).get(id)
+    const left = (omitted ?? kept.omitted).get(id)
     if (known !== undefined && (known.readAt > at.readAt || known.data === data)) continue
-    learnt ??= new Map(kept)
-    learnt.set(id, { data, ...at })
+    if (left !== undefined && left > at.readAt) continue
+    seen ??= new Map(kept.cards)
+    seen.set(id, { data, ...at })
+    if (left === undefined) continue
+    omitted ??= new Map(kept.omitted)
+    omitted.delete(id)
   }
-  if (learnt !== undefined) orgs.set(name, learnt)
+  if (shows !== undefined) {
+    const listed = new Set(cards.map(identityOf))
+    const keys = new Set(cards.map((card) => card.key))
+    for (const [id, { data, readAt, landedAt = readAt }] of [...(seen ?? kept.cards)]) {
+      if (listed.has(id) || at.readAt <= landedAt || !(shows(data) || keys.has(data.key))) continue
+      seen ??= new Map(kept.cards)
+      seen.delete(id)
+      omitted ??= new Map(kept.omitted)
+      omitted.set(id, at.readAt)
+    }
+  }
+  if (seen !== undefined || omitted !== undefined) {
+    orgs.set(name, { cards: seen ?? kept.cards, omitted: omitted ?? kept.omitted })
+  }
 }
 
-const NOTHING_SEEN: ReadonlyMap<string, SeenCard> = new Map()
-
-/** Each issue of `org` as the newest read or answer this session had it (`keepLastSeen`). */
-const seenIssues = (queryClient: QueryClient, org: string): ReadonlyMap<string, SeenCard> =>
+/** What the session's reads and answers said of each issue of `org` (`keepLastSeen`). */
+const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
   lastSeen.get(queryClient)?.get(orgKey(org)) ?? NOTHING_SEEN
 
 /**
@@ -457,8 +492,10 @@ const seenIssues = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
  * it had it, by its identity: a board's or plan's read, dated by when it was sent, and the answer
  * to a move, new issue, or card edit (`storeBoardCard`), dated by when it came. A read that no
  * longer lists the issue, as once its repository's listing failed, does not take it away, so the
- * page still knows where the server has it (`OrgReads.seen`), which only a read sent since that
- * leaves it out where it would show it says it left. It lives as long as `queryClient`.
+ * page still knows where the server has it (`OrgReads.seen`); only a read sent after that one came
+ * that leaves it out where it would show it does, which the session keeps too (`omitted`), so a
+ * read that replaces that one, as once its repository's listing failed, does not bring it back.
+ * It lives as long as `queryClient`.
  */
 export const keepLastSeen = (queryClient: QueryClient) => {
   if (!lastSeen.has(queryClient)) lastSeen.set(queryClient, new Map())
@@ -474,9 +511,11 @@ export const keepLastSeen = (queryClient: QueryClient) => {
     }
     const id = String(queryKey.at(-1))
     if (queryHash === hashKey(boardQueryKey(org, id))) {
-      learnSeen(queryClient, org, (state.data as Board).cards, at)
+      const board = state.data as Board
+      learnSeen(queryClient, org, board.cards, at, (card) => showsCard(board, card))
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      learnSeen(queryClient, org, (state.data as Plan).items, at)
+      const plan = state.data as CachedPlan
+      learnSeen(queryClient, org, plan.items, at, (card) => listsCard(plan, card))
     }
   })
 }
@@ -1127,7 +1166,8 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     plans,
     saved,
     known: knownPlans(queryClient, org),
-    seen: seenIssues(queryClient, org),
+    seen: seenIssues(queryClient, org).cards,
+    omitted: seenIssues(queryClient, org).omitted,
     owners: knownOwners(queryClient, org),
     replaced: replacedReadsOf(queryClient).names,
   }
