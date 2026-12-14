@@ -42,9 +42,10 @@ const issueNames = (fullName: string, repoId: number, number: number) => {
 }
 
 /**
- * An issue of the work or search groups. `url` is its Forgejo address (`forgejoUrl`), which
- * `openExternal` opens; without one it offers no way to open Forgejo, and one that opens nothing
- * else is not listed (null).
+ * An issue or pull request of the work or search groups. `url` is its Forgejo address
+ * (`forgejoUrl`), which `openExternal` opens; without one it offers no way to open Forgejo, and one
+ * that opens nothing else is not listed (null). Only an issue opens on a board (`issueBoardHref`),
+ * since no board shows a pull request.
  */
 export const issueItem = (
   item: DashboardItem,
@@ -63,7 +64,7 @@ export const issueItem = (
     kind: { type: item.kind, state: item.state },
     ...extra,
   }
-  const href = issueBoardHref(item)
+  const href = item.kind === "issue" ? issueBoardHref(item) : null
   if (href === null) {
     return url === null ? null : { ...base, external: true, run: () => openExternal(url) }
   }
