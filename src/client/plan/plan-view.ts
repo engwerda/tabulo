@@ -500,7 +500,9 @@ type FindIssue = (key: string) => ShownCard | undefined
  * the plans the page has, with the neighbours it names as `find` has them. Undefined when the
  * placement does not fit `plan`, as the server then answers 409: an issue the plan does not list,
  * a neighbour outside the target list, or no rank that fits. As the server, it takes a neighbour
- * that is closed only in a sprint, and only when the plan lists it (`listedSince`).
+ * that is closed only in a sprint, and only when the plan lists it (`listedSince`). A neighbour
+ * `find` has under another name than the plan lists its issue by, as from before its repository's
+ * rename, stands in for the plan's entry.
  */
 const placedItemPlan = (
   plan: ShownPlan,
@@ -510,7 +512,6 @@ const placedItemPlan = (
 ): CardPlan | undefined => {
   const moved = plan.items.find((item) => item.key === place.key)
   if (moved === undefined) return undefined
-  const others = plan.items.filter(isPlanned).filter((item) => item.key !== place.key)
   const neighbour = (key: string | null) => {
     if (key === null) return null
     const item = key === place.key ? undefined : find(key)
@@ -524,6 +525,12 @@ const placedItemPlan = (
   const after = neighbour(place.afterKey)
   const before = neighbour(place.beforeKey)
   if (after === undefined || before === undefined) return undefined
+  const named = [after, before].filter((each) => each !== null && isAnswered(each))
+  const standsIn = (item: PlannedItem) =>
+    isAnswered(item) && named.some((each) => each.key !== item.key && sameIssue(each, item))
+  const others = plan.items
+    .filter(isPlanned)
+    .filter((item) => item.key !== place.key && !standsIn(item))
   const rank = optimisticRank(rankOrder(others.map(ranked)), {
     after: after === null ? null : ranked(after),
     before: before === null ? null : ranked(before),

@@ -254,8 +254,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`OrgReads.owners`, `keepNameOwners`, `hasName`), and each
     consumer takes one of its maps (`newestListings`): each issue's newest listing across
     all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a displaced issue's
-    reads on either side of its rename still overlap; each key's newest listing, whichever issue
-    (`byKey`), which `keptNeighbours` compares a kept neighbour with; and each issue's newest listing
+    reads on either side of its rename still overlap; the same listing with that read's own plan
+    (`sighted`), in which `keptNeighbours` finds a kept neighbour by its identity; each key's newest
+    listing, whichever issue (`byKey`), by which `keptNeighbours` tells that a newer read lists
+    another repository's issue under a kept neighbour's key; and each issue's newest listing
     under a name its repository has (`shown`, which `newestCards` answers), the only map the views
     show from (`renamedIn`, `identities`, the projection's plans by key). An issue whose newest
     listing is under a name another repository has, or under a name its repository had before a
@@ -275,10 +277,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Writes, in the order made: `withCard`, `withBoardCard`, `placedPlan`, `withCardPlan`,
     `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
-    server does; a kept neighbour by its own copy, never by another repository's issue a read lists
-    under its key), a placement by `placedFrom` and `endsAs` (once
-    per run, `known`), `keptNeighbours` (`beside`, `OrgQueue.answers`, `seenOn`, `accessLost`), and
-    `placedBy` with `givesRank`.
+    server does; each write's kept copy by its own state and name, never by another repository's
+    issue a read lists under its key), a placement by `placedFrom` and `endsAs` (once
+    per run, `known`), `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
+    `answeredLater`, `endings`, `seenOn`, `accessLost`, `keptGone`, `lost`), and `placedBy` with
+    `givesRank`.
   - A projected rank is compared only within its run; no request, Undo, cache, or held board
     carries one.
 - `src/client/board/board-sync.ts` owns the organization's caches and its writes' mutation

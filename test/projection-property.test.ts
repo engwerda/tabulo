@@ -478,6 +478,9 @@ const SEEDS = [
   525736168,
   // A board deleted while the run held a read of its plan, which the deletion's wait landed.
   1804824524,
+  // A drop beside an issue whose copy another write on its way kept from a read that predates the
+  // member's own saved move of it.
+  1300110242,
 ]
 /**
  * Seeds whose member also estimates issues, which they draw for with rolls of their own, so the
@@ -521,6 +524,8 @@ const ESTIMATE_SEEDS = [
   // A read that brings settings someone else saved, so whether the board takes a move on its way
   // depends on the settings at its turn.
   65737816,
+  // A drop placed by a neighbour another write on its way kept (#44).
+  552246262,
 ]
 
 /**
@@ -544,6 +549,9 @@ const AGAIN_SEEDS = [
   // An Undo to a rank, saved across an issue someone else moved unread, while a later move of its
   // card waits, beside which drops wait too.
   98299571,
+  // Drops placed by a neighbour another write on its way kept: a new issue and api#2 swapped places
+  // in Todo after three such events (#44).
+  1705205594, 923456492,
 ]
 
 /**
@@ -605,6 +613,13 @@ const SPRINT_SEEDS = [
   // unread change put elsewhere, and a move on another board, made after it, of an issue into the
   // backlog by ranks, so the page showed that issue above it where the server has it below.
   477620897,
+  // A move dropped beside an issue that another write on its way kept as a read had it before the
+  // member's own saved move of it took it to Done.
+  528661538,
+  // More drops placed by a neighbour another write on its way kept (#44).
+  1321807236,
+  766762326,
+  2070833633,
 ]
 
 /**
@@ -635,6 +650,9 @@ const LOST_SEEDS = [
   // and someone else then takes its repository off the board it was made on: the plan no page
   // shows is read again after the lost answer, since it lists the issue (`readBoardsAgain`).
   985386857,
+  // A new issue on its way and mobile#1 swapped backlog places right after a neighbour another
+  // write on its way kept (#44).
+  568143921,
 ]
 
 /**
