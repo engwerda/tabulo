@@ -395,7 +395,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`composerRepo`'s `listed`). A title kept alone stays in storage until its draft is kept
   (`takenFrom`). The organization's listing comes whole, as Forgejo paged it; the composer and
   the palette offer only the repositories it names once (`onceListed` in
-  `src/client/issue/repo-ids.ts`), and judge names and ids by all of it. A new issue refused as
+  `src/client/issue/repo-ids.ts`), and judge names and ids by all of it. A new issue whose answer was
+  lost, offline or of 500 and above, whatever its code, may have been created: its notice says it
+  could not be confirmed and quotes nothing (`createFailedNotice`). A new issue refused as
   `repo_replaced` or `off_board`, below 500 (`failedRequestAs`), as its notice tells only such a
   refusal, stops the listing's reads on their way and reads it again, and the
   board takes no new issue of that repository by its name and id until a listing read sent since
@@ -522,7 +524,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   request's own page, the one the preview shows.
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
   issue's, a pull request's, or another page's repository by name: the address, or null once a
-  panel's read of any issue of the repository under that name answered `Replaced`, which
+  panel's read of any issue of the repository under that name answered `Replaced`, or the server
+  refused a write under them as 409 `issue_replaced` or `repo_replaced` (`sentAbout`, which every
+  write of an issue goes through: the organization's writes, card edits, and comments), which
   `keepReplacedReads` keeps by the name and repository id until a panel read under them, sent after
   that answer came, answers an issue (`nameReplaced`; a read sent before answers the server as it
   was, however late it comes; an answer the cache is given, `manual`, as a stored comment's, neither

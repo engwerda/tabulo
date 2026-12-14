@@ -564,10 +564,12 @@ describe("a repository a new issue was refused for", () => {
     for (const code of ["repo_replaced", "off_board"]) {
       const gateway = new RequestFailed("acme/api is now another repository", 503, code)
       expect(refuseRepo(queryClient, "initech", gateway, write, 100)).toBeUndefined()
+      // Round 117: nor told as an issue that was not created, nor quoted.
       expect(createFailedNotice(gateway, failedCreate, edit)).toEqual({
-        tone: "error",
-        title: "Could not create the issue",
-        detail: "acme/api is now another repository. “Fix the login” was not created.",
+        tone: "warning",
+        title: "Could not confirm the new issue",
+        detail:
+          "“Fix the login” may have been created, so check the board before you add it again.",
         action: { label: "Edit", run: edit.run },
       })
     }
@@ -687,16 +689,27 @@ describe("a failed new issue's notice", () => {
       502,
       undefined,
     )
+    // Round 117: an answer of 500 and above may follow the issue's creation, so it is not told as
+    // one that was not created.
     expect(
       createFailedNotice(failed, failedCreate, { _tag: "ColumnGone", column: "Blocked" }),
+    ).toEqual({
+      tone: "warning",
+      title: "Could not confirm the new issue",
+      detail:
+        "“Fix the login” may have been created, so check the board before you add it again. The board no longer shows the Blocked column.",
+    })
+    expect(createFailedNotice(failed, failedCreate, { _tag: "BoardGone" })).toMatchObject({
+      detail: expect.stringContaining("The board it was made on is gone."),
+    })
+    const invalid = new RequestFailed("The title is too long", 400, undefined)
+    expect(
+      createFailedNotice(invalid, failedCreate, { _tag: "ColumnGone", column: "Blocked" }),
     ).toEqual({
       tone: "error",
       title: "Could not create the issue",
       detail:
-        "Forgejo did not respond; try again in a moment. “Fix the login” was not created. The board no longer shows the Blocked column.",
-    })
-    expect(createFailedNotice(failed, failedCreate, { _tag: "BoardGone" })).toMatchObject({
-      detail: expect.stringContaining("The board it was made on is gone."),
+        "The title is too long. “Fix the login” was not created. The board no longer shows the Blocked column.",
     })
   })
 

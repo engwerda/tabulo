@@ -80,7 +80,10 @@ browser; a tab whose session changes to another user reloads.
 - **Forgejo links.** A Forgejo address names its repository by name, which another repository may
   take once the first is renamed. A page knows another repository took an issue's name once an
   issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
-  since the server answers so when its read of the repository by that name answers another one:
+  or the server refused a write of an issue of the repository under that name as 409
+  `issue_replaced` or `repo_replaced` (never another status, whatever its code, which a gateway
+  may answer), since the server answers so when its read of the repository by that name answers
+  another one:
   this holds for the session, for the issue read until a read answers it, and for the name until a
   panel's read of any issue of the repository under it answers that issue. Only a read sent after
   that answer came counts: one sent before, as a description that took long to render, read the
@@ -509,6 +512,10 @@ the board.
     While an Undo or Retry waits, the boards and plans show it only when they have the card in the
     column it goes from, as the newest read and the member's earlier writes leave it; otherwise the
     card stays where it is until the server answers.
+    A new issue whose answer was lost, offline or of 500 and above, whatever its code, may have
+    been created: its notice says it could not be confirmed and that the member should check the
+    board before adding it again, quotes no message, since a gateway can send any code and text,
+    and offers Edit as below. The boards read themselves again once no write is on its way.
     A new issue that was not created keeps its title in the composer of the column and board it was
     made in, the one place that sends it again; another board's composer does not show it. Its
     notice never offers a Retry of its own: it offers Edit, which takes the member back to that

@@ -586,9 +586,9 @@ const refusedWith = (error: Error, code: string) =>
   error instanceof RequestFailed && failedRequestAs(error) === "notSaved" && error.code === code
 
 /**
- * What the board says when a new issue was not created. Its title stays in its composer, the one
- * place the member makes it again from, which Edit opens (`after`); the notice itself never
- * creates.
+ * What the board says when a new issue was not created, or may not have been, as its answer was
+ * lost. Its title stays in its composer, the one place the member makes it again from, which Edit
+ * opens (`after`); the notice itself never creates.
  */
 export const createFailedNotice = (
   error: Error,
@@ -596,6 +596,24 @@ export const createFailedNotice = (
   after: AfterCreateFailure,
 ): CreateFailedNotice => {
   const edit = after._tag === "Edit" ? { action: { label: "Edit", run: after.run } } : {}
+  const gone =
+    after._tag === "ColumnGone"
+      ? ` The board no longer shows the ${after.column} column.`
+      : after._tag === "BoardGone"
+        ? " The board it was made on is gone."
+        : ""
+  // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them: Forgejo may
+  // have created the issue, so the notice says it could not be confirmed, and quotes nothing, since
+  // a gateway can send any code and text. The boards read themselves again once no write is on its
+  // way, which shows the issue if it was created.
+  if (failedRequestAs(error) === "unknown") {
+    return {
+      tone: "warning",
+      title: "Could not confirm the new issue",
+      detail: `“${title}” may have been created, so check the board before you add it again.${gone}`,
+      ...edit,
+    }
+  }
   // A settings save took the issue's repository or column off the board after the member made it,
   // or the repository was renamed, or another took its name, which the message names. Edit then
   // reopens the composer, which asks for another repository once the board no longer takes it.
@@ -625,12 +643,6 @@ export const createFailedNotice = (
       detail: `“${title}” was not created. The board reads itself again to show its columns as they are now.`,
     }
   }
-  const gone =
-    after._tag === "ColumnGone"
-      ? ` The board no longer shows the ${after.column} column.`
-      : after._tag === "BoardGone"
-        ? " The board it was made on is gone."
-        : ""
   return {
     tone: "error",
     title: "Could not create the issue",
