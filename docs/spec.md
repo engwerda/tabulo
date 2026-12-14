@@ -677,7 +677,12 @@ the board.
   session, as from History, whichever has not ended, as the member's writes on their way change it.
   Each sprint shows as the newest version the page has of it from any read or answer, as History's
   of one the cached plan lists at an older version, so a write of it names that version, and one on
-  its way that names another, which the server refuses, shows nowhere. So a sprint that a read of
+  its way that names another, which the server refuses, shows nowhere. A sprint the page knows
+  started, by anything it learned this session, while the newest version it has of the sprint is
+  planned, as a plan read's from before another board's plan named it active, shows active, and no
+  write of it at that version shows, nor may one whose answer was lost still apply, since its start
+  moved it to a later version and the server refuses each; the page reads the board's plan and
+  History again for the sprint as the server has it. So a sprint that a read of
   either view, or History, shows started, changed, or ended since the other's read shows so on
   both. The page knows a board's sprints from
   its board's, plan's, and History's reads, the answers to sprint writes and new issues, and the
@@ -688,14 +693,16 @@ the board.
   planned again nor opens one it closed or deleted: a read of the board, its plan, or its History,
   sent after the page knew the sprint started, names another active sprint or none, or another
   board's plan read, a sprint write, or a new issue sent then answers another active, which none of
-  those tells by naming none; History listed
+  those tells by naming none; a read or answer named it active beside a sprint of its board
+  planned, once anything the page learned says the planned one started, whenever either was sent
+  or landed, since the board had no active sprint then; History listed
   it closed; a read of the plan or of History, which each list every open sprint of the board,
   sent after the page first knew of the sprint, lists it no more; the server refused a placement
   into it as closed or gone, or a write of it as gone (404); or it saved the member's deletion or
   close of it. A read sent before the page knew those facts tells nothing of them, however late
   it lands, and a plan read that no longer names another board's sprint tells nothing of it. Of
-  the sprints the board's and the plan's reads show active, at their newest versions, only one is:
-  the read sent later's. An
+  the sprints the board's and the plan's reads show active, at their newest versions, that have not
+  ended so, only one is: the read sent later's. An
   issue's plan names its sprint but not the sprint's board. An ended sprint
   leaves the Plan page and takes no placement, and while one that may have ended after the plan's
   read was answered held any issue, the Plan page counts no sprint's issues, since a close may have

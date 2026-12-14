@@ -106,6 +106,7 @@ import {
   type Read,
   type ReadRef,
   type RepoName,
+  recordBehind,
   type SprintsSeen,
   withNameClaims,
   withSprintsSeen,
@@ -439,7 +440,9 @@ const knownSprints = (queryClient: QueryClient, org: string) =>
 
 /**
  * Learns what `seen` says of the sprints of `org`'s board `board`, as the page learns it now
- * (`withSprintsSeen`), when `keepKnownSprints` keeps them for `queryClient`.
+ * (`withSprintsSeen`), when `keepKnownSprints` keeps them for `queryClient`. Once the newest record
+ * of one of them is behind its start (`recordBehind`), the board's plan and History read again,
+ * whichever a page shows, for its record as the server has it.
  */
 const learnSprints = (
   queryClient: QueryClient,
@@ -452,12 +455,27 @@ const learnSprints = (
   const kept = knownSprints(queryClient, org)
   const known = kept.get(board) ?? NO_SPRINT_KNOWN
   const learned = withSprintsSeen(known, { ...seen, at: readClock() })
-  if (learned !== known) orgs.set(orgKey(org), new Map(kept).set(board, learned))
+  if (learned === known) return
+  orgs.set(orgKey(org), new Map(kept).set(board, learned))
+  const fellBehind = [...learned].some(([id, sprint]) => {
+    const was = known.get(id)
+    return recordBehind(sprint) && (was === undefined || !recordBehind(was))
+  })
+  if (!fellBehind) return
+  for (const queryKey of [planQueryKey(org, board), historyQueryKey(org, board)]) {
+    void queryClient.invalidateQueries({ queryKey, exact: true })
+  }
 }
 
 /** Learns that the sprint `sprint` of `org`'s board `board` ended, closed or deleted. */
 const learnEnded = (queryClient: QueryClient, org: string, board: string, sprint: number) =>
   learnSprints(queryClient, org, board, { open: [], started: [], ended: [sprint] })
+
+/** The ids of `sprints`, of one read of their board, it names active and planned. */
+const byState = (sprints: ReadonlyArray<Sprint>) => ({
+  started: sprints.flatMap((sprint) => (sprint.state === "active" ? [sprint.id] : [])),
+  planned: sprints.flatMap((sprint) => (sprint.state === "planned" ? [sprint.id] : [])),
+})
 
 /**
  * What each source says of the sprints of its board (`SprintsSeen`), each field of a read or answer
@@ -492,7 +510,7 @@ const sprintsSeenIn = {
         id,
         {
           open: sprints.map((sprint) => sprint.id),
-          started: sprints.flatMap((sprint) => (sprint.state === "active" ? [sprint.id] : [])),
+          ...byState(sprints),
           ended: [],
           whole: sprints,
           listedAll: sentAt,
@@ -501,12 +519,13 @@ const sprintsSeenIn = {
       ],
     ])
     for (const sprint of otherSprints) {
-      const known = seen.get(sprint.board) ?? { open: [], started: [], ended: [] }
+      const known = seen.get(sprint.board) ?? { open: [], started: [], planned: [], ended: [] }
       const active = sprint.state === "active"
       seen.set(sprint.board, {
         ...known,
         open: [...known.open, sprint.id],
         started: active ? [...known.started, sprint.id] : known.started,
+        planned: active ? known.planned : [...(known.planned ?? []), sprint.id],
         namedActive: active ? sentAt : known.namedActive,
       })
     }
@@ -519,7 +538,7 @@ const sprintsSeenIn = {
         id,
         {
           open: sprints.map((sprint) => sprint.id),
-          started: sprints.flatMap((sprint) => (sprint.state === "active" ? [sprint.id] : [])),
+          ...byState(sprints),
           ended: closed.map((sprint) => sprint.id),
           whole: [...sprints, ...closed],
           listedAll: sentAt,
@@ -539,6 +558,7 @@ const sprintsSeenIn = {
         {
           open: sprint.state === "closed" ? [] : [sprint.id],
           started: active ? [sprint.id] : [],
+          planned: sprint.state === "planned" ? [sprint.id] : [],
           ended: sprint.state === "closed" ? [sprint.id] : [],
           whole: [sprint],
           namedActive: active ? sentAt : undefined,
@@ -558,8 +578,12 @@ const sprintsSeenIn = {
       ...(joined !== null && sprintState === "active" ? [joined] : []),
       ...(activeSprint ? [activeSprint.id] : []),
     ]
+    const planned = joined !== null && sprintState === "planned" ? [joined] : []
     return new Map([
-      [id, { open, started, ended: [], namedActive: started.length > 0 ? sentAt : undefined }],
+      [
+        id,
+        { open, started, planned, ended: [], namedActive: started.length > 0 ? sentAt : undefined },
+      ],
     ])
   },
 }

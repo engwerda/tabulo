@@ -10,10 +10,10 @@ import {
 } from "../src/client/plan/plan-view.ts"
 import type { Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
+import { createFakeForgejo, type FakeForgejoFixtures, type FakeIssue } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
-import { type OrgClient, orgClient } from "./org-client.ts"
+import { deferred, type OrgClient, orgClient } from "./org-client.ts"
 import { clearPlanTables, stay } from "./plan-session.ts"
 
 // What the page knows of a board's sprints and of where its issues may be, as the dependency checks
@@ -37,13 +37,42 @@ const BOTTOM_END = { _tag: "End", end: "bottom" } as const
 /**
  * A member of acme whose default board reads api, holding `issues`, with the worker's and
  * Forgejo's clocks at `now`, by default the fake clock's start, and the worker configured by
- * `vars`.
+ * `vars`. `holdListing` holds the next listing of api's issues, a read's, until it is released,
+ * and `forgejoDown` makes Forgejo fail every request.
  */
 const session = async (
   issues: Array<FakeIssue>,
   { vars = {}, now = "2026-11-07T09:00:00Z" }: { vars?: Partial<Env>; now?: string } = {},
 ) => {
-  const forgejo = createFakeForgejo({ orgs: [acme([boardRepo("api", { id: API, issues })])], now })
+  let hold: { readonly reached: () => void; readonly gate: Promise<void> } | undefined
+  let down = false
+  const intercept: FakeForgejoFixtures["intercept"] = async (method, path) => {
+    if (down) return new Response("{}", { status: 500 })
+    const held = hold
+    if (held === undefined || method !== "GET" || path !== "/api/v1/repos/acme/api/issues") {
+      return undefined
+    }
+    hold = undefined
+    held.reached()
+    await held.gate
+    return undefined
+  }
+  /** Makes Forgejo answer every request with 500 while `isDown`, as when it is down. */
+  const forgejoDown = (isDown: boolean) => {
+    down = isDown
+  }
+  /** Holds the next listing of api's issues until `release`; `reached` once it waits. */
+  const holdListing = () => {
+    const reached = deferred()
+    const gate = deferred()
+    hold = { reached: reached.resolve, gate: gate.promise }
+    return { reached: reached.promise, release: gate.resolve }
+  }
+  const forgejo = createFakeForgejo({
+    orgs: [acme([boardRepo("api", { id: API, issues })])],
+    now,
+    intercept,
+  })
   const clock = createFakeClock()
   clock.advance(Date.parse(now) - Date.parse("2026-11-07T09:00:00Z"))
   const call = tabulo(forgejo.fetch, { clock: clock.clock, vars })
@@ -117,6 +146,8 @@ const session = async (
     close,
     remove,
     seed,
+    holdListing,
+    forgejoDown,
     client: orgClient(call, cookie),
   }
 }
@@ -886,5 +917,209 @@ describe("a sprint the board's History lists at a newer version than the cached 
     expect(shownSprint(client, s)).toMatchObject({ state: "planned", startsOn: "2026-11-16" })
     expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
     expect(activeSprint(client)).toBeNull()
+  })
+})
+
+describe("a sprint another board's plan names active while the cached plan lists it planned", () => {
+  /**
+   * The default board and the board Other read api. The default board's planned sprint `t` holds
+   * api#1, and its backlog api#2 and api#3, in that order. The page reads the default plan, which
+   * lists `t` planned at version 1; with `page`, as the Plan page does, which reads itself again
+   * when the page should. Someone starts `t`, to version 2, and the page reads Other's plan, which
+   * names `t` active among its other sprints; no read of the default board or its plan lands since.
+   */
+  const startedElsewhere = async (page = false) => {
+    const setting = await session([1, 2, 3].map((number) => boardIssue("api", number)))
+    const { client, sprint, place, otherBoard, start } = setting
+    const other = await otherBoard("Other")
+    const t = await sprint("Sprint 1", "2026-11-09", "2026-11-20")
+    await place(1, t.id)
+    await place(2, null)
+    await place(3, null)
+    if (page) {
+      await client.open({ kind: "plan", board: "default" })
+      await client.land({ kind: "plan", board: "default" })
+    } else await client.readPlan("default")
+    expect(shownPlan(client)?.sprints).toMatchObject([{ id: t.id, state: "planned", version: 1 }])
+    const started = await start(t)
+    expect((await client.readPlan(other)).otherSprints).toMatchObject([
+      { id: t.id, board: "default", state: "active" },
+    ])
+    return { ...setting, t: t.id, started }
+  }
+
+  it("shows it active, and nowhere a deletion at the version the plan listed, as the server refuses it, so no issue of it shows in the backlog to drop beside", async () => {
+    const { client, t } = await startedElsewhere()
+
+    expect(activeSprint(client)).toBe(t)
+    client.changeSprint("default", t, "SprintDelete")
+    expect(shownSprints(client)).toEqual([t])
+    expect(sprintItems(client, t)).toEqual(["api#1"])
+    expect(backlog(client)).toEqual(["api#2", "api#3"])
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+    expect(sprintItems(client, t)).toEqual(["api#1"])
+    expect(backlog(client)).toEqual(["api#2", "api#3"])
+  })
+
+  it("still sends a placement into it beside the issue it holds, and it lands where the server puts it", async () => {
+    const { client, t } = await startedElsewhere()
+
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: t,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: null },
+    })
+    expect(sprintItems(client, t)).toEqual(["api#1", "api#3"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = await client.fetchPlan("default")
+    expect(planLists(read).active?.items.map((item) => short(item.key))).toEqual(["api#1", "api#3"])
+  })
+
+  it("reads the plan again for the sprint as the server has it, then shows and saves a deletion at that version, and a drop beside an issue it returned lands where the server puts it", async () => {
+    const { client, t, started } = await startedElsewhere(true)
+
+    expect(client.reading()).toContainEqual({ kind: "plan", board: "default" })
+    await client.land({ kind: "plan", board: "default" })
+    expect(shownPlan(client)?.sprints).toMatchObject([
+      { id: t, state: "active", version: started.version },
+    ])
+    client.changeSprint("default", t, "SprintDelete")
+    expect(backlog(client)).toEqual(["api#1", "api#2", "api#3"])
+    client.place("default", {
+      key: "acme/api#3",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    })
+    expect(backlog(client)).toEqual(["api#1", "api#3", "api#2"])
+    expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+    const read = await client.fetchPlan("default")
+    expect(planLists(read).backlog.map((item) => short(item.key))).toEqual([
+      "api#1",
+      "api#3",
+      "api#2",
+    ])
+  })
+})
+
+describe("a board read sent before a plan read that lists the sprint the board read shows active planned", () => {
+  const LANDINGS = ["the plan's first", "the board's first"] as const
+
+  /**
+   * The default board's sprint `s` is active and `t` planned, and api#1 is New. The page sends a
+   * read of the board, whose listing of api waits; then it reads the plan, which lists `s` active
+   * and `t` planned. Someone closes `s` into the backlog and starts `t`, and the board's read goes
+   * on, reading its active sprint after, so it shows `t` active. The page knew neither sprint
+   * before; the two reads land as `landing` says.
+   */
+  const crossed = async (landing: (typeof LANDINGS)[number]) => {
+    const setting = await session([boardIssue("api", 1)])
+    const { client, sprint, start, close, holdListing } = setting
+    const s = await start(await sprint("Sprint 1", "2026-11-02", "2026-11-13"))
+    const t = await sprint("Sprint 2", "2026-11-16", "2026-11-27")
+    const held = holdListing()
+    const boardRead = client.fetchBoard("default")
+    await held.reached
+    const plan = await client.fetchPlan("default")
+    expect(plan.sprints).toMatchObject([
+      { id: s.id, state: "active" },
+      { id: t.id, state: "planned" },
+    ])
+    await close(s, null)
+    await start(t)
+    held.release()
+    const board = await boardRead
+    expect(board.sprint).toMatchObject({ id: t.id, state: "active" })
+    const lands = [
+      () => client.queryClient.setQueryData(planQueryKey("acme", "default"), plan),
+      () => client.queryClient.setQueryData(boardQueryKey("acme", "default"), board),
+    ]
+    for (const land of landing === "the plan's first" ? lands : lands.reverse()) land()
+    return { ...setting, s: s.id, t: t.id }
+  }
+
+  it.each(LANDINGS)(
+    "takes the sprint the board read shows active, with %s answer landing first, and shows the other ended",
+    async (landing) => {
+      const { client, t } = await crossed(landing)
+
+      expect(activeSprint(client)).toBe(t)
+      expect(shownSprints(client)).toEqual([t])
+      expect(client.views().boards.get("default")?.sprint?.id).toBe(t)
+    },
+  )
+
+  it.each(LANDINGS)(
+    "sends a placement into the sprint the board read shows active, with %s answer landing first, and it lands where the server puts it",
+    async (landing) => {
+      const { client, t } = await crossed(landing)
+
+      client.place("default", { key: "acme/api#1", toSprint: t, target: BOTTOM_END })
+      expect(sprintItems(client, t)).toEqual(["api#1"])
+      expect(await client.step()).toMatchObject(fulfilled)
+      const read = await client.fetchPlan("default")
+      expect(planLists(read).active?.items.map((item) => short(item.key))).toEqual(["api#1"])
+    },
+  )
+})
+
+describe("a deletion whose answer was lost, at the version the cached plan lists its sprint planned", () => {
+  /**
+   * The default board and the board Other read api. Other's planned sprint `t` holds api#1, the
+   * backlog holds api#3, and api#2 and api#4 are New. The page reads the default board, its plan,
+   * and Other's plan, which lists `t` planned at version 1. Someone starts `t`; the member deletes
+   * it from Other's plan at version 1 while Forgejo is down, so the worker answers 502 and the
+   * reads after it fail. The default plan's read then names `t` active among its other sprints, so
+   * the deletion can never apply, and no read of Other's plan lands since. Offline, on the default
+   * board, api#1 goes to the top of Todo; then, on the plan, api#2 goes to the bottom of the
+   * backlog, and api#4 between api#3 and it.
+   */
+  const lostDeletion = async () => {
+    const setting = await session([1, 2, 3, 4].map((number) => boardIssue("api", number)))
+    const { client, sprint, place, otherBoard, start, seed, forgejoDown } = setting
+    const other = await otherBoard("Other")
+    const t = await sprint("Sprint 1", "2026-11-09", "2026-11-20", other)
+    await seed(3, "a1")
+    await place(1, t.id, other)
+    await client.readBoard("default")
+    await client.readPlan("default")
+    await client.readPlan(other)
+    await start(t)
+    client.changeSprint(other, t.id, "SprintDelete")
+    forgejoDown(true)
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+    forgejoDown(false)
+    expect(client.views().plans.get(other)?.sprints).toMatchObject([
+      { id: t.id, state: "planned", version: 1 },
+    ])
+    expect((await client.readPlan("default")).otherSprints).toMatchObject([
+      { id: t.id, board: other, state: "active" },
+    ])
+    const reorder = client.move("default", {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "End", end: "top" },
+    })
+    client.place("default", { key: "acme/api#2", toSprint: null, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#2" },
+    })
+    expect(backlog(client)).toEqual(["api#3", "api#4", "api#2"])
+    return { ...setting, reorder }
+  }
+
+  it("no longer puts its issues in the backlog for a drop's end, so a drop beside that end is sent once the reorder of one of them failed, and lands where the server puts it", async () => {
+    const { client } = await lostDeletion()
+
+    expect(await client.refuse()).toMatchObject({ status: "rejected" })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    const fresh = await client.fetchPlan("default")
+    expect(planLists(fresh).backlog.map((item) => short(item.key))).toEqual([
+      "api#3",
+      "api#4",
+      "api#2",
+    ])
   })
 })
