@@ -123,6 +123,20 @@ const isAbout = (notification: NotificationItem, repoId: number, number: number)
   notification.repoId === repoId &&
   issueNumberIn(notification.url, notification.repo) === number
 
+/** The notification the loaded section lists about issue `number` of repository `repoId`, or null. */
+const notificationAbout = (data: Dashboard, repoId: number, number: number) =>
+  loadedNotifications(data).find((notification) => isAbout(notification, repoId, number)) ?? null
+
+/**
+ * `preview` with the notification `data` lists about its issue now (`isAbout`). A preview the page
+ * still shows after a refresh no longer lists its issue (`holdPreview`) then offers Mark read for a
+ * notification that came since, as a pull request's files, and none for one gone.
+ */
+export const withNotificationNow = (data: Dashboard, preview: Preview): Preview => {
+  const notification = notificationAbout(data, preview.issue.repoId, preview.issue.number)
+  return notification === preview.notification ? preview : { ...preview, notification }
+}
+
 /**
  * The ids of the repositories the dashboard lists items and notifications of under `repo`, an
  * `owner/name`, whatever the case (`indexedRepoIds`).
@@ -146,24 +160,18 @@ export const findPreview = (data: Dashboard, ref: string, repoId?: number): Prev
   const wanted = ref.toLowerCase()
   const ofRepo = (candidate: number) => repoId === undefined || candidate === repoId
   const items = loadedItems(data)
-  const notifications = loadedNotifications(data)
   const targets = notificationTargets(data)
-  const fromItem = (item: DashboardItem): Preview => {
-    const about = notifications.find((notification) =>
-      isAbout(notification, item.repoId, item.number),
-    )
-    return {
-      ref: itemRef(item),
-      issue: panelIssue(item.repo, item.repoId, item.number, {
-        kind: item.kind,
-        title: item.title,
-        url: item.url,
-        closed: item.state === "closed",
-      }),
-      item,
-      notification: about ?? null,
-    }
-  }
+  const fromItem = (item: DashboardItem): Preview => ({
+    ref: itemRef(item),
+    issue: panelIssue(item.repo, item.repoId, item.number, {
+      kind: item.kind,
+      title: item.title,
+      url: item.url,
+      closed: item.state === "closed",
+    }),
+    item,
+    notification: notificationAbout(data, item.repoId, item.number),
+  })
   const fromNotification = ({ notification, number, kind, ref }: NotificationTarget): Preview => ({
     ref,
     issue: panelIssue(notification.repo, notification.repoId, number, {

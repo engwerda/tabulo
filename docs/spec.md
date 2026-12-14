@@ -209,7 +209,8 @@ the page lists under its address, in page order, the notifications section in it
 others. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays
 on that issue when another repository takes the name, and a preview whose issue a refresh no
-longer lists keeps showing it. When the page lists an issue of another repository, of any
+longer lists keeps showing it, with the notification about it that the refresh lists, so Mark
+read follows the newest read. When the page lists an issue of another repository, of any
 number, under the repository name of the issue a preview shows, in any of its sections, or the
 newest word of the server on which repository has the name, in its organization, names another
 repository (**Forgejo links**), that issue's Forgejo address may open the other

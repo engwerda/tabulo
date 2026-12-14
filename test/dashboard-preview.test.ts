@@ -9,6 +9,7 @@ import {
   notificationRef,
   notificationState,
   type Preview,
+  withNotificationNow,
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
@@ -346,13 +347,15 @@ describe("findPreview", () => {
           findPreview(data, wanted, repoId),
         )
         held = now.held
+        // The panel shows the notification the read lists about the issue, as `Dashboard` does.
+        const shown = now.shown && withNotificationNow(data, now.shown)
         const taken =
-          now.shown !== undefined &&
+          shown !== undefined &&
           issueNameTaken(
-            now.shown.issue,
+            shown.issue,
             nameTaken((wanted) => listedRepoIds(data, wanted)),
           )
-        return { ...now, nameTaken: taken }
+        return { ...now, shown, nameTaken: taken }
       })
     }
     const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) =>
@@ -362,6 +365,29 @@ describe("findPreview", () => {
     const web = item("acme/web", 9)
     const renamed = { ...item("acme/site", 9), repoId: web.repoId }
     const replacement = { ...item("acme/web", 9, { title: "New" }), repoId: web.repoId + 1 }
+
+    it("offers Mark read for a notification that came since a refresh stopped listing the issue", () => {
+      const pull = item("acme/web", 9, { kind: "pull" })
+      const files = notification(
+        62,
+        "Pull",
+        "acme/web",
+        "https://forgejo.example/acme/web/pulls/9/files",
+      )
+      const reads = [
+        dashboard({ reviewRequests: loaded([pull]) }),
+        dashboard({ notifications: loaded([files]) }),
+        dashboard(),
+      ]
+
+      const shown = previewsOver("acme/web#9", pull.repoId, reads).map((now) => now.shown)
+
+      expect(shown.map((preview) => preview?.item)).toEqual([pull, pull, pull])
+      expect(shown.map((preview) => preview?.notification)).toEqual([null, files, null])
+      expect(notificationState(shown[1]?.notification ?? null, null)).toBe("unread")
+      // The files notification still opens no preview of its own.
+      expect(findPreview(reads[1] as Dashboard, "acme/web#9", pull.repoId)).toBeUndefined()
+    })
 
     it("keeps a shared link's issue once its repository is renamed and another takes the name", () => {
       expect(

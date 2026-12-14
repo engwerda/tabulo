@@ -12,6 +12,7 @@ import {
   notificationPage,
   SECTION_ORDER,
   type SectionKey,
+  withNotificationNow,
   withoutNotification,
 } from "./dashboard-preview.ts"
 import { relativeTime } from "./format.ts"
@@ -219,7 +220,7 @@ export const DashboardView = () => {
     render: (shown, { close, restoreFocus, nameTaken }) => (
       <DashboardPanel
         key={panelMountKey(shown.issue)}
-        preview={shown}
+        preview={data === undefined ? shown : withNotificationNow(data, shown)}
         onMarkedRead={(id) => {
           void queryClient.cancelQueries({ queryKey: DASHBOARD }).then(() => {
             queryClient.setQueryData<Dashboard>(DASHBOARD, (current) =>
