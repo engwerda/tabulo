@@ -1,8 +1,10 @@
 import { Schema, type SchemaAST } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { orgReads } from "../src/client/board/board-sync.ts"
+import { editCached, orgReads } from "../src/client/board/board-sync.ts"
 import { everyBoardFacts, type KnownSprint } from "../src/client/board/projection.ts"
-import type { Sprint } from "../src/shared/api.ts"
+import type { SprintFields } from "../src/client/board/writes.ts"
+import { planQueryKey } from "../src/client/plan/plan-view.ts"
+import type { Plan, Sprint } from "../src/shared/api.ts"
 import * as api from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeForgejoFixtures } from "./fake-forgejo.ts"
@@ -27,10 +29,21 @@ import { clearPlanTables, stay } from "./plan-session.ts"
  * knew started before the source was sent ended (`active`); that its board has none active, so
  * every sprint the page knew started before the source was sent ended (`none`); that it lists every
  * open sprint of the board, so every other the page knew of before it was sent ended (`every`);
- * that it ended (`ended`); and its whole record at a version (`record`), which every reader takes
- * once it is the newest the session knows.
+ * that it ended (`ended`); its whole record at a version (`record`), which every reader takes
+ * once it is the newest the session knows; and that the server has it at a later version than the
+ * one a write named, so every record of it at that version or an older one is behind the server's
+ * until one at a later version comes (`passed`).
  */
-type Fact = "open" | "started" | "planned" | "active" | "none" | "every" | "ended" | "record"
+type Fact =
+  | "open"
+  | "started"
+  | "planned"
+  | "active"
+  | "none"
+  | "every"
+  | "ended"
+  | "record"
+  | "passed"
 
 /** A plan names the sprint its issue is in, but not the sprint's board. */
 const NO_BOARD = "an issue's plan, which names no board"
@@ -80,13 +93,21 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
  * Each refusal of a write that names a sprint, by the write and the answer's status and code
  * (`errorResponse`), and what it says of that sprint, or why it tells nothing of a board's sprints.
  * A sprint closes only while active, so one that closed started; one that is gone was deleted,
- * started or not.
+ * started or not. A change or deletion is refused as changed only once the server has the sprint at
+ * another version, or closed, which a close moved on from the open record the write was made from
+ * (`sprint-update.sql`, `sprint-delete-2.sql`, `sprintRefusal`).
  */
 const REFUSED: Record<string, ReadonlyArray<Fact> | string> = {
   "placement 409 sprint_closed": ["started", "ended"],
   "placement 409 sprint_not_found": ["ended"],
   "placement 400 sprint_full": "open, as the plan the placement was made on listed it",
   "sprint write 404 sprint_not_found": ["ended"],
+  "sprint update 409 plan_changed": ["passed"],
+  "sprint deletion 409 plan_changed": ["passed"],
+  "sprint start 409 plan_changed":
+    "the board's other active sprint refuses it at the version it named (`sprint-start.sql`)",
+  "sprint close 409 plan_changed":
+    "a rollover that is no planned sprint of the board refuses it at the version it named (`sprint-close-refusal.sql`)",
   "board deletion 409 board_has_sprints": "a planned or active sprint of the board, by no id",
 }
 
@@ -414,6 +435,27 @@ const placementRefusedGone = async ({ client, s, remove }: Setting) => {
 }
 
 /**
+ * The plan's read lists `s` planned at version 1; the member makes `change` of it, someone moves its
+ * days, and the server refuses the member's as changed. It has `s` at a later version, so the
+ * plan's record of it is behind until History lists it at that one.
+ */
+const refusedChanged =
+  (change: "SprintDelete" | SprintFields) =>
+  async ({ client, s, moveOn }: Setting) => {
+    await client.readPlan("default")
+    client.changeSprint("default", s.id, change)
+    const moved = await moveOn(s)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+    expect(known(client, "default", s.id)).toMatchObject({ ...OPEN, passed: s.version })
+    expect(inFacts(client, "default", s.id)).toMatchObject({ listed: s, behind: true })
+    await client.readHistory("default")
+    expect(inFacts(client, "default", s.id)).toMatchObject({ listed: moved, behind: false })
+  }
+
+/**
  * Each fact each field says, by path, and a scenario that shows the store takes it; a record, as
  * the newest version the session knows, also in the facts every reader takes.
  */
@@ -635,6 +677,10 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
       expect(known(client, "default", s.id)).toMatchObject(GONE)
     },
   },
+  "sprint update 409 plan_changed": {
+    passed: refusedChanged({ name: "Renamed", startsOn: "2026-11-09", endsOn: "2026-11-20" }),
+  },
+  "sprint deletion 409 plan_changed": { passed: refusedChanged("SprintDelete") },
 }
 
 /**
@@ -738,5 +784,84 @@ describe("the session's store of each board's sprints", () => {
       Object.keys(facts).map((fact) => `${path} ${fact}`),
     )
     expect(shown.filter((each) => !said.has(each))).toEqual([])
+  })
+})
+
+describe("a store's edit of a cached read", () => {
+  /**
+   * The plan's read lists `s` and `t` planned. Someone starts `t` and closes it, which History's
+   * read lists, with `s` planned, and the member starts `s`. Its answer shows on the plan's cached
+   * read beside `t` as that read listed it, planned (`storeSprint`): no read the server answered
+   * named `s` active beside `t` planned.
+   */
+  const startedBesideOlder = async (setting: Setting) => {
+    const { client, s, sprint, start, close } = setting
+    const t = await sprint("default")
+    await client.readPlan("default")
+    await close(await start(t))
+    await client.readHistory("default")
+    client.changeSprint("default", s.id, "SprintStart")
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(
+      client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.sprints,
+    ).toMatchObject([
+      { id: s.id, state: "active" },
+      { id: t.id, state: "planned" },
+    ])
+    return t
+  }
+
+  it("ends no sprint: the member starts one beside a sprint an older read lists planned, and closes it at the version the start saved", async () => {
+    const setting = await session()
+    const { client, s } = setting
+    await startedBesideOlder(setting)
+
+    const started = { ...s, state: "active", version: s.version + 1 }
+    expect(known(client, "default", s.id)).toMatchObject(STARTED)
+    expect(inFacts(client, "default", s.id)).toMatchObject({
+      listed: started,
+      active: started,
+      behind: false,
+      ended: false,
+    })
+    expect(client.sprintWait(s.id)).toBeUndefined()
+    client.changeSprint("default", s.id, { rollover: null })
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.sent.at(-1)).toMatchObject({
+      path: "/api/sprints/close",
+      body: { sprint: s.id, version: s.version + 1 },
+    })
+  })
+
+  it("leaves a placement into the sprint the member started to be sent, and the server puts the issue there", async () => {
+    const setting = await session()
+    const { client, s } = setting
+    await startedBesideOlder(setting)
+
+    client.place("default", { key: "acme/api#2", toSprint: s.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject(fulfilled)
+    const read = await client.readPlan("default")
+    expect(read.items.find((item) => item.key === "acme/api#2")?.plan?.sprint).toBe(s.id)
+    expect(
+      client
+        .views()
+        .plans.get("default")
+        ?.items.find((item) => item.key === "acme/api#2")?.plan?.sprint,
+    ).toBe(s.id)
+  })
+
+  it("teaches the session nothing of the board's sprints, whatever it shows", async () => {
+    const { client, s } = await session()
+    await client.readPlan("default")
+    const before = orgReads(client.queryClient, "acme").knownSprints
+
+    editCached<Plan>(client.queryClient, planQueryKey("acme", "default"), (plan) => ({
+      ...plan,
+      sprints: plan.sprints.map((each) => ({ ...each, state: "active" as const, version: 9 })),
+      otherSprints: [],
+    }))
+
+    expect(orgReads(client.queryClient, "acme").knownSprints).toBe(before)
+    expect(known(client, "default", s.id)).toMatchObject({ ...OPEN, sprint: s })
   })
 })

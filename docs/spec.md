@@ -682,7 +682,11 @@ the board.
   planned, as a plan read's from before another board's plan named it active, shows active, and the
   page reads the board's plan and History again for the sprint as the server has it; its start
   moved it to a later version than that one, as an end moves a sprint the page knows ended while
-  the newest version it has of it is open. The server refuses a write of a sprint at a version
+  the newest version it has of it is open, and as the server's refusal of the member's change or
+  deletion of the sprint as changed (409) says it has the sprint at a later version than the one
+  the write named, or closed, until the page has a later version of it. A refused start or close
+  says nothing of the version, since another active sprint or the close's rollover refuses one at
+  the version the server has. The server refuses a write of a sprint at a version
   older than the newest the page has, or at that one of such a sprint, so one on its way shows
   nowhere, may not still apply once its answer was lost, and is not sent when its turn comes: its
   notice says someone changed the sprint meanwhile and the plan shows it as it is now. Until the
@@ -693,6 +697,8 @@ the board.
   its board's, plan's, and History's reads, the answers to sprint writes and new issues, and the
   sprints of other boards that a plan read names for its issues, which are not that board's every
   sprint, so the page knows the sprints of a board it has only History of, or no read of at all. A
+  read tells them as the server answered it, never as the page shows a write's answer on it since,
+  which tells only what that answer says. A
   sprint has ended, closed or deleted, once anything the page learned this session says so, also
   once a later read replaced the one that did, since the server never makes an active sprint
   planned again nor opens one it closed or deleted: a read of the board, its plan, or its History,

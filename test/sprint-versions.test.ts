@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import { NotSent } from "../src/client/api.ts"
-import type { SprintWrite } from "../src/client/board/writes.ts"
+import { orgReads } from "../src/client/board/board-sync.ts"
+import { everyBoardFacts } from "../src/client/board/projection.ts"
+import type { SprintFields, SprintWrite } from "../src/client/board/writes.ts"
 import { sprintFailedNotice } from "../src/client/plan/plan-view.ts"
 import type { Sprint } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -26,7 +28,7 @@ const MOVED = { name: "Sprint 1", startsOn: "2026-11-16", endsOn: "2026-11-27" }
  * A member of acme whose default board, and the board Other, read api. The default board's planned
  * sprint `s`, at version 1, holds api#1, and api#2 and api#3 are in the backlog. The page reads the
  * default board and its plan. Answers what someone else does: moves `s` a week on, starts it, and closes
- * it into the backlog.
+ * it into the backlog; adds another sprint to the default board, starts one, and deletes one.
  */
 const session = async () => {
   const forgejo = createFakeForgejo({
@@ -81,6 +83,18 @@ const session = async () => {
     close: async () => {
       await ok("/api/sprints/close", { sprint: s.id, version: now.version, rollover: null })
     },
+    add: () =>
+      answered("/api/sprints", {
+        board: "default",
+        name: "Sprint 2",
+        startsOn: "2026-11-23",
+        endsOn: "2026-12-04",
+      }),
+    begin: (planned: Sprint) =>
+      answered("/api/sprints/start", { sprint: planned.id, version: planned.version }),
+    remove: async (open: Sprint) => {
+      await ok("/api/sprints/delete", { sprint: open.id, version: open.version })
+    },
   }
   return { client, other, s, someone }
 }
@@ -92,13 +106,30 @@ type Setting = Awaited<ReturnType<typeof session>>
  * the member does on the page before the write of `s`, if anything (`first`), and what happens
  * after, before the write's turn (`meanwhile`); the wait the sprint's menu shows once the write
  * ended (`sprintWait`), undefined when its record is the server's, and null when the plan no
- * longer shows the sprint.
+ * longer shows the sprint; and of one that leaves the menu reading, the state the plan's next read
+ * then answers `s` in, at version 2 (`reads`).
  */
 type Source = {
-  readonly first?: (setting: Setting) => void
-  readonly meanwhile: (setting: Setting) => Promise<void>
+  readonly first?: (setting: Setting) => void | Promise<void>
+  readonly meanwhile?: (setting: Setting) => Promise<void>
   readonly waits: "reading" | undefined | null
+  readonly reads?: Sprint["state"]
 }
+
+/**
+ * The member's `change` of `s` at version 1, which the server refuses as changed once someone moved
+ * its days first. No read lands since, as when the plan's refresh fails.
+ */
+const refusedAsChanged =
+  (change: "SprintDelete" | SprintFields) =>
+  async ({ client, s, someone }: Setting) => {
+    client.changeSprint("default", s.id, change)
+    await someone.moveOn()
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+  }
 
 const SOURCES: Record<string, Source> = {
   // Someone moves `s`'s days, and History lists it at version 2.
@@ -132,6 +163,7 @@ const SOURCES: Record<string, Source> = {
       await client.readPlan(other)
     },
     waits: "reading",
+    reads: "active",
   },
   // The member adds an issue on the default board first; someone starts `s`, and the new issue's
   // answer names it the board's active sprint: no version.
@@ -147,6 +179,7 @@ const SOURCES: Record<string, Source> = {
       })
     },
     waits: "reading",
+    reads: "active",
   },
   // The member puts api#2 in `s` first; someone starts `s` and closes it, and the server refuses
   // the placement as closed, so `s` started and ended.
@@ -164,6 +197,18 @@ const SOURCES: Record<string, Source> = {
     },
     waits: null,
   },
+  // The member renames `s` first, and the server refuses it as changed.
+  "the server refuses a change of it as changed": {
+    first: refusedAsChanged({ ...MOVED, name: "Renamed" }),
+    waits: "reading",
+    reads: "planned",
+  },
+  // The member deletes `s` first, and the server refuses it as changed.
+  "the server refuses its deletion as changed": {
+    first: refusedAsChanged("SprintDelete"),
+    waits: "reading",
+    reads: "planned",
+  },
 }
 
 /** Each write the member makes of `s` while it is planned, as its menu offers it. */
@@ -172,6 +217,10 @@ const WRITES: Record<string, (client: OrgClient, s: Sprint) => SprintWrite> = {
   start: (client, s) => client.changeSprint("default", s.id, "SprintStart"),
   delete: (client, s) => client.changeSprint("default", s.id, "SprintDelete"),
 }
+
+/** The record of the sprint `id` that every reader of the default board's sprints takes. */
+const record = (client: OrgClient, id: number) =>
+  everyBoardFacts(orgReads(client.queryClient, "acme")).get("default")?.records.get(id)
 
 /** The requests the member's sprint writes sent. */
 const sprintRequests = (client: OrgClient) =>
@@ -186,16 +235,18 @@ describe("a sprint write at a version the page knows the server passed", () => {
     const setting = await session()
     const { client, s } = setting
     const { first, meanwhile, waits } = SOURCES[source] as Source
-    first?.(setting)
+    await first?.(setting)
+    const before = sprintRequests(client).length
     const write = (WRITES[kind] as (typeof WRITES)[string])(client, s)
+    expect(write).toMatchObject({ version: s.version })
     expect(client.sprintWait(s.id)).toBe("saving")
-    await meanwhile(setting)
+    await meanwhile?.(setting)
 
     const ended = await client.step()
     expect(ended).toMatchObject({ status: "rejected" })
     const reason = ended.status === "rejected" ? (ended.reason as Error) : undefined
     expect(reason).toBeInstanceOf(NotSent)
-    expect(sprintRequests(client)).toEqual([])
+    expect(sprintRequests(client).slice(before)).toEqual([])
     expect(sprintFailedNotice(reason as Error, write, s.name)).toMatchObject({
       title: expect.stringMatching(/^Could not /),
       detail: "Someone changed it meanwhile. The plan shows it as it is now.",
@@ -206,7 +257,8 @@ describe("a sprint write at a version the page knows the server passed", () => {
       ?.sprints.find((each) => each.id === s.id)
     if (waits === null) expect(shown).toBeUndefined()
     else {
-      expect(shown).toBeDefined()
+      // The plan shows the record every reader of the board's sprints takes.
+      expect(shown).toEqual(record(client, s.id))
       expect(client.sprintWait(s.id)).toBe(waits)
     }
   })
@@ -216,9 +268,9 @@ describe("a sprint write at a version the page knows the server passed", () => {
     async (source) => {
       const setting = await session()
       const { client, s } = setting
-      const { first, meanwhile } = SOURCES[source] as Source
-      first?.(setting)
-      await meanwhile(setting)
+      const { first, meanwhile, reads } = SOURCES[source] as Source
+      await first?.(setting)
+      await meanwhile?.(setting)
       expect(client.sprintWait(s.id)).toBe("reading")
 
       await client.readPlan("default")
@@ -227,11 +279,17 @@ describe("a sprint write at a version the page knows the server passed", () => {
         .views()
         .plans.get("default")
         ?.sprints.find((each) => each.id === s.id)
-      expect(shown).toMatchObject({ state: "active", version: 2 })
-      client.changeSprint("default", s.id, { rollover: null })
+      expect(shown).toMatchObject({ state: reads, version: 2 })
+      expect(shown).toEqual(record(client, s.id))
+      const before = sprintRequests(client).length
+      // The write the sprint's menu offers in that state: a close of an active one, else a start.
+      client.changeSprint("default", s.id, reads === "active" ? { rollover: null } : "SprintStart")
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      expect(sprintRequests(client)).toMatchObject([
-        { path: "/api/sprints/close", body: { sprint: s.id, version: 2 } },
+      expect(sprintRequests(client).slice(before)).toMatchObject([
+        {
+          path: reads === "active" ? "/api/sprints/close" : "/api/sprints/start",
+          body: { sprint: s.id, version: 2 },
+        },
       ])
     },
   )
@@ -270,5 +328,78 @@ describe("a sprint another board's plan names active while the plan lists it pla
     expect(sprintRequests(client)).toMatchObject([
       { path: "/api/sprints/close", body: { sprint: s.id, version: 2 } },
     ])
+  })
+})
+
+describe("a sprint write the server refused at the version the server has", () => {
+  it("leaves a start refused while another sprint is active at its version: a change of the sprint's days there is sent, and the server saves it", async () => {
+    const { client, s, someone } = await session()
+    client.changeSprint("default", s.id, "SprintStart")
+    await someone.begin(await someone.add())
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+
+    expect(client.sprintWait(s.id)).toBeUndefined()
+    const before = sprintRequests(client).length
+    client.changeSprint("default", s.id, MOVED)
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(sprintRequests(client).slice(before)).toMatchObject([
+      { path: "/api/sprints/update", body: { sprint: s.id, version: s.version } },
+    ])
+  })
+
+  it("leaves a close refused for its rollover at its version: a close without one there is sent, and the server saves it", async () => {
+    const { client, s, someone } = await session()
+    await someone.start()
+    const rollover = await someone.add()
+    await client.readPlan("default")
+    client.changeSprint("default", s.id, { rollover: rollover.id })
+    await someone.remove(rollover)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+
+    expect(client.sprintWait(s.id)).toBeUndefined()
+    const before = sprintRequests(client).length
+    client.changeSprint("default", s.id, { rollover: null })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(sprintRequests(client).slice(before)).toMatchObject([
+      { path: "/api/sprints/close", body: { sprint: s.id, version: s.version + 1 } },
+    ])
+  })
+})
+
+describe("a sprint whose change the server refused as changed", () => {
+  it("reads its plan again while the plan page shows it, and offers no write of it until a read answers it", async () => {
+    const setting = await session()
+    const { client, s } = setting
+    await client.open({ kind: "plan", board: "default" })
+    await client.land({ kind: "plan", board: "default" })
+    await refusedAsChanged(MOVED)(setting)
+
+    expect(client.sprintWait(s.id)).toBe("reading")
+    expect(client.reading()).toContainEqual({ kind: "plan", board: "default" })
+    await client.land({ kind: "plan", board: "default" })
+    expect(client.sprintWait(s.id)).toBeUndefined()
+    const before = sprintRequests(client).length
+    client.changeSprint("default", s.id, "SprintDelete")
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(sprintRequests(client).slice(before)).toMatchObject([
+      { path: "/api/sprints/delete", body: { sprint: s.id, version: 2 } },
+    ])
+  })
+
+  it("still takes a placement into it, which the server saves there", async () => {
+    const setting = await session()
+    const { client, s } = setting
+    await refusedAsChanged(MOVED)(setting)
+
+    client.place("default", { key: "acme/api#2", toSprint: s.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const read = await client.readPlan("default")
+    expect(read.items.find((item) => item.key === "acme/api#2")?.plan?.sprint).toBe(s.id)
   })
 })

@@ -128,18 +128,21 @@ export type OrgReads = {
  * says so (`keepKnownSprints`), each on the clock that dates reads: when the page first knew of it
  * (`since`) and when it first knew it started (`started`), null until it did, as the read or answer
  * that said so was stored; whether it ended, closed or deleted (`ended`), which the server never
- * undoes; its newest version a source answered whole (`sprint`), null until one did; and the
- * sprints of its board a source named planned while it named this one active (`plannedBeside`). It
- * ended once the server said so, as History listing it closed, a refusal of a placement into it as
- * closed or gone, or a saved deletion or close of it, and once a source says otherwise of it than
- * one the server answered before (`withSprintsSeen`). One that closed started, since only an active
- * sprint closes; one that is gone may never have.
+ * undoes; its newest version a source answered whole (`sprint`), null until one did; the highest
+ * version the server refused a change or deletion of it at as changed (`passed`, 0 until it did),
+ * so it had the sprint at a later one; and the sprints of its board a source named planned while
+ * it named this one active (`plannedBeside`). It ended once the server said so, as History listing
+ * it closed, a refusal of a placement into it as closed or gone, or a saved deletion or close of
+ * it, and once a source says otherwise of it than one the server answered before
+ * (`withSprintsSeen`). One that closed started, since only an active sprint closes; one that is gone
+ * may never have.
  */
 export type KnownSprint = {
   readonly since: number
   readonly started: number | null
   readonly ended: boolean
   readonly sprint: Sprint | null
+  readonly passed: number
   readonly plannedBeside: ReadonlyArray<number>
 }
 
@@ -155,7 +158,9 @@ export type KnownSprint = {
  * write's answer, or a new issue's that names one active, or says the board has none once the
  * write of its plan was saved (`CreateCardResult.orderSaved`), as that write's batch read the
  * board's active sprint. The other sprints name only the sprints the plan's issues are in, so of
- * their boards never every open sprint, nor that one has none active.
+ * their boards never every open sprint, nor that one has none active. A refusal of a change or
+ * deletion of a sprint as changed (409 `plan_changed`) names the version the write named, which the
+ * server had passed (`passed`).
  */
 export type SprintsSeen = {
   readonly at: number
@@ -165,25 +170,28 @@ export type SprintsSeen = {
   readonly closed?: ReadonlyArray<number> | undefined
   readonly ended: ReadonlyArray<number>
   readonly whole?: ReadonlyArray<Sprint> | undefined
+  readonly passed?: ReadonlyArray<Pick<Sprint, "id" | "version">> | undefined
   readonly listedAll?: number | undefined
   readonly namedActive?: number | undefined
 }
 
 /**
- * Whether a record of a sprint (`sprint`, as `KnownSprint.sprint`) is older than a step of the
- * sprint's life the session knows of: its start while the record has it planned, or its end while
- * the record has it open. A sprint only moves forward, planned, active, then ended, and each step
- * moved it to a later version, whatever version the record has, so the server refuses every write
- * of it at that version.
+ * Whether a record of a sprint (`sprint`, as `KnownSprint.sprint`) is older than the server's by
+ * what the session knows of the sprint: its start while the record has it planned, its end while
+ * the record has it open, or a refusal of a write at the record's version or a later one as changed
+ * (`passed`). A sprint only moves forward, planned, active, then ended, and each step moved it to a
+ * later version, whatever version the record has, so the server refuses every write of it at that
+ * version. A record at a later version than the refusal named is not behind by it.
  */
 export const recordBehind = ({
   started,
   ended,
   sprint,
-}: Pick<KnownSprint, "started" | "ended" | "sprint">) =>
+  passed,
+}: Pick<KnownSprint, "started" | "ended" | "sprint" | "passed">) =>
   sprint != null &&
   sprint.state !== "closed" &&
-  (ended || (started !== null && sprint.state === "planned"))
+  (ended || (started !== null && sprint.state === "planned") || sprint.version <= passed)
 
 /**
  * `known`, what the session knows of a board's sprints (`KnownSprint`), with what `seen` says of
@@ -211,6 +219,7 @@ export const withSprintsSeen = (
     closed = [],
     ended,
     whole = [],
+    passed = [],
     listedAll,
     namedActive,
   }: SprintsSeen,
@@ -223,6 +232,7 @@ export const withSprintsSeen = (
       readonly started?: boolean
       readonly ended?: boolean
       readonly sprint?: Sprint
+      readonly passed?: number
       readonly plannedBeside?: ReadonlyArray<number>
     },
   ) => {
@@ -239,6 +249,7 @@ export const withSprintsSeen = (
         fact.sprint !== undefined && (kept === null || fact.sprint.version > kept.version)
           ? fact.sprint
           : kept,
+      passed: Math.max(was?.passed ?? 0, fact.passed ?? 0),
       plannedBeside: added.length === 0 ? beside : [...beside, ...added],
     }
     if (
@@ -247,6 +258,7 @@ export const withSprintsSeen = (
       now.started === was.started &&
       now.ended === was.ended &&
       now.sprint === was.sprint &&
+      now.passed === was.passed &&
       now.plannedBeside === was.plannedBeside
     ) {
       return
@@ -255,6 +267,7 @@ export const withSprintsSeen = (
     changed = true
   }
   for (const sprint of whole) learn(sprint.id, { sprint })
+  for (const { id, version } of passed) learn(id, { passed: version })
   for (const id of open) learn(id, {})
   for (const id of started) learn(id, { started: true, plannedBeside: planned })
   for (const id of closed) learn(id, { started: true, ended: true })
@@ -2161,13 +2174,15 @@ const boardFacts = (
   }
   // A planned record of a sprint the session knows started is older than its start: the sprint is
   // active, at a later version than any the page has. An open record of one it knows ended is
-  // older than its end.
+  // older than its end, and one at a version the server refused a change at is older than that.
   const behind = new Set<number>()
   for (const [id, sprint] of records) {
-    const { started = null, ended = false } = known.get(id) ?? {}
-    if (!recordBehind({ started, ended, sprint })) continue
+    const { started = null, ended = false, passed = 0 } = known.get(id) ?? {}
+    if (!recordBehind({ started, ended, sprint, passed })) continue
     behind.add(id)
-    if (sprint.state === "planned") records.set(id, { ...sprint, state: "active" })
+    if (sprint.state === "planned" && started !== null) {
+      records.set(id, { ...sprint, state: "active" })
+    }
   }
   const newest = (sprint: Sprint) => records.get(sprint.id) ?? sprint
   const read = plan?.data.sprints ?? []
