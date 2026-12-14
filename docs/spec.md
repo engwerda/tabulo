@@ -1308,7 +1308,7 @@ read had an issue the close named before the revision the close gave it, or had 
 the page knew it when the close was sent, and after the close when it had an issue the close named
 at that revision or later; a read whose answer came before another was sent, or that had an issue
 before another read had it, came before it; and a sprint is made planned and goes on to active and
-to ended, never back, a board has one active sprint, and a close is its sprint's last active moment, after
+to ended, never back, after every sprint of a lower id was made, a board has one active sprint, and a close is its sprint's last active moment, after
 the read the page took the close's version from, so a read that found a sprint at an earlier point
 of its life than another moment, any read of a board or plan this session among them (a plan read
 finds every open sprint of its own board at a moment before its issues' plans, so a sprint of that

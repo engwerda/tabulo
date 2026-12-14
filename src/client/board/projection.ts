@@ -2189,8 +2189,9 @@ type CloseOrder = {
  * Where a sprint is in its life at one moment of the server's, which only goes forward: not made
  * yet, planned, active, or ended, closed or deleted (`UNMADE`, `PLANNED`, `ACTIVE`, `ENDED`). A
  * sprint is made planned. A close is the last moment its sprint was active (`CLOSING`): after every
- * other moment it was, and before every moment it had ended. Sprint ids are never used again
- * (sprints' `AUTOINCREMENT`), and a sprint stays on its board.
+ * other moment it was, and before every moment it had ended. Sprint ids grow as sprints are made and
+ * are never used again (sprints' `AUTOINCREMENT`), so a sprint was made after every sprint of a
+ * lower id; and a sprint stays on its board.
  */
 const UNMADE = -1
 const PLANNED = 0
@@ -2206,6 +2207,9 @@ const NOT_OPEN = [UNMADE, ENDED]
 
 /** A sprint a plan named, which no plan names once it ended. */
 const OPEN = [PLANNED, ACTIVE]
+
+/** A sprint made before one of a higher id that was made. */
+const MADE = [PLANNED, ACTIVE, ENDED]
 
 /**
  * One moment of the server's, between when the page sent it and when its answer came (`sent`,
@@ -2233,9 +2237,10 @@ type Moment = {
  *   other sprint of a board it found the active sprint of, or none, not active, and every other
  *   sprint of a board it found every open sprint of (`SprintsSeen.openOf`) not made yet or ended,
  *   which once another moment before found it made had ended; a close found its sprint closing,
- *   and every other sprint of its board not active; and the read the page took a close's version
- *   from, answered before the close was sent, found its sprint active, since a start raises the
- *   version. A moment between two that found a sprint active found it active,
+ *   and every other sprint of its board not active; the read the page took a close's version from,
+ *   answered before the close was sent, found its sprint active, since a start raises the version;
+ *   and a moment that found a sprint made found every sprint of a lower id made (`madeBelow`). A
+ *   moment between two that found a sprint active found it active,
  *   and a sprint not active at a moment after one that found it active, or at the close, had
  *   ended, and before one, had not started; so each order the page learns narrows the phases, and
  *   those order more, until neither changes;
@@ -2387,6 +2392,30 @@ const closeOrder = (
     })
     return changed
   }
+  const sprints = new Set(moments.flatMap(({ phases }) => [...phases.keys()]))
+  /**
+   * Narrows each moment's phases of each sprint of a lower id than one it had made, which had been
+   * made too (`MADE`); whether any did.
+   */
+  const madeBelow = () => {
+    let changed = false
+    for (const moment of moments) {
+      let made = Number.NEGATIVE_INFINITY
+      for (const [sprint, phases] of moment.phases) {
+        if (!phases.includes(UNMADE)) made = Math.max(made, sprint)
+      }
+      for (const sprint of sprints) {
+        const phases = moment.phases.get(sprint)
+        if (sprint >= made || (phases !== undefined && !phases.includes(UNMADE))) continue
+        const now = (phases ?? MADE).filter((phase) => phase !== UNMADE)
+        // Facts that disagree tell nothing of the sprint.
+        if (now.length === 0) continue
+        moment.phases.set(sprint, now)
+        changed = true
+      }
+    }
+    return changed
+  }
   let after = moments.map((_, node) => reached(node))
   for (let changed = true; changed; ) {
     changed = false
@@ -2399,6 +2428,7 @@ const closeOrder = (
     })
     if (changed) after = moments.map((_, node) => reached(node))
     if (narrowed(after)) changed = true
+    if (madeBelow()) changed = true
   }
   const nodes = new Map(batches.map((batch, index) => [batch, first + index]))
   const bounds = new Map(

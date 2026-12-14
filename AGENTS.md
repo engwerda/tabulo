@@ -387,7 +387,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
   came before the other was sent; one found a sprint at an earlier phase of its life, not made
-  yet, planned, active, or ended, which only goes forward, than the other (`Moment.phases`: a
+  yet, planned, active, or ended, which only goes forward, and a sprint is made after every sprint
+  of a lower id, than the other (`Moment.phases`: a
   plan's sprint is open, a board read's own active sprint and a plan read's `otherSprints` and own
   `sprints` say which is active or planned, the own `sprints` every open sprint of its board, so
   one they leave out was not made yet or had ended, `SprintsSeen.openOf`, at a moment before its
