@@ -1297,7 +1297,8 @@ close is saved, an issue it rolled over counts in the sprint it rolled over to, 
 names the issue or not, also one of a repository whose read on the plan failed and one made since
 the plan's read, and once: once the page counts an issue in that sprint by itself, or knows one
 elsewhere, that the answer does not name, whose plan a read sent since the close's answer came, or
-the answer to a later write, has shown, and whose every such plan, from what the page last knew of
+the answer to a later write, has shown (a later deletion's or close's answer also shows the plan the
+issue had in its sprint right before), and whose every such plan, from what the page last knew of
 it on any board or plan when the close was sent, it could have had had the close rolled it over
 without naming it, the page counts that sprint only at least until the plan reads itself again. A
 close keeps an issue's rank, points, and epic, so a plan that has any of them otherwise takes one

@@ -404,7 +404,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`identityOf`), the first of one revision; every cache update and store feeds it. It also keeps
   every plan it learned of each issue, one of each revision, and none for one it saw without a
   plan, each with when a read that said so was last sent or an answer came (`PlanSeen`,
-  `withPlanSeen`). `orgReads` answers it (`known`, `history`), `newestCards` prefers it only when
+  `withPlanSeen`), and of each issue a deletion's or close's answer names, the plan it had in that
+  sprint right before, one list change and one revision fewer (`storeSprintEnded`). `orgReads` answers it (`known`, `history`), `newestCards` prefers it only when
   later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
   still be its newest: each board or plan read's, dated by when it was sent and its answer came,
   and each answer's to a move, new issue, or card edit, dated by when it came (`storeBoardCard`),

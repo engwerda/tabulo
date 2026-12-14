@@ -1553,6 +1553,56 @@ describe("a confirmed card move or new issue", () => {
     expect(knownFull(lists, 6)).toBe(true)
   })
 
+  it("counts in its rollover an issue a later deletion's answer shows came from the deleted sprint", () => {
+    // Round 175: the plan lists api#1 without a plan, and a close of Sprint 5 into empty Sprint 6
+    // rolls its 200 issues over without naming them. Someone places api#1 in Sprint 8 and then in
+    // Sprint 7, and the member deletes Sprint 7, whose answer returns api#1 to the backlog at
+    // revision 3 with three list changes. It was in Sprint 7 right before, with two, which a
+    // rollover cannot give: Sprint 6 is full, and the server refuses api#2 (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [
+          sprintOf(5, "active"),
+          sprintOf(6, "planned"),
+          sprintOf(7, "planned"),
+          sprintOf(8, "planned"),
+        ],
+        unlisted: { 5: 200, 6: 0, 7: 0, 8: 0 },
+      },
+      { updatedAt: 1 },
+    )
+
+    closeInto6(queryClient, 200, [])
+    storeSprintEnded(
+      queryClient,
+      "acme",
+      { _tag: "SprintDelete", org: "acme", board: "default", sprint: 7, version: 1 },
+      {
+        returned: [
+          {
+            key: one.key,
+            repoId: one.repoId,
+            number: 1,
+            plan: { ...inSprint(3), sprint: null, listChanges: 3 },
+          },
+        ],
+      },
+    )
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items).toEqual([])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
   it("counts in its rollover once an issue it moved unnamed from before list changes were counted", () => {
     // Round 169: the plan lists api#1 in Sprint 5 with no list change, as the migration that
     // counts them left a plan already in a sprint, and Sprint 5 holds 198 issues more. A close of

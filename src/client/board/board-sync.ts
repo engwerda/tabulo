@@ -464,7 +464,8 @@ const knownNow = (queryClient: QueryClient, org: string): KnownPlans => ({
  * has one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does
  * not take its newest plan away. It also keeps every plan it learned of each issue, one of each
  * revision, and none for one it saw without a plan, each with when it was last said
- * (`withPlanSeen`), by which a close's issues rolled over unnamed are told (`OrgReads.history`,
+ * (`withPlanSeen`), the plan a deletion's or close's answer shows an issue had right before among
+ * them, by which a close's issues rolled over unnamed are told (`OrgReads.history`,
  * `storeSprintEnded`). It lives as long as `queryClient`, whose cache nothing clears; answers what
  * stops it.
  */
@@ -1350,7 +1351,19 @@ export const storeSprintEnded = (
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
-  learnPlans(queryClient, org, answered, came)
+  // Each issue the answer names was in the sprint right before, one list change and one revision
+  // earlier, as the statement that moved it keeps its rank, points, and epic: a plan the server had
+  // after every close stored before, which the writes reach one at a time.
+  const was = answered.map((each) => ({
+    ...each,
+    plan: {
+      ...each.plan,
+      sprint,
+      listChanges: each.plan.listChanges - 1,
+      revision: each.plan.revision - 1,
+    },
+  }))
+  learnPlans(queryClient, org, [...answered, ...was], came)
   if (answer !== undefined) learnAnsweredNames(queryClient, org, answer, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null
   const unnamed =
