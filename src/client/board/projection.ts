@@ -816,18 +816,27 @@ type KeptCard = SeenCard & {
 
 /**
  * Whether the member lost read access to the repository of the issue `kept` since its write kept
- * it: a read of the board the write was made on, or of its plan, sent after the issue's read came,
- * under the settings version the page showed then (`seenOn`), no longer names the repository, which those
- * settings named, by the name they named or the one it took since, nor read it (`readRepos`). A save that took the repository off the board changes the version, and the server
+ * it under `key`: a read of the board the write was made on, or of its plan, sent after the issue's
+ * read came, under the settings version the page showed then (`seenOn`), no longer names the
+ * repository, which those settings named, by the name they named, the one `key` names, or the one
+ * it took since, nor read it (`readRepos`). A save that took the repository off the board changes the version, and the server
  * still reads the issue then. This decides only whether the drop shows while it waits: the server
  * may still take a drop beside an issue of a repository a board whose settings were never saved no
  * longer names, as an archived one, and no write names a list by whether its drop showed.
  */
-const accessLost = (reads: OrgReads, { data, readAt, landedAt = readAt, by }: KeptCard) => {
+const accessLost = (
+  reads: OrgReads,
+  { data, readAt, landedAt = readAt, by }: KeptCard,
+  key: string,
+) => {
   const seen = by.seenOn
   const names = (repos: ReadonlyArray<string>, repo: string | null | undefined) =>
     repo != null && repos.some((each) => each.toLowerCase() === repo.toLowerCase())
-  if (seen === undefined || !names(seen.repos, data.repo)) return false
+  // The drop names the issue by `key`, which may be the name its repository had before a rename.
+  const named = key.slice(key.indexOf("/") + 1, key.lastIndexOf("#"))
+  if (seen === undefined || (!names(seen.repos, data.repo) && !names(seen.repos, named))) {
+    return false
+  }
   // A repository the organization renamed since is still the board's under its new name, as the
   // read that lists its issues or the newest claim says, whose old name Forgejo redirects.
   const renamed = data.repoId === null ? undefined : reads.owners.byRepo.get(data.repoId)?.name
@@ -836,8 +845,7 @@ const accessLost = (reads: OrgReads, { data, readAt, landedAt = readAt, by }: Ke
       read !== undefined &&
       read.readAt > landedAt &&
       read.data.board.version === seen.version &&
-      !names(read.data.board.repos, data.repo) &&
-      !names(read.data.board.repos, renamed) &&
+      ![data.repo, renamed, named].some((repo) => names(read.data.board.repos, repo)) &&
       !read.data.readRepos.some((each) => each.repoId === data.repoId),
   )
 }
@@ -2137,10 +2145,16 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const plan = planWith(items === data.items ? data : { ...data, items }, settings.get(id))
     lists.set(id, withBoardCards(plan, shown))
   }
+  // A drop's copy of an issue that shows under another key, as under the name its repository took
+  // since, is no plan of its own: the writes move it with the issue (`moveCopies`).
+  const newestIssues = new Set([...newest.values()].map(({ data }) => identityOf(data)))
   const plans = new Map(
-    [...newest, ...[...keptRead].filter(([key]) => !newest.has(key))].map(
-      ([key, { data }]) => [key, data.plan] as const,
-    ),
+    [
+      ...newest,
+      ...[...keptRead].filter(
+        ([key, { data }]) => !newest.has(key) && !newestIssues.has(identityOf(data)),
+      ),
+    ].map(([key, { data }]) => [key, data.plan] as const),
   )
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
@@ -2159,11 +2173,18 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     })
     const gone = new Set(
       [...by.beside, ...created].flatMap(({ key, ...seen }) =>
-        accessLost(reads, { ...seen, by }) ? [key] : [],
+        accessLost(reads, { ...seen, by }, key) ? [key] : [],
       ),
     )
+    // A neighbour it kept no copy of, as the newest read of it by its identity has it.
+    for (const { key, repoId } of namedBeside(by)) {
+      if (by.beside.some((seen) => seen.key === key) || keptBy.get(by)?.has(key) === true) continue
+      const number = Number(key.slice(key.lastIndexOf("#") + 1))
+      const sighting = listings.sighted.get(identityOf({ repoId, number }))
+      if (sighting !== undefined && accessLost(reads, { ...sighting, by }, key)) gone.add(key)
+    }
     for (const [key, card] of keptBy.get(by) ?? []) {
-      if (leftOut(card) || accessLost(reads, card)) gone.add(key)
+      if (leftOut(card) || accessLost(reads, card, key)) gone.add(key)
       else own.set(key, card.data)
     }
     kept.set(by, own)
