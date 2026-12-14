@@ -18,6 +18,7 @@ import {
   nextSeen,
   panelCard,
   panelCardNow,
+  panelCards,
   panelRepoFailed,
   type ShownBoard,
   shownSprint,
@@ -765,8 +766,18 @@ describe("the card the board's panel shows", () => {
       replaced: false,
       kept: false,
     })
-    // A read that lists another repository's issue under the key keeps nothing either.
+    // The panel steps through no column of a board that lists another repository's issue under
+    // its key, while it keeps its own.
     const other = { ...renamed, repoId: 99 }
+    const keptOver = { ...failed("lib"), cards: [other, card(3, "todo", "a2")] }
+    const libClaims = withNameClaims(claims, [{ repo: "lib", repoId: api }], 2)
+    expect(panelCardNow(keptOver, libClaims, "api#2", api, renamed)).toMatchObject({
+      card: renamed,
+      kept: true,
+    })
+    expect(panelCards(keptOver.cards, renamed, () => true)).toEqual([])
+    expect(panelCards(keptOver.cards, other, () => true)).toEqual(keptOver.cards)
+    // A read that lists another repository's issue under the key keeps nothing either.
     expect(
       panelCardNow({ ...failed("core"), cards: [other] }, claims, "core#2", api, renamed),
     ).toEqual({ card: undefined, replaced: true, kept: false })

@@ -748,11 +748,16 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const selectedColumn =
     selectedCard === undefined || data === undefined
       ? []
-      : panelCards(data.cards, selectedCard.key, visible)
+      : panelCards(data.cards, selectedCard, visible)
+  // The open card's place among them, and the key the columns mark it by: none when the board does
+  // not have the panel's issue, whatever card it has under its key.
   const selectedIndex =
     selectedCard === undefined
       ? -1
-      : selectedColumn.findIndex((card) => card.key === selectedCard.key)
+      : selectedColumn.findIndex(
+          (card) => card.key === selectedCard.key && card.repoId === selectedCard.repoId,
+        )
+  const selectedKey = selectedIndex === -1 ? null : (selectedCard?.key ?? null)
   const step = (offset: -1 | 1) => {
     const target = selectedColumn[selectedIndex + offset]
     if (target !== undefined) setCardParam(target, true)
@@ -1422,7 +1427,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
                   visible={visible}
                   hidden={filtered ? "filters" : sprint !== null ? "sprint" : null}
                   viewer={viewer.login}
-                  selectedKey={selectedCard?.key ?? null}
+                  selectedKey={selectedKey}
                   collapsed={collapsed}
                   onToggleCollapsed={toggleCollapsed}
                   composing={canCreate ? composing : null}

@@ -608,8 +608,9 @@ the board.
   so. When such a read does not list the issue at all, the details close with a notice that it is
   not on this board, unless the read failed to load its repository: the one `cardRepo` names, under
   the newest name the server gave it this session (`panelRepoFailed`), else the address's name.
-  The details then stay open on the card as they last showed it (`panelCardNow`), with no move
-  offered, since the board does not have the card to move.
+  The details then stay open on the card as they last showed it (`panelCardNow`), with no move,
+  previous, or next offered, and the board marks no card as open, since it does not have the card,
+  whatever card it lists under its key (`panelCards`).
   The board as it is now decides, not as the page holds it while the member uses it. Logins cannot contain `@`; a milestone titled `@none` cannot be
   chosen by name.
 

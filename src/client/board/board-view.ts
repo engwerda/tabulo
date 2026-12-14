@@ -367,19 +367,21 @@ export const panelCardNow = (
 }
 
 /**
- * The cards the issue panel's previous and next step through for the open card `key`: its
+ * The cards the issue panel's previous and next step through for the open card `shown`: its
  * column's cards that the filters show, in order, with the open card among them even when the
- * filters hide it, and no new issue on its way, which nothing opens.
+ * filters hide it, and no new issue on its way, which nothing opens. None when `cards` does not
+ * have that issue, by its repository's id, as when the panel keeps a card a read failed to load
+ * (`panelCardNow`), whatever card `cards` has under its key.
  */
 export const panelCards = (
   cards: ReadonlyArray<ShownCard>,
-  key: string,
+  shown: Pick<BoardCard, "key" | "repoId">,
   visible: (card: ShownCard) => boolean,
 ) => {
-  const open = cards.find((card) => card.key === key)
+  const open = cards.find((card) => card.key === shown.key && card.repoId === shown.repoId)
   if (open === undefined) return []
   return columnCards(cards, open.column).filter(
-    (card) => !isNewIssue(card.key) && (visible(card) || card.key === key),
+    (card) => !isNewIssue(card.key) && (visible(card) || card === open),
   )
 }
 
