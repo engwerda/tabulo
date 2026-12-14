@@ -99,6 +99,11 @@ export type OrgQueue = {
    * the client still keeps: each changed nothing.
    */
   readonly changedNothing: ReadonlySet<ListsChange>
+  /**
+   * The saves of board settings and the writes of sprints that were saved, which the client still
+   * keeps: each did what it sent.
+   */
+  readonly changedAsSent: ReadonlySet<ListsChange>
   /** The member's writes this session whose outcome no read may tell yet (`UnsettledWrite`). */
   readonly unsettled: ReadonlyArray<UnsettledWrite>
 }
@@ -123,10 +128,11 @@ export type UnsettledWrite =
 export type UnsettledPlacement = PlaceWrite & { readonly sent: ReadonlyArray<InList> }
 
 /**
- * The lists an issue may be in when a later write comes, by `listOn`, each with what must come
- * before that write and change it for the issue to be there (`Needs`): every start and change of a
- * sprint on its way that one of its terms names, which together may widen a window, or nothing, as
- * the empty term.
+ * The lists an issue may be in when a later write comes, by `listOn`, each with what the changes of
+ * boards on their way must have done by then for the issue to be there (`Needs`): saved, for a save
+ * that reads its repository, a deletion or close that sends it there, or a start or change that
+ * widens a window to it; changed nothing, for one that takes it out; and nothing, as the empty
+ * term, where the reads have it whatever they do.
  */
 export type ListedIn = ReadonlyMap<string, Needs>
 
@@ -257,44 +263,119 @@ const restsOn = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<
 
 /**
  * A change of a board on its way that may put issues in a list or take them out with no write of
- * theirs: a save of a board's settings, a deletion or close of a sprint, which may move any issue,
- * and a start or change of a sprint, which may widen the window a list shows closed issues by.
+ * theirs: a save of a board's settings, which may read a repository or no longer read one, a
+ * deletion or close of a sprint, which sends its issues to the backlog or its rollover and may end
+ * the board's active sprint, and a start or change of a sprint, which may widen the window a list
+ * shows closed issues by.
  */
 export type ListsChange = UpdateBoardRequest | SprintWrite
 
 /**
- * What must have changed lists for something to hold, of the changes of boards on their way
- * (`ListsChange`): any one of its terms, each of which holds once every change it names may have
- * changed lists, so the empty term always holds (`ALWAYS`) and no term never does. A change that
- * ended without being saved changed nothing (`OrgQueue.changedNothing`). `either` and `both` drop
- * every term that holds only when another term does, so a condition names few changes.
+ * What a change of a board on its way must have done for something to hold: been saved, and so
+ * done what it sends (`saved`), or changed nothing.
  */
-export type Needs = ReadonlyArray<ReadonlyArray<ListsChange>>
+export type ChangeOutcome = { readonly change: ListsChange; readonly saved: boolean }
+
+/**
+ * What the changes of boards on their way (`ListsChange`) must have done for something to hold:
+ * any one of its terms, each of which holds once every change it names did what the term says
+ * (`ChangeOutcome`), so the empty term always holds (`ALWAYS`) and no term never does (`NEVER`).
+ * What a change brings holds once it was saved, what it takes away once it changed nothing, and
+ * what holds whatever it did names it not. `either` and `both` drop every term that holds only
+ * when another term does, or never, and join two that differ only in what one change did, so a
+ * condition names few changes.
+ */
+export type Needs = ReadonlyArray<ReadonlyArray<ChangeOutcome>>
 
 /** What holds whatever the changes of boards do. */
-const ALWAYS: Needs = [[]]
+export const ALWAYS: Needs = [[]]
 
-/** Whether every change `a` names is one `b` names. */
-const within = (a: ReadonlyArray<ListsChange>, b: ReadonlyArray<ListsChange>) =>
-  a.every((change) => b.includes(change))
+/** What never holds. */
+export const NEVER: Needs = []
+
+/** What holds once `change` was saved, or, when `saved` is false, once it changed nothing. */
+export const onceChange = (change: ListsChange, saved: boolean): Needs => [[{ change, saved }]]
+
+const sameOutcome = (a: ChangeOutcome, b: ChangeOutcome) =>
+  a.change === b.change && a.saved === b.saved
+
+/** Whether every outcome `a` names is one `b` names. */
+const within = (a: ReadonlyArray<ChangeOutcome>, b: ReadonlyArray<ChangeOutcome>) =>
+  a.every((outcome) => b.some((other) => sameOutcome(outcome, other)))
+
+/**
+ * The one term that holds when `a` or `b` does, two terms that name the same outcomes but for what
+ * one change did, which holds whatever it did; undefined for any other two.
+ */
+const joined = (a: ReadonlyArray<ChangeOutcome>, b: ReadonlyArray<ChangeOutcome>) => {
+  if (a.length !== b.length) return undefined
+  const apart = a.filter((outcome) => !b.some((other) => sameOutcome(outcome, other)))
+  const [only] = apart
+  if (apart.length !== 1 || only === undefined) return undefined
+  const flipped = { change: only.change, saved: !only.saved }
+  return b.some((other) => sameOutcome(other, flipped))
+    ? a.filter((outcome) => outcome !== only)
+    : undefined
+}
 
 /** What holds when `a` or `b` does, with no term that holds only when another does. */
 export const either = (a: Needs, b: Needs): Needs => {
-  const terms = [...a, ...b]
+  let terms = [...a, ...b]
+  for (let at = 0; at < terms.length; at += 1) {
+    const term = terms[at] as ReadonlyArray<ChangeOutcome>
+    const other = terms.findIndex((each, i) => i !== at && joined(term, each) !== undefined)
+    if (other === -1) continue
+    const one = joined(term, terms[other] as ReadonlyArray<ChangeOutcome>) ?? term
+    terms = [...terms.filter((_, i) => i !== at && i !== other), one]
+    at = -1
+  }
   return terms.filter((term, at) =>
     terms.every((other, i) => i === at || !within(other, term) || (within(term, other) && at < i)),
   )
 }
 
-/** What holds when `a` and `b` both do. */
-const both = (a: Needs, b: Needs): Needs =>
+/** What holds when `a` and `b` both do: no term that names a change as saved and as not. */
+export const both = (a: Needs, b: Needs): Needs =>
   a
-    .flatMap((x) => b.map((y) => [...x, ...y.filter((change) => !x.includes(change))]))
-    .reduce<Needs>((sum, term) => either(sum, [term]), [])
+    .flatMap((x) =>
+      b.flatMap((y) => {
+        const term = [...x, ...y.filter((outcome) => !x.some((one) => sameOutcome(one, outcome)))]
+        return term.some((one) =>
+          term.some((other) => one.change === other.change && one !== other),
+        )
+          ? []
+          : [term]
+      }),
+    )
+    .reduce<Needs>((sum, term) => either(sum, [term]), NEVER)
 
-/** Whether `needs` holds once every change of `changedNothing` changed nothing. */
-const holds = (needs: Needs, changedNothing: ReadonlySet<ListsChange>) =>
-  needs.some((term) => term.every((change) => !changedNothing.has(change)))
+/**
+ * `needs` at the turn of a write that the changes `made` came before: every other change comes
+ * after it, so has changed nothing by then.
+ */
+const atTurn = (needs: Needs, made: ReadonlyArray<ListsChange>): Needs =>
+  needs
+    .flatMap((term) =>
+      term.some(({ change, saved }) => saved && !made.includes(change))
+        ? []
+        : [term.filter(({ change }) => made.includes(change))],
+    )
+    .reduce<Needs>((sum, term) => either(sum, [term]), NEVER)
+
+/**
+ * Whether `needs` may hold, by how the changes ended: one that ended without being saved changed
+ * nothing (`OrgQueue.changedNothing`), one that was saved did what it sent
+ * (`OrgQueue.changedAsSent`), and one on its way, or whose answer was lost, may have done either.
+ */
+const holds = (
+  needs: Needs,
+  { changedNothing, changedAsSent }: Pick<OrgQueue, "changedNothing" | "changedAsSent">,
+) =>
+  needs.some((term) =>
+    term.every(({ change, saved }) =>
+      saved ? !changedNothing.has(change) : !changedAsSent.has(change),
+    ),
+  )
 
 /**
  * A write on its way that put an issue a drop names at an end of a list, which the server finds
@@ -379,49 +460,37 @@ const sameWritten = (a: OrgWrite, b: OrgWrite) => {
  * issue's of `end` among them, as one that put that issue at the end the other went to, so a write
  * that decided `end` through it did only should both conditions hold.
  * Each end is found at its own write's turn, so only the changes of boards the member made before
- * that write may have changed its list (`endOf`): the starts and changes of sprints that may widen
- * its window, which the projection names (`ListedIn`), and every save of a board's settings and
- * deletion or close of a sprint, which puts issues in lists or takes them out with no write of
- * theirs, so any write may have decided it should one of those change a list, as may one whose list
- * is on a board the pages do not show whatever they do. The page may learn only after the drop that
- * one of those changes nothing, so `refusal` judges each condition when the drop's turn comes.
+ * that write may have changed its list (`endOf`), and every one made after it changed nothing by
+ * then (`atTurn`), from what the projection names each must have done for the issue to be there
+ * (`ListedIn`). A write whose list is on a board the pages do not show may have decided it whatever
+ * they do. The page may learn only after the drop how those changes ended, so `refusal` judges each
+ * condition when the drop's turn comes.
  */
 const decidedEnd = (
   before: ReadonlyArray<OrgWrite>,
   end: OrgWrite,
   { movesNone, listedIn, settings, changing }: Ahead,
 ): AtEnd["after"] => {
-  // A write to an end, its list, or undefined when any write may be in it, the changes of boards
-  // made before it, and of those the ones that put issues in lists or take them out.
+  // A write to an end, its list, or undefined when any write may be in it, and the changes of
+  // boards made before it.
   type End = {
     readonly write: OrgWrite
     readonly list: string | undefined
     readonly made: ReadonlyArray<ListsChange>
-    readonly moving: Needs
   }
   // The write to an end that `at` of `before` come before, by the changes made before it.
-  const endOf = (write: OrgWrite, at: number): End => {
-    const made = changing.filter((change) => change.after <= at)
-    return {
-      write,
-      list: endList(write, settings),
-      made: made.map((change) => (change._tag === "Settings" ? change.request : change.write)),
-      moving: made.flatMap(
-        (change): Needs =>
-          change._tag === "Settings"
-            ? [[change.request]]
-            : endsSprint(change.write)
-              ? [[change.write]]
-              : [],
-      ),
-    }
-  }
+  const endOf = (write: OrgWrite, at: number): End => ({
+    write,
+    list: endList(write, settings),
+    made: changing.flatMap((change) =>
+      change.after > at ? [] : [change._tag === "Settings" ? change.request : change.write],
+    ),
+  })
   // What must hold for `write`'s issue to be in the list of `each` when that end is found.
   const inList = (write: OrgWrite, each: End): Needs => {
     const listed = listedIn.get(write)
     if (each.list === undefined || listed === undefined) return ALWAYS
-    const widened = (listed.get(each.list) ?? []).filter((term) => within(term, each.made))
-    return either(widened, each.moving)
+    return atTurn(listed.get(each.list) ?? NEVER, each.made)
   }
   // `end` and the writes to an end found to decide it so far, each with what it needs to: a write
   // may have decided the end of every one of their issues but its own.
@@ -434,7 +503,7 @@ const decidedEnd = (
         sameWritten(each.write, earlier) ? [] : both(needs, inList(earlier, each)),
       ),
       ...decided.map((later) => (sameWritten(later.write, earlier) ? later.needs : [])),
-    ].reduce(either, [])
+    ].reduce(either, NEVER)
     if (needs.length === 0) continue
     decided.push({ write: earlier, needs })
     if (toEnd(earlier)) ends.push({ end: endOf(earlier, at), needs })
@@ -1490,17 +1559,15 @@ export const notSavedBeside = ({ neighbour, outcome, end, own }: NeighbourNotSav
  * latest of those, or a later placement that kept its rank, went to an end of a list, the drop also
  * rests on the writes made before that one that may have decided that end (`atEnd`), since the
  * server finds it when the write comes, each only while the changes of boards did what it needed
- * to decide that end (`AtEnd`'s `needs`), as they ended by the drop's turn: one that ended
- * without being saved changed nothing (`changedNothing`). When an earlier write of the issue failed before the drop,
+ * to decide that end (`AtEnd`'s `needs`), as they ended by the drop's turn (`holds`). When an
+ * earlier write of the issue failed before the drop,
  * the page showed the issue where the writes after it put it, so the drop rests on those. A write
  * to an end, a new issue, an estimate, and an epic choice name no neighbour, so they always go. The
  * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
  * write it rests on ends.
  */
-export const refusal = (
-  write: OrgWrite,
-  { failed, unplaced, changedNothing }: OrgQueue,
-): Error | undefined => {
+export const refusal = (write: OrgWrite, queue: OrgQueue): Error | undefined => {
+  const { failed, unplaced } = queue
   if (write._tag === "Create" || isFieldWrite(write)) return undefined
   if (write._tag === "Move") {
     // An earlier move that may have been saved, itself or the one it was skipped behind, comes
@@ -1521,7 +1588,7 @@ export const refusal = (
   if (neighbour !== undefined) return new NeighbourNotSaved(neighbour, outcome(neighbour))
   const decided = write.atEnd.flatMap((end) =>
     end.after.flatMap(({ write: earlier, own, needs }) =>
-      notSaved(earlier) && holds(needs, changedNothing) ? [{ end: end.write, earlier, own }] : [],
+      notSaved(earlier) && holds(needs, queue) ? [{ end: end.write, earlier, own }] : [],
     ),
   )
   // A write of another issue than the end's decided that end directly, which its notice says best.

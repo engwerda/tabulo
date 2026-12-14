@@ -1404,6 +1404,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const answers = new Map<OrgWrite, SavedAnswer>()
   const endings = new Map<SprintEnd, Error | SprintEnded>()
   const changedNothing = new Set<ListsChange>()
+  const changedAsSent = new Set<ListsChange>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -1416,6 +1417,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       const request = write as UpdateBoardRequest
       if (status === "pending") changing.push({ _tag: "Settings", request, after: pending.length })
       else if (unsaved) changedNothing.add(request)
+      else if (status === "success") changedAsSent.add(request)
     }
     // A mutation the cache has just added is idle, and has no write yet.
     if (key !== undefined && hashKey(key) === sprints && status !== "idle") {
@@ -1426,6 +1428,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
         endings.set(sprint, state.data as SprintEnded)
       } else if (endsSprint(sprint) && error !== null) endings.set(sprint, error)
       if (unsaved) changedNothing.add(sprint)
+      else if (status === "success") changedAsSent.add(sprint)
     }
     if (!isOrgWrite(write)) continue
     if (status === "pending") pending.push(write)
@@ -1446,6 +1449,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     answers,
     endings,
     changedNothing,
+    changedAsSent,
     unsettled,
   }
 }

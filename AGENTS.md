@@ -221,16 +221,17 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `atEndOf`, `decidedEnd`): each whose issue the projection may have had in that list just before
   or after it (`OrgViews.listedIn`, `ListedIn`, `listOn`, `endList`), each earlier write of the
   issue of one of those, and, for each of those to an end, the writes that may have decided its own
-  list's end in turn; every write when the projection could not show the write or its issue; and
-  every write should a settings save or sprint deletion or close made before that end change a
-  list. Each keeps what the changes of boards on their way (`ListsChange`) must have done for it to
-  decide that end (`AtEnd`'s `needs`, `Needs`): for a window, every start and change of a sprint
-  made before that end that together give it (`ListedIn`'s terms, `MayBeActive.by`); any settings
-  save, deletion, or close made before it; and both conditions for a write that decided the end of
-  a write that decided this one's (`both`, `either`). `refusal` judges them when the drop is sent:
-  a change that ended unsaved, refused below 500 or not sent, as one at a version the server
-  passed, changed nothing (`OrgQueue.changedNothing`). Each end in the chain counts only the
-  changes of boards made before its own write (`endOf`). It rests on no write that
+  list's end in turn; and every write when the projection could not show the write or its issue.
+  Each keeps what the changes of boards on their way (`ListsChange`) must have done for it to
+  decide that end (`AtEnd`'s `needs`, `Needs`): terms of each change saved or not
+  (`ChangeOutcome`), what a change brings needing it saved and what it takes away needing it to
+  change nothing, from where the reads have the issue whatever they do; both conditions for a
+  write that decided the end of a write that decided this one's (`both`, `either`). Each end in the
+  chain counts only the changes of boards made before its own write (`endOf`, `atTurn`). `refusal`
+  judges them when the drop is sent (`holds`): a change that ended unsaved, refused below 500 or
+  not sent, as one at a version the server passed, changed nothing (`OrgQueue.changedNothing`),
+  one saved did what it sent (`OrgQueue.changedAsSent`), and one on its way or whose answer was
+  lost may have done either. It rests on no write that
   decided the end of an issue it does not name, which may land on the other side of the drop. It
   rests on none of the issue's own, by its identity where both writes have one (`sameWritten`,
   `writtenIssue`: a move's by the repository id its request names, `MoveWrite.repoId`; a new issue
@@ -332,10 +333,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`refusal`), and the estimates and epic choices of an issue with a plan as the writes before
     them leave it, or that clear their field (`fieldMovesNone`), and `listedIn`: the lists each
     write that shows may have had its issue in, just before and after it, when a later write comes,
-    on each board whose settings read its repository (`listedOn`, of the issue `writtenShown` finds
-    under the write's key or by its identity), each with the starts and changes of sprints on their
-    way that must all come first and change it for the issue to be there, as any one of its terms,
-    or none (`ListedIn`): its column, and each
+    on each board whose settings may read its repository (`listedOn`, of the issue `writtenShown`
+    finds under the write's key or by its identity), each with what the changes of boards on their
+    way must do for the issue to be there (`ListedIn`), never as the projection shows them so far:
+    a board reads a repository as its newest settings before the saves on their way do, and as each
+    save names it once saved (`repoReads`); a plan has the issue where the reads, or the last new
+    issue or placement of it on its way, had it (`PlanOrigin`), and where each deletion or close of
+    that sprint made after sends it once saved (`planAlternatives`, `sentBy`): its column, and each
     sprint or backlog it may be in (`mayBeIn`), and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
@@ -345,7 +349,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     The windows it may have are each board's `BoardWindows` (`boardWindows`):
     its facts' clock, which only shrinks, and every sprint that may then be active
     (`MayBeActive`), its facts' and each a start or change of the member's on its way or unsettled
-    makes active or moves. An unsettled write
+    makes active or moves, one on its way only once saved and the sprint as before should it change
+    nothing, and a deletion or close on its way leaves it active no more once saved (`SprintRecord`,
+    `written`). An unsettled write
     (`OrgQueue.unsettled`) may also have put issues where no read since shows them (`elsewhereBy`,
     `Elsewhere`): a move its card in its column (`inColumn`), a placement its issue in its list, and
     a deletion or close its sprint's issues in the backlog or its rollover (`endingLists`), each
@@ -553,8 +559,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   writes on their way, and each `OrgWrite`, settings save, and sprint write, kept with how it ended
   until no write of the organization is pending (`KEPT_WRITES`), however long a write waits: a
   deletion or close with its answer (`endings`), and each settings save and sprint write that ended
-  unsaved (`changedNothing`); `syncBoardsWithWrites` then lets them go. A write whose outcome no
-  read may tell yet is kept for the session instead (`keepUnsettled`, `UnsettledWrite`): a move, a
+  unsaved (`changedNothing`) or saved (`changedAsSent`); `syncBoardsWithWrites` then lets them
+  go. A write whose outcome no read may tell yet is kept for the session instead (`keepUnsettled`, `UnsettledWrite`): a move, a
   placement with the lists its request named, and a start, change, deletion, or close of a sprint,
   whose answer was lost, and a saved deletion or close whose answer leaves out an issue a cache has
   in its sprint (`leftOut`).

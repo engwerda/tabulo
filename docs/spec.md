@@ -527,16 +527,23 @@ the board.
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
     of it that kept its rank keeps the rank the earlier one gave. A write the page could not show, or
     of an issue it showed nowhere, as one that ended while a drag held the view, may be in any list,
-    and so may every write when the page does not show the board of that end, or should a save of a
-    board's settings or a deletion or close of a sprint that the member made before that end change
-    a list, since those put issues in a list or take them out with no write of theirs. The drop rests
-    on such a write only by those changes of the member's as they ended by the time the drop is
-    sent, which the page may learn only after the drop was made: a save of settings or a write of a
-    sprint that ended without being saved, refused below 500 or not sent, as one at a version the
-    server passed (**Sprint**), changed no list and gave no window, and one that may have been saved
-    may have. A window that only starts and changes on their way give, as a change of a sprint's
-    days and the start that makes it active, shows a closed issue only should each of them come and
-    be saved. A write that decided the end of another write to an end, which decided the drop's,
+    and so may every write when the page does not show the board of that end. The saves of a board's
+    settings and the writes of sprints that the member made before that end put issues in a list or
+    take them out with no write of theirs, so the page has an issue there as the board's settings
+    and its plan were before those changes, should each of them change nothing, and as each leaves
+    it, should it be saved: a save that names the issue's repository puts it in the board's lists,
+    and one that no longer names it takes it out; a deletion of the sprint its plan has it in sends it
+    to the backlog, and a close an open issue to the sprint it rolls over to, and a closed one there
+    or to the backlog, since the server finishes it only once its read of the repository answers it
+    closed. One made after that end comes after it, so changed nothing then. The drop rests on such a
+    write only by those changes of the member's as they ended by the time the drop is sent, which the
+    page may learn only after the drop was made: a save of settings or a write of a sprint that ended
+    without being saved, refused below 500 or not sent, as one at a version the server passed
+    (**Sprint**), changed no list and gave no window, one that was saved did what it sent, and one on
+    its way, or whose answer was lost, may have done either. A window that only starts and changes
+    on their way give, as a change of a sprint's days and the start that makes it active, shows a
+    closed issue only should each of them come and be saved, and one of a sprint that a deletion or
+    close on its way ends only should that change nothing. A write that decided the end of another write to an end, which decided the drop's,
     decided the drop's only should both hold. Of those, it rests
     on none of the issue's
     own, whatever name its repository had for each, and an estimate or epic that moves no issue: one

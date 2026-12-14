@@ -506,26 +506,21 @@ type Ending = {
  * server has.
  */
 const READERS: Record<string, (setting: Setting, ending: Ending) => Promise<void>> = {
-  // On the board, api#2 goes to the top of Todo, api#3 to the top of the empty Review, which keeps
-  // its rank, and api#4 below it; the move of api#2 is refused. Only a write that may have had its
-  // issue in Review decided where its top was when api#3 went there, unless the ending, made before,
-  // put issues in lists or took them out (`decidedEnd`).
-  "a drop beside an issue that went to the end of a column after it": async (
+  // On the board, api#1 of `s` goes to the bottom of Todo; then, on the plan, api#3 goes to the top
+  // of the backlog, and api#4 between it and api#2; the move of api#1 is refused. Only a write that
+  // may have had its issue in the backlog decided where its top was when api#3 went there: api#1's
+  // once the ending, made before, returned it there (`decidedEnd`), which still ranks it first.
+  "a drop beside an issue that went to the end of the backlog after it": async (
     { client },
     { end, learn, passed },
   ) => {
     end()
-    const reorder = client.move("default", {
-      key: "acme/api#2",
-      toColumn: "todo",
-      target: TOP,
-    })
-    const toEnd = client.move("default", { key: "acme/api#3", toColumn: REVIEW, target: TOP })
-    client.drop("default", {
+    const reorder = client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM })
+    const toEnd = client.place("default", { key: "acme/api#3", toSprint: null, target: TOP })
+    client.place("default", {
       key: "acme/api#4",
-      toColumn: REVIEW,
-      afterKey: "acme/api#3",
-      beforeKey: null,
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#2" },
     })
     await learn()
     expect(await client.step()).toMatchObject(passed ? unsent : fulfilled)
@@ -538,14 +533,12 @@ const READERS: Record<string, (setting: Setting, ending: Ending) => Promise<void
       })
       return
     }
-    const seen = ["acme/api#3", "acme/api#4"]
-    expect(column(client.views().boards.get("default"), REVIEW)).toEqual(seen)
+    const seen = ["acme/api#3", "acme/api#4", "acme/api#2"]
+    expect(listed(client, null)).toEqual(seen)
     expect(await client.step()).toMatchObject(fulfilled)
-    expect(client.sent.at(-1)).toMatchObject({
-      path: "/api/board/move",
-      body: { number: 4, toColumn: REVIEW },
-    })
-    expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(seen)
+    expect(client.sent.at(-1)).toMatchObject({ path: "/api/plan/place", body: { number: 4 } })
+    await client.readPlan("default")
+    expect(listed(client, null)).toEqual(seen)
   },
   // The member puts api#2 in `s`, which a gateway refuses, so its notice offers Retry; then ends
   // `s`, and chooses Retry (`sprintNow`, `retryWithheld`).
@@ -706,27 +699,31 @@ describe("a drop beside an issue that went to the end of a column after a deleti
   })
 
   it.each([true, false])(
-    "shows it, and sends it, while a deletion made after the move before the end waits once that move failed only when the deletion names a version the server passed: %s",
+    "shows it, and sends it, while a deletion made after a move of an issue of the sprint before the backlog's end waits once that move failed only when the deletion names a version the server passed: %s",
     async (passed) => {
       const { client, s, someone } = await session()
-      const reorder = client.move("default", { key: "acme/api#2", toColumn: "todo", target: TOP })
+      const reorder = client.move("default", {
+        key: "acme/api#1",
+        toColumn: "todo",
+        target: BOTTOM,
+      })
       client.changeSprint("default", s.id, "SprintDelete")
-      const toEnd = client.move("default", { key: "acme/api#3", toColumn: REVIEW, target: TOP })
-      client.drop("default", {
+      const toEnd = client.place("default", { key: "acme/api#3", toSprint: null, target: TOP })
+      client.place("default", {
         key: "acme/api#4",
-        toColumn: REVIEW,
-        afterKey: "acme/api#3",
-        beforeKey: null,
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#2" },
       })
       if (passed) await someone.moveOn()
       await client.readPlan("default")
       expect(await client.refuse()).toMatchObject({ status: "rejected" })
 
       // The deletion waits; the projection takes it as ended unsent once the page knows it will
-      // not send it, and otherwise as one that may put any issue in Review.
-      expect(column(client.views().boards.get("default"), REVIEW)).toEqual(
-        passed ? ["acme/api#3", "acme/api#4"] : ["acme/api#3"],
-      )
+      // not send it, and otherwise as one that may return api#1 to the backlog, still first.
+      const where = passed
+        ? ["acme/api#3", "acme/api#4", "acme/api#2"]
+        : ["acme/api#3", "acme/api#1", "acme/api#2", "acme/api#4"]
+      expect(listed(client, null)).toEqual(where)
       expect(await client.step()).toMatchObject(passed ? unsent : fulfilled)
       expect(await client.step()).toMatchObject(fulfilled)
       expect(await client.step()).toMatchObject(
@@ -734,9 +731,8 @@ describe("a drop beside an issue that went to the end of a column after a deleti
           ? fulfilled
           : { status: "rejected", reason: { neighbour: reorder, outcome: "failed", end: toEnd } },
       )
-      expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(
-        passed ? ["acme/api#3", "acme/api#4"] : ["acme/api#3"],
-      )
+      await client.readPlan("default")
+      expect(listed(client, null)).toEqual(where)
     },
   )
 
