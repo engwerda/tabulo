@@ -208,7 +208,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   refusal said another repository has the name (`OrgReads.replaced`, `replacedAt`) and no read
   sent after it claims it back, whatever copy of the issue the write kept (`neighbourOf`). A
   write keeps each neighbour under the key it names (`SeenBeside`), found by its repository id and
-  number when no read lists the key, as a Retry after a rename (`besideAs`).
+  number among the newest listings, whatever key they show under (`Ahead.sighted`), when it shows
+  under the key no more, as a Retry after a rename (`besideAs`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry
   beside a new issue whose creation failed, which fails unsent as its request is built, since a
   request names every neighbour's repository id (`namedBetween`, `NeighbourUnknown`). A move names where
@@ -257,7 +258,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
     another repository's issue under it (`Overlap`). `resolveListings` resolves every cached
     listing once, by which repository has each name and which name each repository has
-    (`OrgReads.owners`, `keepNameOwners`, `hasName`), and each
+    (`OrgReads.owners`, `keepNameOwners`, `hasName`) and which names a refusal said another
+    repository has (`OrgReads.replaced`, `refusedName`), and each
     consumer takes one of its maps (`newestListings`): each issue's newest listing across
     all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a displaced issue's
     reads on either side of its rename still overlap; the same listing with that read's own plan

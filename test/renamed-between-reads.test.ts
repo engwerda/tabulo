@@ -320,6 +320,7 @@ describe("newestListings", () => {
         (owners, { data, readAt }) => withNameClaims(owners, [data], readAt),
         NO_NAME_CLAIMS,
       ),
+      new Map(),
     )
   // api's #7 under its first name, then under service, the name api took; then the first service's
   // #7, once it took its name back from api, renamed again.
@@ -346,7 +347,7 @@ describe("newestListings", () => {
       NO_NAME_CLAIMS,
     )
 
-    expect(newestListings([first, replaced], owners).shown).toEqual(
+    expect(newestListings([first, replaced], owners, new Map()).shown).toEqual(
       new Map([["acme/service#7", replaced]]),
     )
   })
@@ -383,6 +384,7 @@ describe("withNameClaims", () => {
         { data: { key: "acme/service#8", repo: "service", repoId: SERVICE, number: 8 }, readAt: 1 },
       ],
       claims,
+      new Map(),
     ).shown.keys()
 
   it.each([

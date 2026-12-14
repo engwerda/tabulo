@@ -207,6 +207,24 @@ export const hasName = (owners: NameOwners, repo: string, repoId: number | null)
   )
 }
 
+/**
+ * Whether the server refused a write or read under the repository name of the issue `key`, an
+ * `owner/name#number`, as another repository's than `repoId` (`OrgReads.replaced`), and no claim
+ * since (`NameOwners.byName`) gave the name to that repository again.
+ */
+export const refusedName = (
+  owners: NameOwners,
+  replaced: ReadonlyMap<string, number>,
+  key: string,
+  repoId: number,
+) => {
+  const fullName = key.slice(0, key.lastIndexOf("#"))
+  const refused = replacedAt(replaced, fullName, repoId)
+  if (refused === undefined) return false
+  const owner = owners.byName.get(fullName.slice(fullName.indexOf("/") + 1).toLowerCase())
+  return owner === undefined || owner.repoId !== repoId || owner.at <= refused
+}
+
 /** Whether `claim` replaces `known`, the claim kept of its name or of its repository. */
 const replaces = (known: RepoClaim | undefined, claim: RepoClaim) =>
   known === undefined ||
@@ -276,7 +294,8 @@ export const withNameClaims = (
  * read it is; a tie keeps the read met first. A read sent later may still reach the server first,
  * so that order decides only Forgejo's facts of the issue, the name it is under among them, and
  * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), and only
- * while its repository has the name the key names (`OrgReads.owners`), never the name a read from
+ * while its repository has the name the key names (`OrgReads.owners`) and no refusal since says
+ * another repository has it (`refusedName`), never the name a read from
  * before a rename or transfer of its repository lists it under (`renamedIn`). Its plan is its
  * newest by its identity (`newestPlans`), whatever order the reads reached the server in, but as
  * the newest read that lists it has it (`sighted`), which a drop's kept copy is weighed by
@@ -291,7 +310,7 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
   }
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
-  const { byIssue, byKey, shown } = newestListings(listings, reads.owners)
+  const { byIssue, byKey, shown } = newestListings(listings, reads.owners, reads.replaced)
   const sighted: ReadonlyMap<string, NewestCard> = new Map(byIssue)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
   for (const [id, seen] of byIssue) {
@@ -353,6 +372,7 @@ export const newestListings = <
 >(
   listings: ReadonlyArray<L>,
   owners: NameOwners,
+  replaced: ReadonlyMap<string, number>,
 ) => {
   const byIssue = new Map<string, L>()
   const byKey = new Map<string, L>()
@@ -367,7 +387,10 @@ export const newestListings = <
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
     const { repo, repoId, key } = listing.data
-    if (hasName(owners, repo, repoId)) shown.set(key, listing)
+    const refused = repoId !== null && refusedName(owners, replaced, key, repoId)
+    if (hasName(owners, repo, repoId) && !refused) {
+      shown.set(key, listing)
+    }
   }
   return { byIssue, byKey, shown }
 }
@@ -419,6 +442,11 @@ const keptNeighbours = (
   plans: ReadonlyMap<string, CardPlan | null>,
 ) => {
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
+  /** Whether the newest claims put a listing under no key (`Listings.shown`). */
+  const hidden = ({ data }: NewestCard) => {
+    const showsAs = shown.get(data.key)
+    return showsAs === undefined || !sameIssue(showsAs.data, data)
+  }
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
     const kept = new Map<string, KeptCard>()
@@ -426,14 +454,12 @@ const keptNeighbours = (
       const sighting = sighted.get(identityOf(seen.data))
       const known = kept.get(key) ?? sighting
       const listed = byKey.get(key)
-      const showsAs = sighting === undefined ? undefined : shown.get(sighting.data.key)
       if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
       else if (
         sighting !== undefined &&
         !kept.has(key) &&
         (sighting.data.key !== key ||
-          showsAs === undefined ||
-          !sameIssue(showsAs.data, sighting.data) ||
+          hidden(sighting) ||
           (listed !== undefined && !sameIssue(listed.data, sighting.data)))
       ) {
         // A newer read lists the issue under the name its repository took since, or a read newer
@@ -474,7 +500,7 @@ const keptNeighbours = (
         !kept.has(key) &&
         (listed === undefined ||
           !sameIssue(listed.data, answer.card) ||
-          (sighting !== undefined && sighting.data.key !== key))
+          (sighting !== undefined && (sighting.data.key !== key || hidden(sighting))))
       ) {
         kept.set(
           key,
@@ -984,13 +1010,11 @@ const neighbourOf = (
   // one's issue, and a repository another organization holds now is not on this one's boards. A
   // refusal that said another repository has the name stands until a read sent after it came
   // claims the name for the drop's.
-  const name = key.slice(key.indexOf("/") + 1, key.lastIndexOf("#"))
-  const owner = owners.byName.get(name)
-  const refused = replacedAt(replaced, key.slice(0, key.lastIndexOf("#")), seen)
+  const owner = owners.byName.get(key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")))
   if (
     (owner !== undefined && owner.repoId !== seen) ||
     owners.byRepo.get(seen)?.name === null ||
-    (refused !== undefined && (owner === undefined || owner.at <= refused))
+    refusedName(owners, replaced, key, seen)
   ) {
     return undefined
   }

@@ -93,7 +93,6 @@ import {
   type NameOwners,
   NO_NAME_CLAIMS,
   newestBoardSettings,
-  newestCards,
   type OrgReads,
   type OrgViews,
   overlappingReads,
@@ -102,6 +101,7 @@ import {
   type Read,
   type ReadRef,
   type RepoName,
+  resolveListings,
   withNameClaims,
 } from "./projection.ts"
 import {
@@ -1241,6 +1241,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
   const queue = orgQueue(queryClient, org)
   const reads = orgReads(queryClient, org)
   const views = project(reads, queue)
+  const listings = resolveListings(reads)
   // While a drag holds a view a read passed by, the view may still show an issue where it was
   // before a write that ended and may have been saved, whose read it owes (`letGoOfEnded`): a write
   // made now rests on how that one ended, as on a write on its way. Every write that ended was made
@@ -1252,7 +1253,8 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     writes: [...ended.writes, ...queue.pending],
     unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
-    read: newestCards(reads),
+    read: listings.shown,
+    sighted: listings.sighted,
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
     ),

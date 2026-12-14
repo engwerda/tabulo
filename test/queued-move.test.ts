@@ -10,6 +10,7 @@ import {
   columnCards,
   composerRepo,
   creatableRepos,
+  isAnswered,
   NO_HOLD,
   nextHold,
   panelCards,
@@ -2983,5 +2984,38 @@ describe("a new issue composed before another repository took its repository's n
     // With no title and nothing held, it offers the repository that has the name now, by its own id.
     discardTitle(asked)
     expect(composerHolds(asked, now, null, null)).toEqual({ name: "api", repoId: DOCS })
+  })
+})
+
+describe("a move of an issue whose repository's name a refusal said another repository took", () => {
+  it("shows it nowhere once the server refused an estimate of the issue so", async () => {
+    // Round 123: an estimate of api#3 came back 409 issue_replaced while a move of api#3 waited
+    // behind it; the board kept the card where the move put it, though the server reads api as the
+    // repository that took the name and refuses the move.
+    const { client, forgejo } = await session([
+      repo("api", API, [issue("api", 3, REVIEW)]),
+      repo("next", DOCS, [issue("next", 3)]),
+    ])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.estimate("default", "acme/api#3", 3)
+    client.move("default", toTop("acme/api#3", "todo"))
+    expect(column(client.views().boards.get("default"))).toContain("api#3")
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "next", "api")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_replaced" },
+    })
+
+    const cards = client.views().boards.get("default")?.cards ?? []
+    expect(
+      cards.filter((card) => card.key === "acme/api#3" && isAnswered(card) && card.repoId === API),
+    ).toEqual([])
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_replaced" },
+    })
   })
 })

@@ -371,7 +371,12 @@ the board.
     names it here again, and it says nothing of which repository has the name it left. It also
     says the repository has that name in the other organization, as of when the answer came: no
     issue that an older read of that organization lists under the name shows there, nor opens in
-    Forgejo by it, until a newer read or answer gives the name back.
+    Forgejo by it, until a newer read or answer gives the name back. A refusal of a write or read
+    under a name and a repository id as another repository's (409 `issue_replaced` or
+    `repo_replaced`) is a word too, as of when it came, that the name is not that repository's: no
+    issue of it shows under the name, and no write on its way of one, until a read sent after the
+    refusal came says the repository has the name again, or a panel read under that name and id
+    answers an issue.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read

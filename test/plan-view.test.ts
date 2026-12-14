@@ -6,9 +6,12 @@ import {
   identityOf,
   type NameOwners,
   NO_NAME_CLAIMS,
+  type OrgReads,
   project,
+  resolveListings,
 } from "../src/client/board/projection.ts"
 import {
+  type Ahead,
   type IssuePlacement,
   itemEstimate,
   madeCreate,
@@ -1020,6 +1023,11 @@ describe("a drop beside an issue that no read lists any more", () => {
     ),
     byRepo: new Map(names.map(([name, repoId]) => [repoId, { name, repoId, at: 2 }])),
   })
+  /** What the page has ahead of a write made on `reads` with no write on its way (`writesAhead`). */
+  const aheadOf = (reads: OrgReads): Ahead => {
+    const { shown, sighted } = resolveListings(reads)
+    return { ...NOTHING_AHEAD, read: shown, sighted }
+  }
   const namedViewsOf = (read: typeof seen, owners: NameOwners) =>
     project(
       {
@@ -1138,32 +1146,39 @@ describe("a drop beside an issue that no read lists any more", () => {
     // failed request again, which names web#9 and web's id.
     const site = siteOf(planned("a1", { sprint: 7 }))
     const after = readOf(["api", "site"], [site, item(1, inSprint), item(2, planned("a3"))], 2)
-    const retry = madePlacement(
-      namedDrop,
-      {
-        ...NOTHING_AHEAD,
-        read: new Map(
-          after.data.items.map((each) => [each.key, { data: each, readAt: 2, landedAt: 2 }]),
-        ),
-      },
-      "retry",
-    )
-    const views = project(
-      {
-        boards: new Map(),
-        plans: new Map([["default", after]]),
-        saved: new Map(),
-        known: new Map(),
-        owners: claimsOf([
-          ["api", item(1, null).repoId],
-          ["site", web(null).repoId],
-        ]),
-        replaced: new Map(),
-      },
-      { ...NO_WRITES, pending: [retry] },
-    )
+    const reads: OrgReads = {
+      boards: new Map(),
+      plans: new Map([["default", after]]),
+      saved: new Map(),
+      known: new Map(),
+      owners: claimsOf([
+        ["api", item(1, null).repoId],
+        ["site", web(null).repoId],
+      ]),
+      replaced: new Map(),
+    }
+    const retry = madePlacement(namedDrop, aheadOf(reads), "retry")
+    const views = project(reads, { ...NO_WRITES, pending: [retry] })
 
     expect(sprintOf(views)).toEqual(["acme/site#9", "acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(retry)
+  })
+
+  it("shows a Retry beside the issue as the read it was made after has it once the newest claims put the issue under no key", () => {
+    // The drop beside web#9 failed; an answer to another write said web is site since, and no read
+    // lists site#9 yet. The Retry sends the failed request again, which the server takes.
+    const reads: OrgReads = {
+      boards: new Map(),
+      plans: new Map([["default", seen]]),
+      saved: new Map(),
+      known: new Map(),
+      owners: claimsOf([["site", web(null).repoId]]),
+      replaced: new Map(),
+    }
+    const retry = madePlacement(namedDrop, aheadOf(reads), "retry")
+    const views = project(reads, { ...NO_WRITES, pending: [retry] })
+
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
     expect(views.placedBy.get("acme/api#2")?.rank).toBe(retry)
   })
 
@@ -1508,6 +1523,61 @@ describe("a drop beside an issue that no read lists any more", () => {
     const replaced = viewsWith([taken, ...issues])
     expect(sprintOf(replaced)).toEqual(["acme/web#9", "acme/api#1"])
     expect(replaced.placedBy.get("acme/api#2")).toBeUndefined()
+  })
+
+  it("shows it beside a new issue the drop rests on as the plan the answer went on lists it, once the newest claims put that under no key", () => {
+    // The member dropped api#2 beside a new issue on its way, which the server saved as web#9 in
+    // Sprint 7, and the answer went on the cached plan. An answer to another write said web is site
+    // since, and no read lists site#9 yet; the server reads web#9 at the old name.
+    const create = madeCreate(
+      { org: "acme", board: "default" },
+      { repo: "web", repoId: web(null).repoId, title: "New", column: "todo", sprint: 7 },
+      "2026-11-09T12:00:00Z",
+    )
+    const resting = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: item(2, planned("a3")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: {
+          key: "acme/api#2",
+          toSprint: 7,
+          target: { _tag: "Between", afterKey: create.key, beforeKey: "acme/api#1" },
+        },
+      },
+      {
+        ...NOTHING_AHEAD,
+        writes: [create],
+        placedBy: new Map([[create.key, { column: create, rank: create }]]),
+      },
+    )
+    const saved = web(planned("a1", { sprint: 7 }))
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([
+          [
+            "default",
+            readOf(["api", "web"], [saved, item(1, inSprint), item(2, planned("a3"))], 2),
+          ],
+        ]),
+        saved: new Map(),
+        known: new Map(),
+        owners: claimsOf([["site", web(null).repoId]]),
+        replaced: new Map(),
+      },
+      {
+        ...NO_WRITES,
+        pending: [resting],
+        answers: new Map([[create, { card: saved }]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: web(null).repoId }]]),
+      },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(resting)
   })
 
   it("shows it nowhere once a read lists another repository's issue under the name a read since lists the new issue the drop rests on under, though the drop took the answer's later plan", () => {

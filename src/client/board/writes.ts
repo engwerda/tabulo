@@ -141,6 +141,11 @@ export type Ahead = {
   readonly unconfirmed: number
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   readonly read: ReadonlyMap<string, SeenCard>
+  /**
+   * Each issue as the newest read that lists it has it, whether or not it shows under a key
+   * (`Listings.sighted`), by its identity.
+   */
+  readonly sighted: ReadonlyMap<string, SeenCard>
   /** Each board's settings as the pages show them, by board id. */
   readonly settings: ReadonlyMap<string, SeenSettings>
   /** The saves of board settings and the writes of sprints on their way (`OrgQueue.changing`). */
@@ -160,6 +165,7 @@ export const NOTHING_AHEAD: Ahead = {
   unconfirmed: 0,
   placedBy: new Map(),
   read: new Map(),
+  sighted: new Map(),
   settings: new Map(),
   changing: [],
 }
@@ -177,9 +183,10 @@ export type SeenBeside = SeenCard & { readonly key: string }
  * The issues a drop names (`target`) as the newest read of each had them when the member made the
  * drop, which the page keeps while the write is on its way (`project`): a read stored meanwhile may
  * no longer list them, as under settings without their repository, which the server does not ask.
- * One no read lists under its key any more is the issue of the repository id the drop names for it
- * and the key's number, under the name its repository has now, as a Retry made after a read lists it
- * so finds it: the server reads the key's old name, which Forgejo redirects.
+ * One that shows under its key no more is the issue of the repository id the drop names for it and
+ * the key's number as the newest read that lists it has it, under the name its repository has now
+ * or under no key (`Ahead.sighted`), as a Retry made after a read or answer said its repository was
+ * renamed finds it: the server reads the key's old name, which Forgejo redirects.
  */
 const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenBeside> => {
   if (target._tag !== "Between") return []
@@ -192,7 +199,7 @@ const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray
     const number = Number(key.slice(key.lastIndexOf("#") + 1))
     const seen =
       ahead.read.get(key) ??
-      [...ahead.read.values()].find(
+      [...ahead.sighted.values()].find(
         ({ data }) => isAnswered(data) && data.repoId === repoId && data.number === number,
       )
     return seen === undefined ? [] : [{ ...seen, key }]
