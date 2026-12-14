@@ -425,8 +425,10 @@ the board.
     under another name, as once it was renamed and another repository took its name, in any case,
     it asks for another
     rather than pick one or send the one that has the name now; so too when the listing names the
-    one it remembers so, though the board does not offer it, as once it was renamed while the board
-    still names its old name. A column whose cards the board's own read did
+    one it holds or remembers so, though the board does not offer it, as once it was renamed while
+    the board still names its old name, or names it under two names, as a listing read across its
+    rename, and it never offers first a repository the listing names so. A title kept alone before
+    stays in the tab until the tab keeps it with its repository. A column whose cards the board's own read did
     not list, as while a save that adds a repository waits, says that its cards have not loaded yet
     rather than that it has none; after a repository failed to list or was cut short, in the board's
     read or a newer read of its plan, it says that some cards could not load. A move, new issue, or

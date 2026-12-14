@@ -79,9 +79,26 @@ const storedDraft = (text: string): Draft => {
   return { title: "", repo: null }
 }
 
+/** The titles kept alone that composers took this session, which no other composer takes. */
+const taken = new Set<string>()
+
+/** Where each composer's title kept alone stays until storage keeps its draft (`writeDraft`). */
+const takenFrom = new Map<string, string>()
+
+/**
+ * Keeps `draft` for `at`, and lets go of the title kept alone it was taken from once storage
+ * keeps the draft, so a write storage refuses leaves the title for a reload.
+ */
 const writeDraft = (at: ComposerAt, draft: Draft) => {
-  typed.set(keyOf(at), draft)
-  drafts.write(keyOf(at), noTitle(draft.title) ? "" : JSON.stringify(draft))
+  const key = keyOf(at)
+  const text = noTitle(draft.title) ? "" : JSON.stringify(draft)
+  typed.set(key, draft)
+  drafts.write(key, text)
+  const from = takenFrom.get(key)
+  if (from !== undefined && drafts.read(key) === text) {
+    drafts.write(from, "")
+    takenFrom.delete(key)
+  }
 }
 
 /**
@@ -96,8 +113,9 @@ const takeTitleDraft = (at: ComposerAt): Draft => {
     columnDraftKey(at.org, at.column),
   ]) {
     const title = drafts.read(kept)
-    if (title === "") continue
-    drafts.write(kept, "")
+    if (title === "" || taken.has(kept)) continue
+    taken.add(kept)
+    takenFrom.set(keyOf(at), kept)
     const draft = { title, repo: null }
     writeDraft(at, draft)
     return draft

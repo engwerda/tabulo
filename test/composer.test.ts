@@ -227,6 +227,45 @@ describe("the repository a title keeps across a reload", () => {
     }
   })
 
+  it("keeps a title kept alone until storage keeps it as a draft", () => {
+    // Round 109: the title kept alone was let go before its draft, which storage refused, so a
+    // reload lost it.
+    const items = new Map([[titleKey("Status/Triage"), "Fix the login page for every member"]])
+    let full = true
+    const global = globalThis as { sessionStorage?: KeyValueStorage }
+    global.sessionStorage = {
+      ...storageOf(items),
+      get length() {
+        return items.size
+      },
+      setItem: (name: string, value: string) => {
+        if (full && value.length > 40) throw new Error("QuotaExceededError")
+        items.set(name, value)
+      },
+    }
+    try {
+      const at = { org: "acme", board: "y7u9i1o3", column: "Status/Triage" }
+      expect(composerTitles.read(at)).toBe("Fix the login page for every member")
+      expect(Object.fromEntries(items)).toEqual({
+        [titleKey("Status/Triage")]: "Fix the login page for every member",
+      })
+      // Another board's composer of the column takes no title this one took.
+      expect(composerTitles.read({ ...at, board: "z1x3c5v7" })).toBe("")
+
+      full = false
+      composerTitles.edit(at, (title) => `${title}!`)
+      expect(Object.fromEntries(items)).toEqual({
+        [key("Status/Triage")]: JSON.stringify({
+          title: "Fix the login page for every member!",
+          repo: null,
+        }),
+      })
+      discardTitle(at)
+    } finally {
+      delete global.sessionStorage
+    }
+  })
+
   it("is the one kept with that title, whichever write storage refused since", () => {
     // Round 107: the title and its repository were kept apart, so a longer title that did not fit
     // kept the old title, and the repository chosen next, which did, went with it.

@@ -400,6 +400,16 @@ describe("the repository a new issue goes to", () => {
     expect(composerRepo([web], null, mobile, [api, web, mobile])).toEqual(web)
   })
 
+  it("asks when a listing read across a rename names the repository under two names", () => {
+    // Round 109: api was renamed between the listing's pages, so it lists api and legacy, both
+    // 11, and the composer held api by its old name.
+    const listed = [api, { name: "legacy", repoId: 11 }, web]
+    expect(composerRepo(creatable, api, null, listed)).toBeUndefined()
+    expect(composerRepo(creatable, null, api, listed)).toBeUndefined()
+    expect(composerRepo(creatable, null, null, listed)).toEqual(web)
+    expect(composerRepo([api], null, null, listed)).toBeUndefined()
+  })
+
   it("asks once another repository has its name in another case, and keeps it through a case rename", () => {
     // Api was renamed away, and the repository 14 took the name as api.
     const remembered = { name: "Api", repoId: 11 }
