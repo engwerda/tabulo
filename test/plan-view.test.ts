@@ -994,6 +994,36 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
   })
 
+  it("counts an issue the page knows in the sprint only by its newest plan, once no read lists it", () => {
+    // Round 158: as above, but web#1 has closed since, and the other board's plan, which reads no
+    // Sprint 7 of its own, reads again without it. Its plan still has it in Sprint 7, so the
+    // sprint holds 200 issues and the server refuses api#1 (400 sprint_full).
+    const read = { ...failedWeb, data: { ...failedWeb.data, unlisted: { 7: 0 } } }
+    const newer = { data: { ...other.data, items: [] }, readAt: 3 }
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map<string, { data: Plan; readAt: number }>([
+          ["default", read],
+          ["other", newer],
+        ]),
+        saved: new Map(),
+        known: new Map([
+          [identityOf(webIssue(null)), { ...planned("a0", { sprint: 7 }), revision: 2 }],
+        ]),
+        seen: new Map(),
+        dead: new Map(),
+        archived: new Map(),
+        owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending: [intoSprint([read, newer])] },
+    )
+
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
   it("counts once an issue a newer read shows in the sprint that the read counted there unnamed", () => {
     // Sprint 7 holds 198 issues of api and web#1, which the read counted without naming it, so
     // api#1 makes 200, which the server takes.

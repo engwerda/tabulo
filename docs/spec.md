@@ -371,7 +371,9 @@ the board.
     does a new issue on its way that the plan lists nowhere, as once a settings save takes its
     repository off the board. A sprint counts at least each issue the plan names nowhere that the
     page knows in it now, as one another member put there after the plan's read, which a newer read
-    of another board shows, since that read may have counted it in no sprint.
+    of another board shows, since that read may have counted it in no sprint, also once no read
+    lists it any more and the page knows it only by its newest plan, since no statement deletes a
+    plan.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no

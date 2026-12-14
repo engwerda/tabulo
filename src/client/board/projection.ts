@@ -2036,8 +2036,9 @@ const countedUnnamed = (view: ShownPlan, read: CachedPlan) => {
  * its newest plan before the writes on their way has (`before`); and every other in none, as a new
  * issue on its way, or one that came since of a repository it listed, which the view no longer
  * lists, as once a settings save took its repository off. Each sprint's count is at least the
- * number of those issues its plan has in it now, since the read may have counted one in none that
- * came since, as another member's placement a newer read shows. The server counts every issue of a
+ * number of those issues its plan has in it now, and of those the page knows only by their newest
+ * plan (`plannedIssues`), as once every listing of one was left out, since the read may have counted
+ * one in none that came since, as another member's placement a newer read shows. The server counts every issue of a
  * sprint that is no item, and a count the page cannot tell, which `view` leaves out, stays out.
  */
 const withUnnamedMoved = (
@@ -2047,6 +2048,7 @@ const withUnnamedMoved = (
   planOf: (issue: IssueIdentity) => CardPlan | null | undefined,
   planned: (key: string) => CardPlan | null | undefined,
   before: (issue: IssueIdentity) => CardPlan | null | undefined,
+  plannedIssues: Iterable<IssueIdentity> = [],
 ): ShownPlan => {
   const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
   const named = new Set(
@@ -2097,6 +2099,13 @@ const withUnnamedMoved = (
     }
   }
   for (const [id, issue] of kept) if (!seen.has(id)) counted(issue)
+  // An issue the page knows only by its newest plan, as once every listing of it was left out,
+  // never moves a count, since the page cannot tell where the read counted it, but it is in its
+  // sprint, since no statement deletes a plan.
+  for (const issue of plannedIssues) {
+    const id = identityOf(issue)
+    if (!named.has(id)) holds(planOf(issue)?.sprint, id)
+  }
   // A sprint holds at least each of them, also one the read counted in none though its newest plan
   // has it there now, as one another member put there after the read, which a newer read shows.
   for (const [sprint, ids] of inSprint) {
@@ -2261,6 +2270,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     return plan
   }
   const cards = new Map<string, ShownCard>(shown)
+  // Every issue the page knows a plan of, by identity, also one no read or answer shows any more.
+  const plannedIssues = [...newestPlanned.keys()].map((id) => {
+    const at = id.lastIndexOf("#")
+    return { repoId: Number(id.slice(0, at)), number: Number(id.slice(at + 1)) }
+  })
   const backlogged = new Set<string>()
   const asSaved = <C extends { readonly key: string; readonly plan: CardPlan | null }>(card: C) =>
     card.plan !== null && backlogged.has(card.key)
@@ -2279,7 +2293,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     }
     const known = [...lastKnown].flatMap(([id, { data }]) => (unseen.has(id) ? [] : [data]))
     const issues = [...cards.values(), ...unseen.values(), ...known]
-    return withUnnamedMoved(off, read, issues, planOf, planned, before)
+    return withUnnamedMoved(off, read, issues, planOf, planned, before, plannedIssues)
   }
   // Each issue no read shows that the drops kept or a read or answer this session had, by identity,
   // as the newest of them has it, unless a read since left it out where it would show it.
