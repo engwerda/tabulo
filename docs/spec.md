@@ -465,10 +465,15 @@ the board.
     each such end is the rank every later one kept: one the page showed, just before or just after the write, in that
     column, or in that sprint or the backlog of the plan, of the board the write to an end was made
     on, as an issue of a repository the board's settings read, planned or New, whether or not a read
-    of the board lists it. The backlog holds only open issues, and a sprint also those closed since
-    the plan's window starts, as the server finds an end of either, so a closed issue in no sprint
-    is in no list of the plan, and one of a sprint is in it when the board's plan the page holds
-    lists issues closed when it was, or the page holds none. Ranks are shared by every list, so a placement or an estimate of an issue
+    of the board lists it. The backlog holds only open issues, Done also those the board shows,
+    closed within the Done window or, of its active sprint, since that sprint's first day, and a
+    sprint also those closed since the plan's window starts, as the server finds an end of each, so
+    a closed issue in no sprint is in no list of the plan, and one only another board's sprint
+    keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever the
+    page cannot tell the window: it holds no read of the board or of its plan, the read does not
+    reach back to the first day of the board's active sprint as the page has it, as after a start
+    the server answered, or a start or change of a sprint of the board is on its way, which may
+    widen the window before the write to the end comes. Ranks are shared by every list, so a placement or an estimate of an issue
     in that column counts as well, and an estimate that gives a New issue its first plan puts it among
     the planned issues of its column and of the backlog. So does every earlier write of an issue one
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
