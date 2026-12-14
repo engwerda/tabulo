@@ -129,6 +129,7 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       saved: new Map(),
       known: new Map(),
       owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -732,6 +733,7 @@ describe("two reads that disagree on a card's plan", () => {
       saved: new Map(),
       known: new Map(),
       owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     })
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
@@ -777,6 +779,7 @@ describe("two reads that disagree on a card's plan", () => {
       saved: new Map(),
       known: new Map(),
       owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     }
     const write = writeOn(loaded, {
       key: "acme/api#1",

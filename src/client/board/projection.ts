@@ -16,6 +16,7 @@ import {
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
+import { replacedAt } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -104,6 +105,11 @@ export type OrgReads = {
   readonly saved: ReadonlyMap<string, Read<SavedBoard>>
   readonly known: ReadonlyMap<string, CardPlan>
   readonly owners: NameOwners
+  /**
+   * The names the server answered are another repository's than the one a write or panel read
+   * named, with when (`keepReplacedReads`, `replacedAt`).
+   */
+  readonly replaced: ReadonlyMap<string, number>
 }
 
 /**
@@ -399,7 +405,8 @@ const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
  * answer, which names the issue as it is now, updates it by the issue's identity. A read is newer
  * by the issue's identity too (`Listings.sighted`): one that lists it under the name its repository
  * took since, or under the name a newer read of the key lists another repository's issue under
- * (`Listings.byKey`), gives the copy as it has it,
+ * (`Listings.byKey`), or under a name the newest claims show it under no key by (`Listings.shown`),
+ * gives the copy as it has it,
  * which an answer to a write the drop rests on changes only when its plan is later than that read's,
  * whatever plan the session learnt since, which the copy takes only then (`plans`),
  * and never its name (`sightedAs`), and one that lists only another repository's issue under the
@@ -408,28 +415,32 @@ const renamedIn = (shown: ReadonlyMap<string, SeenCard>) => {
  */
 const keptNeighbours = (
   { pending, answers, endings }: OrgQueue,
-  { byKey, sighted }: Listings,
+  { byKey, shown, sighted }: Listings,
   plans: ReadonlyMap<string, CardPlan | null>,
 ) => {
   const keptBy = new Map<OrgWrite, Map<string, KeptCard>>()
   for (const by of pending) {
     if (by._tag !== "Move" && by._tag !== "Place") continue
     const kept = new Map<string, KeptCard>()
-    for (const seen of by.beside) {
-      const { key } = seen.data
+    for (const { key, ...seen } of by.beside) {
       const sighting = sighted.get(identityOf(seen.data))
       const known = kept.get(key) ?? sighting
       const listed = byKey.get(key)
+      const showsAs = sighting === undefined ? undefined : shown.get(sighting.data.key)
       if (known === undefined || known.readAt < seen.readAt) kept.set(key, { ...seen, by })
       else if (
         sighting !== undefined &&
         !kept.has(key) &&
         (sighting.data.key !== key ||
+          showsAs === undefined ||
+          !sameIssue(showsAs.data, sighting.data) ||
           (listed !== undefined && !sameIssue(listed.data, sighting.data)))
       ) {
         // A newer read lists the issue under the name its repository took since, or a read newer
-        // still lists another repository's issue under its name; the drop finds the issue as the
-        // newer read has it, which is gone once a read sent after it came leaves it out.
+        // still lists another repository's issue under its name, or the newest claims put the
+        // listing under no key, as once an answer said the repository took a name no read lists
+        // it under yet; the drop finds the issue as the newest read has it, which is gone once a
+        // read sent after it came leaves it out.
         kept.set(key, { ...sighting, by, sighted: true })
       }
     }
@@ -936,6 +947,8 @@ type Projecting = {
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
   /** Which repository has each name of the organization, and which name each repository has. */
   readonly owners: NameOwners
+  /** The names the server answered are another repository's (`OrgReads.replaced`). */
+  readonly replaced: ReadonlyMap<string, number>
 }
 
 /**
@@ -944,12 +957,13 @@ type Projecting = {
  * once `by` lost it (`lost`), whatever older read lists it. None either while the page shows
  * another repository's issue than the one the drop showed under `key`, which took the key since,
  * or the newest claims (`owners`) give the key's name to another repository or the neighbour's
- * repository no name in the organization, whatever copy `by` kept: the server reads the neighbour
- * by `key` and refuses a drop beside another repository's issue or another organization's
- * (`readShownIssue`).
+ * repository no name in the organization, or a refusal said another repository has the name
+ * (`replaced`) that no claim since gives back, whatever copy `by` kept: the server reads the
+ * neighbour by `key` and refuses a drop beside another repository's issue or another
+ * organization's (`readShownIssue`).
  */
 const neighbourOf = (
-  { cards, kept, lost, owners }: Projecting,
+  { cards, kept, lost, owners, replaced }: Projecting,
   by: OrgWrite,
   target: MovePlace,
   key: string,
@@ -967,9 +981,17 @@ const neighbourOf = (
   const listed = cards.get(key)
   if (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) return undefined
   // The server reads the neighbour by its key: under a name another repository took it reads that
-  // one's issue, and a repository another organization holds now is not on this one's boards.
-  const owner = owners.byName.get(key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")))
-  if ((owner !== undefined && owner.repoId !== seen) || owners.byRepo.get(seen)?.name === null) {
+  // one's issue, and a repository another organization holds now is not on this one's boards. A
+  // refusal that said another repository has the name stands until a read sent after it came
+  // claims the name for the drop's.
+  const name = key.slice(key.indexOf("/") + 1, key.lastIndexOf("#"))
+  const owner = owners.byName.get(name)
+  const refused = replacedAt(replaced, key.slice(0, key.lastIndexOf("#")), seen)
+  if (
+    (owner !== undefined && owner.repoId !== seen) ||
+    owners.byRepo.get(seen)?.name === null ||
+    (refused !== undefined && (owner === undefined || owner.at <= refused))
+  ) {
     return undefined
   }
   return seen === card.repoId ? card : undefined
@@ -1565,11 +1587,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     // server saved it.
     const created = by.rests.flatMap((rest) => {
       const answer = rest._tag === "Create" ? queue.answers.get(rest) : undefined
-      return answer !== undefined && "card" in answer ? [{ data: answer.card, readAt: 0 }] : []
+      return answer !== undefined && "card" in answer
+        ? [{ key: answer.card.key, data: answer.card, readAt: 0 }]
+        : []
     })
     const gone = new Set(
-      [...by.beside, ...created].flatMap((seen) =>
-        accessLost(reads, { ...seen, by }) ? [seen.data.key] : [],
+      [...by.beside, ...created].flatMap(({ key, ...seen }) =>
+        accessLost(reads, { ...seen, by }) ? [key] : [],
       ),
     )
     for (const [key, card] of keptBy.get(by) ?? []) {
@@ -1606,6 +1630,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     },
     named: new Map(),
     owners: reads.owners,
+    replaced: reads.replaced,
   }
   let changed = 0
   /** Shows the changes of boards the member made before the first `count` writes, in turn. */

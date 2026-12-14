@@ -749,7 +749,9 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
   when it has another repository's issue under a neighbour's key, or the newest word the page has
   of the key's repository name gives it to another repository or of the neighbour's repository
   puts it in another organization, whatever copy of the issue the move kept (Plan), since the
-  server reads the neighbour by that key.
+  server reads the neighbour by that key. A refusal of a write or read under that name and the
+  neighbour's repository id as another repository's (409 `issue_replaced` or `repo_replaced`) is
+  such a word until a read sent after it came says the name is that repository's again.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -1335,9 +1337,12 @@ names the repository id of each issue it was dropped beside as the plan showed i
 and shows nowhere while the page has another repository's issue under that key, or the newest word
 it has of the key's repository name gives it to another repository or of the issue's repository
 puts it in another organization, whatever copy of the issue it kept, since the server reads the
-neighbour by that key; with none there, as once its repository was renamed and no other took the
-name, its copy stands in, as follows. A drop keeps what the page knew of the issues it was dropped
-beside when the member made it, and what the
+neighbour by that key, a refusal under that name as the board's says; with none there, as once
+its repository was renamed and no other took the name, its copy stands in, as follows, and so does
+the read's copy that lists the issue under its old name once the page learnt the new one. A drop,
+a Retry among them, made after a read lists the issue under its repository's new name finds it
+there by the repository id it names and the key's number. A drop keeps what the page knew of the
+issues it was dropped beside when the member made it, and what the
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows

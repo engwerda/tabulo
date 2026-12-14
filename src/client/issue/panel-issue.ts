@@ -142,6 +142,14 @@ const NOTHING_REPLACED: KeptReplaced = { reads: new Map(), names: new Map() }
 /** A repository by its `owner/name`, whatever the case, and its id, as `KeptReplaced.names` keeps it. */
 const takenNameKey = (fullName: string, repoId: number) => `${repoId}:${fullName.toLowerCase()}`
 
+/**
+ * When the server last answered that another repository than `repoId` has the name `fullName`, an
+ * `owner/name` in any case, by the names a session keeps (`KeptReplaced.names`); undefined when it
+ * did not, or a read under that name and id answered an issue since.
+ */
+export const replacedAt = (names: ReadonlyMap<string, number>, fullName: string, repoId: number) =>
+  names.get(takenNameKey(fullName, repoId))
+
 /** `map` with `key` set to `value`, or without it for undefined, as a new map. */
 const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
   const next = new Map(map)

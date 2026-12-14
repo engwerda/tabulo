@@ -204,8 +204,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   member saw showed it (`seenBeside`, by `seenFrom` and `planPlacement`), or the new issue's
   answer had it (`savedNeighbours`), and the projection shows it nowhere beside another
   repository's issue under the key, or once the newest claims give the key's name to another
-  repository or the neighbour's repository no name in the organization (`OrgViews.owners`),
-  whatever copy of the issue the write kept (`neighbourOf`).
+  repository or the neighbour's repository no name in the organization (`OrgViews.owners`), or a
+  refusal said another repository has the name (`OrgReads.replaced`, `replacedAt`) and no read
+  sent after it claims it back, whatever copy of the issue the write kept (`neighbourOf`). A
+  write keeps each neighbour under the key it names (`SeenBeside`), found by its repository id and
+  number when no read lists the key, as a Retry after a rename (`besideAs`).
   `refusal` alone decides a write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry
   beside a new issue whose creation failed, which fails unsent as its request is built, since a
   request names every neighbour's repository id (`namedBetween`, `NeighbourUnknown`). A move names where

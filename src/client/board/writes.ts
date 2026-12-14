@@ -170,18 +170,34 @@ const seenSettings = (ahead: Ahead, board: string): SeenSettings | undefined => 
   return seen && { version: seen.version, repos: seen.repos }
 }
 
+/** An issue a drop names, under the key it names it by (`key`), as a read had it (`besideAs`). */
+export type SeenBeside = SeenCard & { readonly key: string }
+
 /**
  * The issues a drop names (`target`) as the newest read of each had them when the member made the
  * drop, which the page keeps while the write is on its way (`project`): a read stored meanwhile may
  * no longer list them, as under settings without their repository, which the server does not ask.
+ * One no read lists under its key any more is the issue of the repository id the drop names for it
+ * and the key's number, under the name its repository has now, as a Retry made after a read lists it
+ * so finds it: the server reads the key's old name, which Forgejo redirects.
  */
-const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenCard> =>
-  target._tag !== "Between"
-    ? []
-    : [target.afterKey, target.beforeKey].flatMap((key) => {
-        const seen = key === null ? undefined : ahead.read.get(key)
-        return seen === undefined ? [] : [seen]
-      })
+const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenBeside> => {
+  if (target._tag !== "Between") return []
+  const named = [
+    [target.afterKey, target.afterRepoId],
+    [target.beforeKey, target.beforeRepoId],
+  ] as const
+  return named.flatMap(([key, repoId]) => {
+    if (key === null) return []
+    const number = Number(key.slice(key.lastIndexOf("#") + 1))
+    const seen =
+      ahead.read.get(key) ??
+      [...ahead.read.values()].find(
+        ({ data }) => isAnswered(data) && data.repoId === repoId && data.number === number,
+      )
+    return seen === undefined ? [] : [{ ...seen, key }]
+  })
+}
 
 /**
  * The writes among `ahead` that put the issues a drop names (`target`) where the page showed them,
@@ -323,7 +339,7 @@ export type MoveWrite = {
    */
   readonly rests: ReadonlyArray<OrgWrite>
   /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
-  readonly beside: ReadonlyArray<SeenCard>
+  readonly beside: ReadonlyArray<SeenBeside>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
   readonly seenOn: SeenSettings | undefined
 }
@@ -605,7 +621,7 @@ export type PlaceWrite = {
    */
   readonly rests: ReadonlyArray<OrgWrite>
   /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
-  readonly beside: ReadonlyArray<SeenCard>
+  readonly beside: ReadonlyArray<SeenBeside>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
   readonly seenOn: SeenSettings | undefined
   /**

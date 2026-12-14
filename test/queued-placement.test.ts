@@ -3659,3 +3659,39 @@ describe("two reads of one view on their way together", () => {
     client.close(plan)
   })
 })
+
+describe("a drop beside an issue whose repository's name a refusal said another repository took", () => {
+  it("shows it nowhere once the server refused an estimate of that repository's issue so", async () => {
+    // Round 122: an estimate of web#9 came back 409 issue_replaced while a drop beside web#9 waited
+    // behind it; the page kept the drop where the plan read put web#9, though the server reads the
+    // key as the repository that took the name and refuses the drop.
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 9, { title: "Replacement" })] }))
+    const { post, cookies, forgejo } = await session({ orgs: [org] })
+    for (const [repo, number] of [
+      ["web", 9],
+      ["api", 2],
+    ] as const) {
+      expect((await post("/api/plan/place", sprintPlacement(repo, number, null))).status).toBe(200)
+    }
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    await client.readPlan("default")
+    client.estimate("default", "acme/web#9", 3)
+    client.place("default", {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/web#9", beforeKey: "acme/api#2" },
+    })
+    expect(client.views().placedBy.get("acme/api#1")).toBeDefined()
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "issue_replaced" },
+    })
+
+    expect(client.views().placedBy.get("acme/api#1")).toBeUndefined()
+    await refusedOnce(client, "neighbour_moved")
+  })
+})

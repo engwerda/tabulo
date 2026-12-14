@@ -55,7 +55,7 @@ import {
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
-import { sentAbout } from "../issue/panel-issue.ts"
+import { replacedReadsOf, sentAbout } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -1051,6 +1051,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     saved,
     known: knownPlans(queryClient, org),
     owners: knownOwners(queryClient, org),
+    replaced: replacedReadsOf(queryClient).names,
   }
 }
 

@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
@@ -8,6 +9,7 @@ import {
   project,
 } from "../src/client/board/projection.ts"
 import {
+  type IssuePlacement,
   itemEstimate,
   madeCreate,
   madeEstimate,
@@ -26,6 +28,7 @@ import {
   type SprintWrite,
   sentPlacement,
 } from "../src/client/board/writes.ts"
+import { replacedReadsOf, sentAbout } from "../src/client/issue/panel-issue.ts"
 import {
   addedAs,
   addsAgain,
@@ -204,6 +207,7 @@ const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       saved: new Map(),
       known: new Map(),
       owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -803,6 +807,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [write] },
     )
@@ -866,6 +871,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
     )
@@ -905,6 +911,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [kept] },
     )
@@ -965,6 +972,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
     )
@@ -981,32 +989,30 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 
   // As the page makes it, the drop names each neighbour's repository id (`namedBetween`).
-  const named = madePlacement(
-    {
-      org: "acme",
-      board: "default",
-      shown: item(2, planned("a3")),
-      sprints: [],
-      from: [{ sprint: null, listChanges: 0 }],
-      placement: {
-        key: "acme/api#2",
-        toSprint: 7,
-        target: {
-          _tag: "Between",
-          afterKey: "acme/web#9",
-          beforeKey: "acme/api#1",
-          afterRepoId: web(null).repoId,
-          beforeRepoId: item(1, inSprint).repoId,
-        },
+  const namedDrop: IssuePlacement = {
+    org: "acme",
+    board: "default",
+    shown: item(2, planned("a3")),
+    sprints: [],
+    from: [{ sprint: null, listChanges: 0 }],
+    placement: {
+      key: "acme/api#2",
+      toSprint: 7,
+      target: {
+        _tag: "Between",
+        afterKey: "acme/web#9",
+        beforeKey: "acme/api#1",
+        afterRepoId: web(null).repoId,
+        beforeRepoId: item(1, inSprint).repoId,
       },
     },
-    {
-      ...NOTHING_AHEAD,
-      read: new Map(
-        seen.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
-      ),
-    },
-  )
+  }
+  const named = madePlacement(namedDrop, {
+    ...NOTHING_AHEAD,
+    read: new Map(
+      seen.data.items.map((each) => [each.key, { data: each, readAt: 1, landedAt: 1 }]),
+    ),
+  })
   /** The newest claims: each repository's name, by its id, said at 2. */
   const claimsOf = (names: ReadonlyArray<readonly [string | null, number]>): NameOwners => ({
     byName: new Map(
@@ -1022,6 +1028,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [named] },
     )
@@ -1082,6 +1089,84 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
+  it("shows it nowhere after a refusal said another repository has the key's name, until a read sent after it claims the name for the issue's repository", async () => {
+    // An estimate of web#8 came back 409 issue_replaced; then the name moved back to web's own
+    // repository, as a read sent after the refusal says.
+    const queryClient = new QueryClient()
+    const refusal = new RequestFailed("Another issue", 409, "issue_replaced")
+    await expect(
+      sentAbout(queryClient, { org: "acme", repo: "web", repoId: web(null).repoId }, () =>
+        Promise.reject(refusal),
+      ),
+    ).rejects.toBe(refusal)
+    const { names } = replacedReadsOf(queryClient)
+    const refusedAt = Math.max(...names.values())
+    const viewsWith = (claimedAt: number) =>
+      project(
+        {
+          boards: new Map(),
+          plans: new Map([["default", seen]]),
+          saved: new Map(),
+          known: new Map(),
+          owners: {
+            byName: new Map([["web", { name: "web", repoId: web(null).repoId, at: claimedAt }]]),
+            byRepo: new Map([
+              [web(null).repoId, { name: "web", repoId: web(null).repoId, at: claimedAt }],
+            ]),
+          },
+          replaced: names,
+        },
+        { ...NO_WRITES, pending: [named] },
+      )
+
+    expect(viewsWith(refusedAt - 1).placedBy.get("acme/api#2")).toBeUndefined()
+    expect(viewsWith(refusedAt + 1).placedBy.get("acme/api#2")?.rank).toBe(named)
+  })
+
+  it("shows it beside the issue as the read it was made on has it once the newest claims put the issue under no key", () => {
+    // An answer to another write said web is site now; no read lists site#9 yet, and the read the
+    // drop was made on, which lists web#9, shows it under no key. The server reads web#9 at the old
+    // name, which Forgejo redirects.
+    const views = namedViewsOf(seen, claimsOf([["site", web(null).repoId]]))
+
+    expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(named)
+  })
+
+  it("shows a Retry beside the issue under its repository's new name, which the read it was made after lists", () => {
+    // The drop beside web#9 failed; a read since lists the issue as site#9, and the Retry sends the
+    // failed request again, which names web#9 and web's id.
+    const site = siteOf(planned("a1", { sprint: 7 }))
+    const after = readOf(["api", "site"], [site, item(1, inSprint), item(2, planned("a3"))], 2)
+    const retry = madePlacement(
+      namedDrop,
+      {
+        ...NOTHING_AHEAD,
+        read: new Map(
+          after.data.items.map((each) => [each.key, { data: each, readAt: 2, landedAt: 2 }]),
+        ),
+      },
+      "retry",
+    )
+    const views = project(
+      {
+        boards: new Map(),
+        plans: new Map([["default", after]]),
+        saved: new Map(),
+        known: new Map(),
+        owners: claimsOf([
+          ["api", item(1, null).repoId],
+          ["site", web(null).repoId],
+        ]),
+        replaced: new Map(),
+      },
+      { ...NO_WRITES, pending: [retry] },
+    )
+
+    expect(sprintOf(views)).toEqual(["acme/site#9", "acme/api#2", "acme/api#1"])
+    expect(views.placedBy.get("acme/api#2")?.rank).toBe(retry)
+  })
+
   it("takes the issue as a newer read lists it under its repository's new name over the answer to the write the drop rests on", () => {
     // The drop rests on the member's move of web#9, saved in Sprint 7 at revision 2. web was renamed
     // site since, and a newer read lists the issue back in the backlog at revision 3.
@@ -1135,6 +1220,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
     )
@@ -1200,6 +1286,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
     )
@@ -1273,6 +1360,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
     )
@@ -1345,6 +1433,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map([[identityOf(keptWeb), reopened]]),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1396,6 +1485,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         {
           ...NO_WRITES,
@@ -1468,6 +1558,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1544,6 +1635,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1600,6 +1692,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1635,6 +1728,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
     )
@@ -1681,6 +1775,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
     )
@@ -1739,6 +1834,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [first, second] },
     )
@@ -1796,6 +1892,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         {
           ...NO_WRITES,
@@ -1869,6 +1966,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop], endings: new Map([[close, closed]]) },
       )
@@ -1930,6 +2028,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -1990,6 +2089,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         { ...NO_WRITES, pending: [estimate, drop] },
       )
@@ -2041,6 +2141,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [estimate, drop] },
     )
@@ -2118,6 +2219,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -2178,6 +2280,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [placement, kept] },
     )
@@ -2231,6 +2334,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop], answers: new Map([[placed, answer]]) },
       )
@@ -2301,6 +2405,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop], answers: new Map([[move, { card: moved }]]) },
       )
@@ -2359,6 +2464,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         { ...NO_WRITES, pending: earlier ? [first, second] : [second] },
       )
@@ -2433,6 +2539,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         {
           ...NO_WRITES,
@@ -2487,6 +2594,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           saved: new Map(),
           known: new Map(),
           owners: NO_NAME_CLAIMS,
+          replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop] },
       )
@@ -2547,6 +2655,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       { ...NO_WRITES, pending: [move] },
     )
@@ -2924,6 +3033,7 @@ describe("sprints on the Plan page", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       {
         ...NO_WRITES,
@@ -3196,6 +3306,7 @@ describe("sprints on the Plan page", () => {
         saved: new Map(),
         known: new Map(),
         owners: NO_NAME_CLAIMS,
+        replaced: new Map(),
       },
       NO_WRITES,
     )
