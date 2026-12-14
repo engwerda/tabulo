@@ -362,8 +362,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     board may read the issue's repository at the close's turn, as the server finishes, to the
     backlog, only a closed issue of a repository the board reads, once its own read answers it
     closed (`confirmIssue`), and rolls every other
-    over; and an end whose kind or rollover the page cannot tell to the backlog or any open sprint of
-    its board. In each place the issue
+    over; a sprint the server answered it has none of, whose kind the page cannot tell, to the
+    backlog (`TO_BACKLOG`); and any other end whose kind or rollover the page cannot tell to the
+    backlog or any open sprint of its board. In each place the issue
     is in its column, and its sprint or the backlog, and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
@@ -459,7 +460,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     writes ahead (`Ahead.read`) have it there. Any other end's is in the backlog or any open sprint
     of the board, since the page tells neither a deletion from a close nor a close's rollover, nor
     how many list changes a rollover that ended since added, so its plan stays as read and the
-    readers that move it take each list (`Projecting.ended`): `unsettledFrom` counts it in each,
+    readers that move it take each list (`Projecting.ended`); a gone sprint's only the backlog,
+    since a close rolls over into a planned sprint of its board and the server deletes a closed
+    sprint only with its board, once it has no open sprint: `unsettledFrom` counts it in each,
     a placement on its way that names none of those, as one from that sprint alone, shows nowhere
     (`projectPlacement`). The plan counts the issues of no sprint any end may have sent one to
     while an ended sprint that may have ended after its read was answered held any
@@ -558,7 +561,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   member's saved deletion or close says (`storeSprintEnded`, never for one whose answer was lost,
   which reads decide), or deleted, once History lists fewer than `MAX_SPRINT_HISTORY` closed
   sprints, so every one (`closedWhole`), and leaves out one the page knew of before it was sent,
-  since the server deletes no closed sprint. Each read feeds
+  since the server deletes a closed sprint only with its board, whose History it then refuses; or
+  deleted, once the server answered it has no such sprint (`KnownSprint.gone`) and the board
+  outlived that answer (`goneEnded`): the default board, which the server never deletes, or one a
+  source sent after the answer came shows (`SprintsSeen.shows`), each read of the board, a plan
+  read's other sprints of it, which are open, and each write the server saved on it (`sendTo`,
+  `learnBoardShown`); until then the page tells a deletion from a close and the board's deletion
+  by nothing, since both answer alike. Each read feeds
   it once, as its answer lands, by the times `sentRead` gave it (`ReadTimes`), and a store's edit of
   a read, which keeps them (`editCached`), never does: it shows one write's answer on an older read,
   which is then no snapshot of the board, and the answer feeds what it says itself. Each field that
@@ -567,10 +576,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   boards' sprints (`otherSprints`), each on its own board, which are not that board's every one; a
   sprint write's answer (`sprintWrites`); a new issue's sprint and the board's active sprint as its
   write read them, or none once it saved the issue's plan in that batch (`createWrites`,
-  `CreateCardResult.orderSaved`); and as ended, each placement the server refused as `sprint_closed`
-  or `sprint_not_found` into a sprint of the plan it was made on (`placeWrites`), each sprint write
-  it refused as 404 `sprint_not_found` (`sprintWrites`), and each deletion or close it saved
-  (`storeSprintEnded`); and as passed at the version the write named (`passed`), each change,
+  `CreateCardResult.orderSaved`); as ended, each placement the server refused as `sprint_closed`
+  into a sprint of the plan it was made on, and each deletion or close it saved
+  (`storeSprintEnded`); as gone, each placement it refused so as `sprint_not_found`
+  (`placeWrites`) and each sprint write it refused as 404 `sprint_not_found` (`sprintWrites`),
+  which a placement answers also once a board deleted while it read Forgejo deleted the sprint, so
+  it shows no board; and as passed at the version the write named (`passed`), each change,
   deletion, or close into the backlog it refused as 409 `plan_changed` (`sprintWrites`), which the
   server answers only once it has the sprint at another version, or not open or active, which moved
   it on from the record the write was made from (a close with no rollover has no other reason,

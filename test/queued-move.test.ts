@@ -4412,6 +4412,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     }
   }
 
+  /** A write of the member's that the server refuses as gone (`endSprintOfIssue`). */
+  type GoneRefusal = "a rename's 404" | "a placement's 409"
+  /** The board of a sprint the server answered gone, and what the page knows of it since. */
+  type GoneBoard =
+    | "the default board"
+    | "another board, which a History read since shows"
+    | "another board the page knows nothing more of"
+
   /** How the page learnt that the sprint holding api#1 ended (`endSprintOfIssue`). */
   type EndedLearnt =
     | "deleted, in History"
@@ -4419,6 +4427,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     | "the member's saved close its answer left it out of"
     | "the member's saved close its answer left it out of, into a rollover History shows deleted"
     | "closed, in History, which names no rollover"
+    | `gone, by ${GoneRefusal}, on ${GoneBoard}`
 
   /**
    * The default board's active sprint holds the open api#1, ranked first of the list the drops go
@@ -4440,17 +4449,27 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * - `closed, in History, which names no rollover`: someone closed it into the planned sprint, and
    *   History lists it closed, which tells no rollover, so api#1 may be in the backlog, where the
    *   drops go, or the planned sprint, where it is.
+   * - `gone, by …, on …`: the member renames the sprint, or puts api#5, New in Review, in it;
+   *   someone deletes the sprint, which sent api#1 to the backlog; the server refuses the member's
+   *   write as `sprint_not_found`, and the reads that follow fail. The sprint is the default
+   *   board's, which no one deletes, so it was deleted; or of the board Other, which reads api,
+   *   whose History, read since, lists `MAX_SPRINT_HISTORY` closed sprints, so tells no deletion
+   *   from a close, but shows Other outlived the refusal, so it was deleted; or of Other with no
+   *   read since, so the page cannot tell a deletion from a close and Other's deletion, which sent
+   *   api#1 to the backlog at a count of list changes it cannot tell: api#2 is then in the planned
+   *   sprint, where the drops go, which took no issue of the gone sprint, whichever way it ended.
    */
   const endSprintOfIssue = async (learnt: EndedLearnt, end: "top" | "bottom") => {
     const close = learnt.startsWith("the member's saved close")
     const deleted = learnt.endsWith("History shows deleted")
+    const gone = learnt.startsWith("gone, by ")
     let [down, downNext, hidden, hideNext] = [false, false, false, false]
-    const { client, ok, seed } = await session(
+    const { client, ok, seed, boardOver } = await session(
       [
         repo(
           "api",
           API,
-          [1, 2, 3, 4].map((n) => issue("api", n)),
+          [1, 2, 3, 4].map((n) => issue("api", n)).concat(gone ? [issue("api", 5, REVIEW)] : []),
         ),
       ],
       // A deletion reads api by its id, and a close by its name.
@@ -4469,20 +4488,25 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         },
       },
     )
-    const sprint = await addSprint(ok)
-    const planned = await addSprint(ok, {
-      name: "Sprint 2",
-      startsOn: "2026-11-23",
-      endsOn: "2026-12-04",
-    })
-    const list = close && !deleted ? planned.id : null
+    const board =
+      !gone || learnt.endsWith("the default board") ? "default" : await boardOver("Other", ["api"])
+    const shownSince = learnt.endsWith("a History read since shows")
+    const unknownGone = learnt.endsWith("the page knows nothing more of")
+    if (shownSince) await closeSprints(ok, MAX_SPRINT_HISTORY, board)
+    const sprint = await addSprint(ok, FIELDS, board)
+    const planned = await addSprint(
+      ok,
+      { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+      board,
+    )
+    const list = (close && !deleted) || unknownGone ? planned.id : null
     for (const [number, toSprint] of [
       [1, sprint.id],
       [2, list],
     ] as const) {
       await ok("/api/plan/place", {
         org: "acme",
-        board: "default",
+        board,
         repo: "api",
         number,
         repoId: API,
@@ -4494,10 +4518,32 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     await seed(API, end === "top" ? 1 : 2, "a1")
     await seed(API, end === "top" ? 2 : 1, "a2")
     await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
-    await client.readBoard("default")
-    expect(sprintItems(await client.readPlan("default"), sprint.id)).toEqual(["api#1"])
+    await client.readBoard(board)
+    expect(sprintItems(await client.readPlan(board), sprint.id)).toEqual(["api#1"])
     const request = { org: "acme", sprint: sprint.id, version: sprint.version + 1 }
-    if (learnt === "deleted, in History") {
+    if (gone) {
+      const renames = learnt.includes("a rename's 404")
+      if (renames) {
+        client.changeSprint(board, sprint.id, {
+          name: "Renamed",
+          startsOn: sprint.startsOn,
+          endsOn: sprint.endsOn,
+        })
+      } else client.place(board, { key: "acme/api#5", toSprint: sprint.id, target: BOTTOM_END })
+      await ok("/api/sprints/delete", request)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { status: renames ? 404 : 409, code: "sprint_not_found" },
+      })
+      down = true
+      await expect(client.readPlan(board)).rejects.toThrow()
+      down = false
+      if (shownSince) {
+        const history = await client.readHistory(board)
+        expect(history.closed).toHaveLength(MAX_SPRINT_HISTORY)
+        expect(history.sprints.map(({ id }) => id)).toEqual([planned.id])
+      }
+    } else if (learnt === "deleted, in History") {
       await ok("/api/sprints/delete", request)
       const history = await client.readHistory("default")
       expect(history.closed).toHaveLength(0)
@@ -4523,23 +4569,25 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       }
     }
     // The cached plan read still lists api#1 in the sprint.
-    const cached = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+    const cached = client.queryClient.getQueryData<Plan>(planQueryKey("acme", board))
     const kept = cached?.items.find((item) => item.key === "acme/api#1")
     expect(kept?.plan?.sprint).toBe(sprint.id)
-    return { client, list }
+    return { client, list, board }
   }
 
   /**
    * The sprint of api#1 ends as `learnt` says (`endSprintOfIssue`). Then api#1's reorder fails: to
    * the bottom of Todo at "top", and to its top at "bottom". The write to the end takes api#3 to
    * that end of Todo or the list, and the drop puts api#4 between api#3 and api#2. Every drop rests
-   * on the reorder: the column holds api#1 whatever its plan, and the list holds it, or may.
+   * on the reorder: the column holds api#1 whatever its plan, and the list holds it, or may; but the
+   * planned sprint of a board that a gone sprint, whose board the page knows nothing more of, ended
+   * on, which took no issue of it.
    */
   const endedSprintIssue = (learnt: EndedLearnt, end: "top" | "bottom"): LostCase => {
     const setUp = () => endSprintOfIssue(learnt, end)
-    const fail = (client: OrgClient) => () =>
+    const fail = (client: OrgClient, board: string) => () =>
       client.move(
-        "default",
+        board,
         end === "top"
           ? { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END }
           : toTop("acme/api#1", "todo"),
@@ -4551,50 +4599,50 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       board: {
         rests: true,
         drop: async () => {
-          const { client } = await setUp()
+          const { client, board } = await setUp()
           return {
             client,
-            fail: fail(client),
+            fail: fail(client, board),
             change: () => undefined,
             toEnd: () =>
-              client.move("default", {
+              client.move(board, {
                 key: "acme/api#3",
                 toColumn: "todo",
                 target: end === "top" ? TOP_END : BOTTOM_END,
               }),
             drop: () =>
-              client.drop("default", { key: "acme/api#4", toColumn: "todo", afterKey, beforeKey }),
-            shown: () => column(client.views().boards.get("default")),
-            saved: async () => column(await client.fetchBoard("default")),
+              client.drop(board, { key: "acme/api#4", toColumn: "todo", afterKey, beforeKey }),
+            shown: () => column(client.views().boards.get(board)),
+            saved: async () => column(await client.fetchBoard(board)),
             between,
           }
         },
       },
       plan: {
-        rests: true,
+        rests: !learnt.endsWith("the page knows nothing more of"),
         drop: async () => {
-          const { client, list } = await setUp()
+          const { client, list, board } = await setUp()
           const listOf = (plan: ShownPlan | undefined) =>
             list === null ? backlogOf(plan) : sprintItems(plan, list)
           return {
             client,
-            fail: fail(client),
+            fail: fail(client, board),
             change: () => undefined,
             toEnd: () =>
-              client.place("default", {
+              client.place(board, {
                 key: "acme/api#3",
                 toSprint: list,
                 target: end === "top" ? TOP_END : BOTTOM_END,
               }),
             drop: () => {
-              client.place("default", {
+              client.place(board, {
                 key: "acme/api#4",
                 toSprint: list,
                 target: { _tag: "Between", afterKey, beforeKey },
               })
             },
-            shown: () => listOf(client.views().plans.get("default")),
-            saved: async () => listOf(await client.fetchPlan("default")),
+            shown: () => listOf(client.views().plans.get(board)),
+            saved: async () => listOf(await client.fetchPlan(board)),
             between,
           }
         },
@@ -4681,6 +4729,26 @@ describe("a write dropped beside an issue that a write on its way put at an end 
             "closed, in History, which names no rollover",
             "someone's close of its sprint into the planned one, which only History read since shows, naming no rollover, so may have",
           ],
+          ...(["a rename's 404", "a placement's 409"] as const).flatMap((refusal) => {
+            const shows =
+              refusal === "a rename's 404"
+                ? "the server's 404 to the member's rename of it"
+                : "the server's 409 to the member's placement into it"
+            return [
+              [
+                `gone, by ${refusal}, on the default board`,
+                `a deletion of its sprint on the default board, which no one deletes, which only ${shows}, sprint_not_found, shows,`,
+              ],
+              [
+                `gone, by ${refusal}, on another board, which a History read since shows`,
+                `a deletion of its sprint on another board, which only ${shows}, sprint_not_found, shows, as History read since, of MAX_SPRINT_HISTORY closed sprints, shows the board outlived it,`,
+              ],
+              [
+                `gone, by ${refusal}, on another board the page knows nothing more of`,
+                `an end of its sprint on another board, which only ${shows}, sprint_not_found, shows, with nothing since of the board, which may have closed it before its own deletion, so may have`,
+              ],
+            ] as const
+          }),
         ] as const
       ).flatMap(([learnt, says]) =>
         (["top", "bottom"] as const).map((end) => [
@@ -4785,6 +4853,115 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       })
 
       // api#3 goes to the top of the backlog, so above api#1.
+      client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+      const placed = ["api#3", "api#1", "api#2"]
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(placed)
+      expect(column(client.views().boards.get("default"))).toEqual([...placed, "api#4"])
+      // api#4 goes between api#3 and api#1, as the page shows them.
+      if (view === "board") {
+        client.drop("default", {
+          key: "acme/api#4",
+          toColumn: "todo",
+          afterKey: "acme/api#3",
+          beforeKey: "acme/api#1",
+        })
+      } else {
+        client.place("default", {
+          key: "acme/api#4",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
+        })
+      }
+      const shown = ["api#3", "api#4", "api#1", "api#2"]
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(shown)
+      expect(column(client.views().boards.get("default"))).toEqual(shown)
+
+      expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+      expect(backlogOf(await client.fetchPlan("default"))).toEqual(shown)
+      expect(column(await client.fetchBoard("default"))).toEqual(shown)
+    },
+  )
+
+  it.each(
+    (["a rename of it, 404", "a placement into it, 409"] as const).flatMap((refused) =>
+      (["board", "plan"] as const).map((view) => [refused, view] as const),
+    ),
+  )(
+    "shows a New issue at the top of the backlog above an issue that a deletion returned there, once the server refused %s sprint_not_found on the default board, which no one deletes, while the reads since failed, and a drop on the %s beside both, which rests on nothing that failed, is sent and lands where the server puts it",
+    async (refused, view) => {
+      // The active sprint of the default board holds the open api#1, ranked before api#2 in the
+      // backlog; api#3 and api#4 are New in Todo, and api#5 New in Review. The page reads the board
+      // and its plan.
+      let down = false
+      const { client, ok, seed } = await session(
+        [
+          repo(
+            "api",
+            API,
+            [1, 2, 3, 4].map((n) => issue("api", n)).concat([issue("api", 5, REVIEW)]),
+          ),
+        ],
+        () => (down ? Response.json({ message: "unavailable" }, { status: 503 }) : undefined),
+      )
+      const sprint = await addSprint(ok)
+      for (const [number, toSprint] of [
+        [1, sprint.id],
+        [2, null],
+      ] as const) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number,
+          repoId: API,
+          from: [{ sprint: null, listChanges: 0 }],
+          toSprint,
+          place: BOTTOM_END,
+        })
+      }
+      await seed(API, 1, "a1")
+      await seed(API, 2, "a2")
+      await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
+      await client.readBoard("default")
+      expect(sprintItems(await client.readPlan("default"), sprint.id)).toEqual(["api#1"])
+
+      // The member's rename of the sprint, or placement of api#5 into it, goes on its way; someone
+      // deletes the sprint, which returns api#1 to the backlog, first, one list change on; the
+      // server refuses the member's write as gone, and the reads since fail.
+      if (refused === "a rename of it, 404") {
+        client.changeSprint("default", sprint.id, {
+          name: "Renamed",
+          startsOn: sprint.startsOn,
+          endsOn: sprint.endsOn,
+        })
+      } else client.place("default", { key: "acme/api#5", toSprint: sprint.id, target: BOTTOM_END })
+      await ok("/api/sprints/delete", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version + 1,
+      })
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: {
+          status: refused === "a rename of it, 404" ? 404 : 409,
+          code: "sprint_not_found",
+        },
+      })
+      down = true
+      await expect(client.readPlan("default")).rejects.toThrow()
+      await expect(client.readBoard("default")).rejects.toThrow()
+      down = false
+      const cached = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+      expect(cached?.items.find((item) => item.key === "acme/api#1")?.plan?.sprint).toBe(sprint.id)
+      const plan = client.views().plans.get("default")
+      expect(backlogOf(plan)).toEqual(["api#1", "api#2"])
+      expect(plan === undefined ? undefined : planLists(plan).elsewhere).toBe(0)
+      expect(plan?.items.find((item) => item.key === "acme/api#1")?.plan).toMatchObject({
+        sprint: null,
+        listChanges: 2,
+      })
+
+      // api#3 goes to the top of the backlog, so above api#1, as the server puts it.
       client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
       const placed = ["api#3", "api#1", "api#2"]
       expect(backlogOf(client.views().plans.get("default"))).toEqual(placed)

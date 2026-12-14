@@ -478,7 +478,8 @@ describe("every source the session has that a sprint ended, which every reader o
    * `rollover`, which takes api#4, or with "History, read after the plan, lists it no more" or "the
    * server refused a write of it as gone" deletes it, which returns api#4 to the backlog; then the
    * page learns of it by `source`, and no read lists api#4 since. History lists every closed sprint
-   * of the board, none, so of those sources only it tells a deletion.
+   * of the board, none, and the server deletes no sprint of the default board but by its own
+   * deletion, so of those sources only they tell a deletion.
    */
   const ended = async (source: Source) => {
     const setting = await session([1, 2, 3, 4].map((number) => boardIssue("api", number)))
@@ -549,15 +550,15 @@ describe("every source the session has that a sprint ended, which every reader o
 
       expect(shownSprints(client)).toEqual([rollover])
       expect(sprintItems(client, rollover)).toEqual([])
-      // Only History tells a deletion, which returned api#4 to the backlog, where its placement out
-      // of the sprint alone leaves it; any other source tells no list it went to.
-      expect(backlog(client)).toEqual(
-        source === "History, read after the plan, lists it no more" ? ["api#4"] : [],
-      )
+      // Only History and a refusal as gone on the default board tell a deletion, which returned
+      // api#4 to the backlog, where its placement out of the sprint alone leaves it; any other
+      // source tells no list it went to.
+      const tellsDeletion =
+        source === "History, read after the plan, lists it no more" ||
+        source === "the server refused a write of it as gone"
+      expect(backlog(client)).toEqual(tellsDeletion ? ["api#4"] : [])
       expect(client.retry(refused)).toBeNull()
-      expect(counted(client, rollover)).toBe(
-        source === "History, read after the plan, lists it no more" ? 0 : null,
-      )
+      expect(counted(client, rollover)).toBe(tellsDeletion ? 0 : null)
       expect(counted(client, ending)).toBe(0)
 
       expect(await client.step()).toMatchObject({

@@ -505,7 +505,7 @@ const learnSprints = (
   if (orgs === undefined) return
   const kept = knownSprints(queryClient, org)
   const known = kept.get(board) ?? NO_SPRINT_KNOWN
-  const learned = withSprintsSeen(known, { ...seen, at: readClock() })
+  const learned = withSprintsSeen(known, board, { ...seen, at: readClock() })
   if (learned === known) return
   orgs.set(orgKey(org), new Map(kept).set(board, learned))
   const behind = (sprint: KnownSprint | undefined) =>
@@ -518,24 +518,36 @@ const learnSprints = (
 }
 
 /**
- * Learns that the sprint `sprint` of `org`'s board `board` ended: closed, so it started before, or
- * deleted or gone, which says nothing of a start; and how, when the source tells (`by`).
+ * Learns that the sprint `sprint` of `org`'s board `board` ended: closed, so it started before;
+ * ended, closed or deleted, which says nothing of a start; or gone, as the server answered it has
+ * no such sprint, which `withSprintsSeen` takes as deleted once the page knows the board outlived
+ * that answer (`goneEnded`); and how, when the source tells (`by`).
  */
 const learnEnded = (
   queryClient: QueryClient,
   org: string,
   board: string,
   sprint: number,
-  how: "closed" | "gone",
+  how: "closed" | "ended" | "gone",
   by?: SprintEndedBy,
 ) =>
   learnSprints(queryClient, org, board, {
     open: [],
     started: [],
     closed: how === "closed" ? [sprint] : [],
-    ended: how === "gone" ? [sprint] : [],
+    ended: how === "ended" ? [sprint] : [],
+    gone: how === "gone" ? [sprint] : [],
     endedBy: by === undefined ? [] : [{ id: sprint, by }],
   })
+
+/**
+ * Learns that `org`'s board `board` was there after `sentAt`, when a write the server saved on it
+ * was sent (`sendTo`): a move, new issue, placement, settings save, or deletion of the board found
+ * it, and a sprint write found a sprint of it open, or added one to it, which a board has only
+ * while it is there.
+ */
+const learnBoardShown = (queryClient: QueryClient, org: string, board: string, sentAt: number) =>
+  learnSprints(queryClient, org, board, { open: [], started: [], ended: [], shows: sentAt })
 
 /** The issues a board or plan read lists, by identity, as `learnListed` keeps them. */
 const listingOf = (cards: ReadonlyArray<BoardCard>) =>
@@ -567,6 +579,7 @@ const sprintsSeenIn = {
           whole: sprint === null ? [] : [sprint],
           namedActive: sentAt,
           listing: listingOf(cards),
+          shows: sentAt,
         },
       ],
     ]),
@@ -588,6 +601,7 @@ const sprintsSeenIn = {
           listedAll: sentAt,
           namedActive: sentAt,
           listing,
+          shows: sentAt,
         },
       ],
     ])
@@ -606,6 +620,7 @@ const sprintsSeenIn = {
         started: active ? [...known.started, sprint.id] : known.started,
         planned: active ? known.planned : [...(known.planned ?? []), sprint.id],
         namedActive: active ? sentAt : known.namedActive,
+        shows: sentAt,
       })
     }
     return seen
@@ -627,6 +642,7 @@ const sprintsSeenIn = {
           listedAll: sentAt,
           namedActive: sentAt,
           closedWhole: closed.length < MAX_SPRINT_HISTORY,
+          shows: sentAt,
         },
       ],
     ]),
@@ -698,10 +714,12 @@ const learnSeen = (
  * id (`sprintsSeenIn`): each read of the board, of its plan, and of its History, once, as its
  * answer lands; each other board's sprint a plan read names (`Plan.otherSprints`); each sprint
  * write's answer (`sprintWrites`) and each new issue's (`createWrites`); each placement the server
- * refused as `sprint_closed` or `sprint_not_found`, into a sprint of the plan it was made on
- * (`placeWrites`), each sprint write it refused as 404 `sprint_not_found`, and each change or
- * deletion of a sprint it refused as 409 `plan_changed` (`sprintWrites`); and each deletion or close
- * of the member's it saved (`storeSprintEnded`). Only a read is a snapshot of its board, which
+ * refused as `sprint_closed`, into a sprint of the plan it was made on, as ended, and as
+ * `sprint_not_found` so, as gone (`placeWrites`), each sprint write it refused as 404
+ * `sprint_not_found`, as gone, and each change or deletion of a sprint it refused as 409
+ * `plan_changed` (`sprintWrites`); each deletion or close of the member's it saved
+ * (`storeSprintEnded`); and each write it saved, which shows its board was there after it was sent
+ * (`sendTo`, `learnBoardShown`). Only a read is a snapshot of its board, which
  * `sentRead` dates as its answer comes (`ReadTimes`): a store's edit mixes one write's answer into
  * an older read, keeping that read's times (`editCached`), so it tells nothing here, and the
  * write's answer tells what it says itself. A sprint ended once the server said so, and started too
@@ -1287,7 +1305,7 @@ export const storeSprintEnded = (
     org,
     ended.board,
     sprint,
-    ended._tag === "SprintClose" ? "closed" : "gone",
+    ended._tag === "SprintClose" ? "closed" : "ended",
     answer === undefined
       ? undefined
       : ended._tag === "SprintClose"
@@ -1558,15 +1576,19 @@ const boardGone = (error: unknown) =>
 
 /**
  * Sends a write, and lets go of the cached reads of the board it names when the server answers
- * that the board is gone (`boardGone`).
+ * that the board is gone (`boardGone`). A write the server saved shows the board was there after
+ * it was sent (`learnBoardShown`).
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
   write: { readonly org: string; readonly board: string },
   send: () => Promise<A>,
 ) => {
+  const sentAt = readClock()
   try {
-    return await send()
+    const answer = await send()
+    learnBoardShown(queryClient, write.org, write.board, sentAt)
+    return answer
   } catch (error) {
     if (boardGone(error)) dropBoardReads(queryClient, write.org, write.board)
     throw error

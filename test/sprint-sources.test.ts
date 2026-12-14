@@ -92,11 +92,13 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
 /**
  * Each refusal of a write that names a sprint, by the write and the answer's status and code
  * (`errorResponse`), and what it says of that sprint, or why it tells nothing of a board's sprints.
- * A sprint closes only while active, so one that closed started; one that is gone was deleted,
- * started or not. A change or deletion is refused as changed only once the server has the sprint at
- * another version, or closed, which a close moved on from the open record the write was made from
- * (`sprint-update.sql`, `sprint-delete-2.sql`, `sprintRefusal`), and so is a close into the backlog,
- * which no rollover can refuse (`closeSprint` in `sprints.ts`, `sprint-close-refusal.sql`).
+ * A sprint closes only while active, so one that closed started; one that is gone ended, started
+ * or not: deleted, or closed and then deleted with its board, which the page tells apart only by
+ * the board (`goneEnded`, "what the server answers of a sprint it has none of" below). A change or
+ * deletion is refused as changed only once the server has the sprint at another version, or
+ * closed, which a close moved on from the open record the write was made from (`sprint-update.sql`,
+ * `sprint-delete-2.sql`, `sprintRefusal`), and so is a close into the backlog, which no rollover can
+ * refuse (`closeSprint` in `sprints.ts`, `sprint-close-refusal.sql`).
  */
 const REFUSED: Record<string, ReadonlyArray<Fact> | string> = {
   "placement 409 sprint_closed": ["started", "ended"],
@@ -169,11 +171,20 @@ const API = 11
  * api#1. Answers what someone else does: adds a sprint, moves its days a week on, starts it, closes
  * it into the backlog, deletes it, and puts api#1 in a sprint of Other from the backlog after `from`
  * changes of list, or api#2 in a sprint of a board from the backlog. `holdListing` holds the next
- * listing of api's issues, a read's, until it is released.
+ * listing of api's issues, a read's, until it is released, and `whileReading` runs what someone
+ * does while Forgejo answers the next read of a path, before it answers it. `answerOf` is the
+ * status and code of the server's answer to a write.
  */
 const session = async () => {
   let hold: { readonly reached: () => void; readonly gate: Promise<void> } | undefined
+  let during: { readonly path: string; readonly run: () => Promise<unknown> } | undefined
   const intercept: FakeForgejoFixtures["intercept"] = async (method, path) => {
+    const hook = during
+    if (hook !== undefined && method === "GET" && path === hook.path) {
+      during = undefined
+      await hook.run()
+      return undefined
+    }
     const held = hold
     if (held === undefined || method !== "GET" || path !== "/api/v1/repos/acme/api/issues") {
       return undefined
@@ -189,6 +200,9 @@ const session = async () => {
     hold = { reached: reached.resolve, gate: gate.promise }
     return { reached: reached.promise, release: gate.resolve }
   }
+  const whileReading = (path: string, run: () => Promise<unknown>) => {
+    during = { path, run }
+  }
   const forgejo = createFakeForgejo({
     orgs: [
       acme([boardRepo("api", { id: API, issues: [boardIssue("api", 1), boardIssue("api", 2)] })]),
@@ -202,6 +216,11 @@ const session = async () => {
     const response = await postJson(call, cookie, path, body)
     expect(response.status, path).toBe(200)
     return (await response.json()) as A
+  }
+  const answerOf = async (path: string, body: unknown) => {
+    const response = await postJson(call, cookie, path, body)
+    const { code } = (await response.json()) as { code?: string }
+    return { status: response.status, code }
   }
   const answered = async (path: string, body: object) =>
     (await ok<{ sprint: Sprint }>(path, { org: "acme", ...body })).sprint
@@ -268,6 +287,9 @@ const session = async () => {
     placeInOther,
     placeSecond,
     holdListing,
+    whileReading,
+    ok,
+    answerOf,
   }
 }
 
@@ -887,5 +909,340 @@ describe("a store's edit of a cached read", () => {
 
     expect(orgReads(client.queryClient, "acme").knownSprints).toBe(before)
     expect(known(client, "default", s.id)).toMatchObject({ ...OPEN, sprint: s })
+  })
+})
+
+describe("what the server answers of a sprint it has none of", () => {
+  /** api#1, which `elsewhere` held, as the server plans it now. */
+  const planOfFirst = async ({ client }: Setting) =>
+    (await client.fetchPlan("default")).items.find((item) => item.key === "acme/api#1")?.plan
+
+  /** Each write that names a sprint, of `sprint` as the page last read it, on the board Other. */
+  const WRITES = {
+    "a placement into it on its board": (setting: Setting, sprint: Sprint) =>
+      setting.answerOf("/api/plan/place", {
+        org: "acme",
+        board: setting.other,
+        repo: "api",
+        number: 2,
+        repoId: API,
+        from: [stay(null, 0)],
+        toSprint: sprint.id,
+        place: BOTTOM,
+      }),
+    "a placement into it on the default board": (setting: Setting, sprint: Sprint) =>
+      setting.answerOf("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 2,
+        repoId: API,
+        from: [stay(null, 0)],
+        toSprint: sprint.id,
+        place: BOTTOM,
+      }),
+    "a rename": (setting: Setting, sprint: Sprint) =>
+      setting.answerOf("/api/sprints/update", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version,
+        name: "Renamed",
+        startsOn: sprint.startsOn,
+        endsOn: sprint.endsOn,
+      }),
+    "a start": (setting: Setting, sprint: Sprint) =>
+      setting.answerOf("/api/sprints/start", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version,
+      }),
+    "a deletion": (setting: Setting, sprint: Sprint) =>
+      setting.answerOf("/api/sprints/delete", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version,
+      }),
+    "a close": (setting: Setting, sprint: Sprint) =>
+      setting.answerOf("/api/sprints/close", {
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version,
+        rollover: null,
+      }),
+  } as const
+  type Write = keyof typeof WRITES
+
+  /**
+   * Someone ends Other's sprint `elsewhere`, which holds api#1, one list change on: deletes it,
+   * which returns api#1 to the backlog; or starts it, closes it into the planned rollover, deletes
+   * the rollover, and deletes Other, which the server then lets go of, and its closed sprints with
+   * it. Answers `elsewhere` as the page last read it, before the end.
+   */
+  const endElsewhere = async (
+    setting: Setting,
+    how: "deleted" | "closed, then its board deleted",
+  ) => {
+    const { elsewhere, other, sprint, start, ok, remove } = setting
+    if (how === "deleted") {
+      await remove(elsewhere)
+      return elsewhere
+    }
+    const active = await start(elsewhere)
+    const rollover = await sprint(other)
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: rollover.id,
+    })
+    await remove(rollover)
+    await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+    return active
+  }
+
+  it.each([
+    ["a placement into it on its board", { status: 409, code: "sprint_not_found" }],
+    ["a placement into it on the default board", { status: 409, code: "sprint_not_found" }],
+    ["a rename", { status: 404, code: "sprint_not_found" }],
+    ["a start", { status: 404, code: "sprint_not_found" }],
+    ["a deletion", { status: 404, code: "sprint_not_found" }],
+    ["a close", { status: 404, code: "sprint_not_found" }],
+  ] as const)(
+    "refuses %s as gone once someone deleted the sprint, which returned its issues to the backlog one list change on",
+    async (write: Write, refused) => {
+      const setting = await session()
+      const ended = await endElsewhere(setting, "deleted")
+
+      expect(await WRITES[write](setting, ended)).toEqual(refused)
+      expect(await planOfFirst(setting)).toMatchObject({ sprint: null, listChanges: 2 })
+    },
+  )
+
+  it.each([
+    ["a placement into it on its board", { status: 404, code: "board_not_found" }],
+    ["a placement into it on the default board", { status: 409, code: "sprint_not_found" }],
+    ["a rename", { status: 404, code: "sprint_not_found" }],
+    ["a start", { status: 404, code: "sprint_not_found" }],
+    ["a deletion", { status: 404, code: "sprint_not_found" }],
+    ["a close", { status: 404, code: "sprint_not_found" }],
+  ] as const)(
+    "answers %s alike once someone closed the sprint into a rollover, which went too, and deleted its board, which sent its issues to the backlog two list changes on",
+    async (write: Write, refused) => {
+      const setting = await session()
+      const ended = await endElsewhere(setting, "closed, then its board deleted")
+
+      expect(await WRITES[write](setting, ended)).toEqual(refused)
+      expect(await planOfFirst(setting)).toMatchObject({ sprint: null, listChanges: 3 })
+    },
+  )
+
+  it("refuses a placement on the sprint's board as gone, though it opened the board, once someone deleted the board after a close while the placement read Forgejo", async () => {
+    const setting = await session()
+    const { elsewhere, other, start, close, ok, whileReading } = setting
+    await close(await start(elsewhere))
+    whileReading("/api/v1/repos/acme/api/issues/2", () =>
+      ok("/api/boards/delete", { org: "acme", board: other, version: 1 }),
+    )
+
+    expect(await WRITES["a placement into it on its board"](setting, elsewhere)).toEqual({
+      status: 409,
+      code: "sprint_not_found",
+    })
+    expect(
+      await setting.answerOf("/api/boards/delete", { org: "acme", board: other, version: 1 }),
+    ).toMatchObject({ status: 404, code: "board_not_found" })
+  })
+
+  it("never deletes the default board, nor a closed sprint of it, whose writes it refuses as changed or closed, never as gone", async () => {
+    const setting = await session()
+    const { s, start, close } = setting
+    expect(
+      await setting.answerOf("/api/boards/delete", { org: "acme", board: "default", version: 1 }),
+    ).toMatchObject({ status: 400 })
+    const active = await start(s)
+    await close(active)
+
+    for (const write of ["a rename", "a start", "a deletion", "a close"] as const) {
+      expect(await WRITES[write](setting, active)).toEqual({ status: 409, code: "plan_changed" })
+    }
+    expect(
+      await setting.answerOf("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 2,
+        repoId: API,
+        from: [stay(null, 0)],
+        toSprint: active.id,
+        place: BOTTOM,
+      }),
+    ).toEqual({ status: 409, code: "sprint_closed" })
+  })
+
+  it("refuses a deletion of a board while it has a planned or active sprint", async () => {
+    const setting = await session()
+    expect(
+      await setting.answerOf("/api/boards/delete", {
+        org: "acme",
+        board: setting.other,
+        version: 1,
+      }),
+    ).toEqual({ status: 409, code: "board_has_sprints" })
+  })
+})
+
+describe("how a sprint the server answered it has none of ended, as the page knows its board since", () => {
+  /** The writes of the member's the server refuses as gone, of the sprint `id` of `board`. */
+  const REFUSALS = {
+    "a rename, 404": (client: OrgClient, board: string, id: number) => {
+      const shown = client
+        .views()
+        .plans.get(board)
+        ?.sprints.find((sprint) => sprint.id === id)
+      client.changeSprint(board, id, {
+        name: "Renamed",
+        startsOn: shown?.startsOn ?? "",
+        endsOn: shown?.endsOn ?? "",
+      })
+      return 404
+    },
+    "a placement into it, 409": (client: OrgClient, board: string, id: number) => {
+      client.place(board, { key: "acme/api#2", toSprint: id, target: BOTTOM })
+      return 409
+    },
+  } as const
+  type Refusal = keyof typeof REFUSALS
+  const refusals = Object.keys(REFUSALS) as ReadonlyArray<Refusal>
+
+  /**
+   * The page reads the plan of `board`, whose sprint `ended` is planned; the member's write of
+   * `refusal` goes on its way; someone deletes the sprint; and the server refuses the write as
+   * gone.
+   */
+  const refusedGone = async (setting: Setting, refusal: Refusal, board: string, ended: Sprint) => {
+    const { client, remove } = setting
+    await client.readPlan(board)
+    const status = REFUSALS[refusal](client, board, ended.id)
+    await remove(ended)
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status, code: "sprint_not_found" },
+    })
+  }
+
+  it.each(refusals)(
+    "takes a sprint of the default board deleted once the server refused %s sprint_not_found, as no one deletes that board",
+    async (refusal) => {
+      const setting = await session()
+      await refusedGone(setting, refusal, "default", setting.s)
+
+      expect(known(setting.client, "default", setting.s.id)).toMatchObject({
+        ...GONE,
+        gone: expect.any(Number),
+        endedBy: { _tag: "deleted" },
+      })
+    },
+  )
+
+  /** Each source the page has, sent after the refusal came, that shows the board Other there. */
+  const SHOWN = {
+    "a read of its board": (setting: Setting) => setting.client.readBoard(setting.other),
+    "a read of its plan": (setting: Setting) => setting.client.readPlan(setting.other),
+    "a read of its History": (setting: Setting) => setting.client.readHistory(setting.other),
+    "another board's plan, which names an open sprint of it": async (setting: Setting) => {
+      const named = await setting.client.readPlan("default")
+      expect(named.otherSprints.map((each) => each.board)).toEqual([setting.other])
+    },
+    "the member's placement on it the server saved": async (setting: Setting) => {
+      setting.client.place(setting.other, {
+        key: "acme/api#2",
+        toSprint: null,
+        target: BOTTOM,
+      })
+      expect(await setting.client.step()).toMatchObject(fulfilled)
+    },
+  } as const
+
+  it.each(
+    refusals.flatMap((refusal) =>
+      (Object.keys(SHOWN) as ReadonlyArray<keyof typeof SHOWN>).map(
+        (shown) => [refusal, shown] as const,
+      ),
+    ),
+  )(
+    "takes a sprint of another board deleted once the server refused %s sprint_not_found, only when %s, sent since the refusal came, shows the board outlived it",
+    async (refusal, shown) => {
+      const setting = await session()
+      const { client, other, sprint, placeSecond } = setting
+      // Other's second sprint holds api#2, so the default board's plan names it open.
+      const held = await sprint(other)
+      await placeSecond(other, held.id)
+      await refusedGone(setting, refusal, other, setting.elsewhere)
+      expect(known(client, other, setting.elsewhere.id)).toMatchObject({ ...GONE, endedBy: null })
+
+      await SHOWN[shown](setting)
+
+      expect(known(client, other, setting.elsewhere.id)).toMatchObject({
+        ...GONE,
+        endedBy: { _tag: "deleted" },
+      })
+    },
+  )
+
+  it.each(refusals)(
+    "keeps the end of a sprint of another board unknown once the server refused %s sprint_not_found, when a read of the board sent before the refusal came lands after it",
+    async (refusal) => {
+      const setting = await session()
+      const { client, other, holdListing } = setting
+      const held = holdListing()
+      const earlier = client.readBoard(other)
+      await held.reached
+      await refusedGone(setting, refusal, other, setting.elsewhere)
+      held.release()
+      await earlier
+
+      expect(known(client, other, setting.elsewhere.id)).toMatchObject({ ...GONE, endedBy: null })
+    },
+  )
+
+  it("keeps the end of a sprint of another board unknown, and names no count of list changes the page cannot know, once the board's deletion after a close let it go, and every issue it held went to the backlog", async () => {
+    // Other's sprint `elsewhere`, active, holds api#1, one list change on. The page reads the
+    // default board's plan, which names it, and Other's plan; the member's rename of it goes on
+    // its way. Someone closes it into Other's planned rollover, which takes api#1, deletes the
+    // rollover, which returns api#1 to the backlog, and deletes Other, and its closed sprints with
+    // it. The server refuses the rename as gone.
+    const setting = await session()
+    const { client, elsewhere, other, sprint, start, ok, remove } = setting
+    const active = await start(elsewhere)
+    const rollover = await sprint(other)
+    await client.readPlan("default")
+    await client.readPlan(other)
+    REFUSALS["a rename, 404"](client, other, active.id)
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: rollover.id,
+    })
+    await remove(rollover)
+    await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { status: 404, code: "sprint_not_found" },
+    })
+    await expect(client.readHistory(other)).rejects.toMatchObject({ code: "board_not_found" })
+
+    // The page cannot tell this from a deletion of the sprint, which would have returned api#1 to
+    // the backlog one list change on, as the server's is three.
+    expect(known(client, other, active.id)).toMatchObject({ ...CLOSED, endedBy: null })
+    const shown = client
+      .views()
+      .plans.get("default")
+      ?.items.find((item) => item.key === "acme/api#1")?.plan
+    expect(shown).toMatchObject({ sprint: active.id, listChanges: 1 })
+    const read = (await client.fetchPlan("default")).items.find(
+      (item) => item.key === "acme/api#1",
+    )?.plan
+    expect(read).toMatchObject({ sprint: null, listChanges: 3 })
   })
 })

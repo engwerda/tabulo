@@ -543,15 +543,21 @@ the board.
     only the closed sprint's window shows. An issue
     the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is where
     that end sent it until a read lists it: in the backlog once the page knows the sprint was
-    deleted, by the member's saved deletion, or by History, which lists every closed sprint of the
+    deleted, by the member's saved deletion; by History, which lists every closed sprint of the
     board while it lists fewer than 12, and never a deleted one, so a sprint that ended before it
-    was sent and that it does not list was deleted; in the rollover of the member's saved close, or
-    the backlog for a close without one, since its answer names every issue it finished, so it
-    rolled over each the answer leaves out. There every board and plan shows it, at its rank, one
-    list change on for each such end, so on again through a rollover deleted since, and every end
-    of a list, neighbour, count, and placement takes it there. Otherwise it is in the backlog or in
-    any open sprint of that board, since the page can tell neither a deletion from a close, nor a
-    close's rollover, nor how many list changes a rollover that ended since added. A placement on
+    was sent and that it does not list was deleted; or by the server's refusal of a write as gone,
+    once the page knows the board outlived that answer: the default board, which is never deleted,
+    or another that a read, or a write the server saved, sent after that answer came found, since
+    the server deletes a closed sprint only with its board; in the rollover of the member's saved
+    close, or the backlog for a close without one, since its answer names every issue it finished,
+    so it rolled over each the answer leaves out. There every board and plan shows it, at its rank,
+    one list change on for each such end, so on again through a rollover deleted since, and every
+    end of a list, neighbour, count, and placement takes it there. Otherwise it is in the backlog
+    when the server refused a write as gone, since a close rolls over only into a planned sprint of
+    its board, and the server deletes a board only once it has no open sprint, but at a count of list
+    changes the page cannot tell; else in the backlog or in any open sprint of that board, since the
+    page can tell neither a deletion from a close, nor a close's rollover, nor how many list changes
+    a rollover that ended since added. A placement on
     its way that names none of those lists, as one from that sprint alone, shows nowhere, since the
     server refuses it.
     Ranks are shared by every list, so a placement or an estimate of an issue
@@ -1529,8 +1535,8 @@ every board and plan a page shows, a write on its way was made on, or the client
 that has an issue in the sprint, shown or not, so a placement made after it goes from where the
 issue is, also on a plan the member opens next, which shows its kept read until its own read lands.
 One the server refused below 500 changed nothing, and so did a deletion Tabulo refused with 404
-`sprint_not_found` because someone else deleted the sprint first, whose deletion then returned the
-issues. Any other failure, offline, through a gateway's error, or with an error of 500 and above,
+`sprint_not_found` because the sprint was gone: someone else deleted it first, or closed it and
+deleted its board, which sent the issues to the backlog. Any other failure, offline, through a gateway's error, or with an error of 500 and above,
 Tabulo's own among them, since a gateway may answer the same after the server saved the write, may
 have moved the issue one list change on or left it: a placement from each list its request named, a
 deletion from that sprint to the backlog, and a close from that sprint to the sprint it rolled over
