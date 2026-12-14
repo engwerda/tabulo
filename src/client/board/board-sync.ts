@@ -420,30 +420,37 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 const nameOwners = new WeakMap<QueryClient, ReadonlyMap<string, NameOwners>>()
 
 /**
- * Keeps each of `named`, said `at`, newer than the claim kept of its name or of its repository
- * (`withNameClaims`).
+ * Keeps each of `said`'s names, by organization (`orgKey`), said `at`, newer than the claim kept of
+ * its name or of its repository in that organization (`withNameClaims`), which takes only what
+ * each organization's names say unambiguously.
  */
 const learnNames = (
   queryClient: QueryClient,
-  org: string,
-  named: Iterable<RepoName>,
+  said: ReadonlyMap<string, ReadonlyArray<RepoName>>,
   at: number,
 ) => {
   const orgs = nameOwners.get(queryClient)
   if (orgs === undefined) return
-  const name = orgKey(org)
-  const kept = orgs.get(name) ?? NO_NAME_CLAIMS
-  const learnt = withNameClaims(kept, named, at)
-  if (learnt !== kept) nameOwners.set(queryClient, new Map(orgs).set(name, learnt))
+  let learnt: Map<string, NameOwners> | undefined
+  for (const [org, named] of said) {
+    const kept = orgs.get(org) ?? NO_NAME_CLAIMS
+    const owners = withNameClaims(kept, named, at)
+    if (owners === kept) continue
+    learnt ??= new Map(orgs)
+    learnt.set(org, owners)
+  }
+  if (learnt !== undefined) nameOwners.set(queryClient, learnt)
 }
 
 /**
- * Keeps the name of the repository of each issue `answer`, a write's answer, names (`answered`,
- * each by its `owner/name#number` and its repository's id), said when the answer came
- * (`answeredAt`), whatever was read since (`keepNameOwners`). A repository it names under another
- * organization (`cardOfOrg`), as after a transfer, has no name of `org` since, which takes every
- * name from it and gives that organization's name to none of `org`'s (`RepoName`). An answer no
- * request dated, as one a test stores itself, came as it is stored.
+ * Keeps the name of the repository of each issue `answer`, a write's answer to a request of `org`,
+ * names (`answered`, each by its `owner/name#number` and its repository's id), said when the answer
+ * came (`answeredAt`), whatever was read since (`keepNameOwners`), in the organization its key
+ * names: the server read it there. A repository it names under another organization, as after a
+ * transfer, has that name there, which it takes from any repository an older read listed under
+ * it, and no name of `org` since, which takes every name of `org` from it and gives none to another
+ * repository (`RepoName`). An answer no request dated, as one a test stores itself, came as it is
+ * stored.
  */
 const learnAnsweredNames = (
   queryClient: QueryClient,
@@ -451,11 +458,15 @@ const learnAnsweredNames = (
   answer: object,
   answered: Iterable<{ readonly key: string; readonly repoId: number }>,
 ) => {
-  const named = [...answered].map(({ key, repoId }) => ({
-    repo: cardOfOrg(org, { key }) ? key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")) : null,
-    repoId,
-  }))
-  if (named.length > 0) learnNames(queryClient, org, named, answeredAt(answer) ?? readClock())
+  const said = new Map<string, Array<RepoName>>()
+  const say = (owner: string, named: RepoName) =>
+    said.set(owner, [...(said.get(owner) ?? []), named])
+  for (const { key, repoId } of answered) {
+    const owner = orgKey(key.slice(0, key.indexOf("/")))
+    say(owner, { repo: key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")), repoId })
+    if (owner !== orgKey(org)) say(orgKey(org), { repo: null, repoId })
+  }
+  if (said.size > 0) learnNames(queryClient, said, answeredAt(answer) ?? readClock())
 }
 
 /**
@@ -488,9 +499,11 @@ export const sessionNameOwners = (queryClient: QueryClient) =>
  * read the answer goes on: the server read the name while it answered, so a board read sent before
  * the answer came, which the write stops if it is still on its way (`syncBoardsWithWrites`), says
  * nothing newer, and only one sent after it does, as the reads a write makes once its answer came
- * and before it is stored (`readBoardsAgain`). An answer that names an issue under another
- * organization, as after a transfer, claims its repository has no name of this one, and gives no
- * name to any repository (`learnAnsweredNames`); a board or plan read never names one so, as the
+ * and before it is stored (`readBoardsAgain`). Each name an answer says is a claim of the
+ * organization its key names (`learnAnsweredNames`): one that names an issue under another
+ * organization, as after a transfer, claims the repository has that name there, whichever
+ * repository an older read of that organization listed under it, and no name of this one, which
+ * gives no name of this one to any repository; a board or plan read never names one so, as the
  * server takes a transferred repository's old name as unreadable. A claim keeps its name and its
  * repository until a newer one: neither a read that replaces the one that claimed it, nor one that
  * no longer reads the name, nor a board that is gone, gives the name back to a repository an older
@@ -513,7 +526,8 @@ export const keepNameOwners = (queryClient: QueryClient) => {
       return
     }
     const read = state.data as Board | Plan
-    learnNames(queryClient, org, read.readRepos, readTimesOf(read)?.sentAt ?? state.dataUpdatedAt)
+    const at = readTimesOf(read)?.sentAt ?? state.dataUpdatedAt
+    learnNames(queryClient, new Map([[orgKey(org), read.readRepos]]), at)
   })
 }
 

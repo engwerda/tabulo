@@ -332,10 +332,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,
   and `NameOwners` in `projection.ts`). A listing shows under its name only while both agree
   (`hasName`), so a repository's newer name takes the older one from it, also once no read the
-  cache holds lists it under the newer. An answer that names an issue under another organization,
-  as after a transfer, claims its repository has no name of this one (`RepoName` of `repo` null,
-  `learnAnsweredNames`), which takes every name from it until a newer read or answer names it here
-  again, and gives the name to no repository; a board or plan read never names a repository so,
+  cache holds lists it under the newer. An answer's name is a claim of the organization its key
+  names (`learnAnsweredNames`, each organization's claims by `orgKey`, `unambiguousClaims` per
+  organization): one that names an issue under another organization, as after a transfer, claims
+  its repository has that name there, which takes it from any repository an older read of that
+  organization listed under it, and no name of this one (`RepoName` of `repo` null), which takes
+  every name of this one from it until a newer read or answer names it here again, and gives this
+  one's name to no repository; a board or plan read never names a repository so,
   since the server takes a transferred repository's old name as unreadable (`readBoardRepos`).
   Each board and plan read claims its `readRepos`, dated by when it was sent (`readTimesOf`); each
   write answer claims the name of each issue it names, by its key and `repoId` (`storeBoardCard`,

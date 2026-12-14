@@ -1,21 +1,27 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { sentWrite } from "../src/client/api.ts"
-import { sessionNameOwners, storeBoardCard } from "../src/client/board/board-sync.ts"
+import { sentRead, sentWrite } from "../src/client/api.ts"
+import { orgViews, sessionNameOwners, storeBoardCard } from "../src/client/board/board-sync.ts"
 import { boardQueryKey } from "../src/client/board/board-view.ts"
-import { type ForgejoPage, forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
-import { cardItems, issueItem, paletteTaken } from "../src/client/palette/issues.ts"
+import { ownerIds } from "../src/client/board/projection.ts"
+import {
+  type ForgejoPage,
+  forgejoPage,
+  forgejoUrl,
+  nameTaken,
+} from "../src/client/issue/preview.ts"
+import { cardItems, cardRepo, issueItem, paletteTaken } from "../src/client/palette/issues.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
 import {
-  type Board,
+  Board,
   CardUpdateResult,
   Dashboard,
   type DashboardItem,
-  type OrgRepo,
+  OrgRepo,
   type SavedBoardResult,
 } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
-import { createFakeForgejo } from "./fake-forgejo.ts"
+import { createFakeForgejo, type FakeRepo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { postJson, signIn, tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
@@ -37,11 +43,14 @@ const OPENS_NOTHING = () => {
 const API = 11
 const SERVICE = 12
 
+/** The Forgejo id of globex/api, which gives its name up before acme/api arrives under it. */
+const GLOBEX_API = 21
+
 /**
  * A member of acme, assigned api#2, whose board Every reads api, with api#1 and api#2, and service,
- * with a #2 of its own, and an organization globex that api may go to.
+ * with a #2 of its own, and of an organization globex, with `globexRepos`, that api may go to.
  */
-const setUp = async () => {
+const setUp = async (globexRepos: Array<FakeRepo> = []) => {
   const api = { id: API, name: "api", owner: "acme", full_name: "acme/api" }
   const forgejo = createFakeForgejo({
     orgs: [
@@ -49,7 +58,7 @@ const setUp = async () => {
         boardRepo("api", { id: API, issues: [boardIssue("api", 1), boardIssue("api", 2)] }),
         boardRepo("service", { id: SERVICE, issues: [boardIssue("service", 2, { id: 2002 })] }),
       ]),
-      { ...acme([]), name: "globex", full_name: "Globex" },
+      { ...acme(globexRepos), name: "globex", full_name: "Globex" },
     ],
     issues: { assigned: [boardIssue("api", 2, { repository: api })] },
   })
@@ -84,7 +93,48 @@ const setUp = async () => {
       expect(response.status).toBe(200)
       return Schema.decodeUnknownSync(CardUpdateResult)(await response.json())
     })
-  return { forgejo, client, every, work, assignOne }
+  /** A board of globex that reads `repos`. */
+  const globexBoard = async (repos: ReadonlyArray<string>) => {
+    const response = await postJson(call, cookie, "/api/boards", {
+      org: "globex",
+      name: "Ops",
+      repos,
+    })
+    expect(response.status).toBe(200)
+    return ((await response.json()) as SavedBoardResult).board.id
+  }
+  /** globex's board `board` as the page reads it, dated by when the read was sent (`sentRead`). */
+  const fetchGlobexBoard = (board: string) =>
+    sentRead(async () => {
+      const query = new URLSearchParams({ org: "globex", board })
+      const response = await call(`/api/board?${query}`, { headers: { cookie } })
+      expect(response.status).toBe(200)
+      return Schema.decodeUnknownSync(Board)(await response.json())
+    })
+  /** Lands `read` of globex's board `board` in the session acme's client keeps. */
+  const landGlobexBoard = (board: string, read: Board) =>
+    client.queryClient.setQueryData(boardQueryKey("globex", board), read)
+  /** Reads globex's board `board` into that session, as the page does in globex. */
+  const readGlobexBoard = async (board: string) =>
+    landGlobexBoard(board, await fetchGlobexBoard(board))
+  /** globex's repository listing, which the palette offers repositories by. */
+  const readGlobexRepos = async () => {
+    const response = await call("/api/orgs/globex/repos", { headers: { cookie } })
+    expect(response.status).toBe(200)
+    return Schema.decodeUnknownSync(Schema.Array(OrgRepo))(await response.json())
+  }
+  return {
+    forgejo,
+    client,
+    every,
+    work,
+    assignOne,
+    globexBoard,
+    fetchGlobexBoard,
+    landGlobexBoard,
+    readGlobexBoard,
+    readGlobexRepos,
+  }
 }
 
 /** What the palette lists, which tells it when another repository took a name (`takenAmong`). */
@@ -98,14 +148,15 @@ type Listed = {
  * on screen's cards among them, and by the session's claims of which repository has each name.
  */
 const paletteLinks =
-  (client: OrgClient, listed: Listed, board?: string) =>
+  (client: OrgClient, listed: Listed, board?: string, org = "acme") =>
   (page: ForgejoPage): string | null => {
-    const cards = board === undefined ? [] : (client.views().boards.get(board)?.cards ?? [])
+    const shown =
+      board === undefined ? undefined : orgViews(client.queryClient, org).boards.get(board)
     const taken = paletteTaken(
       [
         ...(listed.repos ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
-        ...cards.flatMap((card) =>
-          card.repoId === null ? [] : [{ repo: `acme/${card.repo}`, repoId: card.repoId }],
+        ...(shown?.cards ?? []).flatMap((card) =>
+          card.repoId === null ? [] : [{ repo: cardRepo(card), repoId: card.repoId }],
         ),
         ...(listed.work ?? []),
       ],
@@ -114,14 +165,17 @@ const paletteLinks =
     return forgejoUrl(client.queryClient, page, taken)
   }
 
-/** The palette's cards of `board`, as the board shows it: each by id, and whether it opens Forgejo. */
-const paletteCards = (client: OrgClient, board: string, listed: Listed) => {
-  const shown = client.views().boards.get(board)
+/**
+ * The palette's cards of `org`'s board `board`, as the board shows it: each by id, and whether it
+ * opens Forgejo.
+ */
+const paletteCards = (client: OrgClient, board: string, listed: Listed, org = "acme") => {
+  const shown = orgViews(client.queryClient, org).boards.get(board)
   if (shown === undefined) return []
   return cardItems(
     shown,
-    () => `/board/acme/${board}`,
-    paletteLinks(client, listed, board),
+    () => `/board/${org}/${board}`,
+    paletteLinks(client, listed, board, org),
     OPENS_NOTHING,
   ).map((item) => [item.id, item.alternate !== undefined])
 }
@@ -195,5 +249,87 @@ describe("the palette, once an edit's answer names a repository under another or
     expect(taken("acme/api", API)).toBe(true)
     expect(taken("ACME/API", SERVICE)).toBe(false)
     expect(taken("globex/api", API)).toBe(false)
+  })
+})
+
+describe("the organization an edit's answer names a repository under", () => {
+  it("takes the name for that repository, whatever an older read of it listed under the name", async () => {
+    const globexApi = { id: GLOBEX_API, name: "api", owner: "globex", full_name: "globex/api" }
+    const {
+      forgejo,
+      client,
+      assignOne,
+      globexBoard,
+      fetchGlobexBoard,
+      landGlobexBoard,
+      readGlobexBoard,
+      readGlobexRepos,
+    } = await setUp([
+      boardRepo("api", {
+        id: GLOBEX_API,
+        issues: [
+          boardIssue("api", 1, {
+            id: 5001,
+            repository: globexApi,
+            html_url: `${FORGEJO}/globex/api/issues/1`,
+          }),
+        ],
+      }),
+    ])
+    const ops = await globexBoard(["api"])
+    await readGlobexBoard(ops)
+    // globex's listing, read while its api had the name, and a read of Ops sent then, which lands
+    // only once the answer came.
+    const stale: Listed = { repos: await readGlobexRepos() }
+    const late = await fetchGlobexBoard(ops)
+    expect(paletteCards(client, ops, stale, "globex")).toEqual([[`card:${GLOBEX_API}#1`, true]])
+    // globex's api takes another name, and acme's api goes to globex under the name api.
+    forgejo.renameRepo("globex", "api", "legacy")
+    forgejo.transferRepo("acme", "api", "globex")
+    const answer = await assignOne()
+    expect(answer.card).toMatchObject({ key: "globex/api#1", repoId: API })
+
+    storeBoardCard(client.queryClient, "acme", answer)
+
+    // Ops's read still lists legacy's #1 under api, whose #1 is acme's api's now: Ops shows it no
+    // longer, and the palette neither lists it nor opens Forgejo by the name.
+    const read = client.queryClient.getQueryData<Board>(boardQueryKey("globex", ops))
+    expect(read?.cards.map((card) => [card.key, card.repoId])).toEqual([
+      ["globex/api#1", GLOBEX_API],
+    ])
+    const views = orgViews(client.queryClient, "globex")
+    expect(views.boards.get(ops)?.cards).toEqual([])
+    expect(paletteCards(client, ops, stale, "globex")).toEqual([])
+    const legacyIssue = forgejoPage("globex/api", {
+      repoId: GLOBEX_API,
+      number: 1,
+      url: `${FORGEJO}/globex/api/issues/1`,
+    })
+    for (const listed of [stale, {}]) {
+      expect(paletteLinks(client, listed)(legacyIssue)).toBeNull()
+      const taken = paletteTaken(
+        (listed.repos ?? []).map((repo) => ({ repo: repo.fullName, repoId: repo.repoId })),
+        sessionNameOwners(client.queryClient),
+      )
+      expect(taken("globex/api", GLOBEX_API)).toBe(true)
+    }
+    // By the claims alone, the name is api's, which came from acme.
+    expect(paletteTaken([], sessionNameOwners(client.queryClient))("globex/api", API)).toBe(false)
+    // The board takes the name as globex's claims have it (`ownerIds`), as a held Ops would.
+    expect(ownerIds("globex", views.owners, "globex/api")).toEqual([API])
+    const boardTaken = nameTaken((repo) => ownerIds("globex", views.owners, repo))
+    expect(forgejoUrl(client.queryClient, legacyIssue, boardTaken)).toBeNull()
+    // The read sent before the answer came, however late it lands, gives the name back to none.
+    landGlobexBoard(ops, late)
+    expect(orgViews(client.queryClient, "globex").boards.get(ops)?.cards).toEqual([])
+    expect(paletteCards(client, ops, stale, "globex")).toEqual([])
+
+    // A read of Ops sent since lists acme's api's issues under the name, which then open Forgejo.
+    await readGlobexBoard(ops)
+
+    expect(paletteCards(client, ops, {}, "globex").sort()).toEqual([
+      [`card:${API}#1`, true],
+      [`card:${API}#2`, true],
+    ])
   })
 })

@@ -337,7 +337,10 @@ the board.
     under the newer, as once another repository took that one too. An answer that names an issue
     under another organization, as after a transfer, says its repository has no name in this one:
     none of its issues shows under a name it had here until a read or answer newer than that one
-    names it here again, and it says nothing of which repository has the name it left.
+    names it here again, and it says nothing of which repository has the name it left. It also
+    says the repository has that name in the other organization, as of when the answer came: no
+    issue that an older read of that organization lists under the name shows there, nor opens in
+    Forgejo by it, until a newer read or answer gives the name back.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
