@@ -464,7 +464,10 @@ the board.
     while it waits. A move from a column the board hides since it was made goes, and shows where it
     will land, and so does a move beside an issue of a repository the board no longer reads, and a
     move of a card whose repository the board's newest read failed to list, on every other board
-    that shows the card, and so does a placement of such an issue. A move or placement of an issue
+    that shows the card, and so does a placement of such an issue. When no read shows the issue,
+    the move or placement shows nowhere, but a drop beside the issue shows where the server puts
+    it, and one beside an issue the page shows in another list, or into a full sprint, shows
+    nowhere, with every write that rests on it. A move or placement of an issue
     of a repository its board no longer reads shows nowhere, also once no read lists the issue, and
     so does a placement from another list into a sprint the page counts full, by its counts as the
     writes before it leave them, and a move, placement, or estimate of an issue, or a new issue,

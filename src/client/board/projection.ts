@@ -1029,6 +1029,12 @@ type Projecting = {
   /** Each issue the reads and the writes' kept neighbours have, by key, as the newest read has it. */
   readonly identities: ReadonlyMap<string, BoardCard>
   /**
+   * Each issue no read shows that a move or placement so far put somewhere, by identity
+   * (`identityOf`): the issue as the drops beside it kept it, or as the member placed it, and its
+   * plan as the server will have it, by which the counts take it (`planOf`).
+   */
+  readonly unseen: Map<string, { readonly issue: BoardCard; readonly plan: CardPlan }>
+  /**
    * How the member's write `earlier` ends for `issue` as the projection has it so far: as it did
    * once it ended, and for one still on its way, saved as it shows, or unknown when it does not
    * show: a read may have it saved already, or the server refuses it.
@@ -1161,6 +1167,24 @@ const placeCard = (
   const rank = ranks ? write : before?.rank
   plans.set(card.key, card.plan)
   cards.set(card.key, card)
+  moveCopies(kept, card)
+  placedBy.set(card.key, {
+    ...before,
+    column: write,
+    ...(rank === undefined ? {} : { rank }),
+  })
+  for (const [id, board] of boards) boards.set(id, withCard(board, card))
+  for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
+}
+
+/**
+ * Every write's copies of `card`'s issue (`Projecting.kept`), in `card`'s column, state, and rank,
+ * each in its own list, but not another repository's issue a copy has under its key.
+ */
+const moveCopies = (
+  kept: Projecting["kept"],
+  card: Pick<ShownCard, "column" | "state" | "closedAt" | "plan"> & IssueIdentity,
+) => {
   for (const each of kept.values()) {
     for (const [at, copy] of each) {
       if (!sameIssue(copy, card)) continue
@@ -1173,13 +1197,15 @@ const placeCard = (
       })
     }
   }
-  placedBy.set(card.key, {
-    ...before,
-    column: write,
-    ...(rank === undefined ? {} : { rank }),
-  })
-  for (const [id, board] of boards) boards.set(id, withCard(board, card))
-  for (const [id, plan] of lists) lists.set(id, withBoardCard(plan, card))
+}
+
+/**
+ * The issue `key` names as the drops beside it kept it (`Projecting.identities`), when it is
+ * `issue`, for a write of an issue no read shows.
+ */
+const keptIssue = ({ identities }: Projecting, key: string, issue: IssueIdentity) => {
+  const copy = identities.get(key)
+  return copy !== undefined && sameIssue(copy, issue) ? copy : undefined
 }
 
 /**
@@ -1203,30 +1229,46 @@ const showsColumn = (board: ShownBoard, column: string) =>
  * from another column than the card is in so far shows nowhere: the server refuses it, as when
  * someone moved or closed the card since. `made` is the move as the member made it, which put the
  * card there. Answers whether the server refuses it (`Refused`), so that no write that rests on it
- * shows either; one on a board no read shows says nothing, and so does one of a card no read shows,
- * once the board's settings name its repository and show the column it goes to, since the page
- * cannot tell.
+ * shows either; one on a board no read shows says nothing. A card no read shows, as when its
+ * repository's listing failed, shows nowhere, and the column it is in is unknown, but the server
+ * still checks the neighbours and the column the page shows, so the move is checked by them, and
+ * puts the issue where it goes in the drops' copies of it (`keptIssue`) and the counts
+ * (`Projecting.unseen`), so a drop beside it rests on it.
  */
 const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): Refused => {
   const { plans, boards, cards } = projecting
   const madeOn = boards.get(write.board)
-  const card = cards.get(write.cardMove.key)
+  const { key, toColumn, target } = write.cardMove
+  const card = cards.get(key)
   if (madeOn === undefined) return false
   if (!namesRepo(madeOn.board, write.repo)) return true
-  if (!showsColumn(madeOn, write.cardMove.toColumn)) return true
+  if (!showsColumn(madeOn, toColumn)) return true
   // The server moves no issue of an archived repository (403), also one no read shows.
   const readOnlyReason = card?.readOnlyReason ?? null
   if (projecting.archived({ repoId: write.repoId, readOnlyReason })) return true
-  if (card === undefined) return false
   // An issue of another repository that took the name since: the server refuses the move.
-  if (isAnswered(card) && card.repoId !== write.repoId) return true
-  if (sentFrom(write) !== card.column) return true
-  const { target } = write.cardMove
-  const place = moveNeighbours(madeOn.cards, write.cardMove, (key) =>
-    neighbourOf(projecting, made, target, key),
+  if (card !== undefined && isAnswered(card) && card.repoId !== write.repoId) return true
+  if (card !== undefined && sentFrom(write) !== card.column) return true
+  const place = moveNeighbours(madeOn.cards, write.cardMove, (neighbour) =>
+    neighbourOf(projecting, made, target, neighbour),
   )
-  const rank = place === undefined ? undefined : projectedRank(projecting, card, place)
+  const moving = card ?? { key, repoId: write.repoId, number: write.number }
+  const rank = place === undefined ? undefined : projectedRank(projecting, moving, place)
   if (place === undefined || rank === undefined) return true
+  if (card === undefined) {
+    const copy = keptIssue(projecting, key, write)
+    if (copy === undefined) return false
+    const moved = movedCard(
+      { ...copy, plan: plans.get(key) ?? copy.plan },
+      toColumn,
+      rank,
+      write.madeAt,
+    )
+    plans.set(key, moved.plan)
+    projecting.unseen.set(identityOf(copy), { issue: copy, plan: moved.plan })
+    moveCopies(projecting.kept, moved)
+    return false
+  }
   const fields = { ...card, plan: plans.get(card.key) ?? null }
   const moved = movedCard(fields, write.cardMove.toColumn, rank, write.madeAt)
   placeCard(projecting, moved, made, givesRank(plans, card.key, place))
@@ -1334,8 +1376,11 @@ const placePlan = (
  * settings no longer name, and one from another list into a sprint the page counts full by its
  * counts so far (`knownFull`, `Projecting.counted`). A plan whose read of
  * the issue's repository failed lists none of its issues, so the issue as the other reads show it
- * stands in there. Answers whether the server refuses it (`Refused`); one on a plan no read shows,
- * or of an issue no read shows as the member placed it, says nothing.
+ * stands in there. Answers whether the server refuses it (`Refused`); one on a plan no read shows
+ * says nothing. An issue no read shows shows nowhere, and the list it is in and whether it is
+ * closed are unknown, but the server still checks the target, the neighbours, and the room the
+ * page shows, so the placement is checked by them, as for a move (`projectMove`): into a full
+ * sprint none of the lists it names is.
  */
 const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: PlaceWrite): Refused => {
   const { plans, cards, lists } = projecting
@@ -1357,7 +1402,10 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   // The server places no issue of an archived repository (403), also one no read shows.
   const readOnlyReason = item?.readOnlyReason ?? null
   if (projecting.archived({ repoId: write.shown.repoId, readOnlyReason })) return true
-  if (item === undefined) return false
+  // An issue no read shows, as the drops beside it kept it, else as the member placed it.
+  if (item === undefined && shown !== undefined) return false
+  const unseen = keptIssue(projecting, key, write.shown) ?? write.shown
+  const issue = item ?? unseen
   // The server finds the neighbours and ends of the lists as it saved the writes so far, so a new
   // issue it puts in the backlog is there, though it shows in its sprint (`asSaved`).
   const saved = projecting.counted(write.board, madeOn, true)
@@ -1368,44 +1416,52 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
       const card = neighbourOf(projecting, made, target, neighbour)
       return card === undefined ? undefined : projecting.asSaved(card)
     },
-    item,
+    issue,
   )
   // The server places no closed issue (409 issue_closed).
-  if (place === undefined || item.state === "closed") return true
-  const from = planList(item.plan)
+  if (place === undefined || item?.state === "closed") return true
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
-  if (!named.some((list) => sameList(list, from))) return true
+  // The lists the issue may be in: the one it is in so far, which the request must name, or of an
+  // issue no read shows, any it names.
+  const from = item === undefined ? named : [planList(item.plan)]
+  if (!named.some((list) => from.some((each) => sameList(list, each)))) return true
   // A sprint the page knows is full so far takes no issue from another list (400 sprint_full), by
   // its counts as the server counts them so far.
   const counted = planLists(saved)
-  if (toSprint !== null && from.sprint !== toSprint && knownFull(counted, toSprint)) return true
+  const into = toSprint !== null && from.every((list) => list.sprint !== toSprint)
+  if (into && knownFull(counted, toSprint)) return true
   const after = neighbourRanked(projecting, made, write.placement.target, place.afterKey)
   const before = neighbourRanked(projecting, made, write.placement.target, place.beforeKey)
   if (after === undefined || before === undefined) return true
   const beside = { after, before, at: null }
-  const rank = projectedRank(projecting, item, beside)
+  const rank = projectedRank(projecting, issue, beside)
   if (rank === undefined) return true
-  const to = listMoved(from, write.placement.toSprint)
+  const to = listMoved(planList(issue.plan), write.placement.toSprint)
   const plan = {
     rank,
     ...to,
-    points: item.plan?.points ?? null,
-    epic: item.plan?.epic ?? null,
-    revision: (item.plan?.revision ?? 0) + 1,
+    points: issue.plan?.points ?? null,
+    epic: issue.plan?.epic ?? null,
+    revision: (issue.plan?.revision ?? 0) + 1,
   }
-  projecting.showing.set(made, { _tag: "saved", list: to })
-  placePlan(
-    projecting,
-    cards.get(item.key) ?? item,
-    plan,
-    givesRank(plans, item.key, beside) ? { rank: made } : {},
-  )
+  if (item === undefined) {
+    plans.set(key, plan)
+    projecting.unseen.set(identityOf(unseen), { issue: unseen, plan })
+  } else {
+    projecting.showing.set(made, { _tag: "saved", list: to })
+    placePlan(
+      projecting,
+      cards.get(item.key) ?? item,
+      plan,
+      givesRank(plans, item.key, beside) ? { rank: made } : {},
+    )
+  }
   // The issue moves in every write's copies too, but not another repository's issue a copy has
   // under its key; an estimate or epic choice moves it nowhere, so it leaves each copy's list and
   // rank as that copy has them.
   for (const each of projecting.kept.values()) {
     for (const [at, keptCard] of each) {
-      if (sameIssue(keptCard, item)) each.set(at, { ...keptCard, plan })
+      if (sameIssue(keptCard, issue)) each.set(at, { ...keptCard, plan })
     }
   }
   return false
@@ -1854,10 +1910,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   // every issue of their sprint: a deletion to the backlog, and a close to its rollover, closed or
   // not, since the issue is under none of the names the board reads, and the server finishes only
   // the closed issues of the repositories it reads under them (`movedTo` in `projectSprint`).
+  const unseen: Projecting["unseen"] = new Map()
   const planOf = (card: IssueIdentity) => {
     const key = renamed(card)
     if (key !== undefined) return plans.get(key)
-    let plan = newestPlanned.get(identityOf(card))
+    let plan = unseen.get(identityOf(card))?.plan ?? newestPlanned.get(identityOf(card))
     for (const end of ending.keys()) {
       if (plan == null || plan.sprint !== end.sprint) continue
       plan = { ...plan, ...listMoved(plan, end._tag === "SprintClose" ? end.rollover : null) }
@@ -1881,7 +1938,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       const plan = plans.get(key)
       return saved && plan != null ? asSaved({ key, plan }).plan : plan
     }
-    return withUnnamedMoved(off, read, cards.values(), planOf, planned, before)
+    const issues = [...cards.values(), ...[...unseen.values()].map(({ issue }) => issue)]
+    return withUnnamedMoved(off, read, issues, planOf, planned, before)
   }
   const archivedNow = archivedRepos(listings.byIssue.values())
   const projecting: Projecting = {
@@ -1901,6 +1959,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     showing,
     ending,
     identities: new Map([...keptRead, ...newest].map(([key, { data }]) => [key, data] as const)),
+    unseen,
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }

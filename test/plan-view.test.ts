@@ -1307,6 +1307,32 @@ describe("a placement into a sprint whose count holds an issue the plan does not
     })
   })
 
+  it("counts an issue no read shows in the sprint a placement before it puts it in", () => {
+    // Round 134: the plan's read of web failed, and no read shows web#1, which goes from the
+    // backlog into Sprint 7, so Sprint 7 holds 200 issues, and the server refuses api#1.
+    const read = readOf([backlogApi, ...apiInSprint(MAX_SPRINT_ISSUES - 1)], {
+      failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+      readRepos: testReadRepos(["api"]),
+    })
+    const web = madePlacement(
+      {
+        org: "acme",
+        board: "default",
+        shown: webIssue(planned("a0")),
+        sprints: [],
+        from: [{ sprint: null, listChanges: 0 }],
+        placement: { key: "acme/web#1", toSprint: 7, target: { _tag: "End", end: "bottom" } },
+      },
+      { ...NOTHING_AHEAD, read: seenOf([read]) },
+    )
+    const placed = intoSprint([read], { writes: [web] })
+
+    expect(viewsOf([["default", read]], [placed]).placedBy.get("acme/api#1")?.rank).toBe(placed)
+    const views = viewsOf([["default", read]], [web, placed])
+    expect(views.placedBy.get("acme/api#1")).toBeUndefined()
+    expect(heldIn(views)).toBe(MAX_SPRINT_ISSUES)
+  })
+
   it("shows nowhere one into a sprint that still holds the unnamed issue", () => {
     const views = viewsOf(
       [

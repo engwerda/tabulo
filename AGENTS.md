@@ -301,8 +301,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `sentFrom`, a repository the newest read of any of its issues shows archived, by the
     write's repository id, also for an issue no read shows (`Projecting.archived` by
     `archivedRepos`), or a sprint the page knows is full, `knownFull` of the counts so
-    far, `Projecting.counted`; not one on a board or plan no read shows, nor of an issue no read
-    shows once the settings name its repository otherwise; a plan whose read of the repository failed takes
+    far, `Projecting.counted`; not one on a board or plan no read shows; a move or placement of
+    an issue no read shows is checked by its neighbours, target, and room alone, and moves the
+    drops' copies of it and the counts, though it shows nowhere, `keptIssue`,
+    `Projecting.unseen`; a plan whose read of the repository failed takes
     the issue as other reads show it), and every write that rests on any of them. A plan counts
     each issue its read counted without naming it (its repository not in `readRepos`, or closed
     before its window, the issue named nowhere), in the sprint its plan has it in now and out of
