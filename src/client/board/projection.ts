@@ -928,7 +928,7 @@ const goneIssues = (
 /**
  * When the last read was sent, or undefined if none, that was sent after the answer of the read
  * that a copy of an issue came from came, or after the answer that gave it, and leaves out its
- * issue although it would show it as the copy has it, or
+ * issue although it would show it as the copy has it, with the issue's newest plan (`plans`), or
  * lists another repository's issue under its name, as once its repository was renamed and another
  * took the name: someone moved or closed it since, and no read has shown where it went
  * (`goneIssues`), also once a newer read of its view replaced it (`OrgReads.dead`). One on its
@@ -946,9 +946,14 @@ const keptGone = (reads: OrgReads, plans: ReadonlyMap<string, CardPlan | null>) 
     return ({ data, readAt, landedAt = readAt }: SeenCard) =>
       read.readAt > landedAt &&
       !issues.has(identityOf(data)) &&
-      (shows(read.data, data) || keys.has(data.key))
+      (shows(read.data, withNewestPlan(data)) || keys.has(data.key))
         ? [read.readAt]
         : []
+  }
+  /** `data` with the issue's newest plan, when that is later than its own (`plans`). */
+  const withNewestPlan = (data: BoardCard) => {
+    const plan = plans.get(identityOf(data)) ?? null
+    return laterPlan(plan, data.plan) ? { ...data, plan } : data
   }
   const each = [
     ...[...reads.boards.values()].map((read) => omits(read, read.data.cards, showsCard)),

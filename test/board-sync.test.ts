@@ -1184,6 +1184,99 @@ describe("a confirmed card move or new issue", () => {
     expect(doneWith(made)).toEqual([1, 2])
   })
 
+  it("leaves a drop beside an issue where the server refuses it once a newer plan shows a plan read did not leave out a later listing of it", async () => {
+    // Round 150: R's read was sent, then C's, which answered closed api#1 in Done and sprint 7 at
+    // revision 1. A plan read listing sprint 7 lists api#2 alone, and C's next read fails to list
+    // api. R's answers api#1 open in Todo and sprint 7 at revision 2. The member moves blocked
+    // api#2 into Todo below api#1. Then an estimate's answer has api#1 in the backlog at revision
+    // 3: the plan read would not list C's listing so, which shows the issue in Done, where the
+    // server finds it, so the drop is refused there, as one made now is.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const planned = (sprint: number | null, revision: number): CardPlan => ({
+      rank: "a1",
+      sprint,
+      points: null,
+      epic: null,
+      listChanges: 1,
+      revision,
+    })
+    const blocked = { ...issue(2, "a2"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const board = (id: string, cards: ReadonlyArray<BoardCard>) => ({
+      ...fullBoard(cards),
+      board: { ...fullBoard([]).board, id },
+    })
+    const answerR = deferred<Board>()
+    const r = sentRead(() => answerR.promise)
+    const c = boardQueryKey("acme", "c")
+    const closed = {
+      ...inColumn(issue(1, "a1"), "done"),
+      closedAt: "2026-11-02T00:00:00Z",
+      plan: planned(7, 1),
+    }
+    queryClient.setQueryData(c, await sentRead(async () => board("c", [closed, blocked])))
+    const seven = {
+      id: 7,
+      board: "default",
+      name: "Sprint 7",
+      startsOn: "2026-10-26",
+      endsOn: "2026-11-08",
+      state: "active" as const,
+      version: 1,
+      done: null,
+    }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      await sentRead(async () => ({ ...planOf([blocked]), sprints: [seven] })),
+    )
+    const failed = {
+      ...board("c", []),
+      failedRepos: [{ repo: "api", message: "Forgejo failed" }],
+    }
+    queryClient.setQueryData(c, await sentRead(async () => failed))
+    answerR.resolve(board("r", [{ ...issue(1, "a1"), plan: planned(7, 2) }, blocked]))
+    queryClient.setQueryData(boardQueryKey("acme", "r"), await r)
+    const cardMove: CardMove = {
+      key: "acme/api#2",
+      toColumn: "todo",
+      target: {
+        _tag: "Between",
+        afterKey: "acme/api#1",
+        afterRepoId: testRepoId("api"),
+        beforeKey: null,
+      },
+    }
+    const moveNow = () => {
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).boards.get("r")
+      const move = shown === undefined ? undefined : boardMove(shown, cardMove)
+      if (move === undefined) throw new Error("no card acme/api#2 on r")
+      return madeMove(move, {
+        ahead: writesAhead(queryClient, "acme"),
+        origin: "board",
+        madeAt: "2026-11-09T12:00:00Z",
+      })
+    }
+    const made = moveNow()
+    const columnsWith = (move: MoveWrite) =>
+      project(orgReads(queryClient, "acme"), { ...NO_WRITES, pending: [move] })
+        .boards.get("r")
+        ?.cards.map(({ number, column }) => `${number} ${column}`)
+        .sort()
+    expect(columnsWith(made)).toEqual(["1 todo", "2 todo"])
+
+    storePlan(queryClient, "acme", {
+      key: "acme/api#1",
+      repoId: testRepoId("api"),
+      number: 1,
+      plan: { ...planned(null, 3), points: 3 },
+    })
+
+    expect(columnsWith(moveNow())).toEqual(["1 done", "2 Status/Blocked"])
+    expect(columnsWith(made)).toEqual(["1 done", "2 Status/Blocked"])
+  })
+
   it("counts a comment on each listing the session keeps of the issue", async () => {
     // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then Z's, which hides
     // Todo, was sent, and R's answered api#1 in Todo, and R's next read failed to list api. The member

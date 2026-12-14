@@ -308,7 +308,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     an issue no read shows is checked as one of an issue that shows, by the issue as the page
     knows it, where a write so far put it, else as the newest of the drops' copies and the
     newest read or answer this session that had it has it (`OrgReads.seen`), unless a read since
-    left it out where it would show it (`keptGone`, also by `OrgReads.dead`), with its newest
+    left it out where it would show it with its newest plan (`keptGone`, also by `OrgReads.dead`),
+    with its newest
     plan and rank (`Projecting.hidden`), each drop's copy of it as the newer of that and the drop's
     own (`keptNeighbours`), and every write ranked among it (`Projecting.hiddenIssues`,
     `projectedRank`), as an estimate or epic choice of it leaves its plan, its first among
