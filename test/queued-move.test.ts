@@ -1852,6 +1852,192 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each([
+    ["Done", "refused below 500"],
+    ["Done", "saved"],
+    ["the sprint", "refused below 500"],
+    ["the sprint", "saved"],
+  ] as const)(
+    "is sent beside an issue at the bottom of %s once a reorder was %s, and lands where the server puts it, when a start on its way names the version a change of the sprint's days back to the issue's close named, whose answer was lost",
+    async (list, reorder) => {
+      const read = await readBeforeWindow()
+      const { client, other, sprint, version } = read
+      await movedPast(read)
+      // A gateway loses the answer to the member's change of the planned sprint's first day back to
+      // 28 September, before it reaches the server; a read of the other board and its plan after it
+      // still shows the sprint from 30 October, at the version the change named.
+      client.changeSprint(other, sprint, { ...FIELDS, startsOn: "2026-09-28" })
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      await client.readBoard(other)
+      expect((await client.readPlan(other)).sprints).toMatchObject([
+        { id: sprint, version: version + 1, startsOn: "2026-10-30", state: "planned" },
+      ])
+      // Offline, on the default board as read two days ago, api#1 goes to the top of Done; then the
+      // sprint starts, at the version its plan lists, and the writes on the other board follow.
+      client.move("default", toTop("acme/api#1", "done"))
+      client.changeSprint(other, sprint, "SprintStart")
+      const { shown, saved } = dropAtBottom(list, read)
+      expect(shown).toEqual(SHOWN[list])
+
+      // The server takes one write at a version, so once it saved the start, it refuses the change
+      // whenever it comes, and the sprint's window from 30 October leaves out api#1, wherever the
+      // reorder left it.
+      expect(await client[reorder === "saved" ? "step" : "refuse"]()).toMatchObject(
+        reorder === "saved" ? fulfilled : REJECTED,
+      )
+      expect(shownNow(list, read)).toEqual(SHOWN[list])
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(shownNow(list, read)).toEqual(SHOWN[list])
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await saved()).toEqual(SHOWN[list])
+    },
+  )
+
+  // The other board's lists once the drop beside the bottom was refused, while no sprint the page
+  // knows of widens their windows back to api#1's close.
+  const UNWIDENED = { Done: ["api#2", "api#4", "api#3"], "the sprint": ["api#7", "api#5"] }
+
+  /** Renames the other board's sprint as the member, keeping its days from `startsOn`. */
+  const renames =
+    (startsOn: string) =>
+    ({ client, other, sprint }: Awaited<ReturnType<typeof readBeforeWindow>>) =>
+      client.changeSprint(other, sprint, { ...FIELDS, startsOn, name: "Renamed" })
+
+  /** Moves the other board's sprint's first day back to 28 September, as the member. */
+  const movesBack = ({ client, other, sprint }: Awaited<ReturnType<typeof readBeforeWindow>>) =>
+    client.changeSprint(other, sprint, { ...FIELDS, startsOn: "2026-09-28" })
+
+  /** Starts the other board's sprint, as the member. */
+  const starts = ({ client, other, sprint }: Awaited<ReturnType<typeof readBeforeWindow>>) =>
+    client.changeSprint(other, sprint, "SprintStart")
+
+  /** `movedPast`, then a start of the sprint as someone: it is active from 30 October. */
+  const startedPast = async (read: Awaited<ReturnType<typeof readBeforeWindow>>) => {
+    await movedPast(read)
+    await read.ok("/api/sprints/start", {
+      org: "acme",
+      sprint: read.sprint,
+      version: read.version + 1,
+    })
+    await read.client.readBoard(read.other)
+    await read.client.readPlan(read.other)
+  }
+
+  /**
+   * Two writes of the other board's sprint the member makes at one version: the first, whose answer
+   * a gateway lost before it reached the server, after which a read of the other board and its plan
+   * shows the sprint unchanged (`first`), and the second on its way, made after the reorder of
+   * api#1 and before the drops at the bottom of the other board's lists (`second`), at the version
+   * the plan lists, which the first named too. The server takes only the first of them to come and
+   * refuses the other, as each names the version the other passes, so the second, once saved,
+   * leaves the first unable to apply, and the first may apply only while the second changed nothing.
+   * Each is what is done first (`ready`), and whether the first and the second each, alone, widen
+   * the windows back to api#1's close (`firstWidens`, `widens`).
+   */
+  type SameVersion = {
+    readonly ready?: (read: Awaited<ReturnType<typeof readBeforeWindow>>) => Promise<void>
+    readonly first: (read: Awaited<ReturnType<typeof readBeforeWindow>>) => void
+    readonly second: (read: Awaited<ReturnType<typeof readBeforeWindow>>) => void
+    readonly firstWidens: boolean
+    readonly widens: boolean
+  }
+  const SAME_VERSION: Record<string, SameVersion> = {
+    "a change of the planned sprint's first day from 30 October back to 28 September, then its start":
+      { ready: movedPast, first: movesBack, second: starts, firstWidens: false, widens: false },
+    "a rename of the planned sprint from 28 September, then its start": {
+      first: renames("2026-09-28"),
+      second: starts,
+      firstWidens: false,
+      widens: true,
+    },
+    "a start of the planned sprint from 28 September, then its rename": {
+      first: starts,
+      second: renames("2026-09-28"),
+      firstWidens: true,
+      widens: false,
+    },
+    "a start of the planned sprint from 30 October, then a change of its first day back to 28 September":
+      { ready: movedPast, first: starts, second: movesBack, firstWidens: false, widens: false },
+    "a change of the active sprint's first day from 30 October back to 28 September, then its rename":
+      {
+        ready: startedPast,
+        first: movesBack,
+        second: renames("2026-10-30"),
+        firstWidens: true,
+        widens: false,
+      },
+    "a rename of the active sprint from 30 October, then a change of its first day back to 28 September":
+      {
+        ready: startedPast,
+        first: renames("2026-10-30"),
+        second: movesBack,
+        firstWidens: false,
+        widens: true,
+      },
+  }
+  // How the second write's turn ends, and whether the first or the second may then have applied.
+  const SECOND_ENDINGS = {
+    "refused below 500": { turn: ["refuse", REJECTED], first: true, second: false },
+    saved: { turn: ["step", fulfilled], first: false, second: true },
+    "lost, which may have been saved": {
+      turn: ["failAtGateway", REJECTED],
+      first: true,
+      second: true,
+    },
+  } as const
+
+  describe.each(Object.keys(SAME_VERSION))(
+    "a drop beside an issue at the bottom of a list once a reorder failed made before two writes of the other board's sprint at one version: %s",
+    (kind) => {
+      const pair = SAME_VERSION[kind] as SameVersion
+      const cases = (["Done", "the sprint"] as const).flatMap((list) =>
+        Object.keys(SECOND_ENDINGS).map((ended) => [list, ended] as const),
+      )
+      it.each(cases)(
+        "at the bottom of %s shows where the server puts it, and is sent only once neither write may have put api#1 there alone, the first only while the second changed nothing: the second %s",
+        async (list, ended) => {
+          const ending = SECOND_ENDINGS[ended as keyof typeof SECOND_ENDINGS]
+          const read = await readBeforeWindow()
+          const { client, other } = read
+          await pair.ready?.(read)
+          pair.first(read)
+          expect(await client.failAtGateway()).toMatchObject(REJECTED)
+          await client.readBoard(other)
+          await client.readPlan(other)
+          const reorder = client.move("default", toTop("acme/api#1", "done"))
+          pair.second(read)
+          const { toEnd, shown, saved } = dropAtBottom(list, read)
+          expect(shown).toEqual(pair.widens ? STARTED[list] : SHOWN[list])
+
+          // While the second waits, either may yet have put api#1 below api#4; once it ended, the
+          // second only should it have been saved, and the first only should it have changed
+          // nothing. The first never reaches the server, so the server's lists are as the page's.
+          expect(await client.refuse()).toMatchObject(REJECTED)
+          const mayWiden = pair.firstWidens || pair.widens
+          expect(shownNow(list, read)).toEqual(
+            !mayWiden ? SHOWN[list] : pair.widens ? SAVED[list] : UNWIDENED[list],
+          )
+          const [turn, answer] = ending.turn
+          expect(await client[turn]()).toMatchObject(answer)
+          const rests = (ending.first && pair.firstWidens) || (ending.second && pair.widens)
+          const where = !rests ? SHOWN[list] : ended === "saved" ? SAVED[list] : UNWIDENED[list]
+          expect(shownNow(list, read)).toEqual(where)
+          expect(await client.step()).toMatchObject(fulfilled)
+          expect(await client.step()).toMatchObject(
+            rests
+              ? {
+                  status: "rejected",
+                  reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+                }
+              : fulfilled,
+          )
+          expect(await saved()).toEqual(where)
+        },
+      )
+    },
+  )
+
   /**
    * Boards A and B, each read on the board and its plan: A over `aReads`, and B over web. web#1,
    * api#2, and api#3 are in Todo, and api#4 and web#5 in Review, all in the backlog in the order of
@@ -2148,9 +2334,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   /**
    * What a change does to the failed write's issue's place in the drop's list: puts it there
    * (`brings`), takes it out (`takes away`), or neither, by its state and list at the change's turn,
-   * so the drop rests on nothing that failed (`neither`).
+   * so the drop rests on nothing that failed (`neither`), or on the failed write whatever the change
+   * does (`always`).
    */
-  type ListEffect = "brings" | "takes away" | "neither"
+  type ListEffect = "brings" | "takes away" | "neither" | "always"
 
   // How a change's turn ends: below 500, saved, or with an answer a gateway lost before the change
   // reached the server, which the page takes as one that may have been saved.
@@ -2186,9 +2373,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     // takes it out, or be saved when it puts it in; one whose answer was lost may be either.
     const sent =
       listEffect === "neither" ||
-      (ended === "refused below 500"
-        ? listEffect === "brings"
-        : ended === "saved" && listEffect === "takes away")
+      (listEffect !== "always" &&
+        (ended === "refused below 500"
+          ? listEffect === "brings"
+          : ended === "saved" && listEffect === "takes away"))
     const failing = ["refuse", REJECTED] as const
     const changing = [turn, answer] as const
     const [first, then] = order === "before" ? [changing, failing] : [failing, changing]
@@ -2407,7 +2595,81 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     }
   })()
 
+  /**
+   * `fixture` once the answer to the close of its active sprint into its planned one was lost, before
+   * it reached the server, after which a read of the board and its plan still shows the sprint
+   * active: the close may still reach the server and end it, by each issue's state then.
+   */
+  const closeLost = async (fixture: SprintFixture) => {
+    const { client, active, rollover } = fixture
+    client.changeSprint("default", active, { rollover })
+    expect(await client.failAtGateway()).toMatchObject(REJECTED)
+    await client.readBoard("default")
+    expect(sprintItems(await client.readPlan("default"), active)).not.toEqual([])
+    return fixture
+  }
+
+  /**
+   * The reorder of api#5, the active sprint's open issue, to the bottom of Todo, which fails, once a
+   * close of the sprint into the planned one lost its answer (`closeLost`), beside a drop at the top
+   * of the backlog: the close may still roll the open api#5 over, which puts it in the backlog in no
+   * way, so only the deletion on its way of that sprint, once saved, brings it there. A column holds
+   * the open card whatever its plan, so no drop on the board rests on a change of a sprint.
+   */
+  const openOfLostClose: PlacesCase = (() => {
+    const drop = async () => {
+      const fixture = await closeLost(await sprintsToEnd())
+      const fail = () =>
+        fixture.client.move("default", {
+          key: "acme/api#5",
+          toColumn: "todo",
+          target: BOTTOM_END,
+        })
+      return listDrop(fixture, "SprintDelete", fail, null, ["api#6", "api#10", "api#9"])
+    }
+    return {
+      board: {},
+      plan: { before: { effect: "brings", drop }, after: { effect: "brings", drop } },
+    }
+  })()
+
+  /**
+   * The reopen of api#1, the active sprint's one issue, which fails, once a close of the sprint into
+   * the planned one lost its answer (`closeLost`). On the plan, where api#1 closed within the Done
+   * window, the drop is at the top of the backlog: the close may still finish the closed api#1
+   * there, which the reopen leaves there, so the drop rests on the reopen whatever the deletion on
+   * its way of the sprint does. On the board, where api#1 closed before the Done window, the drop is
+   * in Done, which shows it by the sprint's window alone, and so not once the deletion is saved.
+   */
+  const closedOfLostClose = (): PlacesCase => {
+    const reopen = (fixture: SprintFixture) => () =>
+      fixture.client.move("default", toTop("acme/api#1", REVIEW))
+    const backlog = async () => {
+      const fixture = await closeLost(await sprintOfOne(true))
+      return listDrop(fixture, "SprintDelete", reopen(fixture), null, ["api#6", "api#10", "api#5"])
+    }
+    return {
+      board: {
+        after: {
+          effect: "takes away",
+          drop: async () => {
+            const fixture = await closeLost(await sprintOfOne())
+            return doneDrop(fixture, "SprintDelete", reopen(fixture))
+          },
+        },
+      },
+      plan: {
+        before: { effect: "always", drop: backlog },
+        after: { effect: "always", drop: backlog },
+      },
+    }
+  }
+
   const PLACES: Record<string, PlacesCase> = {
+    "reorders an open issue of the sprint a close with a rollover, whose answer was lost, may still end, beside a deletion of that sprint on its way":
+      openOfLostClose,
+    "reopens a closed issue of the sprint a close with a rollover, whose answer was lost, may still end, beside a deletion of that sprint on its way":
+      closedOfLostClose(),
     "closes an open issue of the sprint a close with a rollover on its way ends, which puts it in the backlog neither way":
       closedOutOfBacklog,
     "closes an open issue of the sprint a close with a rollover on its way ends":
@@ -2782,6 +3044,182 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     expect(await client.step()).toMatchObject(fulfilled)
     expect(sprintItems(await client.fetchPlan("default"), rollover)).toEqual(seen)
   })
+
+  it.each([
+    ["the backlog", "refused below 500", true],
+    ["the backlog", "saved", true],
+    ["the rollover", "refused below 500", false],
+    ["the rollover", "saved", true],
+  ] as const)(
+    "is sent beside an issue at the top of %s only when nothing it rests on failed, once a reorder was %s of an open issue that a close whose answer was lost may still roll over",
+    async (into, reorder, sent) => {
+      const fixture = await closeLost(await sprintsToEnd())
+      const { client, ok, rollover } = fixture
+      // The lost close may still reach the server, as it does here before the writes into the
+      // backlog: it rolls the open api#5 over and finishes the closed api#1, which the backlog does
+      // not hold, so the backlog is as the page shows it either way.
+      const [lost] = client.failedRequests
+      if (into === "the backlog") await ok("/api/sprints/close", lost?.body)
+      // Offline, api#5 goes to the bottom of Todo; then an issue goes to the top of the list, and
+      // another between it and the issue below.
+      const reordered = client.move("default", {
+        key: "acme/api#5",
+        toColumn: "todo",
+        target: BOTTOM_END,
+      })
+      const toSprint = into === "the backlog" ? null : rollover
+      const [top, dropped, next] =
+        toSprint === null ? ["api#6", "api#10", "api#9"] : ["api#8", "api#9", "api#7"]
+      const toEnd = client.place("default", { key: `acme/${top}`, toSprint, target: TOP_END })
+      client.place("default", {
+        key: `acme/${dropped}`,
+        toSprint,
+        target: { _tag: "Between", afterKey: `acme/${top}`, beforeKey: `acme/${next}` },
+      })
+      const list = (plan: ShownPlan | undefined) =>
+        toSprint === null ? backlogOf(plan) : sprintItems(plan, toSprint)
+      expect(list(client.views().plans.get("default"))).toEqual([top, dropped, next])
+
+      // The rollover may hold api#5, first, should the close have rolled it over, so the server
+      // would then find the rollover's top at api#5 wherever the failed reorder left it.
+      expect(await client[reorder === "saved" ? "step" : "refuse"]()).toMatchObject(
+        reorder === "saved" ? fulfilled : REJECTED,
+      )
+      const where = list(client.views().plans.get("default"))
+      expect(where).toEqual(sent ? [top, dropped, next] : [top, next])
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(
+        sent
+          ? fulfilled
+          : { status: "rejected", reason: { neighbour: reordered, outcome: "failed", end: toEnd } },
+      )
+      expect(list(await client.fetchPlan("default"))).toEqual(where)
+    },
+  )
+
+  it("is sent beside an issue at the top of the rollover once a reorder failed of a closed issue a placement into it whose answer was lost would put there, as the server places no closed issue", async () => {
+    // Once api#5 is in the backlog, the active sprint holds only api#1, closed within the Done
+    // window, which the rollover would list. A gateway loses the answer to api#1's placement at the
+    // top of the rollover, before it reaches the server, which refuses a closed issue whenever it
+    // comes; a read of the plan after it still shows api#1 in the active sprint.
+    const { client, active, rollover } = await sprintOfOne(true)
+    client.place("default", { key: "acme/api#1", toSprint: rollover, target: TOP_END })
+    expect(await client.failAtGateway()).toMatchObject(REJECTED)
+    expect(client.failedRequests.map(({ path }) => path)).toEqual(["/api/plan/place"])
+    expect(sprintItems(await client.readPlan("default"), active)).toEqual(["api#1"])
+    // Offline, api#1 goes to the top of Done; then api#8 to the top of the rollover, and api#9
+    // between it and api#7.
+    client.move("default", toTop("acme/api#1", "done"))
+    client.place("default", { key: "acme/api#8", toSprint: rollover, target: TOP_END })
+    client.place("default", {
+      key: "acme/api#9",
+      toSprint: rollover,
+      target: { _tag: "Between", afterKey: "acme/api#8", beforeKey: "acme/api#7" },
+    })
+    const seen = ["api#8", "api#9", "api#7"]
+    expect(sprintItems(client.views().plans.get("default"), rollover)).toEqual(seen)
+    expect(await client.refuse()).toMatchObject(REJECTED)
+    expect(sprintItems(client.views().plans.get("default"), rollover)).toEqual(seen)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sprintItems(await client.fetchPlan("default"), rollover)).toEqual(seen)
+  })
+
+  it.each(["saved", "refused below 500"] as const)(
+    "is sent beside an issue at the top of Done only when nothing it rests on failed, once a move to Review of an open issue whose move to Done lost its answer was %s, and its reorder there failed",
+    async (toReview) => {
+      // A gateway loses the answer to api#9's move from Todo to the top of Done, before it reaches
+      // the server, which moves it only while it is in Todo; a read of the board after it still
+      // shows api#9 in Todo.
+      const { client } = await sprintsToEnd()
+      client.move("default", toTop("acme/api#9", "done"))
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      expect(column(await client.readBoard("default"))).toContain("api#9")
+      // Offline, api#9 goes from Todo to the top of Review, and then to its bottom; then api#4 goes
+      // to the top of Done, and api#3 between it and api#2.
+      const reviewed = client.move("default", toTop("acme/api#9", REVIEW))
+      client.move("default", { key: "acme/api#9", toColumn: REVIEW, target: BOTTOM_END })
+      const toEnd = client.move("default", toTop("acme/api#4", "done"))
+      client.drop("default", {
+        key: "acme/api#3",
+        toColumn: "done",
+        afterKey: "acme/api#4",
+        beforeKey: "acme/api#2",
+      })
+      const seen = ["api#4", "api#3", "api#2", "api#1"]
+      expect(column(client.views().boards.get("default"), "done")).toEqual(seen)
+
+      // Once the move to Review was saved, the server never takes the lost move from Todo, which
+      // would have refused the move to Review had it come first, so Done holds api#9 in no way at
+      // the reorder's turn. Should the move to Review not be saved, the lost move may yet put api#9
+      // at the top of Done before api#4 goes there.
+      expect(await client[toReview === "saved" ? "step" : "refuse"]()).toMatchObject(
+        toReview === "saved" ? fulfilled : REJECTED,
+      )
+      expect(await client.refuse()).toMatchObject(REJECTED)
+      const sent = toReview === "saved"
+      const where = column(client.views().boards.get("default"), "done")
+      expect(where).toEqual(sent ? seen : ["api#4", "api#2", "api#3", "api#1"])
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(
+        sent
+          ? fulfilled
+          : { status: "rejected", reason: { neighbour: reviewed, outcome: "failed", end: toEnd } },
+      )
+      expect(column(await client.fetchBoard("default"), "done")).toEqual(where)
+    },
+  )
+
+  it.each(["saved", "refused below 500"] as const)(
+    "is sent beside an issue at the top of the rollover only when nothing it rests on failed, once a placement into the active sprint of an issue whose placement into the rollover lost its answer was %s, and its reorder failed",
+    async (intoActive) => {
+      // A gateway loses the answer to api#6's placement from the backlog at the bottom of the
+      // rollover, before it reaches the server, which places it only while it is in the backlog; a
+      // read of the plan after it still shows api#6 in the backlog.
+      const { client, active, rollover } = await sprintsToEnd()
+      client.place("default", { key: "acme/api#6", toSprint: rollover, target: BOTTOM_END })
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      expect(backlogOf(await client.readPlan("default"))).toContain("api#6")
+      // Offline, api#6 goes to the bottom of the active sprint, and then to the bottom of Todo;
+      // then api#8 goes to the top of the rollover, and api#9 between it and api#7.
+      const placed = client.place("default", {
+        key: "acme/api#6",
+        toSprint: active,
+        target: BOTTOM_END,
+      })
+      client.move("default", { key: "acme/api#6", toColumn: "todo", target: BOTTOM_END })
+      const toEnd = client.place("default", {
+        key: "acme/api#8",
+        toSprint: rollover,
+        target: TOP_END,
+      })
+      client.place("default", {
+        key: "acme/api#9",
+        toSprint: rollover,
+        target: { _tag: "Between", afterKey: "acme/api#8", beforeKey: "acme/api#7" },
+      })
+      const seen = ["api#8", "api#9", "api#7"]
+      expect(sprintItems(client.views().plans.get("default"), rollover)).toEqual(seen)
+
+      // Once the placement into the active sprint was saved, the issue is in no list the lost one
+      // named, whichever came first, so the rollover holds api#6 in no way at the reorder's turn.
+      // Should it not be saved, the lost one may yet put api#6 in the rollover.
+      expect(await client[intoActive === "saved" ? "step" : "refuse"]()).toMatchObject(
+        intoActive === "saved" ? fulfilled : REJECTED,
+      )
+      expect(await client.refuse()).toMatchObject(REJECTED)
+      const sent = intoActive === "saved"
+      const where = sprintItems(client.views().plans.get("default"), rollover)
+      expect(where).toEqual(sent ? seen : ["api#8", "api#7"])
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(
+        sent
+          ? fulfilled
+          : { status: "rejected", reason: { neighbour: placed, outcome: "failed", end: toEnd } },
+      )
+      expect(sprintItems(await client.fetchPlan("default"), rollover)).toEqual(where)
+    },
+  )
 
   it("is sent beside an issue at the bottom of a sprint once a reorder failed of an issue that only a start made after the write to that end puts there", async () => {
     const read = await readBeforeWindow()

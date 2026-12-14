@@ -343,8 +343,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     column, and an estimate or epic choice moves it nowhere (`writtenPlaces`); each deletion or close
     of a place's sprint leaves it there should it change nothing, and sends it once saved where it
     sends the issue as that place has it, open or closed, at that change's turn (`afterChange`,
-    `sentBy`); and after each, every unsettled write may apply beside it (`withUnsettled`): in each
-    place its column, and its sprint or the backlog (`mayBeIn`), and of a closed issue no backlog, Done only as a
+    `sentBy`); and after each, every unsettled write may apply beside it, from each place it passes
+    the server's check in, the places it leaves included (`withUnsettled`); in each place the issue
+    is in its column, and its sprint or the backlog, and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
     the board or plan. A move on its way or unsettled closes an open card when the server takes it,
@@ -354,12 +355,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     its facts' clock, which only shrinks, and every sprint that may then be active
     (`MayBeActive`), its facts' and each a start or change of the member's on its way or unsettled
     makes active or moves, one on its way only once saved and the sprint as before should it change
-    nothing, and a deletion or close on its way leaves it active no more once saved (`SprintRecord`,
-    `written`). An unsettled write
-    (`OrgQueue.unsettled`) may also have put issues where no read since shows them (`elsewhereBy`,
-    `Elsewhere`): a move its card in its column (`inColumn`), a placement its issue in its list, and
-    a deletion or close its sprint's issues in the backlog or its rollover (`endingLists`), each
-    issue only while its newest plan or such a placement has it in that sprint (`mayBeIn`). Each
+    nothing, one unsettled before or after any on its way, and a deletion or close on its way leaves
+    it active no more once saved; each only of the sprint at the version it names, which it raises,
+    so of two at one version only the first the server takes applies (`SprintRecord`, `written`).
+    An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
+    them (`elsewhereBy`, `Elsewhere`), each only from a place the server's check of it passes in,
+    whenever its request comes (`unsettledFrom`): a move a card in the column it names (`sentFrom`)
+    in its column (`inColumn`), a placement an open issue in a list it named
+    (`UnsettledPlacement.sent`) in its list, and a deletion or close an issue in its sprint where it
+    sends the issue as it is there, open or closed (`sentBy`). Each
     counts while it may still apply (`mayStillApply`), since its request may come after any read: a
     move for the session, since the server applies it whenever the card is in the column it names;
     a placement until the issue's newest plan counts more list changes than every list it named,
@@ -397,7 +401,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     sprint write on its way the active sprint it leaves the plan with (`showActiveOf`). An issue
     whose plan has it in an ended sprint, which no read lists since, is in the backlog or any open
     sprint of the board, since the page tells neither a deletion from a close nor a close's
-    rollover (`endedSprints`, `Projecting.ended`): `mayBeIn` counts it in each, a placement on its
+    rollover (`endedSprints`, `Projecting.ended`): `unsettledFrom` counts it in each, a placement on its
     way that names none of those, as one from that sprint alone, shows nowhere
     (`projectPlacement`), and the plan counts no sprint's issues while an ended sprint that may have
     ended after its read was answered held any (`withOpenSprints`: one the read lists, or one the

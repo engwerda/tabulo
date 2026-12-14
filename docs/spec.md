@@ -503,19 +503,24 @@ the board.
     holds no read of the board or of its plan: by the clock the board shows by (**Sprint**),
     whichever sprint may then be the board's active one, the one the page has active (**Sprint**)
     or one that a start or change of the member's makes active or moves, whose answer was lost, or
-    that is on its way and was made before that end, since one made after it comes after it. A
-    write of the member's whose answer was lost may reach the server after any read sent since, so
-    an issue is also where such a write may still put it, whatever list a read shows it in: in the
-    column of a move of its card, for the session, since the server applies the move whenever the
-    card is in the column it names, and when the move closes the open issue, in Done and each
+    that is on its way and was made before that end, since one made after it comes after it, each
+    only should the sprint then be at the version it names, which it raises, so of two writes of
+    one sprint at one version only the first the server takes applies. A
+    write of the member's whose answer was lost may reach the server after any read sent since, and
+    the server checks it when it comes, so an issue is also where such a write may still put it
+    from any place the page has it in or another such write may put it in, whatever list a read
+    shows it in, and only from where that check passes: in the
+    column of a move of its card, for the session, from the column the move names, since the
+    server applies the move whenever the card is in that column, and when the move closes the open
+    issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a
-    placement of it, until a plan of
-    the issue shows it changed lists more times than in every list the placement named, since the
-    server places it only from one of those; and, while the page has it in a sprint, in each list
-    a deletion or close of that sprint sends it to, until the page has the sprint at a later version
-    or ended (**Sprint**), since the server applies a sprint write only to an
-    open sprint at the version it names. So does a saved deletion or close whose answer left out an
+    placement of it, while the issue is open and in one of the lists the placement named, until a
+    plan of the issue shows it changed lists more times than in every one of them, since the
+    server places only an open issue, and only from one of those; and, while the page has it in a
+    sprint, where a deletion or close of that sprint sends it as it is there, open or closed, until
+    the page has the sprint at a later version or ended (**Sprint**), since the server applies a
+    sprint write only to an open sprint at the version it names. So does a saved deletion or close whose answer left out an
     issue the page had in its sprint, until a plan of the issue shows it in another list. An issue
     the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is in the backlog or in any open sprint of that board until a read lists it, since the
     page can tell neither a deletion from a close nor a close's rollover; a placement on its way
