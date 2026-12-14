@@ -303,11 +303,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `archivedRepos`), or a sprint the page knows is full, `knownFull` of the counts so
     far, `Projecting.counted`; not one on a board or plan no read shows; a move or placement of
     an issue no read shows is checked as one of an issue that shows, by the issue as the page
-    knows it, where a write so far put it, else as the drops kept it, with its newest plan
-    (`Projecting.hidden`), and every end of a column or list counts it (`hiddenCards`,
-    `hiddenItems`), as an estimate or epic choice of it leaves its plan, though it shows nowhere
-    (`Projecting.unseen`); a plan whose read of the repository failed takes
-    the issue as other reads show it), and every write that rests on any of them. A plan counts
+    knows it, where a write so far put it, else as the drops kept it, with its newest plan and
+    rank (`Projecting.hidden`), as an estimate or epic choice of it leaves its plan, though it
+    shows nowhere (`Projecting.unseen`); every end of a column or list counts each issue the
+    server lists there that the view does not show, one no read shows or one other reads show of
+    a repository whose read on the view failed (`unshownCards`, `unshownItems`); a plan whose read
+    of the repository failed takes the issue as other reads show it), and every write that rests
+    on any of them. A plan counts
     each issue its read counted without naming it (its repository not in `readRepos`, or closed
     before its window, the issue named nowhere), in the sprint its plan has it in now and out of
     the one the read counted it in: the one an answer stored since found it in

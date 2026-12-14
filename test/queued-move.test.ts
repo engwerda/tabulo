@@ -3783,6 +3783,113 @@ describe("a write of an issue whose repository's newest read failed", () => {
     expect(await client.step()).toMatchObject(fulfilled)
   })
 
+  // Round 136: the server finds web#1 at an end of its column or list, as another read shows it or
+  // a placement of it before kept it, though the view's own read of web failed.
+  const topsBesideListed = async (reversed: boolean) => {
+    // The order is web#1, api#3, api#2, api#1: api#1 goes to the top of Todo, above web#1, which the
+    // plan lists, then api#4 between them.
+    const { client, order, readFailing } = await withWebFailing([
+      repo("api", API, [
+        issue("api", 1, REVIEW),
+        issue("api", 2),
+        issue("api", 3, REVIEW),
+        issue("api", 4),
+      ]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#3", "acme/api#2", "acme/api#1"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.move("default", toTop("acme/api#1", "todo"))
+    client.move("default", {
+      key: "acme/api#4",
+      toColumn: "todo",
+      target: reversed
+        ? { _tag: "Between", afterKey: "acme/web#1", beforeKey: "acme/api#1" }
+        : { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#1" },
+    })
+    await readFailing(() => client.readBoard("default"))
+    return client
+  }
+
+  it("shows a move to the top of a column above an issue another read shows, and a move between the two", async () => {
+    const client = await topsBesideListed(false)
+
+    expect(column(client.views().boards.get("default"))).toEqual(["api#1", "api#4", "api#2"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+  })
+
+  it("shows no move between it and the move above it in the wrong order", async () => {
+    // The server refuses the second move (409 neighbour_moved), and api#4 stays without a plan.
+    const client = await topsBesideListed(true)
+
+    expect(column(client.views().boards.get("default"))).toEqual(["api#1", "api#2", "api#4"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+  })
+
+  it("shows a placement at the top of the backlog above an issue the board shows, and a placement between the two", async () => {
+    // The backlog is web#1, api#3, api#2: api#1 goes to its top, above web#1, which the board lists,
+    // then api#4 between them.
+    const { client, order, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1), issue("api", 2), issue("api", 3), issue("api", 4)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#3", "acme/api#2"])
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.place("default", {
+      key: "acme/api#1",
+      toSprint: null,
+      target: { _tag: "End", end: "top" },
+    })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: null,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#1" },
+    })
+    await readFailing(() => client.readPlan("default"))
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual([
+      "api#1",
+      "api#4",
+      "api#3",
+      "api#2",
+    ])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+  })
+
+  it("keeps the rank of a placement of it into an empty sprint, at the top of its column", async () => {
+    // The order is web#1, api#3, api#2, api#1: web#1 goes into the empty sprint S, keeping its rank,
+    // and api#1 to the top of Todo, above it. No read shows web#1 then, and no drop kept it.
+    const { client, ok, order, readFailing } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW), issue("api", 2), issue("api", 3, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#3", "acme/api#2", "acme/api#1"])
+    const s = await sprintNamed(ok, "S", "2026-11-09", "2026-11-20")
+    await client.readBoard("default")
+    await client.readPlan("default")
+    client.place("default", {
+      key: "acme/web#1",
+      toSprint: s,
+      target: { _tag: "End", end: "bottom" },
+    })
+    client.move("default", toTop("acme/api#1", "todo"))
+    await readFailing(async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    })
+
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#3", "api#2"])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    await client.readPlan("default")
+    expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#3", "api#2"])
+  })
+
   const sprintLists = (plan: ShownPlan | undefined) => {
     if (plan === undefined) return []
     const { active, planned } = planLists(plan)

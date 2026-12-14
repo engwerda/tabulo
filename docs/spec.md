@@ -469,7 +469,9 @@ the board.
     shows, by where the page last knew the issue to be, as its writes since leave it, so a drop
     beside the issue or at an end of its column or list shows where the server puts it, and one
     from another column or list than that, beside an issue the page shows in another list, or into
-    a full sprint, shows nowhere, with every write that rests on it. A move or placement of an issue
+    a full sprint, shows nowhere, with every write that rests on it. An end of a column or list is
+    found among every issue the server lists there, also one the page shows only on another board
+    or plan because the view's own read of its repository failed. A move or placement of an issue
     of a repository its board no longer reads shows nowhere, also once no read lists the issue, and
     so does a placement from another list into a sprint the page counts full, by its counts as the
     writes before it leave them, and a move, placement, or estimate of an issue, or a new issue,
