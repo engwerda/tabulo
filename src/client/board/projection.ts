@@ -167,6 +167,11 @@ export type SprintsSeen = {
   readonly open: ReadonlyArray<number>
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
   readonly planned: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
+  /**
+   * What the same read found of sprints at an earlier moment of the server's, as a plan read's own
+   * board's open sprints, which `loadPlan` reads before its items' plans.
+   */
+  readonly earlier?: SprintsSeen
 }
 
 /**
@@ -2214,6 +2219,8 @@ type Moment = {
  * - the page had one's answer before it sent the other (`RolledUnnamed.sent` and `at`,
  *   `ReadBatch.sentAt` and `landedAt`), which orders the closes, since the member's writes reach
  *   the server one at a time;
+ * - one is a read's earlier moment of the other (`SprintsSeen.earlier`), as a plan read's own
+ *   board's open sprints come before its items' plans;
  * - one found a sprint at an earlier phase of its life than the other (`Moment.phases`): a batch,
  *   or any read this session (`OrgReads.sprintsSeen`), found it open as a plan's sprint
  *   (`SprintsSeen.open`), planned (`SprintsSeen.planned`), or active (`SprintsSeen.active`), and
@@ -2239,9 +2246,12 @@ const closeOrder = (
   seen: ReadonlyArray<SprintsSeen>,
 ): CloseOrder => {
   const closes = [...made].sort((a, b) => a.sent - b.sent)
+  const earlier = [...batches, ...seen].flatMap((each) =>
+    each.earlier === undefined ? [] : [each.earlier],
+  )
   const boardOf = new Map<number, string>()
   for (const { board, closed } of closes) boardOf.set(closed, board)
-  for (const { active, planned } of [...batches, ...seen]) {
+  for (const { active, planned } of [...batches, ...seen, ...earlier]) {
     for (const { board, sprint } of [...active, ...planned]) {
       if (sprint !== null) boardOf.set(sprint, board)
     }
@@ -2270,8 +2280,8 @@ const closeOrder = (
     for (const sprint of open) narrow(moment, sprint, OPEN)
     return moment
   }
-  // The moments: the closes, then the batches, at `first` on, then every read's sprints, and the
-  // read each close took its version from.
+  // The moments: the closes, then the batches, at `first` on, then every read's sprints, each once,
+  // and the read each close took its version from.
   const first = closes.length
   const moments = [
     ...closes.map(({ sent, at, board, closed }) => {
@@ -2280,13 +2290,23 @@ const closeOrder = (
       return moment
     }),
     ...batches.map(momentFound),
-    ...seen.map(momentFound),
-    ...closes.map(({ sent, board, closed }) =>
-      momentOf(Number.NEGATIVE_INFINITY, sent, [{ board, sprint: closed }]),
-    ),
   ]
+  const found = new Map<SprintsSeen, number>()
+  for (const each of [...seen, ...earlier]) {
+    if (!found.has(each)) found.set(each, moments.push(momentFound(each)) - 1)
+  }
+  for (const { sent, board, closed } of closes) {
+    moments.push(momentOf(Number.NEGATIVE_INFINITY, sent, [{ board, sprint: closed }]))
+  }
   const later = moments.map(() => new Set<number>())
   const precedes = (one: number, other: number) => later[one]?.add(other)
+  // A read's earlier moment came before its later one.
+  const afterEarlier = (each: SprintsSeen, at: number | undefined) => {
+    const before = each.earlier === undefined ? undefined : found.get(each.earlier)
+    if (before !== undefined && at !== undefined) precedes(before, at)
+  }
+  for (const [index, batch] of batches.entries()) afterEarlier(batch, first + index)
+  for (const each of seen) afterEarlier(each, found.get(each))
   moments.forEach(({ came }, one) => {
     moments.forEach(({ sent }, other) => {
       if (came < sent) precedes(one, other)

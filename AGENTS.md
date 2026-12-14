@@ -389,7 +389,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   came before the other was sent; one found a sprint at an earlier phase of its life, planned,
   active, or ended, which only goes forward, than the other (`Moment.phases`: a plan's sprint is
   open, a board read's own active sprint and a plan read's `otherSprints` and own `sprints` say
-  which is active or planned, of every read this session, `OrgReads.sprintsSeen`, a board has one
+  which is active or planned, the own `sprints` at a moment before its items' plans,
+  `SprintsSeen.earlier`, of every read this session, `OrgReads.sprintsSeen`, a board has one
   active sprint, and a close is its sprint's last active moment, after the read the page took its
   version from), each order narrowing the phases a moment between, before, or after others may
   have had, until neither changes; a read had an issue the close named before or
@@ -432,8 +433,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   issue's revision, the sprints open, as its plans named them or as a board's active one, the
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
   it found active, and each of those it found planned (`ReadBatch`, `keepBatch`). What every read's
-  own answer found of sprints it keeps for the session apart, a plan read's own `sprints` as a
-  moment of its own: of each set of facts the read whose answer came first and the one sent last,
+  own answer found of sprints it keeps for the session apart, a plan read's own `sprints` as the
+  moment before its items' (`earlier`): of each set of facts the read whose answer came first and
+  the one sent last,
   of the `MAX_SPRINT_FACTS` newest sets (`SprintsSeen`, `keepSprintsSeen`). `orgReads` answers it (`known`,
   `history`, `batches`, `sprintsSeen`), `newestCards` prefers it only when
   later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may

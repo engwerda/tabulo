@@ -494,13 +494,14 @@ const sprintsFound = (
   plans: Iterable<{ readonly plan: CardPlan | null }>,
   active: SprintsSeen["active"],
   planned: SprintsSeen["planned"] = [],
+  earlier?: SprintsSeen,
 ): SprintsSeen => {
   const open = new Set<number>()
   for (const { sprint } of active) if (sprint !== null) open.add(sprint)
   for (const { sprint } of planned) open.add(sprint)
   for (const { plan } of plans) if (plan?.sprint != null) open.add(plan.sprint)
   const { sentAt, landedAt } = times
-  return { sentAt, landedAt, open: [...open], active, planned }
+  return { sentAt, landedAt, open: [...open], active, planned, ...(earlier && { earlier }) }
 }
 
 /**
@@ -532,9 +533,10 @@ const MAX_SPRINT_FACTS = 32
 
 /**
  * By query client and organization (`orgKey`), what the board and plan reads' own answers found of
- * sprints (`SprintsSeen`), by the facts they found, the newest last: of each set of facts, the read
- * whose answer came first and the one sent last, which order the most moments before and after
- * them (`closeOrder`), and all of them in a list that is replaced, never changed (`list`).
+ * sprints (`SprintsSeen`), by the facts they found at each of their moments (`earlier`), the newest
+ * last: of each set of facts, the read whose answer came first and the one sent last, which order
+ * the most moments before and after them (`closeOrder`), and all of them in a list that is
+ * replaced, never changed (`list`).
  */
 const sprintsSeenBy = new WeakMap<
   QueryClient,
@@ -555,7 +557,9 @@ const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSe
   if (orgs === undefined) return
   const name = orgKey(org)
   const sorted = <A>(each: ReadonlyArray<A>) => each.map((one) => JSON.stringify(one)).sort()
-  const key = JSON.stringify([sorted(found.active), sorted(found.planned), sorted(found.open)])
+  const factsOf = (each: SprintsSeen | undefined): unknown =>
+    each && [sorted(each.active), sorted(each.planned), sorted(each.open), factsOf(each.earlier)]
+  const key = JSON.stringify(factsOf(found))
   const before = orgs.get(name)?.facts ?? new Map<string, readonly [SprintsSeen, SprintsSeen]>()
   const [first, last] = before.get(key) ?? [found, found]
   const kept = [
@@ -614,6 +618,15 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       const { board, items, otherSprints, sprints } = state.data as Plan
       learnPlans(queryClient, org, items, sentAt)
       if (batch === undefined) return
+      // Its own board's open sprints, which `loadPlan` read before its items' plans.
+      const own = (state: Sprint["state"]) =>
+        sprints.flatMap((each) => (each.state === state ? [each.id] : []))
+      const ownFound = sprintsFound(
+        batch,
+        [],
+        [{ board: board.id, sprint: own("active")[0] ?? null }],
+        own("planned").map((sprint) => ({ board: board.id, sprint })),
+      )
       // The other boards' sprints its items are in, which it read with their plans.
       const found = sprintsFound(
         batch,
@@ -624,22 +637,10 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
         otherSprints.flatMap(({ id: sprint, board, state }) =>
           state === "planned" ? [{ board, sprint }] : [],
         ),
+        ownFound,
       )
       keepSprintsSeen(queryClient, org, found)
       keepBatch(queryClient, org, found, items)
-      // Its own board's open sprints, which it read at another moment.
-      const own = (state: Sprint["state"]) =>
-        sprints.flatMap((each) => (each.state === state ? [each.id] : []))
-      keepSprintsSeen(
-        queryClient,
-        org,
-        sprintsFound(
-          batch,
-          [],
-          [{ board: board.id, sprint: own("active")[0] ?? null }],
-          own("planned").map((sprint) => ({ board: board.id, sprint })),
-        ),
-      )
     }
   })
 }
