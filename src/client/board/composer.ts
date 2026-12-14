@@ -525,8 +525,9 @@ const joinedSprint = (sprint: number, state: CreateCardResult["sprintState"], no
 /**
  * What the notice of a created issue says below its title: the title itself, or why the board does
  * not show the issue where the member made it to go. Forgejo creates an issue whose repository was
- * renamed or transferred since in the repository under its new name, which the board no longer
- * shows, and one whose name another repository took since in that one, which gets no plan; any
+ * renamed or transferred since in the repository under its new name, which gets no plan and which
+ * the board shows only when it reads that name too, and one whose name another repository took
+ * since in that one, which gets no plan; any
  * other new issue without a plan may show lower down, one the sprint did not take is in
  * the backlog, one in the backlog says so and names the sprint the answer read active, whose
  * issues alone the board shows unless the page shows all (`now`), as after a sprint started
@@ -563,7 +564,7 @@ export const createdDetail = (answer: CreateCardResult, write: CreateWrite, now:
       : `It is in ${repo}, another repository than the one you chose, so it has no place in the plan.`
   }
   if (!named) {
-    return `It is in ${repo}, the repository's new name, which this board does not show.`
+    return `It is in ${repo}, the repository's new name, so it has no place in the plan.`
   }
   return write.sprint === null
     ? "Its place at the top of the column was not saved, so it may show lower down."

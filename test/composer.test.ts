@@ -820,7 +820,9 @@ describe("a created issue's notice", () => {
     expect(createdDetail(created("acme/web#12", false), failedCreate, NO_SPRINT)).toBe(
       "Its place at the top of the column was not saved, so it may show lower down.",
     )
-    // A rename keeps the repository's id.
+    // A rename keeps the repository's id. Round 118: the board may read the new name too, as once
+    // another of its repositories was renamed away and this one took its name, so the notice says
+    // nothing of whether the board shows it.
     const renamed = created("acme/site#12", false)
     expect(
       createdDetail(
@@ -828,7 +830,7 @@ describe("a created issue's notice", () => {
         failedCreate,
         NO_SPRINT,
       ),
-    ).toBe("It is in acme/site, the repository's new name, which this board does not show.")
+    ).toBe("It is in acme/site, the repository's new name, so it has no place in the plan.")
   })
 
   it("says the issue went to the repository that took the name when Forgejo created it there", () => {
