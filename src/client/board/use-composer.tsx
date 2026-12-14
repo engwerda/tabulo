@@ -6,7 +6,7 @@ import { boardViewHref } from "../scope/views.ts"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { createWrites, orgViews, storeBoardCard } from "./board-sync.ts"
-import { type CreatableRepo, composerRepo, type ShownBoard, type ShownCard } from "./board-view.ts"
+import type { CreatableRepo, ShownBoard, ShownCard } from "./board-view.ts"
 import { CardComposer } from "./CardComposer.tsx"
 import {
   afterCreateFailure,
@@ -43,6 +43,8 @@ export type ComposerPage = {
   readonly filteredOut: boolean
   /** The repositories a new issue can go to, each with its id (`creatableRepos`). */
   readonly repos: ReadonlyArray<CreatableRepo>
+  /** The organization's repositories as its listing names them, each with its id. */
+  readonly listed: ReadonlyArray<CreatableRepo>
   /** The sprint a new issue joins: the board's active sprint while the board shows only its issues. */
   readonly sprint: { readonly id: number; readonly name: string } | null
   /** Whether the address shows every issue (`sprint=all`), whatever sprint the board has. */
@@ -90,7 +92,16 @@ export const useComposer = (org: string, board: string) => {
 
   const open = (column: string, from: HTMLElement | null = null) => {
     opener.current = from
-    setOpenedRepo(composerRepo(page.current?.repos ?? [], null, rememberedRepo) ?? null)
+    // The repository the composer shows as it opens: its title's own, when it keeps one.
+    setOpenedRepo(
+      composerHolds(
+        at(column),
+        page.current?.repos ?? [],
+        null,
+        rememberedRepo,
+        page.current?.listed,
+      ) ?? null,
+    )
     setComposing(column)
     page.current?.expand(column)
   }
@@ -193,7 +204,13 @@ export const useComposer = (org: string, board: string) => {
       return null
     }
     const here = at(column)
-    const repo = composerHolds(here, shown.repos, chosenRepo ?? openedRepo, rememberedRepo)
+    const repo = composerHolds(
+      here,
+      shown.repos,
+      chosenRepo ?? openedRepo,
+      rememberedRepo,
+      shown.listed,
+    )
     const close = () => {
       const from = opener.current
       setComposing(null)

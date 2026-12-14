@@ -419,17 +419,22 @@ the board.
     sends, the counts of each sprint's issues the plan leaves out among them.
     The new-issue composer offers those repositories that the organization's repository listing
     names, whatever the case, not archived, each with the Forgejo id the listing names it by, which the new issue
-    sends; while the listing loads it offers none. A title it keeps goes only to the repository it
+    sends; while the listing loads it offers none. A title it keeps, which the tab keeps together
+    with its repository, goes only to the repository it
     was typed for or the member chose in that composer since, whatever the member chose in another,
-    and the composer asks for one when the title has none, as one typed before composers kept it
-    or begun while the composer asked; a repository chosen in a composer with no title stays with
-    no title.
+    and the composer asks for one when the title has none, as one typed before composers kept it,
+    whatever its text looks like, or begun while the composer asked; a repository chosen in a
+    composer with no title, one of only spaces among them, stays with no title.
     With no title, it holds the repository the member chose, or
     the one it showed when it opened, and the one it remembers, by name, whatever the case, and id
     together: when that one leaves the board, or the listing names it under another id or its id
     under another name, as once it was renamed and another repository took its name, in any case,
     it asks for another
-    rather than pick one or send the one that has the name now. A column whose cards the board's own read did
+    rather than pick one or send the one that has the name now; so too when the listing names the
+    one it holds or remembers so, though the board does not offer it, as once it was renamed while
+    the board still names its old name, or names it under two names, as a listing read across its
+    rename, and it never offers first a repository the listing names so. A title kept alone before
+    stays in the tab until the tab keeps it with its repository. A column whose cards the board's own read did
     not list, as while a save that adds a repository waits, says that its cards have not loaded yet
     rather than that it has none; after a repository failed to list or was cut short, in the board's
     read or a newer read of its plan, it says that some cards could not load. A move, new issue, or

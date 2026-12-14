@@ -886,25 +886,29 @@ export const creatableRepos = (
  * The repository a new issue goes to, among `creatable`, by its name and id together: `held`, the
  * one the member chose on the page or the composer showed them, while the board takes it; with
  * none held, the one remembered from before, or else the first. Undefined once the held one left
- * the board, or `creatable` names it under another id or its id under another name, as after a
- * rename and another repository took the name, so the composer asks for one rather than pick
- * another; so too for a remembered one. Names compare whatever the case, as Forgejo's do.
+ * the board, or so that the composer asks for one rather than pick another, once `creatable` or
+ * `listed`, the organization's listing, names the held or remembered one under another id or its
+ * id under another name: after a rename and another repository took the name, after a rename while
+ * the board still names the old name, or in a listing read across a rename, which names one
+ * repository under both. A repository so named is never the first either. Names compare whatever
+ * the case, as Forgejo's do.
  */
 export const composerRepo = (
   creatable: ReadonlyArray<CreatableRepo>,
   held: CreatableRepo | null,
   remembered: CreatableRepo | null,
+  listed: ReadonlyArray<CreatableRepo> = creatable,
 ): CreatableRepo | undefined => {
   const named = (each: CreatableRepo, repo: CreatableRepo) =>
     each.name.toLowerCase() === repo.name.toLowerCase()
+  const conflicted = (repo: CreatableRepo) =>
+    [...creatable, ...listed].some((each) => named(each, repo) !== (each.repoId === repo.repoId))
   const offered = (repo: CreatableRepo) =>
     creatable.find((each) => named(each, repo) && each.repoId === repo.repoId)
-  if (held !== null) return offered(held)
-  if (remembered === null) return creatable[0]
-  const renamed = creatable.some(
-    (each) => named(each, remembered) || each.repoId === remembered.repoId,
-  )
-  return offered(remembered) ?? (renamed ? undefined : creatable[0])
+  const first = creatable.find((each) => !conflicted(each))
+  if (held !== null) return conflicted(held) ? undefined : offered(held)
+  if (remembered === null) return first
+  return conflicted(remembered) ? undefined : (offered(remembered) ?? first)
 }
 
 /**
