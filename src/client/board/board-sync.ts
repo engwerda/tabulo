@@ -1337,16 +1337,17 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
 /**
  * What became of a sprint of the organization as the client holds it now (`SprintNow`): a deletion
  * or close of the member's on its way removes it from the plans, which waits before any write made
- * now; no board's facts have it open (`BoardFacts.sprints`), as once someone deleted or closed it,
- * which the newer of a board's two reads may show alone, or the server saved the member's deletion
- * or close of it (`storeSprintEnded`); or they do, as when a read of the board alone shows it
- * started since its plan's read.
+ * now, unless the page knows it will not send it (`versionPassed`); no board's facts have it open
+ * (`BoardFacts.sprints`), as once someone deleted or closed it, which the newer of a board's two
+ * reads may show alone, or the server saved the member's deletion or close of it
+ * (`storeSprintEnded`); or they do, as when a read of the board alone shows it started since its
+ * plan's read.
  */
 export const sprintNow = (queryClient: QueryClient, org: string) => {
-  const facts = [...everyBoardFacts(orgReads(queryClient, org)).values()]
+  const facts = everyBoardFacts(orgReads(queryClient, org))
   const ending = new Map(
     orgQueue(queryClient, org).changing.flatMap((change) =>
-      change._tag === "Sprint" && endsSprint(change.write)
+      change._tag === "Sprint" && endsSprint(change.write) && !versionPassed(facts, change.write)
         ? [[change.write.sprint, change.write._tag] as const]
         : [],
     ),
@@ -1354,7 +1355,7 @@ export const sprintNow = (queryClient: QueryClient, org: string) => {
   return (sprint: number): SprintNow => {
     const tag = ending.get(sprint)
     if (tag !== undefined) return tag === "SprintClose" ? "closing" : "deleting"
-    return facts.some(({ sprints }) => sprints.some((each) => each.id === sprint))
+    return [...facts.values()].some(({ sprints }) => sprints.some((each) => each.id === sprint))
       ? "listed"
       : "gone"
   }
@@ -2035,14 +2036,7 @@ export const sprintWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: async (write: SprintWrite) => {
-    if (
-      write._tag !== "SprintCreate" &&
-      versionPassed(
-        everyBoardFacts(orgReads(queryClient, org)).get(write.board),
-        write.sprint,
-        write.version,
-      )
-    ) {
+    if (versionPassed(everyBoardFacts(orgReads(queryClient, org)), write)) {
       throw new SprintVersionPassed()
     }
     // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
@@ -2060,12 +2054,15 @@ export const sprintWrites = (
         if (write._tag !== "SprintCreate" && sprintRefused(error, ["sprint_not_found"], 404)) {
           learnEnded(queryClient, org, write.board, write.sprint, "gone")
         }
-        // The server refuses a change or deletion as changed only while it has the sprint at
-        // another version than the write's, or closed, which also moved it on from the open record
-        // the write was made from. A start or close it may refuse so at that very version, for
-        // another active sprint or the close's rollover, so neither tells the version passed.
+        // The server refuses a change, a deletion, or a close into the backlog as changed only
+        // while it has the sprint at another version than the write's, or not open or active,
+        // which also moved it on from the record the write was made from. A start or a close with a
+        // rollover it may refuse so at that very version, for another active sprint or the
+        // rollover, so neither tells the version passed.
         if (
-          (write._tag === "SprintUpdate" || write._tag === "SprintDelete") &&
+          (write._tag === "SprintUpdate" ||
+            write._tag === "SprintDelete" ||
+            (write._tag === "SprintClose" && write.rollover === null)) &&
           sprintRefused(error, ["plan_changed"], 409)
         ) {
           learnSprints(queryClient, org, write.board, {

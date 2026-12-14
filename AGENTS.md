@@ -222,9 +222,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   or after it, by a window only a start or change of a sprint made before that end may give
   (`OrgViews.listedIn`, `ListedIn`, `listOn`, `endList`), each earlier write of the issue of one of
   those, and, for each of those to an end, the writes that may have decided its own list's end in
-  turn; every write when a settings save or sprint deletion or close made before that end is on
-  its way, or the projection could not show the write or its issue. Each end in the chain counts
-  only the changes of boards made before its own write (`endOf`). It rests on no write that
+  turn; every write when the projection could not show the write or its issue; and every write
+  while a settings save or sprint deletion or close made before that end (`ListsChange`) may have
+  changed a list, which each such write keeps (`AtEnd`'s `changes`) and `refusal` judges when the
+  drop is sent: a deletion or close that ended unsaved, as one not sent since its version passed,
+  changed none (`changedLists`, `endings`). Each end in the chain counts only the changes of boards
+  made before its own write (`endOf`), the first of all of them, so a write it decided by those
+  alone keeps the first so many. It rests on no write that
   decided the end of an issue it does not name, which may land on the other side of the drop. It
   rests on none of the issue's own, by its identity where both writes have one (`sameWritten`,
   `writtenIssue`: a move's by the repository id its request names, `MoveWrite.repoId`; a new issue
@@ -267,8 +271,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     moved the issue nor when.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
     Retry into or out of a sprint it then listed that no board's facts have open
-    (`BoardFacts.sprints`) or a deletion or close on its way removes, and says which
-    (`retryWithheld` of `sprintNow`, `SprintNow`).
+    (`BoardFacts.sprints`) or a deletion or close on its way removes, but one the page will not
+    send (`versionPassed`), and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board, the Plan page, and the palette's cards of the board on screen show
   (`useOrgViews`; `cardItems` in `src/client/palette/issues.ts`), so no reader of the board and plan
@@ -349,7 +353,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     since the server places it only from one of those and the count never goes down, which a
     revision does not tell, since an estimate raises it too; and a write of a sprint until its
     board's facts know its version passed (`versionPassed`) or it ended; `sprintWrites` sends none
-    whose version they know passed (`SprintVersionPassed`, a `NotSent`).
+    whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
+    deletion or close on its way at such a version as ended so (its `endings`, for `endedAs`,
+    `endsAs`, and `refusal`), as `projectSprint` and `boardWindows` show no write at it.
     Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
     never from one read, and `everyBoardFacts` builds them for every board the session knows of:
     each it holds a read of, of its plan, or knows a sprint of by any source
@@ -360,8 +366,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     as History's of one the plan's read lists at an older version, and active at a version the page
     does not have once that record has it planned while the session knows it started; each whose
     record is so behind, open while the session knows it ended, or at a version the server refused
-    a change or deletion of it at as changed, or an older one, until a record at a later version
-    comes (`KnownSprint.passed`) (`behind`, `recordBehind`), which no write of it on its way changes
+    a change, deletion, or close into the backlog of it at as changed, or an older one, until a
+    record at a later version comes (`KnownSprint.passed`) (`behind`, `recordBehind`), which no
+    write of it on its way changes
     (`projectSprint`), and whose version has passed, as every version older than a record's has
     (`versionPassed`); its active sprint,
     of those that have not ended: the one the read sent later shows, else the other's, else the one
@@ -473,11 +480,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `CreateCardResult.orderSaved`); and as ended, each placement the server refused as `sprint_closed`
   or `sprint_not_found` into a sprint of the plan it was made on (`placeWrites`), each sprint write
   it refused as 404 `sprint_not_found` (`sprintWrites`), and each deletion or close it saved
-  (`storeSprintEnded`); and as passed at the version the write named (`passed`), each change or
-  deletion it refused as 409 `plan_changed` (`sprintWrites`), which the server answers only once it
-  has the sprint at another version, or closed, which moved it on from the open record the write was
-  made from; it refuses a start or a close so at the version it has too, for another active sprint
-  or the rollover, which tells nothing. Only `sprint-close-2.sql` closes a sprint, and only an
+  (`storeSprintEnded`); and as passed at the version the write named (`passed`), each change,
+  deletion, or close into the backlog it refused as 409 `plan_changed` (`sprintWrites`), which the
+  server answers only once it has the sprint at another version, or not open or active, which moved
+  it on from the record the write was made from (a close with no rollover has no other reason,
+  `closeSprint`, `sprint-close-refusal.sql`); it refuses a start or a close with a rollover so at
+  the version it has too, for another active sprint or the rollover, which tells nothing. Only `sprint-close-2.sql` closes a sprint, and only an
   active one, so a source that says one closed says it started (`SprintsSeen.closed`): History's
   closed ones, a `sprint_closed` refusal, and a saved close; a deletion, `sprint_not_found`, or a
   sprint a read leaves out says nothing of a start (`learnEnded`). An issue's plan names a sprint

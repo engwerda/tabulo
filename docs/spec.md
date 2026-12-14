@@ -527,9 +527,12 @@ the board.
     of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
     of it that kept its rank keeps the rank the earlier one gave. A write the page could not show, or
     of an issue it showed nowhere, as one that ended while a drag held the view, may be in any list,
-    and so may every write while a save of a board's settings or a deletion or close of a sprint that
-    the member made before that end is on its way, since those put issues in a list or take them out
-    with no write of theirs, or when the page does not show the board of that end. Of those, it rests
+    and so may every write when the page does not show the board of that end, or should a save of a
+    board's settings or a deletion or close of a sprint that the member made before that end change
+    a list, since those put issues in a list or take them out with no write of theirs. The drop rests
+    on such a write as the page knows when the drop is sent, which may be only after the drop was
+    made: a deletion or close that ended without being saved, as one not sent since the server
+    passed the version it names (**Sprint**), changed no list. Of those, it rests
     on none of the issue's
     own, whatever name its repository had for each, and an estimate or epic that moves no issue: one
     that clears it, or one of an issue that has a plan as the writes before it leave it, however the
@@ -682,13 +685,15 @@ the board.
   planned, as a plan read's from before another board's plan named it active, shows active, and the
   page reads the board's plan and History again for the sprint as the server has it; its start
   moved it to a later version than that one, as an end moves a sprint the page knows ended while
-  the newest version it has of it is open, and as the server's refusal of the member's change or
-  deletion of the sprint as changed (409) says it has the sprint at a later version than the one
-  the write named, or closed, until the page has a later version of it. A refused start or close
-  says nothing of the version, since another active sprint or the close's rollover refuses one at
-  the version the server has. The server refuses a write of a sprint at a version
+  the newest version it has of it is open, and as the server's refusal of the member's change,
+  deletion, or close into the backlog of the sprint as changed (409) says it has the sprint at a
+  later version than the one the write named, or not open or active, until the page has a later
+  version of it. A refused start or close with a rollover says nothing of the version, since
+  another active sprint or the rollover refuses one at the version the server has. The server
+  refuses a write of a sprint at a version
   older than the newest the page has, or at that one of such a sprint, so one on its way shows
-  nowhere, may not still apply once its answer was lost, and is not sent when its turn comes: its
+  nowhere and changes nothing meanwhile, neither a list nor a sprint a Retry goes into or out of,
+  may not still apply once its answer was lost, and is not sent when its turn comes: its
   notice says someone changed the sprint meanwhile and the plan shows it as it is now. Until the
   page has such a sprint as it is now, its menu offers no change and the sprint is marked
   Reloading. So a sprint that a read of
@@ -1332,7 +1337,8 @@ repository, closed issue, or closed or deleted sprint. One refused because its s
 Retry. A Retry into or out of a sprint known to have ended, which the page listed when the member
 made the placement and neither read of its board shows open now (**Sprint**), as once someone deleted
 or closed it, which a read of the board alone may show, or that a deletion or close of the member's
-on its way removes, is not offered, and the notice says which: "The sprint
+on its way removes, unless the page will not send that one (**Sprint**), is not offered, and the
+notice says which: "The sprint
 was deleted or closed meanwhile, so Retry would change nothing.", "The sprint is being deleted, so
 Retry would change nothing.", or "The sprint is being closed, so Retry would change nothing." A
 sprint the page never listed, as another board's, is not known to have ended: the notice says the

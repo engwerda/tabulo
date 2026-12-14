@@ -73,6 +73,8 @@ import {
   type SavedAnswer,
   type SeenCard,
   type SprintEnd,
+  type SprintEnded,
+  SprintVersionPassed,
   type SprintWrite,
   sentFrom,
   type UnsettledWrite,
@@ -129,9 +131,9 @@ export type OrgReads = {
  * (`since`) and when it first knew it started (`started`), null until it did, as the read or answer
  * that said so was stored; whether it ended, closed or deleted (`ended`), which the server never
  * undoes; its newest version a source answered whole (`sprint`), null until one did; the highest
- * version the server refused a change or deletion of it at as changed (`passed`, 0 until it did),
- * so it had the sprint at a later one; and the sprints of its board a source named planned while
- * it named this one active (`plannedBeside`). It ended once the server said so, as History listing
+ * version the server refused a change, deletion, or close into the backlog of it at as changed
+ * (`passed`, 0 until it did), so it had the sprint at a later one; and the sprints of its board a
+ * source named planned while it named this one active (`plannedBeside`). It ended once the server said so, as History listing
  * it closed, a refusal of a placement into it as closed or gone, or a saved deletion or close of
  * it, and once a source says otherwise of it than one the server answered before
  * (`withSprintsSeen`). One that closed started, since only an active sprint closes; one that is gone
@@ -1910,8 +1912,8 @@ const doneMayShow = (
  * Whether `write`, a write of the member's on its way or whose outcome no read may tell yet, may
  * still apply, as the server decides it when it comes. A write of an existing sprint applies only
  * while the sprint is open at the version it names, so not once its board's facts (`facts`) show it
- * ended, whichever read says so, or the server passed that version (`versionPassed`). A placement
- * applies only
+ * ended, whichever read says so, or the page knows the server passed that version
+ * (`versionPassed`). A placement applies only
  * while its issue is in one of the lists it names, each with its count of list changes, which
  * never goes down, so not once the newest plan the page knows of the issue (`plans`,
  * `newestPlans`) counts more. A move applies whenever the card is in the column it names, which
@@ -1927,28 +1929,33 @@ const mayStillApply = (
     const now = plans.get(identityOf(write.shown))?.listChanges ?? 0
     return write.sent.some((list) => list.listChanges >= now)
   }
-  const board = facts.get(write.board)
-  return !(
-    board !== undefined &&
-    (board.ended.has(write.sprint) || versionPassed(board, write.sprint, write.version))
-  )
+  return !(facts.get(write.board)?.ended.has(write.sprint) === true || versionPassed(facts, write))
 }
 
 /**
- * Whether the server has passed the version `version` of the sprint `id`, as its board's facts
- * know (`facts`): their record of it (`BoardFacts.records`) is at a later version, or at that
- * version or a later one and behind the server's (`BoardFacts.behind`). The server refuses every
- * write of the sprint that names that version, so the page sends none (`SprintVersionPassed`), and
- * none whose answer was lost may still apply (`mayStillApply`).
+ * Whether the page knows now that the server has passed the version `write`, a write of an existing
+ * sprint, names, by the facts of its board (`facts`): their record of the sprint
+ * (`BoardFacts.records`) is at a later version, or at that version or a later one and behind the
+ * server's (`BoardFacts.behind`). The server refuses every write that names that version, so the
+ * page never sends one (`SprintVersionPassed` in `sprintWrites`), and one on its way changes
+ * nothing at its turn: no list, no window, and no sprint a Retry would go into or out of
+ * (`project`, `refusal`, `sprintNow`); and none whose answer was lost may still apply
+ * (`mayStillApply`). A new sprint names no version, so none has passed.
  */
-export const versionPassed = (facts: BoardFacts | undefined, id: number, version: number) => {
-  const record = facts?.records.get(id)
+export const versionPassed = (facts: ReadonlyMap<string, BoardFacts>, write: SprintWrite) => {
+  if (write._tag === "SprintCreate") return false
+  const board = facts.get(write.board)
+  const record = board?.records.get(write.sprint)
   return (
-    facts !== undefined &&
+    board !== undefined &&
     record !== undefined &&
-    (record.version > version || (facts.behind.has(id) && record.version >= version))
+    (record.version > write.version ||
+      (board.behind.has(write.sprint) && record.version >= write.version))
   )
 }
+
+/** Why a write of a sprint on its way that names a version the server passed is never sent. */
+const VERSION_PASSED = new SprintVersionPassed()
 
 /**
  * Each board's windows (`BoardWindows`) by its facts (`BoardFacts`) and the member's writes of
@@ -2517,6 +2524,20 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     queue.changing.flatMap((change) => (change._tag === "Sprint" ? [change.write] : [])),
     queue.unsettled,
   )
+  // How each deletion and close of a sprint ended, and each on its way that the page knows it will
+  // not send, since the server passed the version it names (`versionPassed`), which has failed,
+  // unsent, by the turns of the writes after it, so it changes no list (`endedAs`, `refusal`), as
+  // `projectSprint` and `boardWindows` show no write at such a version.
+  const endings = new Map<SprintEnd, Error | SprintEnded>(queue.endings)
+  for (const change of queue.changing) {
+    if (
+      change._tag === "Sprint" &&
+      endsSprint(change.write) &&
+      versionPassed(facts, change.write)
+    ) {
+      endings.set(change.write, VERSION_PASSED)
+    }
+  }
   const plans = everyPlan(newest, keptRead, keptBy, newestPlanned)
   const kept = new Map<OrgWrite, Map<string, BoardCard>>()
   // Each drop's neighbours whose repository the member can no longer read since the drop saw them,
@@ -2557,7 +2578,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   ])
   const showing = new Map<PlaceWrite, Ended>()
   const ending = new Map<SprintEnd, ReadonlyMap<string, InList>>()
-  const ended = endedAs(queue)
+  const ended = endedAs({ ...queue, endings })
   const identities = new Map(
     [...keptRead, ...newest].map(([key, { data }]) => [key, data] as const),
   )
@@ -2590,6 +2611,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }
+      if (endings.has(earlier)) return ended(earlier, issue)
       const list = ending.get(earlier)?.get(identityOf(issue))
       return list === undefined ? { _tag: "unknown" } : { _tag: "saved", list }
     },
@@ -2613,7 +2635,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const failed = new Map(queue.failed)
   for (const [index, made] of queue.pending.entries()) {
     changeBefore(index)
-    const refused = refusal(made, { ...queue, failed })
+    const refused = refusal(made, { ...queue, failed, endings })
     if (refused !== undefined) {
       failed.set(made, refused)
       projecting.movesNone.add(made)

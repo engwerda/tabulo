@@ -249,14 +249,26 @@ const restsOn = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<
 }
 
 /**
+ * A change of a board on its way that may put issues in a list or take them out with no write of
+ * theirs: a save of a board's settings, or a deletion or close of a sprint.
+ */
+export type ListsChange = UpdateBoardRequest | SprintEnd
+
+/**
  * A write on its way that put an issue a drop names at an end of a list, which the server finds
  * when that write comes, and the writes on their way before it that may have decided where that
  * end was, in the order made, each with whether it writes that issue too (`own`, `sameWritten`), as
- * one that decided the end of another issue's write that decided this one's.
+ * one that decided the end of another issue's write that decided this one's, and the changes of
+ * boards it may have decided it by alone (`changes`): it decided it only should one of them change
+ * a list (`changedLists`), and whatever they do when there are none.
  */
 export type AtEnd = {
   readonly write: OrgWrite
-  readonly after: ReadonlyArray<{ readonly write: OrgWrite; readonly own: boolean }>
+  readonly after: ReadonlyArray<{
+    readonly write: OrgWrite
+    readonly own: boolean
+    readonly changes: ReadonlyArray<ListsChange>
+  }>
 }
 
 /** Whether `write` goes to an end of a list: a move or placement to an end, or a new issue. */
@@ -310,7 +322,8 @@ const sameWritten = (a: OrgWrite, b: OrgWrite) => {
 
 /**
  * The writes among `before`, made before `end`, a write to an end of a list, that may have decided
- * where that end was, in the order made. The server finds the end among the other planned issues of
+ * where that end was, in the order made, each with the changes of boards it may have decided it by
+ * alone (`AtEnd`). The server finds the end among the other planned issues of
  * the list when the write comes, by their ranks, which every list shares, so a write may have
  * decided it only when its issue may be in that list then: the projection had its issue there just
  * before or just after it (`Ahead.listedIn`), or could not tell, as for a write it could not show.
@@ -325,52 +338,78 @@ const sameWritten = (a: OrgWrite, b: OrgWrite) => {
  * issue's of `end` among them, as one that put that issue at the end the other went to.
  * Each end is found at its own write's turn, so only the changes of boards the member made before
  * that write may have changed its list (`endOf`): a start or change of a sprint may widen its window
- * (`ListedIn`), and a save of a board's settings or a deletion or close of a sprint puts issues in
- * lists or takes them out with no write of theirs, so then any write may have decided it, as may one
- * whose list is on a board the pages do not show.
+ * (`ListedIn`), and a save of a board's settings or a deletion or close of a sprint (`ListsChange`)
+ * puts issues in lists or takes them out with no write of theirs, so then any write may have decided
+ * it, should one of those change a list, as may one whose list is on a board the pages do not show
+ * whatever they do. The page may learn only after the drop that one of those changes nothing, so
+ * `refusal` takes each by how it ended by the drop's turn (`changedLists`). Since each end counts
+ * the changes made before its own write, which are the first of all of them, a write decided the
+ * end alone by some of them only when one of the first so many changes a list.
  */
 const decidedEnd = (
   before: ReadonlyArray<OrgWrite>,
   end: OrgWrite,
   { movesNone, listedIn, settings, changing }: Ahead,
 ): AtEnd["after"] => {
-  // A write to an end, its list, or undefined when any write may be in it, and the starts and
-  // changes of sprints that may have widened its window.
+  // The changes that put issues in lists or take them out, in the order made.
+  const moving = changing.flatMap(
+    (change): ReadonlyArray<{ after: number; change: ListsChange }> =>
+      change._tag === "Settings"
+        ? [{ after: change.after, change: change.request }]
+        : endsSprint(change.write)
+          ? [{ after: change.after, change: change.write }]
+          : [],
+  )
+  // A write to an end, its list, or undefined when any write may be in it, the starts and changes of
+  // sprints that may have widened its window, and how many of `moving` came before it.
   type End = {
     readonly write: OrgWrite
     readonly list: string | undefined
     readonly widened: ReadonlySet<SprintWrite>
+    readonly moved: number
   }
   // The write to an end that `at` of `before` come before, by the changes made before it.
   const endOf = (write: OrgWrite, at: number): End => {
     const made = changing.filter((change) => change.after <= at)
-    const moves = made.some((change) => change._tag === "Settings" || endsSprint(change.write))
     return {
       write,
-      list: moves ? undefined : endList(write, settings),
+      list: endList(write, settings),
       widened: new Set(made.flatMap((change) => (change._tag === "Sprint" ? [change.write] : []))),
+      moved: moving.filter((each) => each.after <= at).length,
     }
   }
-  // `end` and the writes to an end found to decide it so far: a write may have decided the end of
-  // every one of their issues but its own.
-  const ends = [endOf(end, before.length)]
-  // Whether `write`'s issue may be in the list of `each` when that end is found.
+  // When a write decided an end: whatever the changes do, or only should one of the first so many
+  // of `moving` change a list; none decided it at 0.
+  const ALWAYS = Number.POSITIVE_INFINITY
+  // When `write`'s issue may be in the list of `each` when that end is found.
   const inList = (write: OrgWrite, each: End) => {
     const listed = listedIn.get(write)
-    if (each.list === undefined || listed === undefined) return true
-    return (listed.get(each.list) ?? []).some((by) => by === null || each.widened.has(by))
+    if (each.list === undefined || listed === undefined) return ALWAYS
+    const shown = (listed.get(each.list) ?? []).some((by) => by === null || each.widened.has(by))
+    return shown ? ALWAYS : each.moved
   }
-  const decided: Array<OrgWrite> = []
+  // `end` and the writes to an end found to decide it so far, each with when it did: a write may
+  // have decided the end of every one of their issues but its own.
+  const ends = [{ end: endOf(end, before.length), when: ALWAYS }]
+  const decided: Array<{ readonly write: OrgWrite; readonly when: number }> = []
   for (const [at, earlier] of [...before.entries()].toReversed()) {
     if (movesNone.has(earlier)) continue
-    const decides =
-      ends.some((each) => !sameWritten(each.write, earlier) && inList(earlier, each)) ||
-      decided.some((later) => sameWritten(later, earlier))
-    if (!decides) continue
-    decided.push(earlier)
-    if (toEnd(earlier)) ends.push(endOf(earlier, at))
+    const when = Math.max(
+      0,
+      ...ends.map(({ end: each, when }) =>
+        sameWritten(each.write, earlier) ? 0 : Math.min(when, inList(earlier, each)),
+      ),
+      ...decided.map((later) => (sameWritten(later.write, earlier) ? later.when : 0)),
+    )
+    if (when === 0) continue
+    decided.push({ write: earlier, when })
+    if (toEnd(earlier)) ends.push({ end: endOf(earlier, at), when })
   }
-  return decided.toReversed().map((write) => ({ write, own: sameWritten(end, write) }))
+  return decided.toReversed().map(({ write, when }) => ({
+    write,
+    own: sameWritten(end, write),
+    changes: when === ALWAYS ? [] : moving.slice(0, when).map((each) => each.change),
+  }))
 }
 
 /**
@@ -1416,13 +1455,17 @@ export const notSavedBeside = ({ neighbour, outcome, end, own }: NeighbourNotSav
  * in its column, and the last write that ranked it there, on a board and a plan alike. When the
  * latest of those, or a later placement that kept its rank, went to an end of a list, the drop also
  * rests on the writes made before that one that may have decided that end (`atEnd`), since the
- * server finds it when the write comes. When an earlier write of the issue failed before the drop,
+ * server finds it when the write comes, each one that decided it only by changes of boards only
+ * while one of those may have changed a list (`changedLists`). When an earlier write of the issue failed before the drop,
  * the page showed the issue where the writes after it put it, so the drop rests on those. A write
  * to an end, a new issue, an estimate, and an epic choice name no neighbour, so they always go. The
  * projection leaves out what this refuses, so a refused write shows where it stays as soon as the
  * write it rests on ends.
  */
-export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error | undefined => {
+export const refusal = (
+  write: OrgWrite,
+  { failed, unplaced, endings }: OrgQueue,
+): Error | undefined => {
   if (write._tag === "Create" || isFieldWrite(write)) return undefined
   if (write._tag === "Move") {
     // An earlier move that may have been saved, itself or the one it was skipped behind, comes
@@ -1442,13 +1485,30 @@ export const refusal = (write: OrgWrite, { failed, unplaced }: OrgQueue): Error 
   const neighbour = write.rests.findLast(notSaved)
   if (neighbour !== undefined) return new NeighbourNotSaved(neighbour, outcome(neighbour))
   const decided = write.atEnd.flatMap((end) =>
-    end.after.flatMap(({ write: earlier, own }) =>
-      notSaved(earlier) ? [{ end: end.write, earlier, own }] : [],
+    end.after.flatMap(({ write: earlier, own, changes }) =>
+      notSaved(earlier) &&
+      (changes.length === 0 || changes.some((change) => changedLists(change, endings)))
+        ? [{ end: end.write, earlier, own }]
+        : [],
     ),
   )
   // A write of another issue than the end's decided that end directly, which its notice says best.
   const named = decided.findLast(({ own }) => !own) ?? decided.at(-1)
   return named && new NeighbourNotSaved(named.earlier, outcome(named.earlier), named.end, named.own)
+}
+
+/**
+ * Whether `change`, made before a write to an end of a list, may have put issues in that list or
+ * taken them out by that write's turn, as `endings` tells how the deletions and closes of sprints
+ * ended: one that ended without being saved changed none, as one not sent since the server passed
+ * the version it names (`SprintVersionPassed`), which `project` also takes one on its way to be
+ * once the page knows that (`versionPassed`); a save of settings may have, since the queue keeps no
+ * outcome of one.
+ */
+const changedLists = (change: ListsChange, endings: OrgQueue["endings"]) => {
+  if (!("_tag" in change)) return true
+  const ended = endings.get(change)
+  return !(ended instanceof Error) || mayHaveSaved(ended)
 }
 
 /**

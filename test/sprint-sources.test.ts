@@ -95,7 +95,8 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
  * A sprint closes only while active, so one that closed started; one that is gone was deleted,
  * started or not. A change or deletion is refused as changed only once the server has the sprint at
  * another version, or closed, which a close moved on from the open record the write was made from
- * (`sprint-update.sql`, `sprint-delete-2.sql`, `sprintRefusal`).
+ * (`sprint-update.sql`, `sprint-delete-2.sql`, `sprintRefusal`), and so is a close into the backlog,
+ * which no rollover can refuse (`closeSprint` in `sprints.ts`, `sprint-close-refusal.sql`).
  */
 const REFUSED: Record<string, ReadonlyArray<Fact> | string> = {
   "placement 409 sprint_closed": ["started", "ended"],
@@ -106,7 +107,8 @@ const REFUSED: Record<string, ReadonlyArray<Fact> | string> = {
   "sprint deletion 409 plan_changed": ["passed"],
   "sprint start 409 plan_changed":
     "the board's other active sprint refuses it at the version it named (`sprint-start.sql`)",
-  "sprint close 409 plan_changed":
+  "sprint close into the backlog 409 plan_changed": ["passed"],
+  "sprint close with a rollover 409 plan_changed":
     "a rollover that is no planned sprint of the board refuses it at the version it named (`sprint-close-refusal.sql`)",
   "board deletion 409 board_has_sprints": "a planned or active sprint of the board, by no id",
 }
@@ -456,6 +458,27 @@ const refusedChanged =
   }
 
 /**
+ * Someone starts `s`, which the plan's read lists active; the member closes it into the backlog,
+ * someone moves its days, and the server refuses the close as changed. With no rollover only the
+ * sprint's state or version refuses it, so the server has `s` at a later version, and the plan's
+ * record of it is behind until History lists it at that one.
+ */
+const closeRefusedChanged = async ({ client, s, start, moveOn }: Setting) => {
+  const active = await start(s)
+  await client.readPlan("default")
+  client.changeSprint("default", s.id, { rollover: null })
+  const moved = await moveOn(active)
+  expect(await client.step()).toMatchObject({
+    status: "rejected",
+    reason: { status: 409, code: "plan_changed" },
+  })
+  expect(known(client, "default", s.id)).toMatchObject({ ...STARTED, passed: active.version })
+  expect(inFacts(client, "default", s.id)).toMatchObject({ listed: active, behind: true })
+  await client.readHistory("default")
+  expect(inFacts(client, "default", s.id)).toMatchObject({ listed: moved, behind: false })
+}
+
+/**
  * Each fact each field says, by path, and a scenario that shows the store takes it; a record, as
  * the newest version the session knows, also in the facts every reader takes.
  */
@@ -681,6 +704,7 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
     passed: refusedChanged({ name: "Renamed", startsOn: "2026-11-09", endsOn: "2026-11-20" }),
   },
   "sprint deletion 409 plan_changed": { passed: refusedChanged("SprintDelete") },
+  "sprint close into the backlog 409 plan_changed": { passed: closeRefusedChanged },
 }
 
 /**
