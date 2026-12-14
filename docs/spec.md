@@ -343,7 +343,9 @@ the board.
     by when the page sent them, not when their answers landed, which may be in another order. A
     read sent later may still reach the server first, which the page cannot see, so that order is
     the page's best guess, and decides only what Forgejo says of an issue and which reads leave it
-    out. Its plan, its list, its place in the order, and its estimate, is the one of the highest
+    out. A read stays the newest of an issue, and one that left it out where it would show it stays
+    said, once a newer read of its board or plan replaces it, as when that read fails to list the
+    issue's repository, and a read that finds the issue as before is newer still. Its plan, its list, its place in the order, and its estimate, is the one of the highest
     revision the page was ever answered, by a read or a write, by the issue's repository id and
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server

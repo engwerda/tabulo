@@ -4305,6 +4305,78 @@ describe("a write of an issue whose repository's newest read failed", () => {
       reason: expect.any(NeighbourNotSaved),
     })
   })
+
+  // Round 140: a read the cache replaced is still newer than another board's older read of the
+  // issue, and so is what it left out.
+  it("shows the issue as a read since showed it, and no drop beside it where an older read of another board has it", async () => {
+    // The Web board lists web#1 in Todo: api#1 goes after it on the default board, and someone moves
+    // web#1 to Review, which the server answers as 409 neighbour_moved.
+    const { client, order, readFailing, changed, boardOver } = await withWebFailing([
+      repo("api", API, [issue("api", 1, REVIEW)]),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    await order(["acme/web#1", "acme/api#1"])
+    const web = await boardOver("Web", ["web"])
+    await client.readBoard(web)
+    await client.readBoard("default")
+    client.move("default", {
+      key: "acme/api#1",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/web#1", beforeKey: null },
+    })
+    changed("web", 1).labels = [review]
+    await client.readBoard("default")
+    await readFailing(() => client.readBoard("default"))
+
+    expect(layout(client.views().boards.get(web))).toEqual({ todo: [], [REVIEW]: ["web#1"] })
+    expect(layout(client.views().boards.get("default"))).toEqual({
+      todo: [],
+      [REVIEW]: ["api#1"],
+    })
+    expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+  })
+
+  it("shows the issue nowhere once a read left it out where an older read of another board has it", async () => {
+    // A board that hides Review lists web#1 in Todo, as the default board does, and someone moves it
+    // to Review.
+    const { client, readFailing, changed, boardOver } = await withWebFailing([
+      repo("api", API, []),
+      repo("web", WEB, [issue("web", 1)]),
+    ])
+    const narrow = await boardOver("Narrow", ["web"], [REVIEW])
+    await client.readBoard("default")
+    await client.readBoard(narrow)
+    changed("web", 1).labels = [review]
+    await client.readBoard(narrow)
+    await readFailing(() => client.readBoard(narrow))
+
+    expect(layout(client.views().boards.get("default"))).toEqual({ todo: [], [REVIEW]: [] })
+    await client.readBoard("default")
+    expect(layout(client.views().boards.get("default"))).toEqual({ todo: [], [REVIEW]: ["web#1"] })
+  })
+
+  it("takes a read that found the repository as before as newer than an older read that showed it archived", async () => {
+    // The Web board, which hides Review, lists web#1 in Todo; the Review board, which hides Todo,
+    // reads web#2 while web is archived. Web is open again when the Web board reads web#1 again as it
+    // did, and a new issue of web goes to the top of the default board's Todo.
+    const { client, readFailing, boardOver, forgejo } = await withWebFailing([
+      repo("api", API, []),
+      repo("web", WEB, [issue("web", 1), issue("web", 2, REVIEW)]),
+    ])
+    const web = await boardOver("Web", ["web"], [REVIEW])
+    const inReview = await boardOver("Review", ["web"], ["todo"])
+    await client.readBoard("default")
+    await client.readBoard(web)
+    forgejo.repo("acme", "web").archived = true
+    await client.readBoard(inReview)
+    forgejo.repo("acme", "web").archived = false
+    await client.readBoard(web)
+    await readFailing(() => client.readBoard(web))
+    const created = client.create("default", { repo: "web", title: "New", column: "todo" })
+
+    expect(column(client.views().boards.get("default"))).toEqual([short(created.key), "web#1"])
+    expect(await client.step()).toMatchObject(fulfilled)
+  })
 })
 
 describe("a placement into a sprint once a saved placement took out an issue the sprint's plan counts without naming it", () => {

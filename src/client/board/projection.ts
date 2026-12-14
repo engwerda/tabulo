@@ -84,6 +84,12 @@ export type Read<A> = { readonly data: A; readonly readAt: number; readonly land
 export type ReadRef = { readonly kind: "board" | "plan"; readonly board: string }
 
 /**
+ * An issue as a read or answer had it (`OrgReads.seen`): a read's names the view it read
+ * (`from`), and an answer's none.
+ */
+export type Sighting = SeenCard & { readonly from?: ReadRef }
+
+/**
  * Two reads on their way together that disagree, either of which may have reached the server last:
  * about the issue `key` (`goneIssues`), the newest read that lists it, by when it was sent, whose
  * facts the views show (`newest`), and another that leaves it out although it would show it as that
@@ -115,7 +121,7 @@ export type OrgReads = {
    * Each issue as the newest read or answer this session had it, by identity (`keepLastSeen`),
    * which a read that no longer lists it does not take away.
    */
-  readonly seen: ReadonlyMap<string, SeenCard>
+  readonly seen: ReadonlyMap<string, Sighting>
   /**
    * Each issue a read sent after the newest read or answer that had it came left out where it would
    * show it, with when that read was sent, until a later one has it again (`keepLastSeen`).
@@ -321,7 +327,8 @@ export const withNameClaims = (
 }
 
 /**
- * Every listing of an issue that the cached reads have, resolved once: each issue as the newest
+ * Every listing of an issue that the cached reads have, and that a read the cache replaced since
+ * had as the session keeps it (`OrgReads.seen`), resolved once: each issue as the newest
  * read that lists it has it, and when, by its identity and by its key (`newestListings`), and which
  * read it is; a tie keeps the read met first. A read sent later may still reach the server first,
  * so that order decides only Forgejo's facts of the issue, the name it is under among them, and
@@ -342,6 +349,11 @@ export const resolveListings = (reads: OrgReads, plans = newestPlans(reads)) => 
   }
   for (const [board, read] of reads.boards) take(read.data.cards, { kind: "board", board }, read)
   for (const [board, read] of reads.plans) take(read.data.items, { kind: "plan", board }, read)
+  // A read the cache replaced since, as once its repository's listing failed, still lists the
+  // issue as it did (`OrgReads.seen`); a cached read of the same time is met first.
+  for (const { data, readAt, landedAt = readAt, from } of reads.seen.values()) {
+    if (from !== undefined) listings.push({ data, readAt, landedAt, from })
+  }
   const { byIssue, byKey, shown } = newestListings(listings, reads.owners, reads.replaced)
   const sighted: ReadonlyMap<string, NewestCard> = new Map(byIssue)
   // Each issue's newest listing with its newest plan; a listing that shows is its issue's newest.
@@ -732,6 +744,8 @@ const sameFacts = (a: BoardCard, b: BoardCard, columns: boolean) =>
  * shows under no key since a newer read gave its name to another repository's issue, so the reads
  * on either side of its rename still overlap.
  */
+// A read a newer read of its view replaced that left the issue out so still says it is gone
+// (`OrgReads.omitted`).
 const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
   const newest = [...listings]
   const gone = new Set<NewestCard>()
@@ -744,6 +758,12 @@ const goneIssues = (reads: OrgReads, listings: Iterable<NewestCard>) => {
     if (found.has(`${key} ${pair.join(" ")}`)) return
     found.add(`${key} ${pair.join(" ")}`)
     overlaps.push({ key, other, newest: from })
+  }
+  // A read that left the issue out where it would show it, sent after the listing's answer came,
+  // stays said once a newer read of its view replaced it (`OrgReads.omitted`).
+  for (const card of newest) {
+    const omitted = reads.omitted.get(identityOf(card.data))
+    if (omitted !== undefined && omitted > card.landedAt) gone.add(card)
   }
   const compare = <A>(
     other: ReadRef,

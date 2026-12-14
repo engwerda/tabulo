@@ -258,8 +258,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Issues: `withCards`, `withBoardCards`, and `newestCards` by `laterPlan`, matched by `sameIssue`
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
-    another repository's issue under it (`Overlap`). `resolveListings` resolves every cached
-    listing once, by which repository has each name and which name each repository has
+    another repository's issue under it (`Overlap`), also by a read the cache replaced since
+    (`OrgReads.omitted`). `resolveListings` resolves every cached listing, and each read's listing
+    the session keeps of a read the cache replaced since (`OrgReads.seen`, `Sighting.from`), once, by which repository has each name and which name each repository has
     (`OrgReads.owners`, `keepNameOwners`, `hasName`) and which names a refusal said another
     repository has (`OrgReads.replaced`, `refusedName`), and each
     consumer takes one of its maps (`newestListings`): each issue's newest listing across
@@ -377,7 +378,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`storeBoardCard`), had it, by identity, so a read that no longer lists the issue, as once its
   repository's listing failed, does not take away where the server has it; only a read sent after
   that one came that leaves it out where it would show it does, and the session keeps when it was
-  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`).
+  sent, so a read that replaces it does not bring the issue back (`omitted`, `learnSeen`). A newer
+  read dates the issue anew, also when the cache kept the card it had, and an edit keeps its date.
   `orgReads` answers both (`seen`, `omitted`), and `project` finds there each issue no read shows
   (`Projecting.hidden`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session

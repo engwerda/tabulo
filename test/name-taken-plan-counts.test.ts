@@ -380,8 +380,8 @@ describe("a close on its way beside a drop that kept an issue no read lists unde
       ["acme/api#7", API],
       ["acme/web#1", THIRD],
     ])
-    // Someone hides Todo, so the board's next read lists neither issue, and api's #7 shows under no
-    // key: the plan's read lists it under acme/api#7, where Other's newer read lists legacy's #7.
+    // Someone hides Todo, so the board's next read lists neither issue, and api's #7 shows as the
+    // board's read before had it: newer than Other's read, which lists legacy's #7 under its key.
     await ok("/api/boards/update", {
       org: "acme",
       board: "default",
@@ -395,7 +395,19 @@ describe("a close on its way beside a drop that kept an issue no read lists unde
 
     await client.readBoard("default")
 
-    // The drop kept api's open #7, which the close rolls over: web#1 goes into Sprint 2 below it.
-    expect(inRollover()).toEqual([["acme/web#1", THIRD]])
+    // The close rolls api's open #7 over, and web#1 goes into Sprint 2 below it.
+    expect(inRollover()).toEqual([
+      ["acme/api#7", API],
+      ["acme/web#1", THIRD],
+    ])
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    const saved = planLists(await client.fetchPlan("default")).planned.find(
+      (list) => list.sprint.id === rollover.id,
+    )
+    expect(saved?.items.map((item) => [item.key, item.repoId])).toEqual([
+      ["acme/api#7", API],
+      ["acme/web#1", THIRD],
+    ])
   })
 })

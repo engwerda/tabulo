@@ -104,6 +104,7 @@ import {
   type ReadRef,
   type RepoName,
   resolveListings,
+  type Sighting,
   withNameClaims,
 } from "./projection.ts"
 import {
@@ -122,7 +123,6 @@ import {
   type PointsWrite,
   refusal,
   type SavedAnswer,
-  type SeenCard,
   type SprintEnd,
   type SprintEnded,
   type SprintWrite,
@@ -422,7 +422,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * a read sent later or an answer that came later has it again (`keepLastSeen`).
  */
 type Sightings = {
-  readonly cards: ReadonlyMap<string, SeenCard>
+  readonly cards: ReadonlyMap<string, Sighting>
   readonly omitted: ReadonlyMap<string, number>
 }
 
@@ -436,30 +436,37 @@ const lastSeen = new WeakMap<QueryClient, Map<string, Sightings>>()
 const NOTHING_SEEN: Sightings = { cards: new Map(), omitted: new Map() }
 
 /**
- * Keeps each of `cards`, as a read sent `at.readAt` or an answer that came then had it, unless a
- * read sent later had its issue or left it out; and, for a read, which would show a card as
- * `shows` says, each issue it leaves out where it would show it as the newest read or answer that
- * had it had it, or under whose name it lists another repository's issue, if it was sent after that
- * one came, as `keptGone` decides (`keepLastSeen`).
+ * Keeps each of `cards`, as a read of the view `at.from` sent `at.readAt`, or an answer that came
+ * then, had it, unless a read sent later had its issue or left it out; a read sent later than the
+ * one kept dates its issue anew, also when it has it as that one did, as once the cache kept the
+ * card it had (`keepBoardReads`), while an edit of a read keeps its date. And, for a read, which
+ * would show a card as `shows` says, each issue it leaves out where it would show it as the newest
+ * read or answer that had it had it, or under whose name it lists another repository's issue, if it
+ * was sent after that one came, as `keptGone` decides (`keepLastSeen`).
  */
 const learnSeen = (
   queryClient: QueryClient,
   org: string,
   cards: ReadonlyArray<BoardCard>,
-  at: { readonly readAt: number; readonly landedAt: number },
+  at: { readonly readAt: number; readonly landedAt: number; readonly from?: ReadRef },
   shows?: (card: BoardCard) => boolean,
 ) => {
   const orgs = lastSeen.get(queryClient)
   if (orgs === undefined) return
   const name = orgKey(org)
   const kept = orgs.get(name) ?? NOTHING_SEEN
-  let seen: Map<string, SeenCard> | undefined
+  let seen: Map<string, Sighting> | undefined
   let omitted: Map<string, number> | undefined
   for (const data of cards) {
     const id = identityOf(data)
     const known = (seen ?? kept.cards).get(id)
     const left = (omitted ?? kept.omitted).get(id)
-    if (known !== undefined && (known.readAt > at.readAt || known.data === data)) continue
+    if (
+      known !== undefined &&
+      known.readAt >= at.readAt &&
+      (known.readAt > at.readAt || known.data === data)
+    )
+      continue
     if (left !== undefined && left > at.readAt) continue
     seen ??= new Map(kept.cards)
     seen.set(id, { data, ...at })
@@ -512,10 +519,12 @@ export const keepLastSeen = (queryClient: QueryClient) => {
     const id = String(queryKey.at(-1))
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       const board = state.data as Board
-      learnSeen(queryClient, org, board.cards, at, (card) => showsCard(board, card))
+      const from = { kind: "board", board: id } as const
+      learnSeen(queryClient, org, board.cards, { ...at, from }, (card) => showsCard(board, card))
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       const plan = state.data as CachedPlan
-      learnSeen(queryClient, org, plan.items, at, (card) => listsCard(plan, card))
+      const from = { kind: "plan", board: id } as const
+      learnSeen(queryClient, org, plan.items, { ...at, from }, (card) => listsCard(plan, card))
     }
   })
 }
