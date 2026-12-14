@@ -146,10 +146,25 @@ export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
 )
 
 /**
- * A plan the server answered of an issue, or none (null), and when it last said so: the latest a
- * read that listed it so was sent, or an answer that named it so came, on the clock that dates reads.
+ * A board's active sprint, or none (null), as a read of the board found it with the plans it read
+ * in one batch, and when that read was sent.
  */
-export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
+export type ActiveBeside = {
+  readonly board: string
+  readonly sprint: number | null
+  readonly sentAt: number
+}
+
+/**
+ * A plan the server answered of an issue, or none (null), and when it last said so: the latest a
+ * read that listed it so was sent, or an answer that named it so came, on the clock that dates reads;
+ * and the active sprint each board read that listed it so found beside it (`beside`).
+ */
+export type PlanSeen = {
+  readonly plan: CardPlan | null
+  readonly at: number
+  readonly beside?: ReadonlyArray<ActiveBeside>
+}
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
@@ -2126,11 +2141,13 @@ const rewrites = (
  * issue over without naming it on one path of its history (`history`, the plans the session learned
  * of it), as their indexes, none a part of another: the most it may have been one of. Its plans are
  * states the server had, in the order of their revisions. A close came after the plan the page
- * knew when it was sent (`RolledUnnamed.knew`) and every plan in its closed sprint, and before every
- * plan a read sent, or an answer that came, after its answer came (`PlanSeen.at`,
- * `RolledUnnamed.at`), of which there must be one; a plan learned between may be from either side. Each stretch between two plans in a row holds the
- * moves of the closes that came in it (`holdsCloses`). A record that names the issue rules it out
- * (`noneOf`).
+ * knew when it was sent (`RolledUnnamed.knew`), every plan in its closed sprint, and every plan a
+ * board read found beside its sprint active, and before every plan a read sent, or an answer that
+ * came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), of which there must be one, and
+ * every plan a board read sent after it was sent found beside another active sprint or none
+ * (`PlanSeen.beside`, `RolledUnnamed.sent`); a plan learned between may be from either side. Each
+ * stretch between two plans in a row holds the moves of the closes that came in it
+ * (`holdsCloses`). A record that names the issue rules it out (`noneOf`).
  */
 const rolledBy = (
   closes: ReadonlyArray<RolledUnnamed>,
@@ -2148,7 +2165,10 @@ const rolledBy = (
   plans.sort((a, b) => revisionOf(a.plan) - revisionOf(b.plan))
   /**
    * The stretches each close may have come in: stretch `n` ends at the `n`th plan, from 0. A closed
-   * sprint takes no issue, so the close came after every plan in it too.
+   * sprint takes no issue, so the close came after every plan in it too, and after every plan a
+   * board read found beside its sprint active, which it read in one batch. Its sprint was active at
+   * the version it named from before it was sent until it came, so a read of its board sent after
+   * it was sent that found another sprint active, or none, read its plans after it.
    */
   const between = closes.map((close) => {
     if (close.noneOf.includes(id)) return undefined
@@ -2156,12 +2176,20 @@ const rolledBy = (
     const after = plans.reduce(
       (last, each, index) =>
         each.plan?.sprint === close.closed ||
-        (knew !== undefined && revisionOf(each.plan) <= revisionOf(knew))
+        (knew !== undefined && revisionOf(each.plan) <= revisionOf(knew)) ||
+        each.beside?.some((read) => read.sprint === close.closed)
           ? index + 1
           : last,
       0,
     )
-    const before = plans.findIndex((each) => each.at > close.at)
+    const before = plans.findIndex(
+      (each) =>
+        each.at > close.at ||
+        each.beside?.some(
+          (read) =>
+            read.board === close.board && read.sentAt > close.sent && read.sprint !== close.closed,
+        ),
+    )
     return before === -1 || before < after ? undefined : ([after, before] as const)
   })
   const holds = (stretch: number, at: ReadonlyArray<number>) =>

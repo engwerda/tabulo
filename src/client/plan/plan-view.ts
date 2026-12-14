@@ -153,15 +153,18 @@ export type UnnamedIssue = {
 
 /**
  * The issues a saved close of `closed` rolled into `sprint` without naming them, which a plan read
- * before it counts among those it leaves out (`unlisted`): how many (`count`); when its answer came,
- * on the clock that dates reads (`at`); the issues none of them, by identity (`noneOf`,
- * `identityOf`): those the close named, and the new issues the member made since
- * (`storeBoardCard`); and what the page knew of each issue when the close was sent (`knew`, by
- * identity): its newest plan, or null for one it saw only without a plan.
+ * before it counts among those it leaves out (`unlisted`): how many (`count`); the board of the
+ * plan (`board`); when the close was sent and when its answer came, on the clock that dates reads
+ * (`sent`, `at`); the issues none of them, by identity (`noneOf`, `identityOf`): those the close
+ * named, and the new issues the member made since (`storeBoardCard`); and what the page knew of
+ * each issue when the close was sent (`knew`, by identity): its newest plan, or null for one it saw
+ * only without a plan.
  */
 export type RolledUnnamed = {
   readonly sprint: number
   readonly closed: number
+  readonly board: string
+  readonly sent: number
   readonly at: number
   readonly count: number
   readonly noneOf: ReadonlyArray<string>

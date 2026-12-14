@@ -377,10 +377,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `RolledUnnamed.knew`, `knownWhenSent`). An issue may be one of them, or of several closes' into
   one sprint, only on one path of list changes through the plans the session learned of it, in the
   order of their revisions, each a state the server had (`OrgReads.history`, `PlanSeen`): each
-  close came after the plan the page knew when it was sent and every plan in its closed sprint,
-  which takes no issue once closed, and before the first plan a read sent, or an answer that came,
-  after its answer came, of which there must be one, and a plan learned between may be from either
-  side; each change adds one list change and one revision, and each
+  close came after the plan the page knew when it was sent, every plan in its closed sprint, which
+  takes no issue once closed, and every plan a board read showed beside that sprint active, which
+  it reads in one batch, and before the first plan a read sent, or an answer that came, after its
+  answer came, of which there must be one, and every plan a read of its board sent after it was
+  sent showed beside another active sprint or none (`PlanSeen.beside`, `RolledUnnamed.sent`), and a
+  plan learned between may be from either side; each change adds one list change and one revision,
+  and each
   rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
   `holdsCloses`, `rewrites`). The views count it there one by one or elsewhere, and count the
   sprint as many fewer as the closes' counts can hold of them, an issue once for each close of a
@@ -407,7 +410,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`identityOf`), the first of one revision; every cache update and store feeds it. It also keeps
   every plan it learned of each issue, one of each revision, and none for one it saw without a
   plan, each with when a read that said so was last sent or an answer came (`PlanSeen`,
-  `withPlanSeen`), and of each issue a deletion's or close's answer names, the plan it had in that
+  `withPlanSeen`) and the board's active sprint each board read's own answer, never a store's edit,
+  read with it (`beside`), and of each issue a deletion's or close's answer names, the plan it had in that
   sprint right before, one list change and one revision fewer (`storeSprintEnded`). `orgReads` answers it (`known`, `history`), `newestCards` prefers it only when
   later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
   still be its newest: each board or plan read's, dated by when it was sent and its answer came,

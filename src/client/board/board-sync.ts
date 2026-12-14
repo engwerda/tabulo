@@ -91,6 +91,7 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  type ActiveBeside,
   type ArchivedAsSeen,
   identityOf,
   type LeftOut,
@@ -378,27 +379,49 @@ const NO_PLANS_SEEN: ReadonlyMap<string, ReadonlyArray<PlanSeen>> = new Map()
 const plansSeenOf = (queryClient: QueryClient, org: string) =>
   plansSeen.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS_SEEN
 
-/** `seen` with `plan` said at `at`: one of each revision, none at 0, each when it was last said. */
+/** `beside` with `read`: of the reads that found one board's active sprint, the one sent last. */
+const withBeside = (beside: ReadonlyArray<ActiveBeside>, read: ActiveBeside) => {
+  const kept = beside.find((each) => each.board === read.board && each.sprint === read.sprint)
+  if (kept !== undefined && kept.sentAt >= read.sentAt) return beside
+  return [...beside.filter((each) => each !== kept), read]
+}
+
+/**
+ * `seen` with `plan` said at `at`, by a board read that found `read` beside it when one did: one of
+ * each revision, none at 0, each when it was last said, with the active sprint every board read
+ * found beside it (`withBeside`).
+ */
 const withPlanSeen = (
   seen: ReadonlyArray<PlanSeen>,
   plan: CardPlan | null,
   at: number,
+  read?: ActiveBeside,
 ): ReadonlyArray<PlanSeen> => {
   const revision = plan?.revision ?? 0
   const kept = seen.find((each) => (each.plan?.revision ?? 0) === revision)
-  if (kept !== undefined && kept.at >= at) return seen
-  return [...seen.filter((each) => each !== kept), { plan: kept?.plan ?? plan, at }]
+  const beside = read === undefined ? kept?.beside : withBeside(kept?.beside ?? [], read)
+  if (kept !== undefined && kept.at >= at && beside === kept.beside) return seen
+  return [
+    ...seen.filter((each) => each !== kept),
+    {
+      plan: kept?.plan ?? plan,
+      at: Math.max(kept?.at ?? at, at),
+      ...(beside === undefined ? {} : { beside }),
+    },
+  ]
 }
 
 /**
  * Keeps each plan of `answered`, which the server said at `at`, that is later than the one kept of
- * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said (`withPlanSeen`).
+ * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said, beside the active
+ * sprint a board read found with them (`withPlanSeen`, `read`).
  */
 const learnPlans = (
   queryClient: QueryClient,
   org: string,
   answered: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
   at: number,
+  read?: ActiveBeside,
 ) => {
   const orgs = newestPlans.get(queryClient)
   const seenBy = plansSeen.get(queryClient)
@@ -413,7 +436,7 @@ const learnPlans = (
     if (answer.repoId === null) continue
     const id = identityOf(answer)
     const had = (said ?? seen).get(id) ?? []
-    const now = withPlanSeen(had, plan, at)
+    const now = withPlanSeen(had, plan, at, read)
     if (now !== had) {
       said ??= new Map(seen)
       said.set(id, now)
@@ -435,12 +458,14 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
   newestPlans.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS
 
 /**
- * What the page knew of each issue of an organization at a moment: its newest plan and every plan
- * it learned of it (`keepNewestPlans`), whose maps are replaced, never changed.
+ * What the page knew of each issue of an organization at a moment (`at`, on the clock that dates
+ * reads): its newest plan and every plan it learned of it (`keepNewestPlans`), whose maps are
+ * replaced, never changed.
  */
 type KnownPlans = {
   readonly plans: ReadonlyMap<string, CardPlan>
   readonly seen: ReadonlyMap<string, ReadonlyArray<PlanSeen>>
+  readonly at: number
 }
 
 /**
@@ -452,6 +477,7 @@ const knownWhenSent = new WeakMap<object, KnownPlans>()
 const knownNow = (queryClient: QueryClient, org: string): KnownPlans => ({
   plans: knownPlans(queryClient, org),
   seen: plansSeenOf(queryClient, org),
+  at: readClock(),
 })
 
 /**
@@ -465,9 +491,10 @@ const knownNow = (queryClient: QueryClient, org: string): KnownPlans => ({
  * not take its newest plan away. It also keeps every plan it learned of each issue, one of each
  * revision, and none for one it saw without a plan, each with when it was last said
  * (`withPlanSeen`), the plan a deletion's or close's answer shows an issue had right before among
- * them, by which a close's issues rolled over unnamed are told (`OrgReads.history`,
- * `storeSprintEnded`). It lives as long as `queryClient`, whose cache nothing clears; answers what
- * stops it.
+ * them, and the board's active sprint each board read's own answer, never a store's edit
+ * (`manual`), read in one batch with it (`PlanSeen.beside`), by which a close's issues rolled over
+ * unnamed are told (`OrgReads.history`, `storeSprintEnded`). It lives as long as `queryClient`,
+ * whose cache nothing clears; answers what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
@@ -480,7 +507,13 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
     const id = String(queryKey.at(-1))
     const sentAt = readTimesOf(state.data)?.sentAt ?? state.dataUpdatedAt
     if (queryHash === hashKey(boardQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Board).cards, sentAt)
+      const board = state.data as Board
+      // A store's edit (`manual`) read no sprint beside the plans it puts on a read.
+      const read =
+        event.action.manual === true
+          ? undefined
+          : { board: board.board.id, sprint: board.sprint?.id ?? null, sentAt }
+      learnPlans(queryClient, org, board.cards, sentAt, read)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       learnPlans(queryClient, org, (state.data as Plan).items, sentAt)
     }
@@ -1397,6 +1430,8 @@ export const storeSprintEnded = (
             {
               sprint: rollover,
               closed: sprint,
+              board: plan.board.id,
+              sent: known.at,
               at: came,
               count: unnamed,
               noneOf: answered.map((each) => identityOf(each)),

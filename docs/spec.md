@@ -1302,7 +1302,9 @@ issue had in its sprint right before), and that the close could have rolled over
 it on a path through every plan the page learned of it, in the order the server wrote them, from
 what the page last knew of it on any board or plan when the close was sent (a plan a read on its
 way with the close showed may be from either side of it, unless it is in the closed sprint, which
-takes no issue once closed), the page counts that sprint only at
+takes no issue once closed, or a read of the board showed it beside the closed sprint still active,
+which it reads with its plans at once, or beside another active sprint or none when it was sent
+after the close was), the page counts that sprint only at
 least until the plan reads itself again. An issue two closes into the sprint could both have
 rolled over on one path counts once for each. A close keeps an issue's rank, points, and epic, so
 a plan that has any of them otherwise takes one write more for each. An issue that could not, as
