@@ -1003,6 +1003,112 @@ describe("a confirmed card move or new issue", () => {
     },
   )
 
+  it("shows a closed issue as a read on its way with a plan read had it, once its newer plan puts it in a sprint that read lists", async () => {
+    // Round 148: R's read was sent, then C's, which answered closed api#1 in the backlog at revision
+    // 1. A plan read listing sprint 7 then lists nothing, as it should of a closed backlog issue.
+    // Then R's answers it in sprint 7 at revision 2: the plan read leaves out C's listing where it
+    // would show it with that plan, and R's, on its way with the plan read, overlaps it. Then the
+    // plan's next read fails to list api.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const closed = (sprint: number | null, revision: number): BoardCard => ({
+      ...issue(1, "a1"),
+      state: "closed",
+      closedAt: "2026-11-02T00:00:00Z",
+      plan: { rank: "a1", sprint, points: null, epic: null, listChanges: 1, revision },
+      title: `Revision ${revision}`,
+    })
+    const answerR = deferred<Board>()
+    const r = sentRead(() => answerR.promise)
+    queryClient.setQueryData(
+      boardQueryKey("acme", "c"),
+      await sentRead(async () => boardOf([closed(null, 1)])),
+    )
+    const seven = {
+      id: 7,
+      board: "default",
+      name: "Sprint 7",
+      startsOn: "2026-10-26",
+      endsOn: "2026-11-08",
+      state: "active" as const,
+      version: 1,
+      done: null,
+    }
+    const plan = planQueryKey("acme", "default")
+    queryClient.setQueryData(
+      plan,
+      await sentRead(async () => ({ ...planOf([]), sprints: [seven] })),
+    )
+    const shown = () => {
+      const views = project(orgReads(queryClient, "acme"), NO_WRITES)
+      return ["c", "r"].map((board) => views.boards.get(board)?.cards.map(({ title }) => title))
+    }
+    expect(shown()).toEqual([["Revision 1"], undefined])
+
+    answerR.resolve(boardOf([closed(7, 2)]))
+    queryClient.setQueryData(boardQueryKey("acme", "r"), await r)
+
+    expect(shown()).toEqual([["Revision 2"], ["Revision 2"]])
+    // R's read was on its way with C's, which has the issue otherwise, and with the plan's.
+    expect(overlappingReads(orgReads(queryClient, "acme"))).toEqual(
+      ["board:c", "plan:default"].map((ref) => {
+        const [kind, board] = ref.split(":")
+        return { key: "acme/api#1", other: { kind, board }, newest: { kind: "board", board: "r" } }
+      }),
+    )
+    const failed = { ...planOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    queryClient.setQueryData(plan, await sentRead(async () => ({ ...failed, sprints: [seven] })))
+    expect(shown()).toEqual([["Revision 2"], ["Revision 2"]])
+  })
+
+  it("shows a closed issue as the newest read had it once a newer plan takes it out of the sprint a plan read left it out of", async () => {
+    // Round 148: R's read was sent, then C's, which answered closed api#1 in sprint 7 at revision 1
+    // and titled Revision 1. A plan read listing sprint 7 lists nothing, which leaves C's listing
+    // out, and C's board's next read fails to list api. Then R's answers the issue in the backlog
+    // at revision 2: the plan read would not list it so, so C's listing, sent later than R's, is
+    // the newest read of it.
+    const queryClient = new QueryClient()
+    keepLastSeen(queryClient)
+    keepBoardReads(queryClient)
+    const closed = (sprint: number | null, revision: number): BoardCard => ({
+      ...issue(1, "a1"),
+      state: "closed",
+      closedAt: "2026-11-02T00:00:00Z",
+      plan: { rank: "a1", sprint, points: null, epic: null, listChanges: 1, revision },
+      title: `Revision ${revision}`,
+    })
+    const answerR = deferred<Board>()
+    const r = sentRead(() => answerR.promise)
+    const c = boardQueryKey("acme", "c")
+    queryClient.setQueryData(c, await sentRead(async () => boardOf([closed(7, 1)])))
+    const seven = {
+      id: 7,
+      board: "default",
+      name: "Sprint 7",
+      startsOn: "2026-10-26",
+      endsOn: "2026-11-08",
+      state: "active" as const,
+      version: 1,
+      done: null,
+    }
+    const plan = planQueryKey("acme", "default")
+    queryClient.setQueryData(
+      plan,
+      await sentRead(async () => ({ ...planOf([]), sprints: [seven] })),
+    )
+    const failed = { ...boardOf([]), failedRepos: [{ repo: "api", message: "Forgejo failed" }] }
+    queryClient.setQueryData(c, await sentRead(async () => failed))
+
+    answerR.resolve(boardOf([closed(null, 2)]))
+    queryClient.setQueryData(boardQueryKey("acme", "r"), await r)
+
+    const views = project(orgReads(queryClient, "acme"), NO_WRITES)
+    expect(
+      views.boards.get("r")?.cards.map((card) => `${card.title} ${card.plan?.revision}`),
+    ).toEqual(["Revision 1 2"])
+  })
+
   it("counts a comment on each listing the session keeps of the issue", async () => {
     // Round 144: R's read was sent, then C's, which answered api#1 in Blocked; then Z's, which hides
     // Todo, was sent, and R's answered api#1 in Todo, and R's next read failed to list api. The member

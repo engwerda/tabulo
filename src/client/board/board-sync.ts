@@ -469,8 +469,53 @@ const sameListing = (a: Sighting, b: Sighting) =>
   a.from?.kind === b.from?.kind &&
   a.from?.board === b.from?.board
 
-/** Whether every listing `a` says no more of, `b` says no more of too (`refutedBy`). */
-const coveredBy = (a: LeftOut, b: LeftOut) => a.readAt <= b.readAt && a.leftAt <= b.leftAt
+/**
+ * Whether every listing `a` says no more of, with whatever plan, `b` says no more of too
+ * (`refutedBy`, `leftOutWith`).
+ */
+const coveredBy = (a: LeftOut, b: LeftOut) =>
+  a.readAt <= b.readAt && a.leftAt <= b.leftAt && within(a.ifIn, b.ifIn)
+
+/** Whether every sprint of `a` is one of `b`, null being every list (`LeftOut.ifIn`). */
+const within = (a: ReadonlyArray<number> | null, b: ReadonlyArray<number> | null) =>
+  b === null || (a?.every((sprint) => b.includes(sprint)) ?? false)
+
+/** Whether `death` says no more of a listing it refutes, whatever the issue's plan. */
+const whateverPlan = (death: LeftOut) => death.ifIn === null
+
+/** A plan's stand-in in a card a read is asked about by its sprint alone (`inSprint`). */
+const UNPLANNED: CardPlan = {
+  rank: "",
+  sprint: null,
+  points: null,
+  epic: null,
+  listChanges: 0,
+  revision: 0,
+}
+
+/** `data` as a read would list it with a plan that has it in `sprint`, the backlog when null. */
+const inSprint = (data: BoardCard, sprint: number | null): BoardCard => ({
+  ...data,
+  plan: { ...(data.plan ?? UNPLANNED), sprint },
+})
+
+/**
+ * What a read that would show a card as `view` says, and lists a closed issue by its sprint, says
+ * of a card it leaves out (`LeftOut.ifIn`): null when it would show it in any list, the sprints it
+ * would show it in otherwise, and undefined when in none. A read shows an issue in a sprint it does
+ * not name only as in the backlog, and in every list once in the backlog.
+ */
+const leftOutIf = (view: ShownAs, data: BoardCard) => {
+  if (view.shows(inSprint(data, null))) return null
+  const sprints = view.sprints.filter((sprint) => view.shows(inSprint(data, sprint)))
+  return sprints.length === 0 ? undefined : sprints
+}
+
+/** How a read shows a card (`showsCard`, `listsCard`), and the sprints it names. */
+type ShownAs = {
+  readonly shows: (card: BoardCard) => boolean
+  readonly sprints: ReadonlyArray<number>
+}
 
 /** Of `deaths`, each that no other covers or, once, equals (`coveredBy`). */
 const latestDeaths = (deaths: ReadonlyArray<LeftOut>) =>
@@ -489,19 +534,20 @@ const latestDeaths = (deaths: ReadonlyArray<LeftOut>) =>
  * is newer than; an edit of a read kept, of the same times, replaces its card. None that a read
  * that left out a listing since says no more of (`dead`, `refutedBy`). Each card is also kept as
  * one its issue had, unless a listing sent later had it (`places`). And, for a read, which would
- * show a card as `shows` says, each card an issue had that it leaves the issue out where it would
- * show with the issue's newest plan (`knownPlans`, the cards' own), or under whose name it lists
- * another repository's issue, if it was sent after the answer of the listing sent last that had it
- * came, as `keptGone` decides: the session keeps when that listing's read and this one were sent,
- * and lets go of every listing kept of the issue sent no later than that listing and answered
- * before this read was sent (`keepLastSeen`).
+ * show a card as `view` says, each card an issue had that it leaves the issue out where it would
+ * show with some plan, or under whose name it lists another repository's issue, if it was sent
+ * after the answer of the listing sent last that had it came, as `keptGone` decides: the session
+ * keeps when that listing's read and this one were sent, and the sprints the issue's plan must have
+ * it in for this read to show it (`leftOutIf`), which the views take by its newest plan
+ * (`leftOutWith`); and lets go of every listing kept of the issue sent no later than that listing
+ * and answered before this read was sent, whatever its plan (`keepLastSeen`).
  */
 const learnSeen = (
   queryClient: QueryClient,
   org: string,
   cards: ReadonlyArray<BoardCard>,
   at: ListedAt & { readonly from?: ReadRef },
-  shows?: (card: BoardCard) => boolean,
+  view?: ShownAs,
 ) => {
   const orgs = lastSeen.get(queryClient)
   if (orgs === undefined) return
@@ -526,7 +572,8 @@ const learnSeen = (
       places ??= new Map(kept.places)
       places.set(id, [...placed.filter((each) => each !== there), { place, listing }])
     }
-    if (((dead ?? kept.dead).get(id) ?? []).some((death) => refutedBy(at, death))) continue
+    const deaths = (dead ?? kept.dead).get(id) ?? []
+    if (deaths.some((death) => whateverPlan(death) && refutedBy(at, death))) continue
     const known = (seen ?? kept.cards).get(id) ?? []
     const same = known.find((each) => sameListing(each, listing))
     if (same?.data === data) continue
@@ -534,29 +581,19 @@ const learnSeen = (
     seen ??= new Map(kept.cards)
     seen.set(id, [...known.filter((each) => !noNewerThan(listedAt(each), at)), listing])
   }
-  if (shows !== undefined) {
+  if (view !== undefined) {
     const listed = new Set(cards.map(identityOf))
     const keys = new Set(cards.map((card) => card.key))
-    const known = knownPlans(queryClient, org)
     for (const [id, placed] of places ?? kept.places) {
       if (listed.has(id)) continue
-      // Each card with the issue's newest plan, which decides the lists it is in, as the views show
-      // it (`newestPlans`); Forgejo's facts as the card had them.
-      let plan = known.get(id) ?? null
-      for (const { listing } of placed) {
-        if (laterPlan(listing.data.plan, plan)) plan = listing.data.plan
-      }
-      const refuted = placed.filter(
-        ({ listing: { data, readAt, landedAt = readAt } }) =>
-          at.readAt > landedAt &&
-          (shows(data.plan === plan ? data : { ...data, plan }) || keys.has(data.key)),
-      )
+      const refuted = placed.flatMap(({ listing: { data, readAt, landedAt = readAt } }) => {
+        if (at.readAt <= landedAt) return []
+        const ifIn = keys.has(data.key) ? null : leftOutIf(view, data)
+        return ifIn === undefined ? [] : [{ readAt, leftAt: at.readAt, ifIn }]
+      })
       if (refuted.length === 0) continue
       const before = (dead ?? kept.dead).get(id) ?? []
-      const deaths = latestDeaths([
-        ...before,
-        ...refuted.map(({ listing }) => ({ readAt: listing.readAt, leftAt: at.readAt })),
-      ])
+      const deaths = latestDeaths([...before, ...refuted])
       if (
         deaths.length === before.length &&
         deaths.every((death, index) => death === before[index])
@@ -565,11 +602,11 @@ const learnSeen = (
       }
       dead ??= new Map(kept.dead)
       dead.set(id, deaths)
-      // Those it left out go, and with them every listing sent no later and answered before it was
-      // sent, which is older.
+      // Those it left out whatever the plan go, and with them every listing sent no later and
+      // answered before it was sent, which is older; the views judge the rest by the newest plan.
       const sightings = (seen ?? kept.cards).get(id) ?? []
       const alive = sightings.filter((each) =>
-        deaths.every((death) => !refutedBy(listedAt(each), death)),
+        deaths.every((death) => !whateverPlan(death) || !refutedBy(listedAt(each), death)),
       )
       if (alive.length === sightings.length) continue
       seen ??= new Map(kept.cards)
@@ -639,11 +676,29 @@ export const keepLastSeen = (queryClient: QueryClient) => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       const board = state.data as Board
       const from = { kind: "board", board: id } as const
-      learnSeen(queryClient, org, board.cards, { ...at, from }, (card) => showsCard(board, card))
+      learnSeen(
+        queryClient,
+        org,
+        board.cards,
+        { ...at, from },
+        {
+          shows: (card) => showsCard(board, card),
+          sprints: board.sprint === null ? [] : [board.sprint.id],
+        },
+      )
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       const plan = state.data as CachedPlan
       const from = { kind: "plan", board: id } as const
-      learnSeen(queryClient, org, plan.items, { ...at, from }, (card) => listsCard(plan, card))
+      learnSeen(
+        queryClient,
+        org,
+        plan.items,
+        { ...at, from },
+        {
+          shows: (card) => listsCard(plan, card),
+          sprints: plan.sprints.map(({ id }) => id),
+        },
+      )
     }
   })
 }

@@ -346,9 +346,9 @@ the board.
     out. A read stays the newest of an issue, and one that left it out where it would show it stays
     said, once a newer read of its board or plan replaces it, as when that read fails to list the
     issue's repository, and a read that finds the issue as before is newer still. A read that left
-    an issue out, where it would show it with its newest plan, says the same of every read of it
-    sent no later than the one it left out, also one that an earlier read left out, and answered
-    before it was sent; the issue then shows as the newest read of it that is not so has it, as one on its way with
+    an issue out, where it would show it with its newest plan, also one that came after it, says
+    the same of every read of it sent no later than the one it left out, also one that an earlier
+    read left out, and answered before it was sent; the issue then shows as the newest read of it that is not so has it, as one on its way with
     that one, also once that read was replaced, and a move, new issue, or card edit the server
     confirmed shows as its answer has it until a read sent after it came. A repository stays
     archived or open as the newest read of any of its issues has it, also once a read leaves that
