@@ -2199,10 +2199,14 @@ const rewrites = (
   Number(from.points !== seen.points) +
   Number(from.epic?.id !== seen.epic?.id || from.epic?.title !== seen.epic?.title)
 
-/** The reads the server read before a close, and those it read after (`sidesIn`). */
+/**
+ * The reads the server read before a close, and those it read after (`sidesIn`), and of those, the
+ * ones it read after whichever way the others came (`proven`, by `CloseOrder.bounds`).
+ */
 type CloseSides = {
   readonly before: ReadonlyArray<ReadBatch>
   readonly after: ReadonlyArray<ReadBatch>
+  readonly proven: ReadonlyArray<ReadBatch>
 }
 
 /** The fewest and the most of a plan's closes the server may have made before it read a batch. */
@@ -2637,7 +2641,8 @@ const sidesIn = (order: CloseOrder, world: ReadonlyMap<ReadBatch, Slots>) => {
       if (most <= at) before.push(batch)
       else if (fewest > at) after.push(batch)
     }
-    const sides = { before, after }
+    const proven = after.filter((batch) => (order.bounds.get(batch)?.[0] ?? 0) > at)
+    const sides = { before, after, proven }
     known.set(close, sides)
     return sides
   }
@@ -2650,9 +2655,10 @@ const sidesIn = (order: CloseOrder, world: ReadonlyMap<ReadBatch, Slots>) => {
  * states the server had, in the order of their revisions. A close came after the plan the page
  * knew when it was sent (`RolledUnnamed.knew`), every plan in its closed sprint, and the plan of
  * each read the server read before it (`sides`, `closeOrder`), and before every plan a read sent, or
- * an answer that came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), of which there
- * must be one, and the plan of each read the server read after it; a plan learned between may be
- * from either side. Each stretch between two plans in a row holds the moves of the closes that came
+ * an answer that came, after its answer came (`PlanSeen.at`, `RolledUnnamed.at`), and the plan of
+ * each read the server read after it; one of them must be a plan learned after its answer came or of
+ * a read the server read after it whichever way the other reads came (`CloseSides.proven`). A plan
+ * learned between may be from either side. Each stretch between two plans in a row holds the moves of the closes that came
  * in it (`holdsCloses`). A record that names the issue rules it out (`noneOf`).
  */
 const rolledBy = (
@@ -2697,8 +2703,11 @@ const rolledBy = (
           : last,
       0,
     )
-    // A plan learned after the close's answer came must show where the issue went.
-    if (!plans.some((each) => each.at > close.at)) return undefined
+    // A plan learned after the close's answer came, or of a read the page knows the server read
+    // after the close, must show where the issue went.
+    if (!plans.some((each) => each.at > close.at) && revisionsIn(side.proven).length === 0) {
+      return undefined
+    }
     const before = plans.findIndex(
       (each) => each.at > close.at || revisionOf(each.plan) >= readAfter,
     )

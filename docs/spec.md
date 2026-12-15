@@ -1296,8 +1296,9 @@ the plan failed is finished too: a close whose read of it fails again changes no
 close is saved, an issue it rolled over counts in the sprint it rolled over to, whether its answer
 names the issue or not, also one of a repository whose read on the plan failed and one made since
 the plan's read, and once: once the page counts an issue in that sprint by itself, or knows one
-elsewhere, that the answer does not name, whose plan a read sent since the close's answer came, or
-the answer to a later write, has shown (a later deletion's or close's answer also shows the plan the
+elsewhere, that the answer does not name, whose plan a read sent since the close's answer came, a
+read the page can tell the server read after the close (below), or the answer to a later write,
+has shown (a later deletion's or close's answer also shows the plan the
 issue had in its sprint right before), and that the close could have rolled over without naming
 it on a path through every plan the page learned of it, in the order the server wrote them, from
 what the page last knew of it on any board or plan when the close was sent (a plan a read on its

@@ -382,9 +382,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   order of their revisions, each a state the server had (`OrgReads.history`, `PlanSeen`): each
   close came after the plan the page knew when it was sent, every plan in its closed sprint, which
   takes no issue once closed, and the plan of each read the server read before it, and before the
-  first plan a read sent, or an answer that came, after its answer came, of which there must be
-  one, and the plan of each read the server read after it, and a plan learned between may be from
-  either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
+  first plan a read sent, or an answer that came, after its answer came, and the plan of each read
+  the server read after it, of which there must be one learned after its answer came or of a read
+  the server read after it whichever way the other reads came (`CloseSides.proven`), and a plan
+  learned between may be from either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
   came before the other was sent; one found a sprint at a lower version, which every change of it
   raises, than the other (`SprintsSeen.versions`: a board read's active sprint, a plan read's own
