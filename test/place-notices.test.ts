@@ -22,6 +22,7 @@ import {
   type SprintEnd,
   type SprintEnded,
   sentPlacement,
+  type UnsettledPlacement,
   type WriteOfIssue,
 } from "../src/client/board/writes.ts"
 import {
@@ -583,14 +584,19 @@ describe("placedFrom", () => {
     expect(placing(null, 2, [first], [gone]).before).toEqual([gone, first])
   })
 
-  it("takes a Retry from the lists it names, whatever writes are on their way", () => {
-    const retry = madePlacement(
-      { ...second, from: [stay(3, 1), stay(null, 2)] },
-      { ...NOTHING_AHEAD, writes: [first] },
-      "retry",
-    )
+  it("takes a Retry from the lists it names, whatever writes are on their way or were lost", () => {
+    // The member's placement into Sprint 1 whose answer was lost, which may still land on api#2
+    // in the backlog at two list changes.
+    const lost: UnsettledPlacement = { ...first, sent: [stay(null, 2)], made: first }
+    const ahead = { ...NOTHING_AHEAD, writes: [first], lost: [lost] }
+    const failed = { ...second, from: [stay(3, 1), stay(null, 2)] }
+    const retry = madePlacement(failed, ahead, "retry")
     expect(retry.before).toEqual([])
     expect(placedFrom(retry, ends([[first, savedAt(1, 1)]]))).toEqual([stay(3, 1), stay(null, 2)])
+    // A placement the member makes on the plan names where that one may still put it.
+    expect(placedFrom(madePlacement(failed, ahead), ends([[first, savedAt(1, 1)]]))).toContainEqual(
+      stay(1, 3),
+    )
   })
 
   it("reads how a write ended from the queue", () => {

@@ -280,6 +280,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   and each write of `before` whose answer was lost since (`answerLost` in `writes.ts`, not a saved
   deletion or close, which the request and the projection, `Projecting.answerLost`, pass alike);
   such a placement named the lists its request did (`UnsettledPlacement.sent`, found by `made`).
+  A Retry takes none of them, nor any `before`: it names the failed request's lists unchanged.
   A saved deletion or close
   whose answer leaves no room for the issue changed nothing of it (`heldNever` in `writes.ts`).
   `orgQueue` keeps each ended deletion or close with its answer (`endings`).

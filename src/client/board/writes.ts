@@ -1155,8 +1155,8 @@ export type PlaceOrigin = "plan" | "retry"
 
 /**
  * The placement a member makes while the organization's writes `ahead` are on their way: on the
- * plan, or with a Retry, which names the list the failed placement named and rests on none of the
- * writes that wait before it, whatever they are.
+ * plan, or with a Retry, which names the lists the failed placement named and rests on none of the
+ * writes that wait before it or were lost, whatever they are.
  */
 export const madePlacement = (
   placement: IssuePlacement,
@@ -1180,8 +1180,9 @@ export const madePlacement = (
     from: read === undefined || before.length === 0 ? placement.from : planStays(read.data.plan),
     before,
     pastEnds: (list) => ahead.pastEnds(shown, list),
-    lost: ahead.lost,
-    // A Retry sends the request that failed again, which the member made before these writes.
+    // A Retry sends the request that failed again, which the member made before these writes,
+    // from the lists it named, so none of the writes lost since adds a list to it.
+    lost: origin === "retry" ? [] : ahead.lost,
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target),
     atEnd: origin === "retry" ? [] : atEndOf(ahead, placement.placement.target),
     beside: besideAs(ahead, placement.placement.target),
