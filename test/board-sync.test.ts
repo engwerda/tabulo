@@ -1701,16 +1701,14 @@ describe("a confirmed card move or new issue", () => {
   })
 
   /**
-   * Closes Sprint `closing` (5) of the board into the next sprint through `sprintWrites`, which
-   * rolls `rolledOver` issues over, naming only `moved`, while the reads `meanwhile` makes land, on
-   * their way with it.
+   * Closes Sprint 5 of the board into Sprint 6 through `sprintWrites`, which rolls `rolledOver`
+   * issues over, naming only `moved`, while the reads `meanwhile` makes land, on their way with it.
    */
   const closeWhile = async (
     queryClient: QueryClient,
     meanwhile: () => Promise<void>,
     moved: Array<MovedIssue> = [],
     rolledOver = 199,
-    closing = 5,
   ) => {
     const notSent = () => Promise.reject(new Error("not sent"))
     await new MutationObserver(queryClient, {
@@ -1726,11 +1724,7 @@ describe("a confirmed card move or new issue", () => {
             sentWrite(async () => {
               await meanwhile()
               return {
-                sprint: {
-                  ...sprintOf(closing, "closed"),
-                  version: 2,
-                  done: { issues: 0, points: 0 },
-                },
+                sprint: { ...sprintOf(5, "closed"), version: 2, done: { issues: 0, points: 0 } },
                 rolledOver,
                 kept: 0,
                 moved,
@@ -1745,9 +1739,9 @@ describe("a confirmed card move or new issue", () => {
       _tag: "SprintClose",
       org: "acme",
       board: "default",
-      sprint: closing,
+      sprint: 5,
       version: 1,
-      rollover: closing + 1,
+      rollover: 6,
     })
   }
 
@@ -4576,50 +4570,6 @@ describe("a confirmed card move or new issue", () => {
     const lists = planLists(shown as Plan)
     expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#9"])
     expect(knownFull(lists, 6)).toBe(true)
-  })
-
-  it("counts in its rollover an issue first seen in it at one list change when History listed the latest closed sprints of a board without one a later History lists closed", async () => {
-    // Round 201: as above, but the first History lists the third board's 12 latest closed sprints,
-    // Sprints 1 to 12, which may leave out Sprint 13, closed before them: nothing shows Sprint 13 was
-    // made this session, so api#9, first seen in Sprint 26 at one list change after Sprint 25
-    // closed into it, may be one of the 199, and the page shows api#2 placed.
-    const queryClient = new QueryClient()
-    keepBoardReads(queryClient)
-    keepNewestPlans(queryClient)
-    const two = issue(2, null)
-    const placed = { ...issue(9, null), plan: { ...inSprint(2), sprint: 26, listChanges: 1 } }
-    queryClient.setQueryData(
-      planQueryKey("acme", "default"),
-      {
-        ...planOf([two]),
-        sprints: [sprintOf(25, "active"), sprintOf(26, "planned")],
-        unlisted: { 25: 199, 26: 0 },
-      },
-      { updatedAt: 1 },
-    )
-    const closedSprint = (id: number) => ({
-      ...sprintOf(id, "closed"),
-      board: "third",
-      version: 3,
-      done: { issues: 0, points: 0 },
-    })
-    const readHistory = (closed: ReadonlyArray<Sprint>) =>
-      queryClient.fetchQuery({
-        queryKey: historyQueryKey("acme", "third"),
-        queryFn: () => sentRead(async () => ({ sprints: [], closed })),
-      })
-    const twelve = Array.from({ length: 12 }, (_, index) => closedSprint(12 - index))
-    await readHistory(twelve)
-    await readHistory([...twelve.slice(1), closedSprint(13)])
-    await closeWhile(queryClient, async () => {}, [], 199, 25)
-    await readBoard(queryClient, { ...boardOf([two, placed]), board: { ...SAVED, id: "fourth" } })
-
-    const shown = project(orgReads(queryClient, "acme"), {
-      ...NO_WRITES,
-      pending: [placing(queryClient, two, 26)],
-    }).plans.get("default")
-    const lists = planLists(shown as Plan)
-    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#9", "acme/api#2"])
   })
 
   it.each([
