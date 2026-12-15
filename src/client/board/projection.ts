@@ -176,7 +176,15 @@ export type SprintsSeen = {
   readonly versions: ReadonlyArray<{ readonly sprint: number; readonly version: number }>
   readonly revisions: ReadonlyMap<string, number>
   readonly openOf?: string
+  /** The sprints it found closed, as History lists them. */
   readonly ended?: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
+  /** The board every closed sprint of which it found (`ended`), as History lists fewer than 12. */
+  readonly closedOf?: string
+  /**
+   * The board of each sprint it found that no other fact of it names the board of, as a plan read's
+   * item in a sprint its `otherSprints` leaves out, which is the plan's own board's.
+   */
+  readonly boards?: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
   /**
    * What the same read found of sprints at an earlier moment of the server's, as a plan read's own
    * board's open sprints, which `loadPlan` reads before its items' plans.
@@ -2210,29 +2218,34 @@ type CloseOrder = {
 
 /**
  * Where a sprint is in its life at one moment of the server's, which only goes forward: not made
- * yet, planned, active, or ended, closed or deleted (`UNMADE`, `PLANNED`, `ACTIVE`, `ENDED`). A
+ * yet, planned, active, closed, or deleted (`UNMADE`, `PLANNED`, `ACTIVE`, `CLOSED`, `DELETED`). A
  * sprint is made planned. A close is the last moment its sprint was active (`CLOSING`): after every
- * other moment it was, and before every moment it had ended. Sprint ids grow as sprints are made and
- * are never used again (sprints' `AUTOINCREMENT`), so a sprint was made after every sprint of a
- * lower id; and a sprint stays on its board.
+ * other moment it was, and before every moment it was closed. A closed sprint is deleted only with
+ * its board, and a deleted one is never closed. Sprint ids grow as sprints are made and are never
+ * used again (sprints' `AUTOINCREMENT`), so a sprint was made after every sprint of a lower id; and a
+ * sprint stays on its board.
  */
 const UNMADE = -1
 const PLANNED = 0
 const ACTIVE = 1
 const CLOSING = 1.5
-const ENDED = 2
+const CLOSED = 2
+const DELETED = 3
 
 /** A sprint of a board whose one active sprint was another, or that had none. */
-const NOT_ACTIVE = [UNMADE, PLANNED, ENDED]
+const NOT_ACTIVE = [UNMADE, PLANNED, CLOSED, DELETED]
 
 /** A sprint of a board whose every open sprint was another (`SprintsSeen.openOf`). */
-const NOT_OPEN = [UNMADE, ENDED]
+const NOT_OPEN = [UNMADE, CLOSED, DELETED]
+
+/** A sprint of a board whose every closed sprint was another (`SprintsSeen.closedOf`). */
+const NOT_CLOSED = [UNMADE, PLANNED, ACTIVE, DELETED]
 
 /** A sprint a plan named, which no plan names once it ended. */
 const OPEN = [PLANNED, ACTIVE]
 
 /** A sprint made before one of a higher id that was made. */
-const MADE = [PLANNED, ACTIVE, ENDED]
+const MADE = [PLANNED, ACTIVE, CLOSED, DELETED]
 
 /**
  * One moment of the server's, between when the page sent it and when its answer came (`sent`,
@@ -2294,8 +2307,8 @@ const closeOrder = (
   )
   const boardOf = new Map<number, string>()
   for (const { board, closed } of closes) boardOf.set(closed, board)
-  for (const { active, planned, ended = [] } of [...batches, ...seen, ...earlier]) {
-    for (const { board, sprint } of [...active, ...planned, ...ended]) {
+  for (const { active, planned, ended = [], boards = [] } of [...batches, ...seen, ...earlier]) {
+    for (const { board, sprint } of [...active, ...planned, ...ended, ...boards]) {
       if (sprint !== null) boardOf.set(sprint, board)
     }
   }
@@ -2330,13 +2343,15 @@ const closeOrder = (
   }
   /** A moment that found what `found` found of sprints. */
   const momentFound = (found: SprintsSeen) => {
-    const { sentAt, landedAt, active, planned, open, openOf, versions, revisions, ended } = found
+    const { sentAt, landedAt, active, planned, open, openOf, closedOf, versions, revisions } = found
+    const ended = (found.ended ?? []).map(({ sprint }) => sprint)
     const moment = momentOf(sentAt, landedAt, active, versions, revisions)
     for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
-    for (const { sprint } of ended ?? []) narrow(moment, sprint, [ENDED])
+    for (const sprint of ended) narrow(moment, sprint, [CLOSED])
     for (const sprint of open) narrow(moment, sprint, OPEN)
     for (const [each, its] of boardOf) {
       if (its === openOf && !open.includes(each)) narrow(moment, each, NOT_OPEN)
+      if (its === closedOf && !ended.includes(each)) narrow(moment, each, NOT_CLOSED)
     }
     return moment
   }

@@ -1309,12 +1309,15 @@ the page knew it when the close was sent, and after the close when it had an iss
 at that revision or later; a read whose answer came before another was sent, that had an issue
 before another read had it, or that found a sprint at a lower version than another, since every
 change of a sprint raises its version, came before it; and a sprint is made planned and goes on to active and
-to ended, never back, after every sprint of a lower id was made, a board has one active sprint, and a close is its sprint's last active moment, after
+to closed, or is deleted, never back, and a deleted sprint is never closed, after every sprint of a lower id was made, a board has one active sprint, and a close is its sprint's last active moment, after
 the read the page took the close's version from, so a read that found a sprint at an earlier point
 of its life than another moment, any read of a board, plan, or History this session, or answer to the
 member's saved add, change, or start of a sprint, among them (a plan read
 finds every open sprint of its own board at a moment before its issues' plans, so a sprint of that
-board it leaves out had not been made yet or had ended), came before it, as one that found the closed sprint still open came before the
+board it leaves out had not been made yet or had ended, and a sprint an issue is in that it names
+among no other board's is of that board; History finds every open sprint of its board, and every
+closed one when it lists fewer than its 12 latest, so a sprint it leaves out was not open, or not
+closed), came before it, as one that found the closed sprint still open came before the
 close, and one that found another sprint of the closing board active, or none, after a moment that
 found the closed sprint active came after the close; a read the page cannot place came on one side of the close for every issue it shows,
 so the close could have rolled over only the issues of one way the reads came), the page counts

@@ -389,12 +389,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   came before the other was sent; one found a sprint at a lower version, which every change of it
   raises, than the other (`SprintsSeen.versions`: a board read's active sprint, a plan read's own
   `sprints` and its `otherSprints`); one found a sprint at an earlier phase of its life, not made
-  yet, planned, active, or ended, which only goes forward, and a sprint is made after every sprint
-  of a lower id, than the other (`Moment.phases`: a
+  yet, planned, active, closed, or deleted, which only goes forward, a deleted sprint never closed,
+  and a sprint is made after every sprint of a lower id, than the other (`Moment.phases`: a
   plan's sprint is open, a board read's own active sprint, a plan read's `otherSprints` and own
-  `sprints`, and a History read's open and closed sprints say which is active, planned, or ended, the own `sprints` every open sprint of its board, so
+  `sprints`, and a History read's open and closed sprints say which is active, planned, or closed, the own `sprints` every open sprint of its board, so
   one they leave out was not made yet or had ended, `SprintsSeen.openOf`, at a moment before its
-  items' plans, `SprintsSeen.earlier`, of every read this session and every answer to the
+  items' plans, `SprintsSeen.earlier`, an item's sprint its `otherSprints` leave out of that board,
+  `SprintsSeen.boards`, and fewer than 12 closed sprints every closed one of History's board, so
+  one it leaves out was not closed, `SprintsSeen.closedOf`, of every read this session and every answer to the
   member's saved add, change, or start of a sprint, `sprintWritten`, `OrgReads.sprintsSeen`, a board has one
   active sprint, and a close is its sprint's last active moment, after the read the page took its
   version from), each order narrowing the phases a moment between, before, or after others may

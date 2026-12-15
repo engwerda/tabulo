@@ -42,6 +42,7 @@ import {
   type IssueIdentity,
   identityKey,
   laterPlan,
+  MAX_SPRINT_HISTORY,
   sameIssue,
 } from "../../shared/api.ts"
 import {
@@ -595,6 +596,15 @@ const lifeFacts = (found: SprintsSeen | undefined): ReadonlyArray<string> =>
           : [`open of ${found.openOf} ${[...found.open].sort((a, b) => a - b).join(",")}`]),
         ...found.versions.map(({ sprint, version }) => `version ${sprint} ${version}`),
         ...(found.ended ?? []).map(({ sprint }) => `ended ${sprint}`),
+        ...(found.closedOf === undefined
+          ? []
+          : [
+              `closed of ${found.closedOf} ${(found.ended ?? [])
+                .map(({ sprint }) => sprint)
+                .sort((a, b) => a - b)
+                .join(",")}`,
+            ]),
+        ...(found.boards ?? []).map(({ board, sprint }) => `board ${board} ${sprint}`),
         ...lifeFacts(found.earlier).map((fact) => `earlier ${fact}`),
       ]
 
@@ -629,7 +639,9 @@ const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSe
       sorted(each.versions),
       sorted([...each.revisions]),
       sorted(each.ended ?? []),
+      sorted(each.boards ?? []),
       each.openOf ?? null,
+      each.closedOf ?? null,
       factsOf(each.earlier),
     ]
   const key = JSON.stringify(factsOf(found))
@@ -702,7 +714,14 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
         versions: versionsOf(sprints),
         openOf: board.id,
       })
-      // The other boards' sprints its items are in, which it read with their plans.
+      // The other boards' sprints its items are in, which it read with their plans; every other
+      // sprint an item is in is its own board's.
+      const others = new Set(otherSprints.map(({ id: sprint }) => sprint))
+      const ownSprints = new Set(
+        items.flatMap(({ plan }) =>
+          plan?.sprint != null && !others.has(plan.sprint) ? [plan.sprint] : [],
+        ),
+      )
       const found = sprintsFound(batch, items, {
         active: otherSprints.flatMap(({ id: sprint, board, state }) =>
           state === "active" ? [{ board, sprint }] : [],
@@ -711,6 +730,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
           state === "planned" ? [{ board, sprint }] : [],
         ),
         versions: versionsOf(otherSprints),
+        boards: [...ownSprints].map((sprint) => ({ board: board.id, sprint })),
         earlier: ownFound,
       })
       keepSprintsSeen(queryClient, org, found)
@@ -730,6 +750,8 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
           ended: closed.map(({ id: sprint }) => ({ board: id, sprint })),
           versions: versionsOf([...sprints, ...closed]),
           openOf: id,
+          // Fewer than the latest it lists are every closed sprint of the board.
+          ...(closed.length < MAX_SPRINT_HISTORY ? { closedOf: id } : {}),
         }),
       )
     }
