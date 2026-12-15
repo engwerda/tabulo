@@ -327,8 +327,10 @@ export const UNKNOWN_BOARD: KnownBoard = { sprints: new Map(), gone: null }
  * that said so was stored; whether it ended, closed or deleted (`ended`), which the server never
  * undoes, and when the page first knew it did (`endedAt`), null until it did, so every read sent
  * since reached the server after it ended; its newest version a source answered whole (`sprint`),
- * null until one did; the highest version the server refused a change, deletion, or close into the
- * backlog of it at as changed (`passed`, 0 until it did), so it had the sprint at a later one; the
+ * null until one did; the highest version the page knows the server passed (`passed`, 0 until it
+ * did): one the server refused a change, deletion, or close into the backlog of it at as changed,
+ * or the one below a version a source answered of it, whole or alone, so it had the sprint at a
+ * later one; the
  * sprints of its board a source named planned while it named this one active (`plannedBeside`); and
  * those of its board that had ended when a source named this one open (`openPast`): each the page
  * knew ended before the source was sent, and each the source itself shows ended, so this one had
@@ -341,6 +343,8 @@ export const UNKNOWN_BOARD: KnownBoard = { sprints: new Map(), gone: null }
  * gone may never have. When the page first learned that the server had no such sprint (`gone`),
  * as a refusal of a write of it or a placement into it as `sprint_not_found` came, null until it
  * did. How it ended, once a source the server answered tells (`endedBy`), null until one does.
+ * What the answer to the member's saved deletion of it named (`returned`, `DeletionNamed`), null
+ * without one.
  */
 export type KnownSprint = {
   readonly since: number
@@ -354,17 +358,40 @@ export type KnownSprint = {
   readonly listedEnded: ReadonlySet<string>
   readonly gone: number | null
   readonly endedBy: SprintEndedBy | null
+  readonly returned: DeletionNamed | null
 }
+
+/**
+ * The issues the answer to the member's saved deletion of a sprint named (`SprintDeleted.returned`),
+ * by identity (`issues`), and the repositories it named one of (`repos`). The deletion's one
+ * statement returns every issue of the sprint to the backlog and answers each (`sprint-delete-1.sql`,
+ * `RETURNING`), and the server names each of those of a repository whose issues it read before it
+ * (`issueReadableRepos`), so the answer names every issue the sprint held at its end of a
+ * repository it names an issue of, also one that joined the sprint while the deletion read
+ * Forgejo. An issue leaves a sprint only by its own change or the sprint's end, so the sprint never
+ * held another issue of those repositories (`heldNever`). It may have held an issue of any other
+ * repository, which the server may not have read, as none of it was in the sprint at its read.
+ */
+export type DeletionNamed = {
+  readonly issues: ReadonlySet<string>
+  readonly repos: ReadonlySet<number>
+}
+
+/** Whether `named`, what a deletion's answer named, shows that its sprint never held `issue`. */
+const heldNever = (named: DeletionNamed, issue: string) =>
+  named.repos.has(repoIdOf(issue)) && !named.issues.has(issue)
 
 /**
  * How a sprint ended, as a source the server answered tells, which decides where its issues went
  * (`endingSends`): deleted, which sent every issue to the backlog, as a saved deletion's answer
- * says, or a refusal as gone once the page knows the board outlived it (`goneEnded`); left out of
- * History (`notInHistory`), which lists every closed sprint of the board when it lists fewer than
- * `MAX_SPRINT_HISTORY`, once it does not list one that ended before it was sent, since the server
- * deletes no closed sprint but with its board, and answers History only of a board there after it
- * read the board's sprints (`listSprints`), so deleted, while the page does not know the board
- * gone (`knownEndings`); or closed into `rollover`, null for the backlog, as a saved close's answer
+ * says, a refusal as gone once the page knows the board outlived it (`goneEnded`), or History that
+ * leaves it out as below while it lists an open sprint of the board, since the server deletes no
+ * board with an open sprint and adds none to a gone one, so History read them while the board
+ * stood; left out of History (`notInHistory`), which lists every closed sprint of the board when it
+ * lists fewer than `MAX_SPRINT_HISTORY`, once it does not list one that ended before it was sent,
+ * since the server deletes no closed sprint but with its board, and answers History only of a board
+ * there after it read the board's sprints (`listSprints`), so deleted, while the page does not know
+ * the board gone (`knownEndings`); or closed into `rollover`, null for the backlog, as a saved close's answer
  * says, which names every issue it finished, so it sent every other to the rollover.
  */
 export type SprintEndedBy =
@@ -408,8 +435,10 @@ const goneEnded = (board: string, gone: number, shows: number | undefined): Spri
  * deletion of a sprint as changed (409 `plan_changed`) names the version the write named, which the
  * server had passed (`passed`). A board or plan read also names the issues it lists, by identity
  * (`listing`, `identityOf`), each with its plan as the server had it after the read's sprints: a
- * board read reads them in one batch, and a plan read its plans after its sprints. A saved deletion
- * or close says how its sprint ended (`endedBy`), and a History read that lists fewer closed sprints
+ * board read reads them in one batch, and a plan read its plans after its sprints. A source that
+ * answers a sprint's version without the rest of its record says it (`versions`), as a plan read's
+ * other sprints do. A saved deletion or close says how its sprint ended (`endedBy`), a saved
+ * deletion which issues it named (`returned`), and a History read that lists fewer closed sprints
  * than `MAX_SPRINT_HISTORY` lists them all (`closedWhole`). A refusal of a write of a sprint or a
  * placement into it as `sprint_not_found` says the server had no such sprint (`gone`). A source
  * that shows the board as the server had it after it was sent says when it was sent (`shows`):
@@ -426,11 +455,18 @@ export type SprintsSaid = {
   readonly closed?: ReadonlyArray<number> | undefined
   readonly ended: ReadonlyArray<number>
   readonly whole?: ReadonlyArray<Sprint> | undefined
+  readonly versions?: ReadonlyArray<Pick<Sprint, "id" | "version">> | undefined
   readonly passed?: ReadonlyArray<Pick<Sprint, "id" | "version">> | undefined
   readonly listedAll?: number | undefined
   readonly namedActive?: number | undefined
   readonly listing?: ReadonlyArray<string> | undefined
   readonly endedBy?: ReadonlyArray<{ readonly id: number; readonly by: SprintEndedBy }> | undefined
+  readonly returned?:
+    | ReadonlyArray<{
+        readonly id: number
+        readonly named: ReadonlyArray<IssueIdentity & { readonly repoId: number }>
+      }>
+    | undefined
   readonly closedWhole?: boolean | undefined
   readonly gone?: ReadonlyArray<number> | undefined
   readonly boardGone?: boolean | undefined
@@ -483,7 +519,8 @@ export const recordBehind = ({
  * - How a sprint ended is the first a source tells (`endedBy`), but any other says more than
  *   History's leaving it out: a saved deletion's or close's answer; a History read that lists every
  *   closed sprint of the board (`closedWhole`) and shows one ended by the first rule that it does
- *   not list closed (`notInHistory`), which also says the server had no such sprint (`gone`); or,
+ *   not list closed (`notInHistory`), which also says the server had no such sprint (`gone`), and
+ *   deleted when it lists an open sprint of the board, as it read them while the board stood; or,
  *   of a sprint the server had none of, the board `board` it is of, once the page knows that board
  *   outlived that answer (`goneEnded`): the default board, or one a source sent since shows
  *   (`shows`), which then was deleted.
@@ -502,11 +539,13 @@ export const withSprintsSaid = (
     closed = [],
     ended,
     whole = [],
+    versions = [],
     passed = [],
     listedAll,
     namedActive,
     listing = [],
     endedBy = [],
+    returned = [],
     closedWhole = false,
     gone = [],
     shows,
@@ -530,6 +569,7 @@ export const withSprintsSaid = (
       readonly listedEnded?: ReadonlyArray<string>
       readonly gone?: number
       readonly endedBy?: SprintEndedBy
+      readonly returned?: DeletionNamed
     },
   ) => {
     const was = next.get(id)
@@ -562,6 +602,7 @@ export const withSprintsSaid = (
         was?.endedBy?._tag === "notInHistory"
           ? (fact.endedBy ?? was.endedBy)
           : (was?.endedBy ?? fact.endedBy ?? null),
+      returned: was?.returned ?? fact.returned ?? null,
     }
     if (
       was !== undefined &&
@@ -575,7 +616,8 @@ export const withSprintsSaid = (
       now.openPast === was.openPast &&
       now.listedEnded === was.listedEnded &&
       now.gone === was.gone &&
-      now.endedBy === was.endedBy
+      now.endedBy === was.endedBy &&
+      now.returned === was.returned
     ) {
       return
     }
@@ -583,6 +625,8 @@ export const withSprintsSaid = (
     changed = true
   }
   for (const sprint of whole) learn(sprint.id, { sprint })
+  // A version a source answers, of a whole record or not, is past every older one.
+  for (const { id, version } of [...whole, ...versions]) learn(id, { passed: version - 1 })
   for (const { id, version } of passed) learn(id, { passed: version })
   for (const id of open) learn(id, {})
   for (const id of started) learn(id, { started: true, plannedBeside: planned })
@@ -590,6 +634,10 @@ export const withSprintsSaid = (
   for (const id of ended) learn(id, { ended: true })
   for (const id of gone) learn(id, { ended: true, gone: at })
   for (const { id, by } of endedBy) learn(id, { ended: true, endedBy: by })
+  for (const { id, named } of returned) {
+    const issues = new Set(named.map(identityOf))
+    learn(id, { returned: { issues, repos: new Set(named.map((issue) => issue.repoId)) } })
+  }
   const shownEnded = new Set(closed)
   for (const [id, sprint] of next) {
     const unlisted = listedAll !== undefined && sprint.since < listedAll && !open.includes(id)
@@ -602,11 +650,12 @@ export const withSprintsSaid = (
     if (unlisted || replaced) shownEnded.add(id)
     if (unlisted || replaced || outlived) {
       // History that lists every closed sprint and leaves this one out says the server had no
-      // such sprint, as a refusal as gone does (`goneEnded`).
+      // such sprint, as a refusal as gone does (`goneEnded`); one that lists an open sprint of the
+      // board read them while the board stood, so this one's own deletion ended it.
       learn(
         id,
         unlisted && closedWhole && !closed.includes(id)
-          ? { ended: true, gone: at, endedBy: NOT_IN_HISTORY }
+          ? { ended: true, gone: at, endedBy: open.length > 0 ? ENDED_DELETED : NOT_IN_HISTORY }
           : { ended: true },
       )
     }
@@ -701,6 +750,9 @@ export const shownIssue = (views: OrgViews, key: string): ShownCard | undefined 
 
 /** An issue of an organization by its identity (`sameIssue`), as a map's key. */
 export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${number}`
+
+/** The repository id of the issue `identityOf` names `identity`. */
+const repoIdOf = (identity: string) => Number(identity.slice(0, identity.indexOf("#")))
 
 /**
  * A repository's name in the organization as a read or an answer said it, as its cards' `repo` has
@@ -960,7 +1012,7 @@ const afterEndings = (
       if (only === undefined || more.length > 0 || !only.needs.some((term) => term.length === 0)) {
         break
       }
-      const stays = planStays(now).flatMap((stay) => endedIn(ending, stay, only.to))
+      const stays = planStays(now).flatMap((stay) => endedIn(ending, id, stay, only.to))
       const counts = stays.map((stay) => stay.listChanges)
       const [fewest, most] = [Math.min(...counts), Math.max(...counts)]
       const { listChangesUpTo: _, ...known } = now
@@ -2423,7 +2475,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     const ended = planned.sprint === null ? undefined : projecting.ended.get(planned.sprint)
     return ended === undefined
       ? [planned]
-      : endingSends(ended, issue).flatMap(({ to }) => endedIn(ended, planned, to))
+      : endingSends(ended, issue).flatMap(({ to }) =>
+          endedIn(ended, issue.repoId === null ? null : identityOf(issue), planned, to),
+        )
   })
   const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
   const from = stays.find((stay) => named.some((list) => sameList(list, stay)))
@@ -3260,7 +3314,11 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
           const after = both(needs, sent)
           return after.length === 0
             ? []
-            : endedIn(endedAs, list, to).map((stay) => ({ card, list: stay, needs: after }))
+            : endedIn(endedAs, ref ?? null, list, to).map((stay) => ({
+                card,
+                list: stay,
+                needs: after,
+              }))
         })),
   ]
 }
@@ -3508,8 +3566,9 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * reached the server after it ended; of each sprint, those that had ended when a source named it
  * open (`openPast`, `KnownSprint.openPast`), those a source named planned while it named this one
  * active (`plannedBeside`, `KnownSprint.plannedBeside`), the issues a read that itself shows it
- * ended listed (`listedEnded`, `KnownSprint.listedEnded`), and how it ended, once a source told
- * (`endedBy`, `KnownSprint.endedBy`), and those the server answered it has none of (`gone`,
+ * ended listed (`listedEnded`, `KnownSprint.listedEnded`), how it ended, once a source told
+ * (`endedBy`, `KnownSprint.endedBy`), and what the member's saved deletion of it named (`returned`,
+ * `KnownSprint.returned`), and those the server answered it has none of (`gone`,
  * `KnownSprint.gone`); when the page first knew the board gone (`goneAt`, `KnownBoard.gone`), null
  * while it does not; every sprint of
  * it the page knows of by any source (`known`); and the board's open sprints, its plan's as those
@@ -3537,6 +3596,7 @@ export type BoardFacts = {
   readonly plannedBeside: ReadonlyMap<number, ReadonlyArray<number>>
   readonly listedEnded: ReadonlyMap<number, ReadonlySet<string>>
   readonly endedBy: ReadonlyMap<number, SprintEndedBy>
+  readonly returned: ReadonlyMap<number, DeletionNamed>
   readonly gone: ReadonlySet<number>
   readonly goneAt: number | null
   readonly known: ReadonlySet<number>
@@ -3587,10 +3647,12 @@ const boardFacts = (
   const plannedBeside = new Map<number, ReadonlyArray<number>>()
   const listedEnded = new Map<number, ReadonlySet<string>>()
   const endedBy = new Map<number, SprintEndedBy>()
+  const returned = new Map<number, DeletionNamed>()
   const gone = new Set<number>()
   for (const [id, sprint] of known) {
     if (sprint.ended) ended.set(id, sprint.since)
     if (sprint.endedBy !== null) endedBy.set(id, sprint.endedBy)
+    if (sprint.returned !== null) returned.set(id, sprint.returned)
     if (sprint.gone !== null) gone.add(id)
     if (sprint.endedAt !== null) endedAt.set(id, sprint.endedAt)
     if (sprint.openPast.length > 0) openPast.set(id, sprint.openPast)
@@ -3645,6 +3707,7 @@ const boardFacts = (
     plannedBeside,
     listedEnded,
     endedBy,
+    returned,
     gone,
     goneAt: knownBoard.gone,
     known: new Set([...known.keys(), ...records.keys(), ...read.map((sprint) => sprint.id)]),
@@ -3685,19 +3748,21 @@ type EndingTo =
 
 /**
  * How a sprint's issues left it as it ended, as the page can tell: where each went (`to`), and the
- * most list changes that took (`changes`), from one, each change of a sprint counting one
+ * most list changes that took of an issue, by its identity (`identityOf`), null for a new issue on
+ * its way (`changes`), from one, each change of a sprint counting one
  * (`issue_plans.list_changes`): exactly one for a deletion or a close the page knows, which moved
  * each issue once; and when it cannot tell, as for a sprint the server answered it has none of,
  * one of a gone board, or one whose kind or rollover it cannot tell, one more for each sprint a
- * chain of rollovers may have taken them through (`mostTakenOn`), since a close may have rolled the
- * issue over into another, which may have ended since and sent it on in turn (`endedIn`). A
+ * chain of rollovers may have taken the issue through (`mostTakenOn`), since a close may have
+ * rolled it over into another, which may have ended since and sent it on in turn (`endedIn`). A
  * rollover the page never heard of is someone else's change it has not heard of, which the server
  * refuses a placement after as it refuses any (409 `plan_changed`).
  */
-type Ending = { readonly to: EndingTo; readonly changes: number }
+type Ending = { readonly to: EndingTo; readonly changes: (issue: string | null) => number }
 
+const ONE_CHANGE = () => 1
 const BACKLOG: EndingTo = { _tag: "Backlog" }
-const DELETION: Ending = { to: BACKLOG, changes: 1 }
+const DELETION: Ending = { to: BACKLOG, changes: ONE_CHANGE }
 
 /** A board that reads no repository, as a saved close's answer leaves the issues it did not name. */
 const READS_NONE = () => NEVER
@@ -3712,7 +3777,7 @@ const MAY_READ_ANY = () => ALWAYS
 const endingOf = (write: SprintEnd, reads: (repo: string) => Maybe): Ending =>
   write._tag === "SprintDelete"
     ? DELETION
-    : { to: { _tag: "Close", rollover: write.rollover, reads }, changes: 1 }
+    : { to: { _tag: "Close", rollover: write.rollover, reads }, changes: ONE_CHANGE }
 
 /**
  * The lists `ending` may send an issue of its sprint to, the one rule every reader that moves an
@@ -3740,13 +3805,19 @@ const endingSends = (
 }
 
 /**
- * Each stay `ending` may have left an issue in that was in `from`, its sprint, once it sent the
- * issue to `to` (`endingSends`): there at each count of list changes the ending may have taken
- * (`Ending.changes`), the one rule every reader that moves an issue out of an ended sprint counts
- * by, as the server counts one for each change of a sprint.
+ * Each stay `ending` may have left `issue`, by its identity, null for a new issue on its way, in
+ * once it was in `from`, its sprint, and the ending sent it to `to` (`endingSends`): there at each
+ * count of list changes the ending may have taken of it (`Ending.changes`), the one rule every
+ * reader that moves an issue out of an ended sprint counts by, as the server counts one for each
+ * change of a sprint.
  */
-const endedIn = ({ changes }: Ending, from: InList, to: number | null): ReadonlyArray<InList> =>
-  Array.from({ length: changes }, (_, more) => ({
+const endedIn = (
+  { changes }: Ending,
+  issue: string | null,
+  from: InList,
+  to: number | null,
+): ReadonlyArray<InList> =>
+  Array.from({ length: changes(issue) }, (_, more) => ({
     sprint: to,
     listChanges: from.listChanges + 1 + more,
   }))
@@ -3780,14 +3851,17 @@ const MAX_CHAIN_STEPS = 1000
  * the page knows sent its issues to the backlog, as its deletion or its close into the backlog did
  * (`BoardFacts.endedBy`, `deletedBy`), ends the chain, and one it knows closed into a rollover goes
  * on only into that one. Either may still have held the issue: an answer names no issue of a
- * repository its write did not read, nor, a deletion's, one that came in after its read. The chain
- * counts its links, never each sprint that may have taken the issue on, since two that exclude each
- * other are never both in it. Past `MAX_CHAIN_STEPS` links followed, it counts every sprint that may
- * have taken the issue on from `id`, which no chain passes more of.
+ * repository its write did not read. A sprint the member's saved deletion of which shows it never
+ * held the issue, as its answer names another issue of the issue's repository but not this one
+ * (`never`, `heldNever`), is no link. The chain counts its links, never each sprint that may have
+ * taken the issue on, since two that exclude each other are never both in it. Past
+ * `MAX_CHAIN_STEPS` links followed, it counts every sprint that may have taken the issue on from
+ * `id`, which no chain passes more of.
  */
 const mostTakenOn = (
   { known, openPast, plannedBeside, endedBy, goneAt }: BoardFacts,
   id: number,
+  never: ReadonlyArray<number>,
 ) => {
   const endedBefore = new Map<number, ReadonlyArray<number>>()
   for (const each of known) endedBefore.set(each, openPast.get(each) ?? [])
@@ -3814,7 +3888,7 @@ const mostTakenOn = (
       follow(next, links + 1, new Set([...past, next, ...(endedBefore.get(next) ?? [])]))
     }
   }
-  const first = new Set([id, ...(endedBefore.get(id) ?? [])])
+  const first = new Set([id, ...(endedBefore.get(id) ?? []), ...never])
   follow(id, 0, first)
   return steps > MAX_CHAIN_STEPS ? [...known].filter((each) => !first.has(each)).length : most
 }
@@ -3833,11 +3907,13 @@ const mostTakenOn = (
  * returns its issues to the backlog; and any other ending whose kind or rollover the facts do not
  * tell to the backlog or any open sprint of the board, any of which may have been planned then and
  * taken them over; each of those two at one list change more for each sprint a chain of rollovers
- * may have taken them through (`mostTakenOn`). A History read the server answered by reading the
- * board apart from its sprints, as it did before it read them at one moment, may have read them
- * after the board's deletion took a closed one with it, so once the page knows the board gone,
- * History's leaving a sprint out tells nothing more than the board's deletion does, unless a source
- * sent since shows the board outlived that History (`goneEnded`). An issue whose plan has it in the
+ * may have taken the issue through (`mostTakenOn`), never one the member's deletion of which shows
+ * it never held the issue (`heldNever`). A History read the server answered by reading the board
+ * apart from its sprints, as it did before it read them at one moment, may have read them after the
+ * board's deletion took a closed one with it, so once the page knows the board gone, History's
+ * leaving a sprint out tells nothing more than the board's deletion does, unless History itself
+ * listed an open sprint of the board, so read them while the board stood, or a source sent since
+ * shows the board outlived it (`goneEnded`). An issue whose plan has it in the
  * sprint, which no read since lists, is in one of those: every plan is in the one list an ending to
  * the backlog or a saved close sends it to (`afterEndings`), and the readers that move an issue
  * take each list of any other ending (`Projecting.ended`).
@@ -3845,9 +3921,14 @@ const mostTakenOn = (
 const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
   const endings = new Map<number, Ending>()
   for (const board of facts.values()) {
-    const { ended, endedBy, gone, goneAt, sprints } = board
+    const { ended, endedBy, returned, gone, goneAt, sprints } = board
     const boardGone = goneAt !== null
     const open = sprints.map((sprint) => sprint.id)
+    // The sprints of the board that never held `issue`, by what the member's deletions named.
+    const never = (issue: string | null) =>
+      issue === null
+        ? []
+        : [...returned].flatMap(([each, named]) => (heldNever(named, issue) ? [each] : []))
     for (const id of ended.keys()) {
       const by = endedBy.get(id)
       if (deletedBy(by, boardGone)) {
@@ -3857,12 +3938,20 @@ const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
       if (by?._tag === "closed") {
         endings.set(id, {
           to: { _tag: "Close", rollover: by.rollover, reads: READS_NONE },
-          changes: 1,
+          changes: ONE_CHANGE,
         })
         continue
       }
-      // One list change for the end, and one for each sprint a chain of rollovers took it through.
-      const changes = 1 + mostTakenOn(board, id)
+      // One list change for the end, and one for each sprint a chain of rollovers took the issue
+      // through, once for each set of sprints that never held an issue.
+      const counted = new Map<string, number>()
+      const changes = (issue: string | null) => {
+        const without = never(issue)
+        const key = without.join(",")
+        const count = counted.get(key) ?? 1 + mostTakenOn(board, id, without)
+        counted.set(key, count)
+        return count
+      }
       endings.set(
         id,
         boardGone || gone.has(id)

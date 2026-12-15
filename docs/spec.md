@@ -611,10 +611,12 @@ the board.
     that end sent it until a read lists it: in the backlog once the page knows the sprint was
     deleted, by the member's saved deletion; by History, which lists every closed sprint of the
     board while it lists fewer than 12, and never a deleted one, so a sprint that ended before it
-    was sent and that it does not list was deleted, while the page does not know the board is gone
-    or once the board outlived History's answer, as below, since a History that a server before
-    this one answered may have read the board's sprints after the board was deleted; or by the
-    server's refusal of a write as gone,
+    was sent and that it does not list was deleted, while the page does not know the board is gone,
+    once History itself lists an open sprint of the board, as the server deletes no board with an
+    open sprint and adds none to a gone one, so History read the board's sprints while the board
+    stood, or once the board outlived History's answer, as below, since a History that a server
+    before this one answered may have read the board's sprints after the board was deleted; or by
+    the server's refusal of a write as gone,
     once the page knows the board outlived that answer: the default board, which is never deleted,
     or another that a read, or a write the server saved, sent after that answer came found, since
     the server deletes a closed sprint only with its board; in the rollover of the member's saved
@@ -638,8 +640,10 @@ the board.
     sprint never opens again. One the page knows was deleted or closed into the backlog ends the
     chain, and one it knows closed into a rollover goes on only into that one, though either may
     have held the issue, since an answer names no issue of a repository the server did not read
-    for it, and a deletion's none that joined the sprint after it read the sprint's issues. One
-    through a sprint the page
+    for it. A sprint the member deleted is no link of the chain when the deletion's answer names
+    another issue of the issue's repository and not this one: the server names every issue the
+    deletion returned of each repository whose issues it read, one that joined the sprint while it
+    read Forgejo among them, so the sprint never held this one. One through a sprint the page
     never knew of is someone else's change, which the server refuses as it refuses any. Otherwise
     it is in the
     backlog or in any open sprint of that board, since the page can tell neither a deletion from a
@@ -839,7 +843,10 @@ the board.
   the newest version it has of it is open, and as the server's refusal of the member's change,
   deletion, or close into the backlog of the sprint as changed (409) says it has the sprint at a
   later version than the one the write named, or not open or active, until the page has a later
-  version of it. A refused start or close with a rollover says nothing of the version, since
+  version of it. So does every version a read or answer gives of a sprint, with the rest of the
+  sprint or without, as another board's plan names the sprints its issues are in: the server had
+  the sprint at that version, so every older version the page has of it is behind, and the page
+  reads the sprint's board's plan and History again. A refused start or close with a rollover says nothing of the version, since
   another active sprint or the rollover refuses one at the version the server has. The server
   refuses a write of a sprint at a version
   older than the newest the page has, or at that one of such a sprint, so one on its way shows
@@ -1956,7 +1963,10 @@ user's teams cannot read, and so does one that no longer belongs to the organiza
 name another repository took between the two reads, one past the first 24, and one the deletion
 did not read because its issue joined the sprint meanwhile. An issue that was no longer in the
 sprint is not named either, so the
-page cannot tell from the answer whether it returned an issue it does not name.
+page cannot tell from the answer whether it returned an issue it does not name of another
+repository. Of a repository it read, it names every issue its one statement returned, also one
+that joined the sprint after it read the sprint's issues, so the sprint held no other issue of a
+repository the answer names one of.
 
 A close answers `{ sprint, rolledOver, kept, moved: [{ key, repoId, number, plan }] }`: the closed
 sprint with its `done`, and in `moved` each issue it moved, to `rollover` or back to the backlog, of

@@ -656,9 +656,11 @@ export type MovedIssue = typeof MovedIssue.Type
 
 /**
  * What a deletion of a sprint answers: each issue it returned to the backlog, with its plan after
- * it, none of a repository whose issues the member cannot read. It may also have returned an issue
- * it does not name, one that joined the sprint after the server read the sprint's issues or of a
- * repository the member could not read then.
+ * it, none of a repository whose issues the member cannot read. It names every issue it returned of
+ * each repository it read, one that joined the sprint after the server read the sprint's issues
+ * among them, so the sprint held no other issue of a repository it names one of. It may also have
+ * returned an issue it does not name, of a repository it did not read: one the member could not read
+ * then, or one with no issue in the sprint when the server read the sprint's issues.
  */
 export const SprintDeleted = Schema.Struct({ returned: Schema.Array(MovedIssue) })
 export type SprintDeleted = typeof SprintDeleted.Type

@@ -1174,7 +1174,9 @@ const learnSprints = (queryClient: QueryClient, org: string, board: string, seen
  * Learns that the sprint `sprint` of `org`'s board `board` ended: closed, so it started before;
  * ended, closed or deleted, which says nothing of a start; or gone, as the server answered it has
  * no such sprint, which `withSprintsSaid` takes as deleted once the page knows the board outlived
- * that answer (`goneEnded`); and how, when the source tells (`by`).
+ * that answer (`goneEnded`); and how, when the source tells (`by`), with the answer of the member's
+ * saved deletion or close of it (`answer`): a close's record of the sprint, closed, and the issues a
+ * deletion named (`KnownSprint.returned`).
  */
 const learnEnded = (
   queryClient: QueryClient,
@@ -1183,6 +1185,7 @@ const learnEnded = (
   sprint: number,
   how: "closed" | "ended" | "gone",
   by?: SprintEndedBy,
+  answer?: SprintEnded,
 ) =>
   learnSprints(queryClient, org, board, {
     open: [],
@@ -1191,6 +1194,11 @@ const learnEnded = (
     ended: how === "ended" ? [sprint] : [],
     gone: how === "gone" ? [sprint] : [],
     endedBy: by === undefined ? [] : [{ id: sprint, by }],
+    whole: answer === undefined || !("sprint" in answer) ? [] : [answer.sprint],
+    returned:
+      answer === undefined || !("returned" in answer)
+        ? []
+        : [{ id: sprint, named: answer.returned }],
   })
 
 /**
@@ -1248,7 +1256,8 @@ const sprintsSaidIn = {
   /**
    * A plan read: every open sprint of its board, the active one among them, and the other boards'
    * open sprints its issues are in (`otherSprints`), which are not each board's every one, but name
-   * its active sprint when they name one active, as the read of their plans found them.
+   * its active sprint when they name one active, and each one's version, as the read of their plans
+   * found them.
    */
   plan: (id: string, { sprints, otherSprints, items }: Plan, sentAt: number) => {
     const listing = listingOf(items)
@@ -1281,6 +1290,7 @@ const sprintsSaidIn = {
         open: [...known.open, sprint.id],
         started: active ? [...known.started, sprint.id] : known.started,
         planned: active ? known.planned : [...(known.planned ?? []), sprint.id],
+        versions: [...(known.versions ?? []), { id: sprint.id, version: sprint.version }],
         namedActive: active ? sentAt : known.namedActive,
         shows: sentAt,
       })
@@ -2015,6 +2025,7 @@ export const storeSprintEnded = (
       : ended._tag === "SprintClose"
         ? { _tag: "closed", rollover: ended.rollover }
         : { _tag: "deleted" },
+    answer,
   )
   // What the page knew of each issue when the close was sent, before the reads it made since
   // (`readBoardsAgain`) and its answer taught it more; an answer no close sent is stored as it came.

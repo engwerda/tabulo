@@ -408,8 +408,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     page knows was deleted or closed into the backlog ends the chain, and one it knows closed into a
     rollover goes on only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may
     still have held the issue, since an answer names no issue of a repository its write did not
-    read; past `MAX_CHAIN_STEPS` links followed it counts every sprint that may have taken the issue
-    on from the first. A rollover the page never heard of is
+    read; a sprint the member's saved deletion of which named another issue of the issue's
+    repository and not this one is no link (`heldNever`, `BoardFacts.returned`), so the count is the
+    issue's, by its identity (`Ending.changes`); past `MAX_CHAIN_STEPS` links followed it counts
+    every sprint that may have taken the issue on from the first. A rollover the page never heard of is
     someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
     the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`), and every
     reader of the count takes each in it (`planStays`): the places a write takes the issue from, a
@@ -743,8 +745,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSaid`): when the
   page first knew of it, when it first knew it started, its newest version answered whole, whether
   it ended and when it first knew so (`endedAt`), so every read sent since reached the server after
-  it ended, the highest version the server refused a change of it at (`passed`), the sprints of
-  its board a source named planned while it named this one active (`plannedBeside`), those of its
+  it ended, the highest version the page knows the server passed (`passed`): each a refusal of a
+  change of it named, and the one below each version a source answers of it, whole or alone
+  (`SprintsSaid.versions`, as a plan read's `otherSprints`), the sprints of its board a source named planned while it named this one active (`plannedBeside`), those of its
   board that had ended when a source named this one open (`openPast`): each the page knew ended
   before the source was sent, and each the source itself shows ended, so this one had not closed by
   then, of every source that names it open, each of which says when it was sent
@@ -752,15 +755,18 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   issues a board or plan read listed that itself shows this one ended, sent before the
   page knew it did (`listedEnded`, by `SprintsSaid.listing`): a board read reads its cards' plans
   and its active sprint in one batch, and a plan read its plans after its sprints, so it had them
-  where they were after the end, as a read sent since does; and how it ended, the first a source
+  where they were after the end, as a read sent since does; what the answer to the member's saved
+  deletion of it named (`returned`, `DeletionNamed`); and how it ended, the first a source
   tells (`endedBy`, `SprintEndedBy`): deleted or closed into its rollover, as the answer to the
   member's saved deletion or close says (`storeSprintEnded`, never for one whose answer was lost,
   which reads decide), or deleted, once History lists fewer than `MAX_SPRINT_HISTORY` closed
-  sprints, so every one (`closedWhole`), and leaves out one the page knew of before it was sent
-  (`notInHistory`), since History is the board at one moment (`listSprints`), while the page does
-  not know the board is gone; once it does, that omission ends the sprint as the board's deletion
-  does, since a History an older server answered may have read the sprints after the board went,
-  until the board outlived History's answer as below (`goneEnded`); or
+  sprints, so every one (`closedWhole`), and leaves out one the page knew of before it was sent,
+  since History is the board at one moment (`listSprints`): when it lists an open sprint of the
+  board, since the server deletes no board with an open sprint and adds none to a gone one, so it
+  read them while the board stood; else (`notInHistory`) while the page does not know the board is
+  gone, and once it does, that omission ends the sprint as the board's deletion does, since a
+  History an older server answered may have read the sprints after the board went, until the board
+  outlived History's answer as below (`goneEnded`); or
   deleted, once the server answered it has no such sprint (`KnownSprint.gone`) and the board
   outlived that answer (`goneEnded`): the default board, which the server never deletes, or one a
   source sent after the answer came shows (`SprintsSaid.shows`), each read of the board, each
@@ -775,12 +781,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   which is then no snapshot of the board, and the answer feeds what it says itself. Each field that
   names a sprint feeds it (`sprintsSaidIn`): a board read's active sprint, or none; a plan read's
   and a History read's open sprints and active one, and History's closed ones; a plan read's other
-  boards' sprints (`otherSprints`), each on its own board, which are not that board's every one; a
-  sprint write's answer (`sprintWrites`); a new issue's sprint and the board's active sprint as its
+  boards' sprints (`otherSprints`), each on its own board, which are not that board's every one,
+  with the version each had; a sprint write's answer (`sprintWrites`); a new issue's sprint and the board's active sprint as its
   write read them, or none once it saved the issue's plan in that batch (`createWrites`,
   `CreateCardResult.orderSaved`); as ended, each placement the server refused as `sprint_closed`
-  into a sprint of the plan it was made on, and each deletion or close it saved
-  (`storeSprintEnded`); as gone, each placement it refused so as `sprint_not_found`
+  into a sprint of the plan it was made on, and each deletion or close it saved, with a close's
+  record of the sprint and the issues a deletion named (`storeSprintEnded`); as gone, each placement it refused so as `sprint_not_found`
   (`placeWrites`) and each sprint write it refused as 404 `sprint_not_found` (`sprintWrites`),
   which a placement answers also once a board deleted while it read Forgejo deleted the sprint, so
   it shows no board; and as passed at the version the write named (`passed`), each change,
@@ -810,7 +816,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   for the sprint as the server has it (`learnSprints`). `test/sprint-sources.test.ts` walks the
   answer schemas in `src/shared/api.ts` and fails on a field that names a sprint unless it says what
   the field tells of the sprints it names (`SAYS`: open, outlives, started, planned, active, none,
-  every, ended, record), every field that says open also outlives, or why it tells nothing, and
+  every, ended, record, version), every field that says open also outlives, every field that
+  answers a sprint's version a record or the version, or why it tells nothing, and
   each refusal that names one alike (`REFUSED`, passed too), and runs a scenario for each fact each
   field tells, a record's in the facts every reader takes. `orgReads` answers it (`knownSprints`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session

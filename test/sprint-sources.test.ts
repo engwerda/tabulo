@@ -2,7 +2,7 @@ import { Schema, type SchemaAST } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { editCached, orgReads } from "../src/client/board/board-sync.ts"
 import { everyBoardFacts, type KnownSprint } from "../src/client/board/projection.ts"
-import type { SprintFields } from "../src/client/board/writes.ts"
+import { type SprintFields, SprintVersionPassed } from "../src/client/board/writes.ts"
 import { historyQueryKey, planQueryKey } from "../src/client/plan/plan-view.ts"
 import type { Plan, Sprint } from "../src/shared/api.ts"
 import * as api from "../src/shared/api.ts"
@@ -31,7 +31,9 @@ import { clearPlanTables, stay } from "./plan-session.ts"
  * every sprint the page knew started before the source was sent ended (`none`); that it lists every
  * open sprint of the board, so every other the page knew of before it was sent ended (`every`);
  * that it ended (`ended`); its whole record at a version (`record`), which every reader takes
- * once it is the newest the session knows; and that the server has it at a later version than the
+ * once it is the newest the session knows; that the server had it at a version, without the rest
+ * of its record, so every record of it at an older version is behind the server's until one at that
+ * version or a later one comes (`version`); and that the server has it at a later version than the
  * one a write named, so every record of it at that version or an older one is behind the server's
  * until one at a later version comes (`passed`).
  */
@@ -45,6 +47,7 @@ type Fact =
   | "every"
   | "ended"
   | "record"
+  | "version"
   | "passed"
 
 /** A plan names the sprint its issue is in, but not the sprint's board. */
@@ -62,8 +65,8 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
   "Plan.items[].plan.sprint": NO_BOARD,
   // Other boards' open sprints that its issues are in, each on its own board, of one statement:
   // never every one of a board, nor that one has none active, but its active one when it names one
-  // so. No days or version, so no record.
-  "Plan.otherSprints": ["open", "outlives", "started", "planned", "active"],
+  // so. No days, so no record, but the version the server had.
+  "Plan.otherSprints": ["open", "outlives", "started", "planned", "active", "version"],
   "BoardSprintList.sprints": [
     "open",
     "outlives",
@@ -79,8 +82,8 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
   // A sprint write's answer: the sprint as saved, its board's active sprint once it is active.
   "SprintResult.sprint": ["open", "outlives", "started", "planned", "active", "record"],
   "SprintDeleted.returned[].plan.sprint": NO_BOARD,
-  // A saved close, of a sprint that was active. No reader takes an ended sprint's record.
-  "CloseSprintResult.sprint": ["started", "ended"],
+  // A saved close, of a sprint that was active, closed at the version the close gave it.
+  "CloseSprintResult.sprint": ["started", "ended", "record"],
   "CloseSprintResult.moved[].plan.sprint": NO_BOARD,
   // The sprint a new issue joined and its state as the write of its plan read it, and the board's
   // active sprint then, of one batch (`PlanStore.create`); null says the board had none once the
@@ -140,35 +143,66 @@ const isSprint = (ast: SchemaAST.AST) =>
 const namesSprint = (name: PropertyKey) =>
   typeof name === "string" && /^sprints?$|Sprints?$|^sprintState$/.test(name)
 
-/** Each path under `path` in `ast` whose value names a sprint. */
-const sprintPaths = (ast: SchemaAST.AST, path: string): ReadonlyArray<string> => {
-  if (isSprint(ast)) return [path]
+/** Each path under `path` in `ast` whose value names a sprint, with the schema of that value. */
+const sprintFields = (
+  ast: SchemaAST.AST,
+  path: string,
+): ReadonlyArray<readonly [string, SchemaAST.AST]> => {
+  if (isSprint(ast)) return [[path, ast]]
   switch (ast._tag) {
     case "Objects":
       return ast.propertySignatures.flatMap(({ name, type }) =>
         namesSprint(name)
-          ? [`${path}.${String(name)}`]
-          : sprintPaths(type, `${path}.${String(name)}`),
+          ? [[`${path}.${String(name)}`, type] as const]
+          : sprintFields(type, `${path}.${String(name)}`),
       )
     case "Arrays":
-      return [
-        ...new Set(
-          [...ast.elements, ...ast.rest].flatMap((each) => sprintPaths(each, `${path}[]`)),
-        ),
-      ]
+      return [...ast.elements, ...ast.rest].flatMap((each) => sprintFields(each, `${path}[]`))
     case "Union":
-      return [...new Set(ast.types.flatMap((each) => sprintPaths(each, path)))]
+      return ast.types.flatMap((each) => sprintFields(each, path))
     default:
       return []
   }
 }
 
+/** Whether a value of `ast` that names a sprint answers its version. */
+const answersVersion = (ast: SchemaAST.AST): boolean => {
+  switch (ast._tag) {
+    case "Objects":
+      return ast.propertySignatures.some(({ name }) => name === "version")
+    case "Arrays":
+      return [...ast.elements, ...ast.rest].some(answersVersion)
+    case "Union":
+      return ast.types.some(answersVersion)
+    default:
+      return false
+  }
+}
+
+/** Each field of the server's answers that names a sprint, by path, with its schema. */
+const answerFields = Object.entries(api).flatMap(([name, value]) =>
+  name.endsWith("Request") || !Schema.isSchema(value) ? [] : sprintFields(value.ast, name),
+)
+
 describe("the fields of the server's answers that name a sprint", () => {
   it("each say what they tell of a board's sprints, or why they tell nothing", () => {
-    const found = Object.entries(api).flatMap(([name, value]) =>
-      name.endsWith("Request") || !Schema.isSchema(value) ? [] : sprintPaths(value.ast, name),
-    )
+    const found = answerFields.map(([path]) => path)
     expect([...new Set(found)].sort()).toEqual(Object.keys(SAYS).sort())
+  })
+
+  it("each that answers a sprint's version say the facts take it, as a record or a version", () => {
+    const versioned = [
+      ...new Set(answerFields.flatMap(([path, ast]) => (answersVersion(ast) ? [path] : []))),
+    ]
+    expect(versioned).toContain("Plan.otherSprints")
+    const ignored = versioned.filter((path) => {
+      const says = SAYS[path]
+      return (
+        says !== PART &&
+        (typeof says === "string" || !(says?.includes("record") || says?.includes("version")))
+      )
+    })
+    expect(ignored).toEqual([])
   })
 })
 
@@ -670,6 +704,38 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
       expect(known(client, other, beside.id)).toMatchObject(ENDED)
       expect(inFacts(client, other, elsewhere.id).active).toMatchObject({ state: "active" })
     },
+    // Other's plan read lists `elsewhere` at its first version; someone moves its days, and the
+    // default plan's read names it at the second, so every record of the first is behind the
+    // server's: the member's deletion at it is not sent, and Other's plan reads again.
+    version: async ({ client, other, elsewhere, moveOn }) => {
+      await client.readPlan(other)
+      await moveOn(elsewhere)
+      expect((await client.readPlan("default")).otherSprints).toMatchObject([
+        { id: elsewhere.id, board: other, version: elsewhere.version + 1 },
+      ])
+      expect(known(client, other, elsewhere.id)).toMatchObject({
+        ...OPEN,
+        sprint: elsewhere,
+        passed: elsewhere.version,
+      })
+      expect(inFacts(client, other, elsewhere.id)).toMatchObject({
+        listed: elsewhere,
+        behind: true,
+      })
+      expect(client.queryClient.getQueryState(planQueryKey("acme", other))?.isInvalidated).toBe(
+        true,
+      )
+      client.changeSprint(other, elsewhere.id, "SprintDelete")
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: expect.any(SprintVersionPassed),
+      })
+      await client.readPlan(other)
+      expect(inFacts(client, other, elsewhere.id)).toMatchObject({
+        listed: { version: elsewhere.version + 1 },
+        behind: false,
+      })
+    },
     // Other's plan read shows `elsewhere` active; someone closes it, puts api#1 in another of
     // Other's sprints, and starts that, which the default plan's read names active.
     active: async ({ client, other, elsewhere, sprint, start, close, placeInOther }) => {
@@ -805,6 +871,21 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
       client.changeSprint("default", s.id, { rollover: null })
       expect(await client.step()).toMatchObject(fulfilled)
       expect(known(client, "default", s.id)).toMatchObject(ENDED)
+    },
+    // The member starts `s` and closes it; the answer has it closed at the version the close gave.
+    record: async ({ client, s }) => {
+      await client.readPlan("default")
+      client.changeSprint("default", s.id, "SprintStart")
+      expect(await client.step()).toMatchObject(fulfilled)
+      client.changeSprint("default", s.id, { rollover: null })
+      const closed = await client.step()
+      expect(closed).toMatchObject({
+        status: "fulfilled",
+        value: { sprint: { id: s.id, state: "closed", version: s.version + 2 } },
+      })
+      const { sprint } = (closed as { value: { sprint: Sprint } }).value
+      expect(known(client, "default", s.id)?.sprint).toEqual(sprint)
+      expect(inFacts(client, "default", s.id)).toMatchObject({ listed: undefined, ended: true })
     },
   },
   "placement 409 sprint_closed": {
