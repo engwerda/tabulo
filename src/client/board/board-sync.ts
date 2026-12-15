@@ -106,6 +106,7 @@ import {
   type KnownBoard,
   type KnownEnd,
   type KnownSprint,
+  knownSprintRefusal,
   type LeftOut,
   type ListedAt,
   madeAmong,
@@ -133,7 +134,6 @@ import {
   type SprintsSeen,
   saidAtOnce,
   UNKNOWN_BOARD,
-  versionPassed,
   withNameClaims,
   withSprintsSaid,
 } from "./projection.ts"
@@ -155,7 +155,6 @@ import {
   type SavedAnswer,
   type SprintEnd,
   type SprintEnded,
-  SprintVersionPassed,
   type SprintWrite,
   sentCreate,
   sentEpic,
@@ -1165,7 +1164,7 @@ export const knownSprintEnd = (
  * of one of them that has not ended falls behind the server's (`recordBehind`), as behind its start
  * or a refusal of a change of it as changed, the board's plan and History read again, whichever a
  * page shows, for its record as the server has it, which the member's writes of it name
- * (`versionPassed`).
+ * (`knownSprintRefusal`).
  */
 const learnSprints = (queryClient: QueryClient, org: string, board: string, seen: SprintsSaid) => {
   const orgs = sessionSprints.get(queryClient)
@@ -2267,7 +2266,7 @@ const madeFromOf = (queryClient: QueryClient) => {
 /**
  * What became of a sprint of the organization as the client holds it now (`SprintNow`): a deletion
  * or close of the member's on its way removes it from the plans, which waits before any write made
- * now, unless the page knows it will not send it (`versionPassed`); no board's facts have it open
+ * now, unless the page knows the server refuses it (`knownSprintRefusal`); no board's facts have it open
  * (`BoardFacts.sprints`), as once someone deleted or closed it, which the newer of a board's two
  * reads may show alone, or the server saved the member's deletion or close of it
  * (`storeSprintEnded`); or they do, as when a read of the board alone shows it started since its
@@ -2280,7 +2279,7 @@ export const sprintNow = (queryClient: QueryClient, org: string) => {
     queue.changing.flatMap((change) =>
       change._tag === "Sprint" &&
       endsSprint(change.write) &&
-      !versionPassed(facts, change.write, queue.sent.has(change.write))
+      knownSprintRefusal(facts, change.write, queue.sent.get(change.write)) === undefined
         ? [[change.write.sprint, change.write._tag] as const]
         : [],
     ),
@@ -2983,8 +2982,8 @@ const leftOut = (queryClient: QueryClient, org: string, ended: SprintEnd, answer
  * Its answer, the sprint as stored or the issues a delete or close moved, is stored (`storeSprint`,
  * `storeSprintEnded`, in the page's `onSuccess`) before the next write starts. A refusal is shown
  * and never sent again, and a board that is gone has its cached reads dropped (`dropBoardReads`).
- * A change of a sprint at a version the page knows the server passed by its turn, by any source
- * (`versionPassed`), is not sent (`SprintVersionPassed`), since the server would refuse it.
+ * A sprint write the page knows by its turn the server refuses, by any source
+ * (`knownSprintRefusal`), is not sent, since the server would refuse it.
  * One that may have been saved is read again with `reads` before the next write starts
  * (`readAgainUnlessNotSaved`), and so is a saved deletion or close whose answer leaves out an issue a cache
  * has in its sprint (`leftOut`), so a placement the member makes once it ended names where the
@@ -3003,8 +3002,15 @@ export const sprintWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: async (write: SprintWrite) => {
-    if (versionPassed(everyBoardFacts(orgReads(queryClient, org)), write, false)) {
-      throw new SprintVersionPassed()
+    const refused = knownSprintRefusal(
+      everyBoardFacts(orgReads(queryClient, org)),
+      write,
+      undefined,
+    )
+    if (refused !== undefined) {
+      // As `sendTo` does on a board the page knows is gone.
+      if (boardGone(refused)) dropBoardReads(queryClient, org, write.board)
+      throw refused
     }
     // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
     const changed = endsSprint(write) ? inEnded(queryClient, org, write) : () => false

@@ -732,7 +732,7 @@ the board.
     One made after that end comes after it, so changed nothing then. The drop rests on such a
     write only by those changes of the member's as they ended by the time the drop is sent, which the
     page may learn only after the drop was made: a save of settings or a write of a sprint that ended
-    without being saved, refused below 500 or not sent, as one at a version the server passed
+    without being saved, refused below 500 or not sent, as one the page knows the server refuses
     (**Sprint**), changed no list and gave no window, one that was saved did what it sent, and one on
     its way, or whose answer was lost, may have done either. A window that only starts and changes
     on their way give, as a change of a sprint's days and the start that makes it active, shows a
@@ -901,15 +901,22 @@ the board.
   sprint or without, as another board's plan names the sprints its issues are in: the server had
   the sprint at that version, so every older version the page has of it is behind, and the page
   reads the sprint's board's plan and History again. A refused start or close with a rollover says nothing of the version, since
-  another active sprint or the rollover refuses one at the version the server has. The server
-  refuses a write of a sprint at a version
-  older than the newest the page has, or at that one of such a sprint, so one on its way shows
-  nowhere and changes nothing meanwhile, neither a list nor a sprint a Retry goes into or out of,
-  may not still apply once its answer was lost, and is not sent when its turn comes: its
-  notice says someone changed the sprint meanwhile and the plan shows it as it is now. One the
+  another active sprint or the rollover refuses one at the version the server has. The page knows
+  the server refuses a write of a sprint by each check that fails for good once it fails, whoever
+  writes after: its board is gone; it names a version older than the newest the page has, or that
+  one of such a sprint; or it is a close whose rollover was no longer planned when the close came.
+  A start beside another active sprint and a close into a full rollover may pass once someone ends
+  that sprint or takes issues out first, so the page never knows the server refuses one so. A
+  write the page knows refused shows nowhere and changes nothing meanwhile, neither a list nor a
+  sprint a Retry goes into or out of, nor a list a placement after it names, may not still apply
+  once its answer was lost, and is not sent when its turn comes: its notice says someone deleted
+  the board, changed the sprint, or started or deleted the sprint it rolls over to meanwhile, and
+  the plan shows it as it is now. A close not sent yet comes after all the page knows, so it is
+  refused once the page knows its rollover started or ended. One the
   page already sent may itself have moved the sprint on, since the server may have taken it before
   every read or answer the page had since, so the page takes it as refused only where what it
-  knows of the sprint cannot follow from that write and the server's writes after it. It knows
+  knows of the sprint cannot follow from that write and the server's writes after it, and a close
+  only once the page knows its rollover ended before the closing sprint did. It knows
   what every read or answer named of the sprint at each version, also one that named only its
   version, state, and name, as another board's plan names a sprint its issues are in: a close
   leaves the sprint closed at the next version, for good, so no version past that one and none
@@ -918,8 +925,7 @@ the board.
   leaves its name, days, and state at the next version, not closed. Otherwise a deletion or close
   sent shows its issues where its answer will have them, though the page knows its sprint ended,
   and a close into a rollover the plan shows open, though a read since shows it started: the close
-  may have come while it was planned, as one whose answer was lost may have, unless the page knows
-  the rollover ended before the closing sprint did. Until the
+  may have come while it was planned, as one whose answer was lost may have. Until the
   page has such a sprint as it is now, its menu offers no change and the sprint is marked
   Reloading. So a sprint that a read of
   either view, or History, shows started, changed, or ended since the other's read shows so on

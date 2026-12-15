@@ -35,6 +35,7 @@ import {
   NeighbourNotSaved,
   notSavedBeside,
   type PlaceWrite,
+  SprintRolloverLeft,
   SprintVersionPassed,
   sendingFrom,
   undoMove,
@@ -5405,14 +5406,20 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const shows = (shown: ReadonlyArray<string>) =>
         shown.join(" ").includes(drop.between.join(" "))
       expect(drop.shown()).toSatisfy(shows)
-      // The close reaches the server, which refuses it once the planned sprint is gone and saves it
-      // otherwise; a gateway loses its answer either way.
-      expect(await client.lose()).toMatchObject(REJECTED)
-      expect(client.lostAnswers.at(-1)).toMatchObject({
-        path: "/api/sprints/close",
-        status: goneFirst ? 409 : 200,
-      })
-      if (!goneFirst) expect(await client.step()).toMatchObject(fulfilled)
+      // Once the page knows the planned sprint is gone, it does not send the close, which the server
+      // refuses (`knownSprintRefusal`); otherwise the close reaches the server, which saves it, and
+      // a gateway loses its answer.
+      if (goneFirst) {
+        expect(await client.lose()).toMatchObject({
+          status: "rejected",
+          reason: expect.any(SprintRolloverLeft),
+        })
+        expect(client.sent.some(({ path }) => path === "/api/sprints/close")).toBe(false)
+      } else {
+        expect(await client.lose()).toMatchObject(REJECTED)
+        expect(client.lostAnswers.at(-1)).toMatchObject({ path: "/api/sprints/close", status: 200 })
+        expect(await client.step()).toMatchObject(fulfilled)
+      }
       expect(await client.refuse()).toMatchObject(REJECTED)
       // Once the page knew the planned sprint was gone, the close could roll api#5 over nowhere, so
       // the drop rests on its reorder in no way; otherwise the close may have rolled api#5 over, and
@@ -8228,10 +8235,11 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
     expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
 
-    // The page knows the sprint ended with its board, so it does not send the deletion.
+    // The page knows Other gone, so it does not send the deletion, and takes the server's answer to
+    // every write on Other as 404 `board_not_found` (`knownSprintRefusal`).
     expect(await client.step()).toMatchObject({
       status: "rejected",
-      reason: expect.any(SprintVersionPassed),
+      reason: { status: 404, code: "board_not_found" },
     })
     expect(await client.step()).toMatchObject(fulfilled)
     expect(lastFrom(client)).toContainEqual({ sprint: null, listChanges: 3 })
@@ -9300,6 +9308,95 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         expect(made).toEqual({ rollover: [], backlog: ["api#1", "api#4"] })
       }
       expect(shown(await client.fetchPlan("default"))).toEqual(made)
+    },
+  )
+
+  /**
+   * The member closes the default board's active sprint, which holds api#3 one list change on
+   * (`lostBefore`), into its planned sprint, and places api#3 at the top of Other's sprint.
+   * Another member deleted the rollover before the close came, so the server refuses the close
+   * (409 `plan_changed`); while its answer is on its way, a History read shows the closing sprint
+   * active beside the rollover deleted, so the rollover ended first (`BoardFacts.endedBefore`), and
+   * another member then closes the sprint into the backlog, which a plan read shows with api#3
+   * there two list changes on. The page knows the server refuses the close
+   * (`rolloverMayBePlanned`), so the placement names no list the close would have put api#3 in,
+   * and the page shows it, which the server refuses too, nowhere. Or the other member deleted the
+   * rollover only after the close came, which History and a plan read show before the member makes
+   * the placement while the close is on its way: the close may have come while the rollover was
+   * planned, so the placement names where the deletion then sent api#3, and the server takes both.
+   */
+  const ROLLOVER_GONE = {
+    "another member deleted the rollover before the close came, and then closed the sprint": {
+      deleted: "before",
+    },
+    "another member deleted the rollover after the close came": { deleted: "after" },
+  } as const
+
+  it.each(Object.keys(ROLLOVER_GONE) as ReadonlyArray<keyof typeof ROLLOVER_GONE>)(
+    "shows a placement made after the member's sent close where the server puts it when %s",
+    async (row) => {
+      const { deleted } = ROLLOVER_GONE[row]
+      const { client, ok, other, only, active, planned, whileAnswered } = await lostBefore()
+      const shown = (plans: {
+        readonly other: ShownPlan | undefined
+        readonly own: ShownPlan | undefined
+      }) => ({
+        only: sprintItems(plans.other, only.id),
+        backlog: backlogOf(plans.own),
+      })
+      const shownNow = () =>
+        shown({
+          other: client.views().plans.get(other),
+          own: client.views().plans.get("default"),
+        })
+      const place = () =>
+        client.place(other, { key: "acme/api#3", toSprint: only.id, target: TOP_END })
+      const rollover = { org: "acme", sprint: planned.id, version: planned.version }
+      let made: ReturnType<typeof shown> | undefined
+      whileAnswered(async () => {
+        if (deleted === "after") await ok("/api/sprints/delete", rollover)
+        await client.open({ kind: "history", board: "default" })
+        if (deleted === "before") {
+          await ok("/api/sprints/close", {
+            org: "acme",
+            sprint: active.id,
+            version: active.version + 1,
+            rollover: null,
+          })
+        }
+        await client.open({ kind: "plan", board: "default" })
+        await client.landAll()
+        if (deleted === "after") place()
+        made = shownNow()
+      })
+      client.changeSprint("default", active.id, { rollover: planned.id })
+      if (deleted === "before") {
+        place()
+        expect(shownNow()).toEqual({ only: ["api#3", "api#2"], backlog: ["api#1", "api#4"] })
+        await ok("/api/sprints/delete", rollover)
+      }
+
+      const closed = await client.step()
+      const placed = await client.step()
+
+      if (deleted === "after") {
+        expect(closed).toMatchObject(fulfilled)
+        expect(placed).toMatchObject(fulfilled)
+        expect(lastFrom(client)).toContainEqual({ sprint: null, listChanges: 3 })
+        expect(made).toEqual({ only: ["api#3", "api#2"], backlog: ["api#1", "api#4"] })
+      } else {
+        for (const refused of [closed, placed]) {
+          expect(refused).toMatchObject({
+            status: "rejected",
+            reason: { status: 409, code: "plan_changed" },
+          })
+        }
+        expect(lastFrom(client)).toEqual([{ sprint: active.id, listChanges: 1 }])
+        expect(made).toEqual({ only: ["api#2"], backlog: ["api#1", "api#4", "api#3"] })
+      }
+      expect(
+        shown({ other: await client.fetchPlan(other), own: await client.fetchPlan("default") }),
+      ).toEqual(made)
     },
   )
 

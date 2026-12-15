@@ -102,8 +102,8 @@ export type OrgQueue = {
   readonly endings: ReadonlyMap<SprintEnd, Error | SprintEnded>
   /**
    * The saves of board settings and the writes of sprints that ended without being saved, refused
-   * below 500 or never sent, as one at a version the server passed (`SprintVersionPassed`), which
-   * the client still keeps: each changed nothing.
+   * below 500 or never sent, as one the page knows the server refuses (`knownSprintRefusal`),
+   * which the client still keeps: each changed nothing.
    */
   readonly changedNothing: ReadonlySet<ListsChange>
   /**
@@ -1428,6 +1428,19 @@ export const sprintWait = (
 export class SprintVersionPassed extends NotSent {
   constructor() {
     super("Someone changed it meanwhile. The plan shows it as it is now.")
+  }
+}
+
+/**
+ * A close of a sprint that was not sent because the page knew, when its turn came, that the sprint
+ * it rolls over to was no planned sprint of its board when the close would come
+ * (`rolloverMayBePlanned`), as after someone started or deleted it, so the server would refuse it.
+ */
+export class SprintRolloverLeft extends NotSent {
+  constructor() {
+    super(
+      "Someone started or deleted the sprint its issues were to roll over to meanwhile. The plan shows them as they are now.",
+    )
   }
 }
 

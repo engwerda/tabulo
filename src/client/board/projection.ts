@@ -93,6 +93,7 @@ import {
   type SprintClose,
   type SprintEnd,
   type SprintEnded,
+  SprintRolloverLeft,
   SprintVersionPassed,
   type SprintWrite,
   sentFrom,
@@ -2081,10 +2082,10 @@ type Projecting = {
    */
   readonly behind: ReadonlySet<number>
   /**
-   * Each deletion or close on its way, sent, of a sprint the boards' facts show ended in a way that
-   * may follow from that write itself (`BoardFacts.followsFrom`), a close only while its rollover
-   * may have been planned when it came (`rolloverMayBePlanned`): it still sends the sprint's issues
-   * where its answer will have them (`projectSprint`).
+   * Each deletion or close on its way, sent, that the page does not know the server refuses
+   * (`knownSprintRefusal`), of a sprint the boards' facts show ended in a way that may follow from
+   * that write itself (`BoardFacts.followsFrom`): it still sends the sprint's issues where its
+   * answer will have them (`projectSprint`).
    */
   readonly selfEnded: ReadonlySet<SprintWrite>
   /**
@@ -2769,13 +2770,14 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
  * to the backlog, each at its rank. An issue is closed as the writes so far leave its card, so a
  * move into or out of Done before the close counts, and otherwise as the newest read has it, as the
  * server reads Forgejo after the writes before the close; its answer shows where each went. The
- * board and the plan then show by the active sprint it leaves the plan with (`showActiveOf`). A
- * change that names another version than the sprint's so far, of a sprint whose record is behind
- * the server's (`Projecting.behind`), or of a sprint that is not there, changes nothing, as the
- * server refuses it; but a deletion or close sent that may itself have ended its sprint, which the
- * facts show ended (`Projecting.selfEnded`), still sends its issues where its answer will have them,
- * a close into a rollover the plan shows open, as it may have been planned when the close came
- * (`rolloverMayBePlanned`), whichever read since shows it started.
+ * board and the plan then show by the active sprint it leaves the plan with (`showActiveOf`).
+ * `project` shows no write the page knows the server refuses (`knownSprintRefusal`). A change that
+ * names another version than the sprint's so far, as the member's writes before it leave it, of a
+ * sprint whose record is behind the server's (`Projecting.behind`), or of a sprint that is not
+ * there, changes nothing, as the server refuses it; but a deletion or close sent that may itself
+ * have ended its sprint, which the facts show ended (`Projecting.selfEnded`), still sends its
+ * issues where its answer will have them, a close into a rollover the plan shows open, as it may
+ * have been planned when the close came, whichever read since shows it started.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const { lists, cards, plans } = projecting
@@ -3003,8 +3005,9 @@ const doneMayShow = (
  * applies only while the sprint is open at the version it names, so not once its board's facts
  * (`facts`) show it ended, whichever read says so, or the page knows the server passed that
  * version (`versionPassed`), by it or another write, since one it took shows in what the facts
- * learned of it and applies no more; and a close into a rollover only while that rollover may have been
- * planned when it came (`rolloverMayBePlanned`). A placement applies only into an open sprint, so
+ * learned of it and applies no more; and not once the page knows the server refuses it
+ * (`knownSprintRefusal`), as a close whose rollover ended before its sprint did. A placement
+ * applies only into an open sprint, so
  * not once the page knows its sprint ended (`BoardFacts.endedAt`) and a read since the end listed
  * the issue: one sent since, by when the latest read that listed it this session was sent
  * (`OrgReads.listed`), whether or not the cache still holds it, or one that itself shows the end
@@ -3033,11 +3036,10 @@ const mayStillApply = (
       (listed.get(issue) ?? 0) > endedAt || board?.listedEnded.get(target)?.has(issue) === true
     )
   }
-  const board = facts.get(write.board)
   return !(
-    board?.ended.has(write.sprint) === true ||
+    facts.get(write.board)?.ended.has(write.sprint) === true ||
     versionPassed(facts, write, false) ||
-    (write._tag === "SprintClose" && !rolloverMayBePlanned(board, write, true))
+    knownSprintRefusal(facts, write, ANSWER_LOST) !== undefined
   )
 }
 
@@ -3045,17 +3047,15 @@ const mayStillApply = (
  * Whether the page knows now that the server has passed the version `write`, a write of an existing
  * sprint, names, by the facts of its board (`facts`): their record of the sprint
  * (`BoardFacts.records`) is at a later version, or at that version or a later one and behind the
- * server's (`BoardFacts.behind`). The server refuses every write that names that version, so the
- * page never sends one (`SprintVersionPassed` in `sprintWrites`), and one on its way changes
- * nothing at its turn: no list, no window, and no sprint a Retry would go into or out of
- * (`project`, `refusal`, `sprintNow`); and none whose answer was lost may still apply
- * (`mayStillApply`). A write already `sent` passed that check on every fact the page had when it
+ * server's (`BoardFacts.behind`). The server refuses every write that names that version
+ * (`knownSprintRefusal`, `SprintVersionPassed`). A write already `sent` passed that check on every
+ * fact the page had when it
  * sent it, and the server may have taken it before any source the page learned of since, so it
  * changed nothing only where those facts cannot follow from the write itself, at the version it
  * names, and the server's writes after it (`BoardFacts.followsFrom`). A new sprint names no
  * version, so none has passed.
  */
-export const versionPassed = (
+const versionPassed = (
   facts: ReadonlyMap<string, BoardFacts>,
   write: SprintWrite,
   sent: boolean,
@@ -3104,6 +3104,50 @@ const onBoardGone = (
   write: { readonly board: string } & (OrgWrite | ListsChange),
 ) => refusedAsGone(facts.get(write.board)?.goneAt ?? null, sent.get(write))
 
+/** Why a close on its way whose rollover the page knows was not planned when it came is refused. */
+const ROLLOVER_LEFT = new SprintRolloverLeft()
+
+/**
+ * When a write whose answer was lost was sent, as `knownSprintRefusal` takes it: before the page
+ * knew its board gone, since the page sends no write after (`sendTo`), and before every other
+ * source the page learned of since.
+ */
+const ANSWER_LOST = Number.NEGATIVE_INFINITY
+
+/**
+ * Why the page knows the server refuses `write`, a write of a sprint of the member's, by what it
+ * knows now of the boards (`facts`), or undefined while the server may take it. `sentAt` says when
+ * it was sent (`OrgQueue.sent`): undefined for one not sent yet, which comes after every source the
+ * facts have, and `ANSWER_LOST` for one whose answer was lost. It decides by each check of the
+ * server's that fails for good once it fails, whoever writes after: the board is gone
+ * (`refusedAsGone`, `BOARD_GONE`); the server passed the version the write names
+ * (`versionPassed`, `VERSION_PASSED`), as after a change, start, deletion, or close, which also
+ * refuses a write of a sprint that ended; and a close's rollover was no planned sprint of its
+ * board when the close came (`rolloverMayBePlanned`, `ROLLOVER_LEFT`). The server's other checks
+ * of a sprint write may pass again before the write comes: a start finds another sprint of its
+ * board active, which someone may end first, and a close finds its rollover full, which issues may
+ * leave, so no fact tells that the server refuses a write by them, and `boardChecks` shows where a
+ * start may be taken. Every reader takes it from here: the page never sends a write this refuses
+ * (`sprintWrites`); one on its way changes nothing at its turn, no list, window, or sprint end
+ * (`project`, `projectSprint`, `boardChecks`, `endedAs`), and no sprint a Retry would go into or
+ * out of (`refusal`, `sprintNow`), and a write that rests on it is refused as on any write not
+ * saved; and none whose answer was lost may still apply (`mayStillApply`).
+ */
+export const knownSprintRefusal = (
+  facts: ReadonlyMap<string, BoardFacts>,
+  write: SprintWrite,
+  sentAt: number | undefined,
+): Error | undefined => {
+  const board = facts.get(write.board)
+  if (refusedAsGone(board?.goneAt ?? null, sentAt)) return BOARD_GONE
+  if (write._tag === "SprintCreate") return undefined
+  const sent = sentAt !== undefined
+  if (versionPassed(facts, write, sent)) return VERSION_PASSED
+  return write._tag === "SprintClose" && !rolloverMayBePlanned(board, write, sent)
+    ? ROLLOVER_LEFT
+    : undefined
+}
+
 /**
  * An open sprint of a board as it may be when a later write comes (`boardWindows`): its name, days,
  * and the version the server would then have it at (`sprint`), whether it is active, and what the
@@ -3145,12 +3189,9 @@ const written = (record: SprintRecord, write: VersionedWrite): SprintRecord | un
  * may have come before every source the page learned of since, while it was planned, but not once
  * the page knows the rollover ended before the close's own sprint did, should that one have
  * started, as it had to for the close (`BoardFacts.endedBefore`): no close into the rollover is
- * taken after it ended. So one whose answer was lost may still apply (`mayStillApply`), and one on
- * its way whose sprint may have ended by it rolls over into a rollover the plan shows open, which
- * may have started since (`Projecting.selfEnded`). `boardChecks` checks a close on its way only of
- * a sprint the facts show open, which is refused once they show its rollover ended or active: the
- * page learned that from an answer to an earlier write of the member's, before it sent the close,
- * or from a read that shows that sprint open, so the rollover ended first.
+ * taken after it ended. `knownSprintRefusal` alone asks it: so one whose answer was lost may still
+ * apply (`mayStillApply`), and one on its way whose sprint may have ended by it rolls over into a
+ * rollover the plan shows open, which may have started since (`Projecting.selfEnded`).
  */
 const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose, sent: boolean) => {
   const { rollover } = close
@@ -3165,9 +3206,9 @@ const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose,
 /**
  * `records`, a board's (`boardWindows`), each that a write of the member's left kept only where the
  * server's check of the board's other sprints passes when it comes, one rule for each write, lost
- * or on its way: a close's rollover is planned (`rolloverMayBePlanned`, by `isLost`), and a start
- * finds no other sprint of the board active (`sprint-start.sql`). The first drops every record the
- * close left where it fails. The second keeps each record a start made active once for each way the
+ * or on its way: the page does not know the server refuses it (`refused`, by `knownSprintRefusal`,
+ * as a close whose rollover is not planned), and a start finds no other sprint of the board active
+ * (`sprint-start.sql`). The first drops every record such a write left. The second keeps each record a start made active once for each way the
  * other sprints' records leave them all not active, with what that takes, and not at all where none
  * does. A sprint's records part every way the writes of it may end, so it is not active exactly
  * where one of its records that is not active holds. Each is so once all the writes have come, and
@@ -3175,23 +3216,13 @@ const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose,
  * or close ended another sprint first, should it come first.
  */
 const boardChecks = (
-  facts: BoardFacts,
   records: ReadonlyArray<SprintRecord>,
-  isLost: (write: VersionedWrite) => boolean,
+  refused: (write: SprintWrite) => boolean,
 ): ReadonlyArray<SprintRecord> => {
-  const closedBy = ({ sprint, by }: SprintRecord) => {
-    for (const { change, saved } of by) {
-      const close = change as Outcome
-      if (saved && "_tag" in close && close._tag === "SprintClose" && close.sprint === sprint.id) {
-        return close
-      }
-    }
-    return undefined
-  }
-  const rolled = records.filter((record) => {
-    const close = closedBy(record)
-    return close === undefined || rolloverMayBePlanned(facts, close, isLost(close))
-  })
+  // Every write a record took is a write of its sprint (`written`).
+  const rolled = records.filter(({ by }) =>
+    by.every(({ change, saved }) => !saved || !refused(change as SprintWrite)),
+  )
   const notActive = new Map<number, Maybe>()
   for (const { sprint, active, by } of rolled) {
     const known = notActive.get(sprint.id) ?? NEVER
@@ -3235,7 +3266,8 @@ const termKey = (ids: ReadonlyMap<Outcome, number>, term: ReadonlyArray<ChangeOu
  * what those writes must do for it to be so, each once made before a later write. Also what each of
  * `lost`, and each on its way, needs to have been taken (`taken`): one of the records it left, with
  * what it took, none where the board's check failed in every one it left, or, where no record
- * reaches the version it names, which the page may not have seen, itself alone. Every reader of a
+ * reaches the version it names, which the page may not have seen, itself alone. A write the page
+ * knows the server refuses (`refused`, `knownSprintRefusal`) leaves no record. Every reader of a
  * write of a sprint takes it from here: the windows, and where its issues go (`afterChange`,
  * `unsettledFrom`).
  */
@@ -3243,6 +3275,7 @@ const boardWindows = (
   facts: ReadonlyMap<string, BoardFacts>,
   onTheirWay: ReadonlyArray<SprintWrite>,
   lost: ReadonlyArray<UnsettledWrite>,
+  refused: (write: SprintWrite) => boolean,
 ) => {
   const windows = new Map<string, BoardWindows>()
   const taken = new Map<UnsettledWrite | SprintWrite, Maybe>()
@@ -3300,7 +3333,7 @@ const boardWindows = (
         }),
       )
     }
-    const kept = boardChecks(board, records, (write) => lostHere.includes(write))
+    const kept = boardChecks(records, refused)
     const left = (write: VersionedWrite, among: ReadonlyArray<SprintRecord>) =>
       among.flatMap(({ by }) =>
         by.some(({ change, saved }) => change === write && saved) ? [by] : [],
@@ -5735,26 +5768,29 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   const sprintsChanging = changing.flatMap((change) =>
     change._tag === "Sprint" ? [change.write] : [],
   )
-  const { windows, taken } = boardWindows(facts, sprintsChanging, mayApply)
-  // Each write of a sprint on its way that the page knows the server refuses, since it passed the
-  // version it names before the write came (`versionPassed`, by when it was sent), has failed, by
-  // the turns of the writes after it,
-  // so it changes nothing (`refusal`), as `projectSprint` and `boardWindows` show no write at such a
-  // version, and a deletion or close of it moves no issue (`endedAs`); and so has each change on a
-  // board the page knows is gone, which the server refuses.
+  // Each write of a sprint on its way that the page knows the server refuses, by when it was sent
+  // (`knownSprintRefusal`), has failed, by the turns of the writes after it, so it changes nothing
+  // (`refusal`): no list or window (`projectSprint`, `boardWindows`), and a deletion or close of it
+  // moves no issue (`endedAs`); and so has each settings save on a board the page knows is gone,
+  // which the server refuses.
   const endings = new Map<SprintEnd, Error | SprintEnded>(queue.endings)
   const changedNothing = new Set<ListsChange>(queue.changedNothing)
   for (const change of queue.changing) {
     const write = change._tag === "Settings" ? change.request : change.write
-    const why = onGoneBoard.has(write)
-      ? BOARD_GONE
-      : change._tag === "Sprint" && versionPassed(facts, change.write, queue.sent.has(change.write))
-        ? VERSION_PASSED
-        : undefined
+    const why =
+      change._tag === "Sprint"
+        ? knownSprintRefusal(facts, change.write, queue.sent.get(change.write))
+        : onGoneBoard.has(write)
+          ? BOARD_GONE
+          : undefined
     if (why === undefined) continue
     changedNothing.add(write)
     if (change._tag === "Sprint" && endsSprint(change.write)) endings.set(change.write, why)
   }
+  // The writes whose outcome no read may tell yet that `mayStillApply` keeps are none it refuses.
+  const { windows, taken } = boardWindows(facts, sprintsChanging, mayApply, (write) =>
+    changedNothing.has(write),
+  )
   // A write refused at its turn has failed by the turns of the writes after it, so a write that
   // rests on it is refused too, and shows nowhere either.
   const failed = new Map<OrgWrite, Error>(queue.failed)
@@ -5966,9 +6002,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
         return (
           endsSprint(write) &&
           queue.sent.has(write) &&
+          !changedNothing.has(write) &&
           board?.ended.has(write.sprint) === true &&
-          board.followsFrom(write) &&
-          (write._tag !== "SprintClose" || rolloverMayBePlanned(board, write, true))
+          board.followsFrom(write)
         )
       }),
     ),
@@ -6009,7 +6045,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       changed += 1
       if (change._tag === "Settings") projectSave(projecting, change.request)
       else {
-        projectSprint(projecting, change.write)
+        if (!changedNothing.has(change.write)) projectSprint(projecting, change.write)
         showActiveOf(projecting, change.write.board)
       }
     }

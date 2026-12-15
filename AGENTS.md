@@ -299,7 +299,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
     Retry into or out of a sprint it then listed that no board's facts have open
     (`BoardFacts.sprints`) or a deletion or close on its way removes, but one the page knows
-    the server refuses (`versionPassed`), and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
+    the server refuses (`knownSprintRefusal`), and says which (`retryWithheld` of `sprintNow`,
+    `SprintNow`).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board, the Plan page, and the palette's cards of the board on screen show
   (`useOrgViews`; `cardItems` in `src/client/palette/issues.ts`), so no reader of the board and plan
@@ -454,19 +455,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     which it raises, so of two at one version only the first the server takes applies
     (`SprintRecord`, `written`); and each record a write left only where the server's check of its
     board's other sprints passes when it comes (`boardChecks`), one rule for each, on its way or
-    unsettled: a close's rollover may still be planned (`rolloverMayBePlanned`), and a start finds
-    every other sprint of its board not active, as the server starts none beside another: where one
-    of each other sprint's records that is not active holds, as once a deletion or close of the
-    active one is saved first, at the turn of the write that finds it (`atTurn`). A rollover only
-    leaves planned, as it starts or ends: a close not sent yet comes after every source the facts
-    have, so not once they have the rollover ended or active, and a sent one, unsettled or on its
-    way, may have come before every source learned since, while it was planned, but not once the
-    facts order the rollover's end before the closing sprint's (`BoardFacts.endedBefore`). So a
-    close on its way whose sprint may have ended by it rolls over into a rollover the plan shows
-    open, started since or not (`Projecting.selfEnded`, `projectSprint`). `boardChecks` checks one
-    on its way only of a sprint the facts show open, and a fact that its rollover ended came before
-    it then: an answer that came before it was sent, or a read that shows that sprint open. What
-    each write of a sprint, on its way or unsettled, needs to have been taken is that of the
+    unsettled: the page does not know the server refuses the write (`knownSprintRefusal`), and a
+    start finds every other sprint of its board not active, as the server starts none beside
+    another: where one of each other sprint's records that is not active holds, as once a deletion
+    or close of the active one is saved first, at the turn of the write that finds it (`atTurn`).
+    What each write of a sprint, on its way or unsettled, needs to have been taken is that of the
     records it left that `boardChecks` keeps (`Projecting.taken`), which the windows,
     `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
@@ -498,18 +491,32 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`OrgReads.listed`), or one that itself shows the end (`BoardFacts.listedEnded`). That read has
     it where every request of the placement left it, since the server takes none into an ended
     sprint. A write of a sprint counts until its board's facts know its version passed
-    (`versionPassed`) or it ended, and a close also until its rollover may be planned no more
-    (`rolloverMayBePlanned`); `sprintWrites` sends none
-    whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
-    write of a sprint on its way at such a version as ended so: it changed nothing (its
-    `changedNothing`, for `refusal`), and a deletion or close moved no issue (its `endings`, for
-    `endedAs` and `endsAs`), as `projectSprint` and `boardWindows` show no write at it. One
-    already sent (`OrgQueue.sent`) passed that check on what the page knew then, and the server
-    may have taken it before any source learned since, so its version passed only where the facts
-    cannot follow from it (`BoardFacts.followsFrom`): what every source named of the sprint at
-    each version, not only its newest record (`KnownSprint.said`, `SprintAt`), a version, state,
-    and name alone among them (`Plan.otherSprints`); a deletion or close sent whose sprint the
-    facts show ended so still sends its issues where its answer will (`Projecting.selfEnded`).
+    (`versionPassed`) or it ended, or the page knows the server refuses it.
+    `knownSprintRefusal` alone decides that the page knows the server refuses a write of a sprint
+    of the member's, not sent yet, sent and on its way (`OrgQueue.sent`), or whose answer was lost,
+    by each check of the server's that fails for good once it fails, whoever writes after: its
+    board is gone (`refusedAsGone`), it names a version the server passed (`versionPassed`), or it
+    is a close whose rollover was no planned sprint of its board when it came
+    (`rolloverMayBePlanned`). A start beside another active sprint and a close into a full rollover
+    may pass once someone ends that sprint or takes issues out, so no fact decides them, and
+    `boardChecks` shows where a start may be taken. `sprintWrites` sends no write it refuses
+    (`SprintVersionPassed`, `SprintRolloverLeft`, each a `NotSent`, or 404 `board_not_found`), and
+    `project` takes one on its way that it refuses as ended so: it changed nothing (its
+    `changedNothing`, for `refusal`; no list in `projectSprint`, no record in `boardChecks`), and a
+    deletion or close moved no issue (its `endings`, for `endedAs`, so `placedFrom` and `endsAs`
+    take no list from it); `sprintNow` takes no sprint as ended by it, and `mayStillApply` keeps no
+    unsettled one.
+    One already sent passed those checks on what the page knew then, and the server may have taken
+    it before any source learned since. Its version passed only where the facts cannot follow from
+    it (`BoardFacts.followsFrom`): what every source named of the sprint at each version, not only
+    its newest record (`KnownSprint.said`, `SprintAt`), a version, state, and name alone among them
+    (`Plan.otherSprints`). A rollover only leaves planned, as it starts or ends: a close not sent
+    comes after every source the facts have, so it is refused once they have the rollover ended or
+    active, and a sent one may have come while the rollover was planned, so only once the facts
+    order the rollover's end before the closing sprint's (`BoardFacts.endedBefore`). A deletion or
+    close sent that it does not refuse, whose sprint the facts show ended so, still sends its
+    issues where its answer will, a close into a rollover the plan shows open, started since or
+    not (`Projecting.selfEnded`, `projectSprint`).
     Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
     never from one read, and `everyBoardFacts` builds them for every board the session knows of:
     each it holds a read of, of its plan, or knows a sprint of by any source

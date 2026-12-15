@@ -1400,8 +1400,8 @@ const sprintVerb = (write: SprintWrite) => {
  * What the plan says about a sprint write that ended without being saved, naming the sprint as the
  * page showed it when the member made the write (`name`). None offers Retry. The server refuses a
  * write it refused once again, and one the page did not send, at a version it knew the server
- * passed (`SprintVersionPassed`), says so in its own words. A write that failed any other way may
- * have been saved with its
+ * passed or into a rollover it knew left planned (`SprintVersionPassed`, `SprintRolloverLeft`),
+ * says so in its own words. A write that failed any other way may have been saved with its
  * answer lost (`mayHaveSaved`), and sending it again could make a second sprint or undo another
  * member's change since, so its notice says it could not be confirmed, and the plan, which reads
  * itself again as the write ends, shows how it went. When the plan lists a sprint with an add's
