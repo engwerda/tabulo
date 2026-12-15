@@ -1091,9 +1091,17 @@ describe("a confirmed card move or new issue", () => {
       read: 200,
       closed: false,
     },
+    {
+      // Round 206: and closes it, and the other board's next read lists it no more, so the page
+      // knows it only by its plans.
+      case: "it left since and no read lists it",
+      read: 200,
+      closed: false,
+      gone: true,
+    },
   ])(
     "counts an issue the plan's read counted without naming it where reads on either side of it had it, when $case",
-    async ({ read, closed }) => {
+    async ({ read, closed, gone = false }) => {
       // Reads of another board just before and just after the plan's read show web#7 in Sprint 6 at
       // one revision, so the plan's read, which failed to list web, counted it there among the
       // issues of Sprint 6 it leaves out. The server takes api#2 there.
@@ -1126,6 +1134,12 @@ describe("a confirmed card move or new issue", () => {
         queryClient,
         other({ ...inSprint(2), sprint: closed ? 5 : null, listChanges: 2 }),
       )
+      if (gone) {
+        await readBoard(queryClient, {
+          ...other({ ...inSprint(2), sprint: null, listChanges: 2 }),
+          cards: [],
+        })
+      }
       if (closed) {
         closeInto6(queryClient, 1, [
           {

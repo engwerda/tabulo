@@ -2798,8 +2798,9 @@ const assigned = (
 }
 
 /**
- * `view`, a plan as it shows, with each issue the page knows (`issues`, or kept by an answer,
- * `CachedPlan.unnamed`) that neither its read nor the view names counted in the sprint its plan
+ * `view`, a plan as it shows, with each issue the page knows (`issues`, kept by an answer,
+ * `CachedPlan.unnamed`, or known only by its plan, of a repository the read did not list,
+ * `plannedIssues`) that neither its read nor the view names counted in the sprint its plan
  * has it in now (`planOf`, of a new issue on its way `planned`) rather than the one the read
  * counted it in. The read counted an issue of a repository whose issues it did not list
  * (`Plan.readRepos`), or one it would not list as the page knows it, as one closed before its
@@ -2907,12 +2908,21 @@ const withUnnamedMoved = (
     }
   }
   for (const [id, issue] of kept) if (!seen.has(id)) counted(issue)
+  // One the page knows only by its plan, of a repository the read did not list, it counted as any
+  // such issue.
+  const known = [...plannedIssues]
+  for (const issue of known) {
+    const { repoId, number } = issue
+    const id = identityOf(issue)
+    if (repoId !== null && !seen.has(id) && !kept.has(id) && !listed.has(repoId)) {
+      counted({ repoId, number })
+    }
+  }
   // An issue the read lists that the view does not, which `withLeftCounted` counted already, and
   // one the page knows only by its newest plan, as once every listing of it was left out, which
-  // never moves a count, since the page cannot tell where the read counted it, are in their sprint
-  // too, since no statement deletes a plan.
+  // never moves a count when the read listed its repository, since the page cannot tell whether
+  // the read counted it, are in their sprint too, since no statement deletes a plan.
   const inView = new Set(view.items.filter(isAnswered).map((each) => identityOf(each)))
-  const known = [...plannedIssues]
   for (const issue of [...read.items, ...(read.takenOff ?? []), ...known]) {
     const id = identityOf(issue)
     if (!inView.has(id)) holds(planOf(issue)?.sprint, id)
