@@ -403,7 +403,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   cannot place puts
   each issue it shows on one side of the close for all of them together, so the closes' counts hold
   the most of them that any one way the reads came among the closes allows (`worldsOf`, at most
-  `MAX_WORLDS` ways, past which each issue is weighed apart). Each change adds one list change and one revision,
+  `MAX_WORLDS` ways, reads alike to the closes' counts taking their places in one order, past
+  which each issue is weighed apart). Each change adds one list change and one revision,
   and each
   rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
   `holdsCloses`, `rewrites`). The views count it there one by one or elsewhere, and count the

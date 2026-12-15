@@ -2511,19 +2511,50 @@ const MAX_WORLDS = 256
  * Every way `shown`, batches of `order`, may have come among its closes together, each batch at its
  * own count of closes before it, beside the bounds of every other batch (`CloseOrder.bounds`): two
  * issues a batch the page cannot place shows may each have been rolled over only on its own side of
- * a close. Past `MAX_WORLDS` ways, or when none fits, the bounds alone, which weigh each issue apart.
+ * a close. Batches that are one to the closes' counts (`alike`: the same revision of each of `ids`,
+ * the issues that may be one of the closes', the same bounds, and the same order to every other
+ * batch) take their counts of closes in one order, the fewest first, since which of them takes
+ * which count changes nothing. Past `MAX_WORLDS` ways, or when none fits, the bounds alone, which
+ * weigh each issue apart.
  */
 const worldsOf = (
   order: CloseOrder,
   shown: ReadonlyArray<ReadBatch>,
+  ids: ReadonlySet<string>,
 ): ReadonlyArray<ReadonlyMap<ReadBatch, Slots>> => {
   const slotsOf = (batch: ReadBatch): Slots => order.bounds.get(batch) ?? [0, order.closes.length]
   const unplaced = shown.filter((batch) => slotsOf(batch)[0] < slotsOf(batch)[1])
   if (unplaced.length === 0) return [order.bounds]
+  const facts = (batch: ReadBatch) =>
+    JSON.stringify([[...batch.revisions].filter(([id]) => ids.has(id)).sort(), slotsOf(batch)])
+  const alike = (one: ReadBatch, other: ReadBatch) =>
+    facts(one) === facts(other) &&
+    unplaced.every(
+      (third) =>
+        third === one ||
+        third === other ||
+        (order.earlier(one, third) === order.earlier(other, third) &&
+          order.earlier(third, one) === order.earlier(third, other)),
+    )
+  const groups: Array<Array<ReadBatch>> = []
+  for (const batch of unplaced) {
+    const group = groups.find(([first]) => first !== undefined && alike(first, batch))
+    if (group === undefined) groups.push([batch])
+    else group.push(batch)
+  }
+  // Each batch after those alike to it that came before it, at no fewer closes than the one alike
+  // to it before it (`previous`).
+  const earlierIn = (group: ReadonlyArray<ReadBatch>, batch: ReadBatch) =>
+    group.filter((other) => order.earlier(other, batch)).length
+  const inOrder = groups.flatMap((group) =>
+    [...group]
+      .sort((a, b) => earlierIn(group, a) - earlierIn(group, b))
+      .map((batch, index, sorted) => ({ batch, previous: sorted[index - 1] })),
+  )
   const worlds: Array<ReadonlyMap<ReadBatch, Slots>> = []
   const placed = new Map<ReadBatch, number>()
   const place = (next: number): boolean => {
-    const batch = unplaced[next]
+    const { batch, previous } = inOrder[next] ?? {}
     if (batch === undefined) {
       worlds.push(
         new Map([
@@ -2534,7 +2565,8 @@ const worldsOf = (
       return worlds.length <= MAX_WORLDS
     }
     const [fewest, most] = slotsOf(batch)
-    for (let slot = fewest; slot <= most; slot += 1) {
+    const least = previous === undefined ? fewest : (placed.get(previous) ?? fewest)
+    for (let slot = Math.max(fewest, least); slot <= most; slot += 1) {
       const fits = [...placed].every(
         ([other, at]) =>
           (!order.earlier(other, batch) || at <= slot) &&
@@ -2877,7 +2909,7 @@ const withUnnamedMoved = (
     )
     const varying = [...mayBeOne].filter((id) => placing.has(id))
     const off = Math.max(
-      ...worldsOf(order, shown).map((world) =>
+      ...worldsOf(order, shown, new Set(varying)).map((world) =>
         assigned(counts, new Map([...settled, ...mayBeIn(world, varying)])),
       ),
     )
