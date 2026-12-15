@@ -2121,6 +2121,7 @@ const holdsCloses = (
   to: CardPlan | null,
   closed: ReadonlyArray<number>,
   into: number,
+  counted = false,
 ): boolean => {
   const moves = closed.length
   if (moves === 0) return true
@@ -2128,8 +2129,10 @@ const holdsCloses = (
   const last = to.sprint === into ? 0 : 1
   if (from === undefined) {
     // From an issue the page knew nothing of: its plan was in the first closed sprint as that close
-    // moved it, the close's change of list its `first`.
-    for (let first = 1; first <= to.listChanges; first += 1) {
+    // moved it, the close's change of list its `first`, after one that brought it there when that
+    // sprint was made since list changes are counted (`counted`); a plan stored before they were
+    // started at none, in whatever sprint it was.
+    for (let first = counted ? 2 : 1; first <= to.listChanges; first += 1) {
       const after = to.listChanges - first - (moves - 1)
       const fits = after >= moves - 1 + last && (moves > 1 || last === 1 || after !== 1)
       if (fits && to.revision >= Math.max(2, first) + to.listChanges - first) return true
@@ -2653,6 +2656,7 @@ const rolledBy = (
       plans[stretch]?.plan ?? null,
       at.map((each) => closes[each]?.closed ?? Number.NaN),
       closes[at[0] ?? 0]?.sprint ?? Number.NaN,
+      closes[at[0] ?? 0]?.counted === true,
     )
   /** Whether the closes `set`, in order, fit the stretches together. */
   const together = (set: ReadonlyArray<number>) => {

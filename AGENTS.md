@@ -408,6 +408,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   show them: it places the reads one at a time, and follows no way whose count with the rest on
   neither side, which bounds every way it leads to, is no more than the most found yet; past
   `MAX_WORLDS` ways weighed, a way not followed counts its bound). Each change adds one list change and one revision,
+  and an issue came into a sprint the member's saved add made this session, or a later one, by
+  one, so a close of it moved the issue at its second change at the soonest
+  (`RolledUnnamed.counted`, `madeSinceCounted`), where an older sprint may hold one placed before
+  list changes were counted, at none;
   and each
   rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
   `holdsCloses`, `rewrites`). The views count it there one by one or elsewhere, and count the

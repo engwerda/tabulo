@@ -158,7 +158,10 @@ export type UnnamedIssue = {
  * (`sent`, `at`); the issues none of them, by identity (`noneOf`, `identityOf`): those the close
  * named, and the new issues the member made since (`storeBoardCard`); the revision the close gave
  * each issue it named (`moved`, by identity); what the page knew of each issue when the close
- * was sent (`knew`, by identity): its newest plan, or null for one it saw only without a plan.
+ * was sent (`knew`, by identity): its newest plan, or null for one it saw only without a plan; and
+ * whether the closed sprint was made since list changes are counted (`counted`), as one the
+ * member's saved add made this session, or a later one, so every issue it held came in by a
+ * counted change of list.
  */
 export type RolledUnnamed = {
   readonly sprint: number
@@ -170,6 +173,7 @@ export type RolledUnnamed = {
   readonly noneOf: ReadonlyArray<string>
   readonly moved: Readonly<Record<string, number>>
   readonly knew: Readonly<Record<string, CardPlan | null>>
+  readonly counted?: true
 }
 
 /**

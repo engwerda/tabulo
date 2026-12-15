@@ -543,6 +543,20 @@ const keepBatch = (queryClient: QueryClient, org: string, found: SprintsSeen) =>
   batches.set(name, [...(batches.get(name) ?? NO_BATCHES), found])
 }
 
+/**
+ * By query client and organization (`orgKey`), the lowest id of a sprint the member's saved add made
+ * this session (`sprintWrites`): that sprint, and every sprint of a higher id, which the server
+ * made later (sprints' `AUTOINCREMENT`), was made since list changes are counted, so every issue
+ * one holds came in by a counted change of list.
+ */
+const madeFrom = new WeakMap<QueryClient, Map<string, number>>()
+
+/** Whether the member's saved adds this session show `sprint` made since list changes are counted. */
+const madeSinceCounted = (queryClient: QueryClient, org: string, sprint: number) => {
+  const from = madeFrom.get(queryClient)?.get(orgKey(org))
+  return from !== undefined && sprint >= from
+}
+
 /** Of how many sets of facts the page keeps reads (`keepSprintsSeen`), the newest. */
 const MAX_SPRINT_FACTS = 32
 
@@ -1643,6 +1657,7 @@ export const storeSprintEnded = (
                 answered.map((each) => [identityOf(each), each.plan.revision]),
               ),
               knew: knewBefore(),
+              ...(madeSinceCounted(queryClient, org, sprint) ? { counted: true as const } : {}),
             },
           ]
         : kept
@@ -2417,6 +2432,14 @@ export const sprintWrites = (
     })
     if (!endsSprint(write)) {
       keepSprintsSeen(queryClient, org, sprintWritten(answer as Sprint, sentAt, readClock()))
+    }
+    if (write._tag === "SprintCreate") {
+      const orgs = madeFrom.get(queryClient) ?? new Map<string, number>()
+      const made = (answer as Sprint).id
+      madeFrom.set(
+        queryClient,
+        orgs.set(orgKey(org), Math.min(orgs.get(orgKey(org)) ?? made, made)),
+      )
     }
     if (endsSprint(write)) knownWhenSent.set(answer, known)
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
