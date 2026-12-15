@@ -458,7 +458,14 @@ the board.
     while it waits. A move from a column the board hides since it was made goes, and shows where it
     will land, and so does a move beside an issue of a repository the board no longer reads. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board
-    missing, and the deleted board's other pages let go of what they had read.
+    missing, and the deleted board's other pages let go of what they had read. Once the page knows
+    the board is gone, as a read of it, its plan, or its History, or a write on it, answered 404
+    `board_not_found`, or the server saved the member's deletion of it, each write on it on its way
+    that was sent since or is not sent yet, a move, new issue, placement, settings save, or sprint
+    write, shows nowhere and decides no place of another write, and a drop that rests on it is not
+    sent, as one beside a write not saved; a move of its card made since starts where the board
+    showed the card. One sent before the page knew may have been saved before the deletion, and
+    shows until the server answers.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
     at the top with no planned card below it, Move to top or bottom on the Plan page, a move to
     another list from an issue's menu or its preview, a drag to the top or bottom of the backlog or
@@ -545,7 +552,10 @@ the board.
     that end sent it until a read lists it: in the backlog once the page knows the sprint was
     deleted, by the member's saved deletion; by History, which lists every closed sprint of the
     board while it lists fewer than 12, and never a deleted one, so a sprint that ended before it
-    was sent and that it does not list was deleted; or by the server's refusal of a write as gone,
+    was sent and that it does not list was deleted, while the page does not know the board is gone
+    or once the board outlived History's answer, as below, since a History that a server before
+    this one answered may have read the board's sprints after the board was deleted; or by the
+    server's refusal of a write as gone,
     once the page knows the board outlived that answer: the default board, which is never deleted,
     or another that a read, or a write the server saved, sent after that answer came found, since
     the server deletes a closed sprint only with its board; in the rollover of the member's saved
@@ -642,7 +652,8 @@ the board.
     new issue of that title when both are new issues of the same title. A drop to an end of a column
     still goes. A move saved without its place keeps its new column, and a notice says
     that others may see the card elsewhere in the column. A move the member makes on the board while
-    an earlier move of the same card is on its way starts where the earlier move puts the card; when
+    an earlier move of the same card is on its way starts where the earlier move puts the card,
+    unless the page then knew the server refuses that move as its board is gone; when
     the earlier move is not saved, the later one is not sent, and one notice says why and offers
     Retry of the later move, unless the earlier move could not be confirmed. Of several earlier
     moves of the card that were not saved, it names one that could not be confirmed before one the
@@ -1819,7 +1830,11 @@ read. The page puts each named
 issue where `moved` has it at once.
 
 `GET /api/sprints` answers 404 when Forgejo does not show the organization to the user, and 404 with
-the code `board_not_found` when the organization has no such board. Anyone who can see the
+the code `board_not_found` when the organization has no such board. It reads the board's sprints
+before the board, and answers `board_not_found` also when the board was deleted while it read
+them, so an answer is the board at one moment: the server deletes a closed sprint only with its
+board, after the board, and gives a deleted board's id to no other, so an answer that lists fewer
+than 12 closed sprints lists every closed sprint the board had. Anyone who can see the
 organization reads it. It reads no issue and writes nothing.
 
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when

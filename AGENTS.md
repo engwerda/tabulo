@@ -111,7 +111,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `CloseReadFailed`. The answer names only loaded repositories' issues (`CloseSprintResult.moved`);
   `sprint-close-refusal.sql` tells its refusals apart. `BoardStore`'s delete refuses a board with a
   planned or active sprint (`BoardHasSprints`, 409 `board_has_sprints`); `deleteBoard` then deletes
-  its closed sprints.
+  its closed sprints. History (`listSprints`) reads the board's sprints in one batch, then the
+  board, and answers 404 `board_not_found` once it is gone, so an answer is the board at one
+  moment: a board found after its sprints were read was there while they were, and lists every
+  closed sprint it had then, up to `MAX_SPRINT_HISTORY`.
 - `loadEpics` in `src/worker/epics.ts` reads epics and plans in one batch (`shownEpics`), then lists
   the `MAX_LISTED_REPOS` repositories holding most issues, reads each other repository by id
   (`MAX_REPO_LOOKUPS`), then each other issue of a readable one alone (`MAX_LOOKUPS`), all from the
@@ -315,7 +318,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     no rename (409 `off_board`, `issue_replaced`, `repo_replaced`), and no move whose card is so
     far in another column than its request names (`sentFrom`: the column the member's last earlier
     move of the card on its way puts it in, else the one the move names), which the server refuses
-    (409 `board_changed`): `withCard`, `withBoardCard`,
+    (409 `board_changed`), and none, a settings save or sprint write among them, on a board the
+    page knows is gone, sent since or not sent yet (`refusedAsGone`: `BoardFacts.goneAt`,
+    `OrgQueue.sent`), which the server refuses as 404 `board_not_found`: it shows, ranks, decides,
+    and changes nothing, a write that rests on it is refused as on a write not saved (`BOARD_GONE`),
+    and a move made since does not start where it puts its card (`OrgViews.boardGone`,
+    `Ahead.boardGone`, `madeMove`); one sent before the page knew may have been saved, and shows:
+    `withCard`, `withBoardCard`,
     `placedPlan`, `withCardPlan`, `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
     server does; a kept neighbour's one plan by the last drop's copy of it, never by another
@@ -569,8 +578,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   tells (`endedBy`, `SprintEndedBy`): deleted or closed into its rollover, as the answer to the
   member's saved deletion or close says (`storeSprintEnded`, never for one whose answer was lost,
   which reads decide), or deleted, once History lists fewer than `MAX_SPRINT_HISTORY` closed
-  sprints, so every one (`closedWhole`), and leaves out one the page knew of before it was sent,
-  since the server deletes a closed sprint only with its board, whose History it then refuses; or
+  sprints, so every one (`closedWhole`), and leaves out one the page knew of before it was sent
+  (`notInHistory`), since History is the board at one moment (`listSprints`), while the page does
+  not know the board is gone; once it does, that omission ends the sprint as the board's deletion
+  does, since a History an older server answered may have read the sprints after the board went,
+  until the board outlived History's answer as below (`goneEnded`); or
   deleted, once the server answered it has no such sprint (`KnownSprint.gone`) and the board
   outlived that answer (`goneEnded`): the default board, which the server never deletes, or one a
   source sent after the answer came shows (`SprintsSeen.shows`), each read of the board, a plan

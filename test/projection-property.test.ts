@@ -1332,6 +1332,13 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
   const cardSavedAt = new Map<string, number>()
   /** The writes that ended without being saved, and those saved without their place. */
   const rejected = new Set<OrgWrite>()
+  /** The writes whose turn came once the page knew their board gone, which the server refuses. */
+  const sentOnGone = new Set<OrgWrite>()
+  /**
+   * The writes on their way when each write was made that the page then knew the server refuses as
+   * their board is gone: each not sent yet, or sent once the page knew.
+   */
+  const goneWhenMade = new Map<OrgWrite, ReadonlyArray<OrgWrite>>()
   const unplaced = new Set<OrgWrite>()
   /**
    * The sprint deletions and closes on their way when each write was made, and those that were not
@@ -1787,6 +1794,15 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    */
   const noteMade = (write: OrgWrite, ahead: ReadonlyArray<OrgWrite>) => {
     aheadOf.set(write, ahead)
+    goneWhenMade.set(
+      write,
+      ahead.filter(
+        (each) =>
+          !isFieldWrite(each) &&
+          knownGone(each.board) &&
+          (each !== turning || sentOnGone.has(each)),
+      ),
+    )
     sprintDeletesAhead.set(
       write,
       client
@@ -1941,10 +1957,16 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     return target?._tag === "Between" ? [target.afterKey, target.beforeKey] : []
   }
 
+  /** Whether the page knows `board` is gone (`KnownBoard.gone`). */
+  const knownGone = (board: string) =>
+    (orgReads(client.queryClient, "acme").knownSprints.get(board)?.gone ?? null) !== null
+
   /**
    * Whether the spec says `write` is not sent because an earlier move of its card failed: a move
    * made on the board after an earlier move of its card, made before it, was not saved, since Undo
-   * and Retry go from the column their notice names.
+   * and Retry go from the column their notice names. One the page then knew the server refuses as
+   * its board is gone put the card nowhere the board showed it, so the later move does not rest on
+   * it.
    */
   const skipsMove = (write: OrgWrite) =>
     write._tag === "Move" &&
@@ -1954,7 +1976,8 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       (earlier) =>
         earlier._tag === "Move" &&
         earlier.cardMove.key === write.cardMove.key &&
-        rejected.has(earlier),
+        rejected.has(earlier) &&
+        !(goneWhenMade.get(write) ?? []).includes(earlier),
     )
 
   /** The list the server has `key` in: a sprint's id, or null for the backlog and New. */
@@ -2314,6 +2337,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             plans: new Map([[write.board, await client.fetchPlan(write.board)]]),
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
+            boardGone: new Set<OrgWrite>(),
             listedIn: new Map(),
             owners: NO_NAME_CLAIMS,
             behind: new Set<number>(),
@@ -2323,6 +2347,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
             plans: new Map<string, Plan>(),
             placedBy: new Map(),
             movesNone: new Set<OrgWrite>(),
+            boardGone: new Set<OrgWrite>(),
             listedIn: new Map(),
             owners: NO_NAME_CLAIMS,
             behind: new Set<number>(),
@@ -2508,6 +2533,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const listBefore = write._tag === "Place" ? await serverList(write.placement.key) : null
     const turnEvent = event
     const turnAt = Date.now()
+    if (!isFieldWrite(write) && knownGone(write.board)) sentOnGone.add(write)
     turning = write
     const settled = await endAs(how).finally(() => {
       turning = undefined

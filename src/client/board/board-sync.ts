@@ -1515,6 +1515,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const endings = new Map<SprintEnd, Error | SprintEnded>()
   const changedNothing = new Set<ListsChange>()
   const changedAsSent = new Set<ListsChange>()
+  const sent = new Map<OrgWrite | ListsChange, number>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -1523,6 +1524,8 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     const { variables: write, status, error } = state
     const key = options.mutationKey
     const unsaved = status === "error" && error !== null && !mayHaveSaved(error)
+    const sentAt = status === "pending" ? sentWrites.get(write as object) : undefined
+    if (sentAt !== undefined) sent.set(write as OrgWrite | ListsChange, sentAt)
     if (key !== undefined && hashKey(key) === settings) {
       const request = write as UpdateBoardRequest
       if (status === "pending") changing.push({ _tag: "Settings", request, after: pending.length })
@@ -1561,6 +1564,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     changedNothing,
     changedAsSent,
     unsettled,
+    sent,
   }
 }
 
@@ -1599,10 +1603,13 @@ export const dropBoardReads = (queryClient: QueryClient, org: string, board: str
 const boardGone = (error: unknown) =>
   error instanceof RequestFailed && error.status === 404 && error.code === "board_not_found"
 
+/** When each write that names a board was sent, on the clock that dates reads (`sendTo`). */
+const sentWrites = new WeakMap<object, number>()
+
 /**
  * Sends a write, and lets go of the cached reads of the board it names when the server answers
  * that the board is gone (`boardGone`). A write the server saved shows the board was there after
- * it was sent (`learnBoardShown`).
+ * it was sent (`learnBoardShown`). It keeps when it sent the write (`OrgQueue.sent`).
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
@@ -1610,6 +1617,7 @@ const sendTo = async <A>(
   send: () => Promise<A>,
 ) => {
   const sentAt = readClock()
+  sentWrites.set(write, sentAt)
   try {
     const answer = await send()
     learnBoardShown(queryClient, write.org, write.board, sentAt)
@@ -1695,6 +1703,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
         (write) => isFieldWrite(write) && fieldMovesNone(write, reads.known.has(identityOf(write))),
       ),
     ]),
+    boardGone: views.boardGone,
     listedIn: views.listedIn,
     read: newestCards(reads),
     settings: new Map(
