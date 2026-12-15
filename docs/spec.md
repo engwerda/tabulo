@@ -1320,8 +1320,8 @@ found the closed sprint active came after the close; a read the page cannot plac
 so the close could have rolled over only the issues of one way the reads came), the page counts
 that sprint only at least until the plan reads itself again. An issue two closes into the sprint could both have
 rolled over on one path counts once for each. An issue came into a sprint made this session, as one
-the member made in any organization, or one a read found open after a read of every open sprint of
-its board did not, or into one made after it, by a change of list, so a close of it moved the issue
+the member made in any organization, or one a read of any organization this session found not made
+yet, by every order the page knows of the reads, or into one made after it, by a change of list, so a close of it moved the issue
 at its second change at the soonest; an older sprint may hold one placed before changes of list were
 counted. A
 close keeps an issue's rank, points, and epic, so

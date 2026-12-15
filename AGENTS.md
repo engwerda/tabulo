@@ -410,9 +410,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `MAX_WORLDS` ways weighed, a way not followed counts its bound). Each change adds one list change and one revision,
   and an issue came into a sprint made this session, or one of a higher id, made later, since ids
   grow table-wide, by one, so a close of it moved the issue at its second change at the soonest
-  (`OrgReads.madeFrom`, `keepMadeFrom`: the member's saved adds of any organization, and each open
-  sprint a read sent after a read of every open sprint of its board came found though that read
-  did not), where an older sprint may hold one placed before list changes were counted, at none;
+  (`OrgReads.madeFrom`: the member's saved adds of any organization, `keepMadeFrom`, and each
+  sprint a read of any organization this session had not made yet by every order the page knows of
+  the reads, `madeAmong` of `closeOrder`'s phases), where an older sprint may hold one placed
+  before list changes were counted, at none;
   and each
   rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
   `holdsCloses`, `rewrites`). The views count it there one by one or elsewhere, and count the

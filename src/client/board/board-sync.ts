@@ -97,6 +97,7 @@ import {
   identityOf,
   type LeftOut,
   type ListedAt,
+  madeAmong,
   type NameOwners,
   NO_NAME_CLAIMS,
   newestBoardSettings,
@@ -544,49 +545,14 @@ const keepBatch = (queryClient: QueryClient, org: string, found: SprintsSeen) =>
 }
 
 /**
- * By query client, what the session knows of when sprints were made, of every organization, since
- * sprints' ids grow table-wide as they are made (`AUTOINCREMENT`): the lowest id of a sprint it knows
- * was made this session (`from`), and of each board, by organization and board, the read whose
- * answer came first of those that found every open sprint of it (`listed`, `SprintsSeen.openOf`).
+ * By query client, the lowest id of a sprint the member's saved add made this session, of any
+ * organization, since sprints' ids grow table-wide as they are made (`AUTOINCREMENT`).
  */
-type MadeKnown = {
-  from?: number
-  readonly listed: Map<string, { readonly landedAt: number; readonly open: ReadonlySet<number> }>
-}
+const addedFrom = new WeakMap<QueryClient, number>()
 
-const madeBy = new WeakMap<QueryClient, MadeKnown>()
-
-/**
- * Learns from `found`, what a read of `org` found of sprints, or the answer to the member's saved
- * add of `made`, which sprints were made this session (`madeBy`): the added one, and each open
- * sprint of a board a read found, sent after a read of every open sprint of that board came that
- * did not find it; it was not made then, since a sprint ended stays ended.
- */
-const keepMadeFrom = (
-  queryClient: QueryClient,
-  org: string,
-  found: SprintsSeen | undefined,
-  made?: number,
-) => {
-  const kept: MadeKnown = madeBy.get(queryClient) ?? { listed: new Map() }
-  madeBy.set(queryClient, kept)
-  const madeNow = (sprint: number) => {
-    kept.from = Math.min(kept.from ?? sprint, sprint)
-  }
-  if (made !== undefined) madeNow(made)
-  for (let each = found; each !== undefined; each = each.earlier) {
-    for (const { board, sprint } of [...each.active, ...each.planned]) {
-      const listing = kept.listed.get(JSON.stringify([orgKey(org), board]))
-      if (sprint === null || listing === undefined) continue
-      if (listing.landedAt < each.sentAt && !listing.open.has(sprint)) madeNow(sprint)
-    }
-    if (each.openOf === undefined) continue
-    const key = JSON.stringify([orgKey(org), each.openOf])
-    const listing = kept.listed.get(key)
-    if (listing === undefined || each.landedAt < listing.landedAt) {
-      kept.listed.set(key, { landedAt: each.landedAt, open: new Set(each.open) })
-    }
-  }
+/** Keeps that the member's saved add made Sprint `made` this session (`addedFrom`). */
+const keepMadeFrom = (queryClient: QueryClient, made: number) => {
+  addedFrom.set(queryClient, Math.min(addedFrom.get(queryClient) ?? made, made))
 }
 
 /** Of how many sets of facts the page keeps reads (`keepSprintsSeen`), the newest. */
@@ -653,7 +619,6 @@ const NO_SPRINTS_SEEN: ReadonlyArray<SprintsSeen> = []
 const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSeen) => {
   const orgs = sprintsSeenBy.get(queryClient)
   if (orgs === undefined) return
-  keepMadeFrom(queryClient, org, found)
   const name = orgKey(org)
   const sorted = <A>(each: ReadonlyArray<A>) => each.map((one) => JSON.stringify(one)).sort()
   const factsOf = (each: SprintsSeen | undefined): unknown =>
@@ -1796,14 +1761,23 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     archived: sightings.archived,
     owners: knownOwners(queryClient, org),
     replaced: replacedReadsOf(queryClient).names,
-    ...madeFromOf(queryClient),
+    // Only a close's issues rolled over unnamed are counted by it (`rolledBy`).
+    ...([...plans.values()].some(({ data }) => (data.rolledUnnamed?.length ?? 0) > 0)
+      ? madeFromOf(queryClient)
+      : {}),
   }
 }
 
-/** The lowest id of a sprint the session knows was made this session (`OrgReads.madeFrom`). */
+/**
+ * The lowest id of a sprint the session knows was made this session (`OrgReads.madeFrom`): one the
+ * member's saved add made, or one a read of any organization found not made yet (`madeAmong`).
+ */
 const madeFromOf = (queryClient: QueryClient) => {
-  const from = madeBy.get(queryClient)?.from
-  return from === undefined ? {} : { madeFrom: from }
+  const found = [...(sprintsSeenBy.get(queryClient)?.values() ?? [])].map(({ list }) =>
+    madeAmong(list),
+  )
+  const from = [addedFrom.get(queryClient), ...found].filter((each) => each !== undefined)
+  return from.length === 0 ? {} : { madeFrom: Math.min(...from) }
 }
 
 /**
@@ -2472,8 +2446,7 @@ export const sprintWrites = (
     if (!endsSprint(write)) {
       keepSprintsSeen(queryClient, org, sprintWritten(answer as Sprint, sentAt, readClock()))
     }
-    if (write._tag === "SprintCreate")
-      keepMadeFrom(queryClient, org, undefined, (answer as Sprint).id)
+    if (write._tag === "SprintCreate") keepMadeFrom(queryClient, (answer as Sprint).id)
     if (endsSprint(write)) knownWhenSent.set(answer, known)
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
       await readBoardsAgain(queryClient, org, reads, changed)

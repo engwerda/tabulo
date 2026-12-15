@@ -246,9 +246,11 @@ export type OrgReads = {
    */
   readonly replaced: ReadonlyMap<string, number>
   /**
-   * The lowest id of a sprint the page knows was made this session, by any organization's reads or
-   * answers (`keepMadeFrom`): every sprint of it or a higher id was made since list changes are
-   * counted, since sprints' ids grow table-wide as they are made (`AUTOINCREMENT`).
+   * The lowest id of a sprint the page knows was made this session, of any organization: one the
+   * member's saved add made (`keepMadeFrom`), or one that a read this session found not made yet by
+   * every order the page knows of the reads (`madeAmong` of each organization's `sprintsSeen`).
+   * Every sprint of it or a higher id was made since list changes are counted, since sprints' ids
+   * grow table-wide as they are made (`AUTOINCREMENT`).
    */
   readonly madeFrom?: number
 }
@@ -2199,6 +2201,11 @@ type CloseOrder = {
   readonly closes: ReadonlyArray<RolledUnnamed>
   readonly bounds: ReadonlyMap<ReadBatch, Slots>
   readonly earlier: (one: ReadBatch, other: ReadBatch) => boolean
+  /**
+   * The lowest id of a sprint that one of the moments, each of this session, had not made yet
+   * (`UNMADE` alone), so it was made this session (`OrgReads.madeFrom`).
+   */
+  readonly madeFrom: number | undefined
 }
 
 /**
@@ -2484,11 +2491,28 @@ const closeOrder = (
       return [batch, [fewest, most] as const]
     }),
   )
+  const unmade = moments.flatMap(({ phases }) =>
+    [...phases].flatMap(([sprint, its]) => (its.length === 1 && its[0] === UNMADE ? [sprint] : [])),
+  )
   return {
     closes,
     bounds,
     earlier: (one, other) => after[nodes.get(one) ?? -1]?.has(nodes.get(other) ?? -1) === true,
+    madeFrom: unmade.length === 0 ? undefined : Math.min(...unmade),
   }
+}
+
+const madeAmongSeen = new WeakMap<ReadonlyArray<SprintsSeen>, number | undefined>()
+
+/**
+ * The lowest id of a sprint that one of the moments `seen` found, each of this session, had not
+ * made yet, by every order the page knows of them (`closeOrder`): it was made this session.
+ */
+export const madeAmong = (seen: ReadonlyArray<SprintsSeen>): number | undefined => {
+  if (madeAmongSeen.has(seen)) return madeAmongSeen.get(seen)
+  const from = seen.length === 0 ? undefined : closeOrder([], [], seen).madeFrom
+  madeAmongSeen.set(seen, from)
+  return from
 }
 
 /**
