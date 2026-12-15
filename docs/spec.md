@@ -1755,7 +1755,8 @@ issue had it where its answer says, a move, estimate, or epic choice where it wa
 changes its list, and so did a saved deletion or close for each issue it answers as moved, with its
 count of list changes, by the issue's repository id and number, whatever name the answer or a read
 names it under. That answer replaces every list the placement named before it, the read's and those
-the writes before it may have left the issue in, unless the read counts more list changes than it,
+the writes before it may have left the issue in, but for those a write whose answer was lost may
+still move it to after the answer (below), unless the read counts more list changes than it,
 the fewest it may have when the page cannot tell, which it then made after that save. When the page
 knew, as the member made the placement, that the answer's sprint ended, that end came after the
 answer, since an ended sprint holds no issue, and before the placement, so it moved the issue on:
@@ -1786,7 +1787,14 @@ to or the backlog. A placement may have come before an end of a sprint the page 
 member made the later placement, so it took the issue from a list it named also when that end moved
 the issue on from there. The write moved the issue to a list only while that list's sprint was open,
 so, as after a saved write, the issue is there or where the sprint ends the page knew of then send it
-from there. So the placement names them all, and whether the page showed an earlier write
+from there. A gateway may answer while the worker goes on with the request, so such a write's
+request may reach the server after every read and answer since, however late, and the server takes
+it whenever the issue is where it checks: a placement's in a list its request named, at that count,
+and a deletion's or close's in its sprint. So after the read the placement was made on, and after
+each answer of the writes before it, the placement also names where each such write of the session
+may move the issue from there, each once, and from those in turn, until the page knows the write no
+longer applies, as once a read sent after its sprint ended lists the issue. The Plan page and the
+board show the placement from those same lists. So the placement names them all, and whether the page showed an earlier write
 decides nothing it sends. A list repeats when someone moves the issue away and back, and the count
 does not, so the server refuses a placement with `plan_changed` when someone else moved the issue
 since the newest answer the page had about it. It refuses one because of the member's own writes

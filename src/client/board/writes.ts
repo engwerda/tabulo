@@ -136,9 +136,14 @@ export type UnsettledWrite =
 
 /**
  * A placement whose answer was lost, with the lists its request named its issue in (`sent`, as
- * `PlaceIssueRequest.from`), which the server places it from only while the issue is in one of them.
+ * `PlaceIssueRequest.from`), which the server places it from only while the issue is in one of them,
+ * and the placement as the member made it (`made`), as a later placement's `before` names it
+ * (`placedFrom`).
  */
-export type UnsettledPlacement = PlaceWrite & { readonly sent: ReadonlyArray<InList> }
+export type UnsettledPlacement = PlaceWrite & {
+  readonly sent: ReadonlyArray<InList>
+  readonly made: PlaceWrite
+}
 
 /**
  * The lists an issue may be in when a later write comes, by `listOn`, each with what the changes of
@@ -1221,7 +1226,7 @@ export const savedPlacement = (write: PlaceWrite, created: Created): PlaceWrite 
  */
 export const sentPlacement = (
   write: PlaceWrite,
-  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "endings">,
+  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "endings" | "unsettled">,
 ): PlaceIssueRequest => {
   const { placement, shown } = savedPlacement(write, queue.created)
   return {
@@ -1230,7 +1235,7 @@ export const sentPlacement = (
     repo: shown.repo,
     number: shown.number,
     repoId: shown.repoId,
-    from: namedLists(placedFrom(write, endedAs(queue))),
+    from: namedLists(placedFrom(write, endedAs(queue), queue.unsettled)),
     toSprint: placement.toSprint,
     place: placement.target._tag === "Between" ? namedBetween(placement.target) : placement.target,
   }

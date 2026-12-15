@@ -43,6 +43,7 @@ import {
   orgViews,
   pendingWrites,
   placeWrites,
+  placingQueue,
   pointsWrites,
   type SprintSends,
   settingsWrites,
@@ -788,7 +789,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     // the same issue on its way decides.
     onError: (error: Error, write: PlaceWrite) => {
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const queue = orgQueue(queryClient, org)
+      const queue = placingQueue(queryClient, org)
       const now = sprintNow(queryClient, org)
       const sprints = views().plans.get(write.board)?.sprints ?? []
       const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))

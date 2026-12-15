@@ -8972,6 +8972,282 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * The default board's backlog holds api#1 and then api#2, no list change on, beside its planned
+   * sprints `t` and `u`, and the page reads the board and its plan. `loseHeld` lets the member's
+   * next write go to the worker, which waits on Forgejo's read of api#1 while a gateway answers 502,
+   * once `meanwhile` ran; `land` lets the worker go on with that request and answers the status it
+   * answered.
+   */
+  const landsLate = async () => {
+    const waits = deferred()
+    const reached = deferred()
+    let holding = false
+    const all = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2].map((n) => issue("api", n)),
+        ),
+      ],
+      async (method, path) => {
+        if (!holding || method !== "GET" || path !== "/api/v1/repos/acme/api/issues/1") {
+          return undefined
+        }
+        holding = false
+        reached.resolve()
+        await waits.promise
+        return undefined
+      },
+    )
+    const t = await addSprint(all.ok)
+    const u = await addSprint(all.ok, {
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    await all.order(["acme/api#1", "acme/api#2"])
+    await all.client.readBoard("default")
+    await all.client.readPlan("default")
+    return {
+      ...all,
+      t,
+      u,
+      loseHeld: (meanwhile: () => Promise<unknown> = async () => undefined) => {
+        holding = true
+        return all.client.timeOut(reached.promise.then(meanwhile))
+      },
+      land: async () => {
+        waits.resolve()
+        return (await Promise.all(all.client.lateAnswers)).map((answer) => answer.status)
+      },
+    }
+  }
+
+  /** How a row of `LANDS_LATE` goes. */
+  type LandsLate = {
+    readonly first: "held" | "unsent"
+    readonly movedFirst: boolean
+    readonly made: "queued" | "afterRefresh" | "afterRead"
+    readonly readSince: boolean
+    readonly movedAfter: boolean
+    readonly from: ReadonlyArray<readonly [null | "t" | "u", number]>
+    readonly taken: readonly ["u", number] | "plan_changed"
+  }
+
+  /**
+   * The member places api#1 into `t` (`landsLate`), and a gateway answers 502: while the worker
+   * waits on Forgejo's read of the issue, so the request goes on once the read that follows the
+   * 502 and the writes queued behind it were answered (`held`), or before the request reached the
+   * worker (`unsent`). With `movedFirst`, another member placed api#1 into `u` while the request
+   * waited, so the server refuses it as it lands. The member then places api#1 at the bottom of
+   * `u`: queued behind the first and an estimate of api#1, which the server saves with the issue
+   * where the read had it, before the first lands (`queued`); made once the read that followed the
+   * 502 landed (`afterRefresh`); or made once a read sent after the first landed lists the issue
+   * (`afterRead`). With `readSince`, such a read lands before the last placement goes, and with
+   * `movedAfter`, another member moved api#1 from `t` back to the backlog once the first landed.
+   * The last placement names the lists `from` gives, each by its sprint and count of list changes:
+   * where the newest read or answer has the issue, and where the first, whose request may still
+   * land after it, may move it from there. The server takes it at the bottom of `u` with the count
+   * `taken` gives, or refuses it, as made on a picture another member changed since.
+   */
+  const LANDS_LATE: Record<string, LandsLate> = {
+    "the first lands after the estimate's answer": {
+      first: "held",
+      movedFirst: false,
+      made: "queued",
+      readSince: false,
+      movedAfter: false,
+      from: [
+        [null, 0],
+        ["t", 1],
+      ],
+      taken: ["u", 2],
+    },
+    "the first never reached the server": {
+      first: "unsent",
+      movedFirst: false,
+      made: "queued",
+      readSince: false,
+      movedAfter: false,
+      from: [
+        [null, 0],
+        ["t", 1],
+      ],
+      taken: ["u", 1],
+    },
+    "another member placed the issue into u before the first came, which the server then refuses": {
+      first: "held",
+      movedFirst: true,
+      made: "queued",
+      readSince: false,
+      movedAfter: false,
+      from: [["u", 1]],
+      taken: ["u", 1],
+    },
+    "the member made the last after the read that followed the 502, while the first went on": {
+      first: "held",
+      movedFirst: false,
+      made: "afterRefresh",
+      readSince: false,
+      movedAfter: false,
+      from: [
+        [null, 0],
+        ["t", 1],
+      ],
+      taken: ["u", 2],
+    },
+    "a read sent once the first landed lists the issue in t before the last, made on the read before, goes":
+      {
+        first: "held",
+        movedFirst: false,
+        made: "afterRefresh",
+        readSince: true,
+        movedAfter: false,
+        from: [
+          [null, 0],
+          ["t", 1],
+        ],
+        taken: ["u", 2],
+      },
+    "the member made the last after a read sent once the first landed, which lists the issue in t":
+      {
+        first: "held",
+        movedFirst: false,
+        made: "afterRead",
+        readSince: true,
+        movedAfter: false,
+        from: [["t", 1]],
+        taken: ["u", 2],
+      },
+    "another member moved the issue from t to the backlog once the first landed": {
+      first: "held",
+      movedFirst: false,
+      made: "queued",
+      readSince: false,
+      movedAfter: true,
+      from: [
+        [null, 0],
+        ["t", 1],
+      ],
+      taken: "plan_changed",
+    },
+  }
+
+  it.each(Object.keys(LANDS_LATE))(
+    "places an issue from each list a placement before it, whose request may still land after any read or answer, may move it to, when %s",
+    async (row) => {
+      const how = LANDS_LATE[row] as LandsLate
+      const { client, ok, t, u, loseHeld, land } = await landsLate()
+      const key = "acme/api#1"
+      const placeLast = () => client.place("default", { key, toSprint: u.id, target: BOTTOM_END })
+      const into = (sprint: number | null, from: InList) =>
+        ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number: 1,
+          repoId: API,
+          from: [from],
+          toSprint: sprint,
+          place: BOTTOM_END,
+        })
+      const gateway = { status: "rejected", reason: { status: 502 } }
+      client.place("default", { key, toSprint: t.id, target: BOTTOM_END })
+      if (how.made === "queued") {
+        client.estimate("default", key, 3)
+        placeLast()
+      }
+      if (how.first === "unsent") expect(await client.failAtGateway()).toMatchObject(gateway)
+      else {
+        const meanwhile = () => into(u.id, { sprint: null, listChanges: 0 })
+        expect(await loseHeld(how.movedFirst ? meanwhile : undefined)).toMatchObject(gateway)
+      }
+      await client.landAll()
+      // The estimate finds api#1 where the read that followed the 502 has it.
+      if (how.made === "queued") expect(await client.step()).toMatchObject(fulfilled)
+      if (how.made === "afterRefresh") placeLast()
+      if (how.first === "held") expect(await land()).toEqual([how.movedFirst ? 409 : 200])
+      if (how.movedAfter) await into(null, { sprint: t.id, listChanges: 1 })
+      if (how.readSince) {
+        await client.readBoard("default")
+        await client.readPlan("default")
+      }
+      if (how.made === "afterRead") placeLast()
+      const shown = sprintItems(client.views().plans.get("default"), u.id)
+
+      const placed = await client.step()
+
+      const sprints = { t: t.id, u: u.id }
+      expect(lastFrom(client)).toEqual(
+        how.from.map(([sprint, listChanges]) => ({
+          sprint: sprint === null ? null : sprints[sprint],
+          listChanges,
+        })),
+      )
+      if (how.taken === "plan_changed") {
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+        return
+      }
+      expect(placed).toMatchObject(fulfilled)
+      expect(shown).toEqual(["api#1"])
+      const saved = await client.fetchPlan("default")
+      expect(sprintItems(saved, u.id)).toEqual(["api#1"])
+      expect(saved.items.find((item) => item.key === key)?.plan?.listChanges).toBe(how.taken[1])
+    },
+  )
+
+  it.each(["lands after the estimate's answer", "never reached the server"] as const)(
+    "places an issue from the backlog a deletion of its sprint before it, whose request may still land after any read or answer, may return it to, when the deletion %s",
+    async (how) => {
+      const { client, ok, t, u, loseHeld, land } = await landsLate()
+      const key = "acme/api#1"
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 1,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: t.id,
+        place: BOTTOM_END,
+      })
+      await client.readBoard("default")
+      await client.readPlan("default")
+      // The member deletes `t`, which holds api#1 one list change on, estimates api#1, and places it
+      // into `u`; the deletion's request waits on Forgejo's read of api#1 while a gateway answers
+      // 502, and the estimate finds api#1 still in `t`.
+      client.changeSprint("default", t.id, "SprintDelete")
+      client.estimate("default", key, 3)
+      client.place("default", { key, toSprint: u.id, target: BOTTOM_END })
+      const unsent = how === "never reached the server"
+      expect(await (unsent ? client.failAtGateway() : loseHeld())).toMatchObject({
+        status: "rejected",
+        reason: { status: 502 },
+      })
+      await client.landAll()
+      expect(await client.step()).toMatchObject(fulfilled)
+      if (!unsent) expect(await land()).toEqual([200])
+      const shown = sprintItems(client.views().plans.get("default"), u.id)
+
+      const placed = await client.step()
+
+      expect(lastFrom(client)).toEqual([
+        { sprint: t.id, listChanges: 1 },
+        { sprint: null, listChanges: 2 },
+      ])
+      expect(placed).toMatchObject(fulfilled)
+      expect(shown).toEqual(["api#1"])
+      const saved = await client.fetchPlan("default")
+      expect(sprintItems(saved, u.id)).toEqual(["api#1"])
+      expect(saved.items.find((item) => item.key === key)?.plan?.listChanges).toBe(unsent ? 2 : 3)
+    },
+  )
+
+  /**
    * The member renames the default board's planned sprint, then closes its active sprint, which
    * holds api#3 (`lostBefore`), into the backlog, or deletes it, and drops api#1 between api#4 and
    * api#3 in the backlog, where only that end put api#3. The server takes the end, and a History

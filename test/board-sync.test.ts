@@ -6737,7 +6737,7 @@ describe("what a write sends", () => {
     expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, Created]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
-      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings">]
+      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings" | "unsettled">]
     >()
     expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
   })

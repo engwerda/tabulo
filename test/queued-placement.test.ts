@@ -529,7 +529,7 @@ describe("a placement's Retry after placements of its issue made before it faile
     })
   }
 
-  it("goes as made from the backlog once the placement before it went there from the backlog, since the one into a sprint Tabulo failed was not saved, which the server takes", async () => {
+  it("goes from the backlog, and from where the one into a sprint Tabulo failed may still put the issue once the placement before it went there, which the server takes from the backlog", async () => {
     const { post, cookies, forgejo } = await session()
     const a = await addSprint(post, { name: "Sprint A" })
     const c = await addSprint(post, { name: "Sprint C" })
@@ -550,9 +550,14 @@ describe("a placement's Retry after placements of its issue made before it faile
     })
     expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
 
-    expect((client.retry(last) as PlaceWrite).from).toEqual([stay(null, 0)])
+    // Tabulo's 502 may be a gateway's while the worker goes on with the first, which may still
+    // land after the second's answer, so the Retry names A too, as the failed request did.
+    expect((client.retry(last) as PlaceWrite).from).toEqual([stay(null, 0), stay(a.id, 1)])
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)], toSprint: c.id })
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      from: [stay(null, 0), stay(a.id, 1)],
+      toSprint: c.id,
+    })
     expect(await storedList(2)).toBe(c.id)
     await showsServer(client)
   })

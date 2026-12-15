@@ -70,7 +70,7 @@ export type PlacementOutcome = FailedPlacement & {
  */
 export const placementOutcome = (
   { write, error }: FailedPlacement,
-  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "endings">,
+  queue: Pick<OrgQueue, "created" | "answers" | "failed" | "endings" | "unsettled">,
 ): PlacementOutcome => {
   const earlierError = write.earlier === undefined ? undefined : queue.failed.get(write.earlier)
   const earlier =
@@ -96,7 +96,7 @@ export const placementOutcome = (
             board,
             shown,
             sprints,
-            from: namedLists(placedFrom(write, endedAs(queue))),
+            from: namedLists(placedFrom(write, endedAs(queue), queue.unsettled)),
             placement,
           }
         : undefined,

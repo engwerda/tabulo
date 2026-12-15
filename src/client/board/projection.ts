@@ -2076,6 +2076,8 @@ type Projecting = {
   readonly taken: ReadonlyMap<UnsettledWrite | SprintWrite, Maybe>
   /** The member's writes that may apply after any read, by what they write (`Elsewhere`). */
   readonly elsewhere: Elsewhere
+  /** The same writes, which each placement names the lists of (`placedFrom`). */
+  readonly mayLand: ReadonlyArray<UnsettledWrite>
   /**
    * The latest start of a window of closed issues any board's clock gives (`BoardFacts.clock`),
    * Done's or the limit of a sprint's, in epoch milliseconds, no later than the server's clock when
@@ -2626,7 +2628,9 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
           endedIn(ended, issue.repoId === null ? null : identityOf(issue), planned, to),
         )
   })
-  const named = namedLists(placedFrom(made, projecting.endsAs, projecting.named))
+  const named = namedLists(
+    placedFrom(made, projecting.endsAs, projecting.mayLand, projecting.named),
+  )
   const from = stays.find((stay) => named.some((list) => sameList(list, stay)))
   if (from === undefined) return "refused"
   // A sprint the page knows is full so far takes no issue from another list (400 sprint_full), by
@@ -3075,6 +3079,21 @@ const mayStillApply = (
     knownSprintRefusal(facts, write, ANSWER_LOST) !== undefined
   )
 }
+
+/**
+ * `queue` with only those of the member's writes whose outcome no read may tell yet that may still
+ * apply, by what `reads` tell now (`mayStillApply`, by the boards' `facts`): the writes the
+ * projection takes to apply after any read (`Elsewhere`), and a placement takes to move its issue
+ * after any read or answer (`placedFrom`), whether it is on its way or its request goes now.
+ */
+export const stillUnsettled = <Q extends Pick<OrgQueue, "unsettled">>(
+  reads: OrgReads,
+  queue: Q,
+  facts = everyBoardFacts(reads),
+): Q => ({
+  ...queue,
+  unsettled: queue.unsettled.filter((write) => mayStillApply(facts, reads.listed, write)),
+})
 
 /**
  * Whether the page knows now that the server has passed the version `write`, a write of an existing
@@ -3658,7 +3677,7 @@ const writtenPlaces = (
 ) => {
   if (write._tag === "Create") return withUnsettled(projecting, placesOf(after))
   if (write._tag === "Place" && made._tag === "Place") {
-    const placement = { ...write, sent: namedLists(projecting.named.get(made) ?? []) }
+    const placement = { ...write, sent: namedLists(projecting.named.get(made) ?? []), made }
     return withUnsettled(
       projecting,
       before.flatMap((place) =>
@@ -5797,7 +5816,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   )
   // The member's writes whose outcome no read may tell yet that may still apply, by what the page
   // knows now (`mayStillApply`): every other applies nowhere.
-  const mayApply = queue.unsettled.filter((write) => mayStillApply(facts, reads.listed, write))
+  const mayApply = stillUnsettled(reads, queue, facts).unsettled
   const sprintsChanging = changing.flatMap((change) =>
     change._tag === "Sprint" ? [change.write] : [],
   )
@@ -6024,6 +6043,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     windows,
     taken,
     elsewhere: elsewhereBy(mayApply, taken),
+    mayLand: mayApply,
     closesFrom: Math.max(
       ...[...facts.values()].flatMap(({ clock }) =>
         clock === undefined ? [] : [clock.doneSince, clock.sprintLimit],

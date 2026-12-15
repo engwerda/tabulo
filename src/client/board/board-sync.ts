@@ -133,6 +133,7 @@ import {
   type SprintsSaid,
   type SprintsSeen,
   saidAtOnce,
+  stillUnsettled,
   UNKNOWN_BOARD,
   withNameClaims,
   withSprintsSaid,
@@ -2454,6 +2455,14 @@ const sendTo = async <A>(
   }
 }
 
+/**
+ * The organization's writes as a placement takes them as its request goes or it fails, the
+ * projection's too (`project`): with only those whose outcome no read may tell yet that may still
+ * apply (`stillUnsettled`), which may move its issue after any read or answer (`placedFrom`).
+ */
+export const placingQueue = (queryClient: QueryClient, org: string): OrgQueue =>
+  stillUnsettled(orgReads(queryClient, org), orgQueue(queryClient, org))
+
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
@@ -2739,7 +2748,8 @@ export const moveWrites = (
  * (`sentPlacement`). It names every list, with its count of list changes, that the member's own
  * writes can have left its issue in: the one the newest read had it in when the member made it, as
  * the member's placements of the issue and deletions and closes of sprints on their way then left
- * it by how each ended (`placedFrom`), so the server refuses it only once someone else moved the issue since
+ * it by how each ended, and as those whose answer was lost may still move it (`placedFrom`,
+ * `placingQueue`), so the server refuses it only once someone else moved the issue since
  * or a neighbour is in another list. It is not sent when it was dropped beside an issue whose move
  * or placement made before it was not saved (`NeighbourNotSaved`). One that may have been saved is
  * read again with `reads` before the write queued behind it starts (`readAgainUnlessNotSaved`), and
@@ -2770,12 +2780,12 @@ export const placeWrites = (
       reads,
       (card) => sameIssue(card, write.shown),
       async () => {
-        const request = sentPlacement(write, queue)
+        const request = sentPlacement(write, placingQueue(queryClient, org))
         try {
           return await sendTo(queryClient, write, () => send(request))
         } catch (error) {
           if (failedRequestAs(error) === "unknown") {
-            keepUnsettled(queryClient, { ...write, sent: request.from })
+            keepUnsettled(queryClient, { ...write, sent: request.from, made: write })
           }
           const { toSprint } = write.placement
           if (

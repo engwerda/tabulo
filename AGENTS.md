@@ -272,7 +272,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   ends of sprints the page knew of when the member made it send an issue on from a place
   (`PlaceWrite.pastEnds`, `Ahead.pastEnds`, `pastEndings` in `projection.ts`), since a saved
   answer replaces the read's lists unless the read is newer (`afterSave`), and a write that may
-  have been saved left the issue in its lists or there. A saved deletion or close
+  have been saved left the issue in its lists or there. A placement, deletion, or close whose
+  answer was lost and that may still apply (`OrgQueue.unsettled` as `stillUnsettled` in
+  `projection.ts` keeps it: `placingQueue` in `board-sync.ts` for a request and a Retry,
+  `Projecting.mayLand` for the projection) may land after the read and after every answer, so the
+  placement also names where each may move the issue from there (`withLost`); such a placement
+  named the lists its request did (`UnsettledPlacement.sent`, found by `made`). A saved deletion or close
   whose answer leaves no room for the issue changed nothing of it (`heldNever` in `writes.ts`).
   `orgQueue` keeps each ended deletion or close with its answer (`endings`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice

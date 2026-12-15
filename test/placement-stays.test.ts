@@ -501,8 +501,13 @@ describe("a placement after the member's placements whose request named only som
     const into17 = sprintPlacement("api", 2, (sprints[16] as Sprint).id)
     expect((await post("/api/plan/place", into17, cookies.grace)).status).toBe(200)
 
+    // The sixteen placements before it, whose answers were lost, may still land after the read it
+    // was made on, so it names the lists they may leave the issue in, more than a request names,
+    // and none where grace's move put it.
     await refusedOnce(client)
-    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)] })
+    const sent = client.sent.at(-1)?.body as { from: ReadonlyArray<InList> }
+    expect(sent.from).toHaveLength(MAX_FROM_LISTS)
+    expect(sent.from).not.toContainEqual(stay((sprints[16] as Sprint).id, 1))
     const plan = await client.fetchPlan("default")
     expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(
       stay((sprints[16] as Sprint).id, 1),
