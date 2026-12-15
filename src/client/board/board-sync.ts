@@ -2453,6 +2453,23 @@ const keepUnsettled = (queryClient: QueryClient, write: UnsettledWrite) => {
   byOrg.set(org, [...(byOrg.get(org) ?? []), write])
 }
 
+/**
+ * When Forgejo had last closed each issue as the newest read or answer of it has it now, null for
+ * one that has it open, by its identity: what a request sent now may read of them
+ * (`UnsettledPlacement.closedWhenSent`, `OrgQueue.closedWhenSent`), since nothing the page learns
+ * comes while a request is on its way (`onItsWay`).
+ */
+const closedAsRead = (queryClient: QueryClient, org: string): ReadonlyMap<string, string | null> =>
+  new Map(
+    [...resolveListings(orgReads(queryClient, org)).byIssue].map(([id, { data }]) => [
+      id,
+      data.state === "closed" ? data.closedAt : null,
+    ]),
+  )
+
+/** What `closedAsRead` answered as each close was sent (`OrgQueue.closedWhenSent`). */
+const closesWhenSent = new WeakMap<UnsettledWrite, ReadonlyMap<string, string | null>>()
+
 /** The lists each placement's request named its issue in, kept as it went (`OrgQueue.sentFrom`). */
 const sentFroms = new WeakMap<PlaceWrite, ReadonlyArray<InList>>()
 
@@ -2522,6 +2539,12 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     changedNothing,
     changedAsSent,
     unsettled,
+    closedWhenSent: new Map(
+      unsettled.flatMap((write) => {
+        const closed = write._tag === "SprintClose" ? closesWhenSent.get(write) : undefined
+        return closed === undefined ? [] : [[write, closed] as const]
+      }),
+    ),
     sent,
     sentFrom,
   }
@@ -2913,13 +2936,20 @@ export const placeWrites = (
       async () => {
         const request = sentPlacement(write, orgQueue(queryClient, org))
         sentFroms.set(write, request.from)
+        const closedWhenSent = closedAsRead(queryClient, org).get(identityOf(write.shown)) ?? null
         try {
           return await sendTo(queryClient, write, () => send(request))
         } catch (error) {
           // A request whose answer was lost went (`sendTo`).
           const sentAt = sentWrites.get(write)
           if (failedRequestAs(error) === "unknown" && sentAt !== undefined) {
-            keepUnsettled(queryClient, { ...write, sent: request.from, made: write, sentAt })
+            keepUnsettled(queryClient, {
+              ...write,
+              sent: request.from,
+              made: write,
+              sentAt,
+              closedWhenSent,
+            })
           }
           const { toSprint } = write.placement
           if (
@@ -3161,6 +3191,7 @@ export const sprintWrites = (
     const closes = write._tag === "SprintClose"
     if (closes) closing(queryClient, org, Number.POSITIVE_INFINITY)
     const known = knownNow(queryClient, org)
+    if (write._tag === "SprintClose") closesWhenSent.set(write, closedAsRead(queryClient, org))
     const sentAt = readClock()
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, async () => {
       try {

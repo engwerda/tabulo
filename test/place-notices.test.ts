@@ -587,7 +587,13 @@ describe("placedFrom", () => {
   it("takes a Retry from the lists it names, whatever writes are on their way or were lost", () => {
     // The member's placement into Sprint 1 whose answer was lost, which may still land on api#2
     // in the backlog at two list changes.
-    const lost: UnsettledPlacement = { ...first, sent: [stay(null, 2)], made: first, sentAt: 0 }
+    const lost: UnsettledPlacement = {
+      ...first,
+      sent: [stay(null, 2)],
+      made: first,
+      sentAt: 0,
+      closedWhenSent: null,
+    }
     const ahead = { ...NOTHING_AHEAD, writes: [first], lost: [lost] }
     const failed = { ...second, from: [stay(3, 1), stay(null, 2)] }
     const retry = madePlacement(failed, ahead, "retry")

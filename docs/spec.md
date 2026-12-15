@@ -633,26 +633,36 @@ the board.
     one sprint at one version only the first the server takes applies, and a start only should no
     other sprint of the board then be active, since the server starts none beside another, as once
     a deletion or close of the member's ended the active one first. A
-    write of the member's whose answer was lost may reach the server after any read sent since, and
-    the server checks it when it comes, so an issue is also where such a write may still put it
-    from any place the page has it in or another such write may put it in, whatever list a read
-    shows it in, and only from where that check passes: in the
-    column of a move of its card, for the session, from the column the move names, since the
-    server applies the move whenever the card is in that column, and when the move closes the open
+    write of the member's whose answer was lost may reach the server after any read sent since. The
+    server checks some of it as it reads the issue, which may have been at any moment since the
+    request was sent, and the rest as it writes, when the write comes. So an issue is also where such
+    a write may still put it from any place the page has it in or another such write may put it in,
+    whatever list a read shows it in, and only from where those checks may pass: a check made as it
+    writes by the issue there, and a check made as it reads unless the page knows it failed at every
+    moment since the request was sent, as for an issue the reads had closed as the request went
+    that is still closed at that close, since Forgejo dates each close anew. In the
+    column of a move of its card, for the session, from the column the move names, and, since the
+    move may have read the card there, where the page had it as the move went, before someone moved
+    it, and writes Forgejo by that read, from any other column where it closes the open issue into
+    Done or gives the open issue a status column's label, though it reopens no issue it read open
+    and, to Todo, removes only the label of the column it read; and when the move closes the open
     issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a
-    placement of it, while the issue is open and in one of the lists the placement named, at the
-    count of list changes it named there, which every move of the issue to another list raises by
-    one, that placement's own among them, since the server places only an open issue, and only from
-    one of those at that count, where the request finds the issue as it comes (below),
+    placement of it, while the placement may have read the issue open and the issue is in one of the
+    lists the placement named, at the count of list changes it named there, which every move of the
+    issue to another list raises by one, that placement's own among them, since the server places
+    only an issue it read open, and only from one of those at that count as it writes, where the
+    request finds the issue as it comes (below), an issue someone closed since staying closed in
+    that list, which its sprint lists by its window,
     or, into a sprint the page knows ended (**Sprint**), until a read
     since the end lists the issue, any read this session, also one of a board since gone: one sent
     after the page knew of the end, or one that itself shows the end, as a plan read that no longer
     lists the sprint, since the server places no issue into an ended sprint, so that read has the
     issue where every request of the placement left it;
     and, while the page has it in a
-    sprint, where a deletion or close of that sprint sends it as it is there, open or closed (below),
+    sprint, where a deletion or close of that sprint sends it as it may have read it, open or closed
+    (below),
     with the board reading any repository, since the page keeps none of its settings from when the
     write came, until the page has the sprint at a later version or ended (**Sprint**), since the server applies a
     sprint write only to an open sprint at the version it names, and a close also until the page

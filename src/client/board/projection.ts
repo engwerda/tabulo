@@ -2181,6 +2181,8 @@ type Projecting = {
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
   /** When each of the member's writes on its way was sent (`OrgQueue.sent`). */
   readonly sent: OrgQueue["sent"]
+  /** What each close whose outcome no read may tell yet may have read of its issues (`mayHaveRead`). */
+  readonly closedWhenSent: OrgQueue["closedWhenSent"]
   /**
    * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
    * issue in when its request comes, should the views have the issue in `list` (`foundIn`).
@@ -2636,11 +2638,11 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
     beside,
     issue,
   )
-  // The server places no closed issue (409 issue_closed).
-  if (place === undefined || issue.state === "closed") return "refused"
+  // The server places no issue it read closed (409 issue_closed).
+  const sentAt = projecting.sent.get(made)
+  if (place === undefined || !mayHaveRead(issue, undefined).open) return "refused"
   // The request must name a list the issue may be in so far, as it finds it by when it was sent
   // (`foundIn`): where it is now first, past an end the page cannot tell one list of.
-  const sentAt = projecting.sent.get(made)
   const stays = planStays(issue.plan).flatMap((planned) => {
     const ended = planned.sprint === null ? undefined : projecting.ended.get(planned.sprint)
     const past =
@@ -3073,8 +3075,8 @@ const doneMayShow = (
  * (`OrgReads.listed`), whether or not the cache still holds it, or one that itself shows the end
  * (`BoardFacts.listedEnded`). That read has the issue where every request of the placement left
  * it, and no later request moves it. Which lists and counts it takes the issue from is each place's
- * (`unsettledFrom`). A move applies whenever the card is in the column it names, which it may be
- * again. A move or placement on a board the page now knows is gone, sent before it knew
+ * (`unsettledFrom`). A move may apply whatever column the card is in now, since it may have read
+ * the card in the column it names before someone moved it (`lostMoveLeaves`). A move or placement on a board the page now knows is gone, sent before it knew
  * (`refusedAsGone`), may still apply after any read: the server opens its board once, before its
  * Forgejo writes and its plan's, and checks it no more, so one that opened the board before the
  * deletion writes whenever it comes.
@@ -3495,8 +3497,8 @@ const whereOf = ({ card, list }: Place) =>
  * `afterChange`): a move's card is in the column its request names (`sentFrom`), and a deletion's
  * or close's issue is in its sprint, which it no longer is once an end of that sprint the page
  * knows moved it on, since a sprint ends once: a deletion takes no closed sprint
- * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an open issue where
- * `landsIn` says. Where the check fails, the server leaves the issue there, which the write's own
+ * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an issue where `landsIn`
+ * says, and a move whose answer was lost one where `lostMoveLeaves` says. Where the check fails, the server leaves the issue there, which the write's own
  * lists hold should it be refused, so no later write takes the issue from a place the write left it
  * in only by applying where its check failed. What the write checks of the board's sprints is
  * `boardChecks`'.
@@ -3544,36 +3546,107 @@ const foundInBy =
   }
 
 /**
- * The lists `named`, the lists a placement of the member's sent at `sentAt` names, puts `card`'s
- * issue in, `toSprint`'s, should the views have it in `list` when the request comes: the server
- * takes an open issue from a list the request named, at that count, while the issue is there
- * (`foundIn`), and puts it in its list one list change on from that one (`listMoved`).
+ * When a placement of the member's was sent (`sentAt`), none while not sent, and, once its answer
+ * was lost, when Forgejo had last closed its issue as the reads had it then
+ * (`UnsettledPlacement.closedWhenSent`).
+ */
+type PlacementSent = {
+  readonly sentAt: number | undefined
+  readonly closedWhenSent?: string | null
+}
+
+/**
+ * Whether a request of the member's may have read its issue open, and closed, should the views
+ * have it as `card` when the request comes: the one rule by which every reader of a write the
+ * server checks the issue's state for when it reads it, and the rest when it writes, judges that
+ * check. A placement places only an issue it read open (409 issue_closed, `landsIn`), checking its
+ * lists against the plan as it writes (`foundIn`); a close finishes only an issue it read closed,
+ * and rolls the others over, also one it could not read, whichever it is now (`endingSends`). A
+ * request not sent yet, or on its way, reads the issue as the views have it (`closedWhenSent`
+ * undefined), since nothing the page learns comes while one is on its way. One whose answer was
+ * lost may have read it at any moment since it was sent: closed when the reads had it closed as it
+ * went (`closedWhenSent`, null for open), and open unless the issue is still closed at that close,
+ * since Forgejo dates each close anew, so the issue was closed at every moment between. An issue it
+ * read open and someone closed since is in the request's list closed, which a sprint lists by its
+ * window as any closed issue.
+ */
+const mayHaveRead = (
+  card: Pick<ShownCard, "state"> & { readonly closedAt?: ShownCard["closedAt"] },
+  closedWhenSent: string | null | undefined,
+) => ({
+  open:
+    card.state === "open" ||
+    (closedWhenSent !== undefined && (closedWhenSent === null || card.closedAt !== closedWhenSent)),
+  closed: card.state === "closed" || (closedWhenSent !== undefined && closedWhenSent !== null),
+})
+
+/**
+ * When Forgejo had last closed the issue `id` as the reads had it as `write`, a write of the
+ * member's whose outcome no read may tell yet, was sent, null for open or for an issue they had
+ * none of (`OrgQueue.closedWhenSent`), and undefined for a write that kept none, a deletion, which
+ * reads no issue.
+ */
+const closedWhenSentOf = (
+  { closedWhenSent }: Pick<Projecting, "closedWhenSent">,
+  write: UnsettledWrite,
+  id: string | undefined,
+) => {
+  const read = closedWhenSent.get(write)
+  return read === undefined ? undefined : id === undefined ? null : (read.get(id) ?? null)
+}
+
+/**
+ * The lists `named`, the lists a placement of the member's `sent` names, puts `card`'s issue in,
+ * `toSprint`'s, should the views have it in `list` when the request comes: the server takes an
+ * issue it read open (`mayHaveRead`) from a list the request named, at that count, while the issue
+ * is there (`foundIn`), and puts it in its list one list change on from that one (`listMoved`).
  */
 const landsIn = (
   projecting: Projecting,
   named: ReadonlyArray<InList>,
   toSprint: number | null,
   { card, list }: Pick<Place, "card" | "list">,
-  sentAt: number | undefined,
+  sent: PlacementSent,
 ) => {
-  if (card.state !== "open") return []
-  const found = projecting.foundIn(card, list, sentAt)
+  if (!mayHaveRead(card, sent.closedWhenSent).open) return []
+  const found = projecting.foundIn(card, list, sent.sentAt)
   return named
     .filter((each) => found.some((now) => sameList(now, each)))
     .map((each) => listMoved(each, toSprint))
 }
 
 /**
+ * The card a move of the member's whose answer was lost leaves `place`'s card as, should it come
+ * when the views have the issue there, or undefined where it changes nothing. The server checks
+ * that the card is in the column the request names (`sentFrom`) when it reads the issue, and then
+ * writes Forgejo by what that read had, checking only the repository's name again. The request may
+ * have read the issue at any moment since it was sent, and the page had the card in that column
+ * then: it sends a move only of a card it shows there, nothing it learns comes while a request is
+ * on its way, and no move is sent after one of its card that failed (`MoveSkipped`). So it puts a
+ * card there in its column (`takesIssue`, `inColumn`, closed in Done once it lands, `closesAt`);
+ * and of one someone moved since, it closes one open into Done and gives one open a status column's
+ * label, which drops the others of its scope, but reopens none it read open, and to Todo removes
+ * only the label of the column it read.
+ */
+const lostMoveLeaves = (projecting: Projecting, move: MoveWrite, place: Place) => {
+  const { toColumn } = move.cardMove
+  const movedSince = !takesIssue(move, place)
+  if (movedSince && (toColumn === "todo" || place.card.state !== "open")) return undefined
+  return inColumn(place.card, toColumn, closesAt(projecting, move.madeAt))
+}
+
+/**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,
- * and only where the server's check of the write passes by the issue as that place has it
- * (`takesIssue`), since the server checks it whenever the request comes: a move only of a card in
- * the column its request names (`sentFrom`), which it puts in its column, closed in Done once it
- * lands (`closesAt`); a placement only of an open issue in one of the lists its request named, at
- * the count of list changes it named there (`UnsettledPlacement.sent`), where it finds the issue by
- * when it was sent (`landsIn`), which it puts in its list one list change on from the list it
- * named; and a deletion or close of the place's sprint where it sends the issue as that place
- * has it, open or closed, with its board reading any repository, since the page keeps no settings
- * from when it came (`endingSends`). Each that moves the issue to another list counts one list
+ * and only where the server's checks of the write may pass: each it makes as it writes by the
+ * issue as that place has it (`takesIssue`), and each it makes as it reads the issue by any moment
+ * since the request was sent, which fails only where the page knows it failed at every such
+ * moment (`mayHaveRead`): a move where `lostMoveLeaves` says; a placement only of an issue it may
+ * have read open in one of the lists its request named, at the count of list changes it named
+ * there (`UnsettledPlacement.sent`), where it finds the issue by when it was sent (`landsIn`),
+ * which it puts in its list one list change on from the list it named; and a deletion or close of
+ * the place's sprint where it sends the issue as it may have read it, open or closed
+ * (`OrgQueue.closedWhenSent`), with its board reading any repository, since the page keeps no
+ * settings from when it came (`endingSends`). Each that moves the issue to another list counts one list
  * change more (`listMoved`), as the server does. Each applies once, so a move or a deletion or
  * close only where the place's condition has it not applied yet, and the place it reaches has it
  * applied, with what it needs to (`Elsewhere.applies`). A placement names no outcome: the count it
@@ -3606,25 +3679,22 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
   const endings = (list.sprint === null ? undefined : elsewhere.endings.get(list.sprint)) ?? []
   const endedAs = list.sprint === null ? undefined : ended.get(list.sprint)
   return [
-    ...moves.flatMap((move) =>
-      takesIssue(move, place)
-        ? by(move, inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)), list)
-        : [],
-    ),
+    ...moves.flatMap((move) => {
+      const moved = lostMoveLeaves(projecting, move, place)
+      return moved === undefined ? [] : by(move, moved, list)
+    }),
     ...placements.flatMap((placement) =>
-      landsIn(
-        projecting,
-        placement.sent,
-        placement.placement.toSprint,
-        place,
-        placement.sentAt,
-      ).map((to) => ({ card, list: to, needs })),
+      landsIn(projecting, placement.sent, placement.placement.toSprint, place, placement).map(
+        (to) => ({ card, list: to, needs }),
+      ),
     ),
     ...endings.flatMap((ending) =>
       takesIssue(ending, place)
-        ? endingSends(endingOf(ending, MAY_READ_ANY), card).flatMap(({ to, needs: sent }) =>
-            by(ending, card, listMoved(list, to), sent),
-          )
+        ? endingSends(
+            endingOf(ending, MAY_READ_ANY),
+            card,
+            closedWhenSentOf(projecting, ending, ref),
+          ).flatMap(({ to, needs: sent }) => by(ending, card, listMoved(list, to), sent))
         : [],
     ),
     ...(endedAs === undefined
@@ -3762,7 +3832,7 @@ const writtenPlaces = (
     return withUnsettled(
       projecting,
       before.flatMap((place) =>
-        landsIn(projecting, named, write.placement.toSprint, place, sentAt).map((list) => ({
+        landsIn(projecting, named, write.placement.toSprint, place, { sentAt }).map((list) => ({
           ...place,
           list,
         })),
@@ -4278,7 +4348,8 @@ const endingOf = (write: SprintEnd, reads: (repo: string) => Maybe): Ending =>
  * issue out of an ended sprint keeps (`afterEndings`, `afterChange`, `unsettledFrom`,
  * `projectPlacement`, `projectSprint`, `project`'s `planOf`, `withOpenSprints`), each with what it
  * needs to (`Maybe`), by the issue's card as the ending finds it (`card`): one to the backlog sends
- * it there; a close sends it to its rollover, and a closed one also to the backlog where its
+ * it there; a close sends it to its rollover, and one it may have read closed (`mayHaveRead`, by
+ * `closedWhenSent` for a close whose outcome no read may tell yet) also to the backlog where its
  * board may read the issue's repository at its turn (`reads`), since the server finishes, to the
  * backlog, only an issue of a repository the board reads that its own read answers closed, and
  * rolls every other over; and an ending the page cannot tell may have sent it to the backlog or any
@@ -4287,13 +4358,14 @@ const endingOf = (write: SprintEnd, reads: (repo: string) => Maybe): Ending =>
  */
 const endingSends = (
   { to: ending }: Ending,
-  card: Pick<ShownCard, "state" | "repo">,
+  card: Pick<ShownCard, "state" | "repo"> & { readonly closedAt?: ShownCard["closedAt"] },
+  closedWhenSent?: string | null,
 ): ReadonlyArray<{ readonly to: number | null; readonly needs: Maybe }> => {
   if (ending._tag === "Backlog") return [{ to: null, needs: ALWAYS }]
   if (ending._tag === "Unknown")
     return [null, ...ending.sprints].map((to) => ({ to, needs: ALWAYS }))
   const rolled = { to: ending.rollover, needs: ALWAYS }
-  if (ending.rollover === null || card.state !== "closed") return [rolled]
+  if (ending.rollover === null || !mayHaveRead(card, closedWhenSent).closed) return [rolled]
   const finished = ending.reads(card.repo)
   return finished.length === 0 ? [rolled] : [rolled, { to: null, needs: finished }]
 }
@@ -6180,6 +6252,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     },
     named: new Map(),
     sent: queue.sent,
+    closedWhenSent: queue.closedWhenSent,
     foundIn: foundInBy(endedLists, endedAt, (id) => {
       const known = ownPlaces.get(id)
       if (known !== undefined) return known

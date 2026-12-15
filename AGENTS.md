@@ -400,12 +400,24 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     board reading a repository as the saves of its settings made before it leave them
     (`Projecting.closingReads`, `repoReads`), should the server take it by its board's checks
     (`afterChange`, `Projecting.taken`); and after each, every unsettled write may apply beside it,
-    from each place it takes the issue from, the places it leaves included (`withUnsettled`). One
-    rule says which places a write takes the issue from, on its way or unsettled, as the server
-    checks it whenever its request comes (`takesIssue`): a move a card in the column its request
-    names (`sentFrom`), and a deletion or close an issue in its sprint, never one a known end of
-    that sprint moved on, since a sprint ends once. One rule, `foundIn` in `projection.ts`, says
-    which lists a placement of the member's, unsettled or on its way, finds an open issue in at a
+    from each place it takes the issue from, the places it leaves included (`withUnsettled`). The
+    server makes some checks as it reads the issue and the rest as it writes. One rule says which
+    places a write takes the issue from, on its way or unsettled, by the checks it makes as it
+    writes (`takesIssue`): a move a card in the column its request names (`sentFrom`), and a
+    deletion or close an issue in its sprint, never one a known end of that sprint moved on, since a
+    sprint ends once. One rule, `mayHaveRead`, says whether a request may have read its issue open,
+    and closed: one not sent yet or on its way as the views have it, since nothing the page learns
+    comes while a request is on its way; one whose answer was lost at any moment since it was sent,
+    so closed when the reads had it closed as it went (`UnsettledPlacement.closedWhenSent`,
+    `OrgQueue.closedWhenSent`, `closedAsRead` in `board-sync.ts`), and open unless the issue is
+    still closed at that close, since Forgejo dates each close anew. A placement places only an issue
+    it may have read open, and an issue someone closed since stays closed in its list, which a
+    sprint lists by its window; a close finishes one it may have read closed (`endingSends`). A
+    move whose answer was lost read its card in the column it names, where the page had it as the
+    move went, and writes Forgejo by that read, so from a card someone moved since it closes an open
+    issue into Done and gives an open one a status column's label, but reopens none and, to Todo,
+    removes only the label it read (`lostMoveLeaves`). One rule, `foundIn` in `projection.ts`, says
+    which lists a placement of the member's, unsettled or on its way, finds the issue in at a
     place the views have it in, and `landsIn` where it puts it (`unsettledFrom`, `writtenPlaces`,
     `projectPlacement`): an issue's places are its newest read's or answer's own and each one a
     sprint end the boards' facts know moved it on to (`pastEndings`' `chain`). A request finds the
@@ -488,8 +500,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place it takes the issue from
-    (`unsettledFrom`, `takesIssue`, `landsIn`): a move in its column (`inColumn`), a placement in its list, and
-    a deletion or close where it sends the issue as it is there, open or closed, its board reading
+    (`unsettledFrom`, `takesIssue`, `mayHaveRead`, `landsIn`, `lostMoveLeaves`): a move in its column
+    (`inColumn`), a placement in its list, and a deletion or close where it sends the issue as it may
+    have read it, open or closed, its board reading
     any repository, since the page keeps none of its settings from when it came (`endingSends`),
     each a list change later when it moves the issue to another list (`listMoved`). An unsettled move or
     write of a sprint had one outcome,

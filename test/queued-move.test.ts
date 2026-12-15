@@ -3531,10 +3531,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   })
 
   it.each(["saved", "refused below 500"] as const)(
-    "is sent beside an issue at the top of Done only when nothing it rests on failed, once a move to Review of an open issue whose move to Done lost its answer was %s, and its reorder there failed",
+    "is not sent beside an issue at the top of Done once a move to Review of an open issue whose move to Done lost its answer was %s, and its reorder there failed",
     async (toReview) => {
       // A gateway loses the answer to api#9's move from Todo to the top of Done, before it reaches
-      // the server, which moves it only while it is in Todo; a read of the board after it still
+      // the server, which moves it only once it read it in Todo; a read of the board after it still
       // shows api#9 in Todo.
       const { client } = await sprintsToEnd()
       client.move("default", toTop("acme/api#9", "done"))
@@ -3542,8 +3542,12 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(column(await client.readBoard("default"))).toContain("api#9")
       // Offline, api#9 goes from Todo to the top of Review, and then to its bottom; then api#4 goes
       // to the top of Done, and api#3 between it and api#2.
-      const reviewed = client.move("default", toTop("acme/api#9", REVIEW))
-      client.move("default", { key: "acme/api#9", toColumn: REVIEW, target: BOTTOM_END })
+      client.move("default", toTop("acme/api#9", REVIEW))
+      const reorder = client.move("default", {
+        key: "acme/api#9",
+        toColumn: REVIEW,
+        target: BOTTOM_END,
+      })
       const toEnd = client.move("default", toTop("acme/api#4", "done"))
       client.drop("default", {
         key: "acme/api#3",
@@ -3554,23 +3558,21 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const seen = ["api#4", "api#3", "api#2", "api#1"]
       expect(column(client.views().boards.get("default"), "done")).toEqual(seen)
 
-      // Once the move to Review was saved, the server never takes the lost move from Todo, which
-      // would have refused the move to Review had it come first, so Done holds api#9 in no way at
-      // the reorder's turn. Should the move to Review not be saved, the lost move may yet put api#9
-      // at the top of Done before api#4 goes there.
+      // The lost move may have read api#9 in Todo before the move to Review did, and close it into
+      // Done whenever it comes, after the move to Review too, ranked by its own plan write or the
+      // reorder's, whichever comes last. So the reorder may decide whether api#9 is at the top of
+      // Done before api#4 goes there, however the move to Review ended.
       expect(await client[toReview === "saved" ? "step" : "refuse"]()).toMatchObject(
         toReview === "saved" ? fulfilled : REJECTED,
       )
       expect(await client.refuse()).toMatchObject(REJECTED)
-      const sent = toReview === "saved"
       const where = column(client.views().boards.get("default"), "done")
-      expect(where).toEqual(sent ? seen : ["api#4", "api#2", "api#3", "api#1"])
+      expect(where).toEqual(["api#4", "api#2", "api#3", "api#1"])
       expect(await client.step()).toMatchObject(fulfilled)
-      expect(await client.step()).toMatchObject(
-        sent
-          ? fulfilled
-          : { status: "rejected", reason: { neighbour: reviewed, outcome: "failed", end: toEnd } },
-      )
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: reorder, outcome: "failed", end: toEnd },
+      })
       expect(column(await client.fetchBoard("default"), "done")).toEqual(where)
     },
   )
@@ -9544,6 +9546,345 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       }
       expect(dropped).toMatchObject(fulfilled)
       expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
+    },
+  )
+
+  /**
+   * The default board has two planned sprints: `s`, which holds api#1, open, one list change on,
+   * and `u`, which holds api#2. Its plan orders api#5, closed in Done, then api#2, api#3, api#4,
+   * and api#1. The page reads the board and its plan (`readAll`).
+   * `loseHeld` lets the member's next write go to the worker, which reads api#1 and then waits on
+   * Forgejo's first listing of api's issues after that read while a gateway answers 502; `land`
+   * lets the worker go on and answers the status it answered.
+   */
+  const closedSince = async () => {
+    const waits = deferred()
+    const reached = deferred()
+    let holding = false
+    let armed = false
+    const all = await session(
+      [repo("api", API, [...[1, 2, 3, 4].map((n) => issue("api", n)), issue("api", 5, "done")])],
+      async (method, path) => {
+        if (method !== "GET") return undefined
+        if (holding && path === "/api/v1/repos/acme/api/issues/1") {
+          holding = false
+          armed = true
+        } else if (armed && path === "/api/v1/repos/acme/api/issues") {
+          armed = false
+          reached.resolve()
+          await waits.promise
+        }
+        return undefined
+      },
+    )
+    const { client, ok, order, seed } = all
+    const s = await addSprint(ok)
+    const u = await addSprint(ok)
+    await seed(API, 5, "Zz")
+    await order(["acme/api#2", "acme/api#3", "acme/api#4", "acme/api#1"])
+    for (const [number, toSprint] of [
+      [1, s.id],
+      [2, u.id],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    const readAll = async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    }
+    await readAll()
+    return {
+      client,
+      u,
+      readAll,
+      loseHeld: () => {
+        holding = true
+        return client.timeOut(reached.promise)
+      },
+      land: async () => {
+        waits.resolve()
+        return (await Promise.all(client.lateAnswers)).map((answer) => answer.status)
+      },
+    }
+  }
+
+  /** How a row of `CLOSED_SINCE` goes. */
+  type ClosedSince = {
+    readonly first: "readOpen" | "unsent" | "closedBefore"
+    readonly reorderFails: boolean
+    readonly rests: boolean
+  }
+
+  /**
+   * The member places api#1, open in `s`, at the bottom of `u`, and a gateway answers 502: once the worker read api#1 open and waits on Forgejo's listing for
+   * `u`'s end, which goes on, and saves it, only once the member moved api#1 to the bottom of Done
+   * and the page read it closed in `s` (`readOpen`); or before the request reached the worker, and
+   * the member then moved api#1 so (`unsent`). Or the member moved api#1 so, and the page read it,
+   * before the placement, whose request never reached the worker (`closedBefore`). The move keeps
+   * api#1's rank, the plan's last. The member then moves api#1 to the top of Done, above api#5, which
+   * ranks it before api#2, places api#3 at the bottom of `u`, and drops api#4 between api#2 and
+   * api#3. A placement whose answer was lost may have read api#1 open at any moment since it was
+   * sent, and put it last in `u` closed, where the reorder takes it out of the way of api#3's end,
+   * so the drop rests on the reorder, unless the page knew api#1 closed, at the close it still has,
+   * when the placement went (`rests`). The reorder answers 502 as Forgejo does not answer
+   * (`reorderFails`), or the server saves it.
+   */
+  const CLOSED_SINCE: Record<string, ClosedSince> = {
+    "the worker read api#1 open before the move closed it, and the reorder fails": {
+      first: "readOpen",
+      reorderFails: true,
+      rests: true,
+    },
+    "the worker read api#1 open before the move closed it, and the reorder is saved": {
+      first: "readOpen",
+      reorderFails: false,
+      rests: true,
+    },
+    "the placement never reached the server, and the reorder fails": {
+      first: "unsent",
+      reorderFails: true,
+      rests: true,
+    },
+    "the move closed api#1 before the placement was sent, and the reorder fails": {
+      first: "closedBefore",
+      reorderFails: true,
+      rests: false,
+    },
+  }
+
+  it.each(Object.keys(CLOSED_SINCE))(
+    "rests a drop beside an issue at the end of a sprint on a reorder of an issue a placement whose answer was lost may have put there before it closed, when %s",
+    async (row) => {
+      const how = CLOSED_SINCE[row] as ClosedSince
+      const { client, u, readAll, loseHeld, land } = await closedSince()
+      const gateway = { status: "rejected", reason: { status: 502 } }
+      const toDone = async () => {
+        client.move("default", { key: "acme/api#1", toColumn: "done", target: BOTTOM_END })
+        expect(await client.step()).toMatchObject(fulfilled)
+        await readAll()
+      }
+      if (how.first === "closedBefore") await toDone()
+      client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+      if (how.first === "readOpen") expect(await loseHeld()).toMatchObject(gateway)
+      else expect(await client.failAtGateway()).toMatchObject(gateway)
+      await client.landAll()
+      if (how.first !== "closedBefore") await toDone()
+      if (how.first === "readOpen") expect(await land()).toEqual([200])
+      const reorder = client.move("default", toTop("acme/api#1", "done"))
+      const toEnd = client.place("default", {
+        key: "acme/api#3",
+        toSprint: u.id,
+        target: BOTTOM_END,
+      })
+      client.place("default", {
+        key: "acme/api#4",
+        toSprint: u.id,
+        target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+      })
+      const shown = sprintItems(client.views().plans.get("default"), u.id)
+      expect(shown.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
+
+      if (how.reorderFails) expect(await client.fail()).toMatchObject({ status: "rejected" })
+      else expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = sprintItems(await client.fetchPlan("default"), u.id)
+      expect(saved.includes("api#1")).toBe(how.first === "readOpen")
+      if (how.rests && how.reorderFails) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: reorder, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
+    },
+  )
+
+  /**
+   * The default board's active sprint `a`, from 2 November, holds api#1, closed on 5 November
+   * within the Done window (`closedWhenSent`) or open, and its planned sprint `r` holds api#2; api#3,
+   * api#4, and api#5 are in the backlog. The plans rank api#1, api#3, api#4, api#2, and api#5, read
+   * on the board and its plan (`readAll`). `reopen` opens api#1 in Forgejo.
+   */
+  const closeOfClosed = async (closedWhenSent: boolean) => {
+    const { client, ok, order, forgejo } = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3, 4, 5].map((n) => issue("api", n)),
+      ),
+    ])
+    const a = await addSprint(ok, {
+      name: "Sprint 1",
+      startsOn: "2026-11-02",
+      endsOn: "2026-11-20",
+    })
+    await ok("/api/sprints/start", { org: "acme", sprint: a.id, version: a.version })
+    const r = await addSprint(ok, {
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    await order(["acme/api#1", "acme/api#3", "acme/api#4", "acme/api#2", "acme/api#5"])
+    for (const [number, toSprint] of [
+      [1, a.id],
+      [2, r.id],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    const one = forgejo.issue("acme", "api", 1)
+    if (one === undefined) throw new Error("acme/api#1 is not in the fake")
+    if (closedWhenSent) Object.assign(one, { state: "closed", closed_at: "2026-11-05T00:00:00Z" })
+    const readAll = async () => {
+      await client.readBoard("default")
+      await client.readPlan("default")
+    }
+    await readAll()
+    return {
+      client,
+      a: a.id,
+      r: r.id,
+      readAll,
+      reopen: () => Object.assign(one, { state: "open", closed_at: null }),
+    }
+  }
+
+  it.each([
+    ["closed, and the reorder fails", true, true],
+    ["closed, and the reorder is saved", true, false],
+    ["open, and the reorder fails", false, true],
+  ] as const)(
+    "rests a drop beside an issue at the top of the backlog on a reorder of an issue a close whose answer was lost may have finished there, when the reads had it %s",
+    async (_row, closedWhenSent, reorderFails) => {
+      // The member closes `a` into `r`, and a gateway loses the answer before the request reaches
+      // the worker. Someone then opens api#1, which the page reads open in `a`. The close may still
+      // come, and may have read api#1 closed as it went: it then finishes api#1 into the backlog,
+      // first, where a reorder of it to the bottom of Todo takes it out of the way of api#4's place
+      // at the backlog's top, which api#5's drop between api#4 and api#3 rests on.
+      const { client, a, r, readAll, reopen } = await closeOfClosed(closedWhenSent)
+      client.changeSprint("default", a, { rollover: r })
+      expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      reopen()
+      await readAll()
+      const reorder = client.move("default", {
+        key: "acme/api#1",
+        toColumn: "todo",
+        target: BOTTOM_END,
+      })
+      const toEnd = client.place("default", {
+        key: "acme/api#4",
+        toSprint: null,
+        target: TOP_END,
+      })
+      client.place("default", {
+        key: "acme/api#5",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#3" },
+      })
+      const backlog = backlogOf(client.views().plans.get("default"))
+      expect(backlog.filter((key) => key !== "api#1")).toEqual(["api#4", "api#5", "api#3"])
+
+      if (reorderFails) expect(await client.fail()).toMatchObject(REJECTED)
+      else expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = backlogOf(await client.fetchPlan("default"))
+      if (closedWhenSent && reorderFails) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: reorder, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#4", "api#3", "api#5"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved.filter((key) => key !== "api#1")).toEqual(["api#4", "api#5", "api#3"])
+    },
+  )
+
+  it.each([
+    ["is lost, and someone moves api#1 to Review", "lost", true, true],
+    ["is lost, and api#1 stays in Todo", "lost", false, true],
+    ["is saved, and someone moves api#1 to Review", "saved", true, false],
+  ] as const)(
+    "rests a drop beside an issue at the bottom of a column on a placement of an issue a move whose answer was lost may have put there, when the move %s",
+    async (_row, move, movedAway, rests) => {
+      // api#2 and api#3 are in progress, and api#1, api#4, and api#5 in Todo; the plans rank api#2,
+      // api#3, api#1, api#4, and api#5, all in the backlog. The member moves api#1 to the bottom of
+      // In progress, keeping its rank. A move whose answer was lost may have read api#1 in Todo at
+      // any moment since it was sent, and then put it in progress, last, whatever column it is in
+      // now. The member then places api#1 at the top of the backlog, which ranks it first and takes
+      // it out of the way of the end api#4 goes to, at the bottom of In progress, and drops api#5
+      // between api#3 and api#4. The placement fails.
+      const { client, order, forgejo } = await session([
+        repo(
+          "api",
+          API,
+          [1, 4, 5]
+            .map((n) => issue("api", n))
+            .concat([2, 3].map((n) => issue("api", n, inProgress.name))),
+        ),
+      ])
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      await client.readBoard("default")
+      client.move("default", { key: "acme/api#1", toColumn: inProgress.name, target: BOTTOM_END })
+      if (move === "lost") expect(await client.failAtGateway()).toMatchObject(REJECTED)
+      else expect(await client.step()).toMatchObject(fulfilled)
+      if (movedAway) {
+        Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { labels: [review] })
+        await client.readBoard("default")
+      }
+      await client.readPlan("default")
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: inProgress.name,
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: inProgress.name,
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      const shown = column(client.views().boards.get("default"), inProgress.name)
+      expect(shown.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3", "api#5", "api#4"])
+
+      expect(await client.fail()).toMatchObject(REJECTED)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      if (rests) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
     },
   )
 
