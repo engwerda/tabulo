@@ -243,7 +243,8 @@ export type TurnHooks = {
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
  * Writes wait, as they do offline, until `step` lets the next one go, which then sends what the
  * member made, until `fail` lets it go to a request that Tabulo answers 502, `failAtGateway` to
- * one a gateway answers 502, or `lose` to one whose answer a gateway replaces with its 502, or
+ * one a gateway answers 502, `lose` to one whose answer a gateway replaces with its 502, or
+ * `timeOut` to one a gateway answers 502 while the worker goes on with it, or
  * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
  * page observes a write once it is made, as when the member made another or left the page, so
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
@@ -512,11 +513,17 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readonly json: { readonly error?: string; readonly code?: string }
   }> = []
   /**
+   * What the worker answered, or will, each request a gateway gave up on (`timeOut`), in order.
+   */
+  const lateAnswers: Array<Promise<Response>> = []
+  /**
    * How the next request a write sends ends: at the worker; with Tabulo's 502 as when Forgejo does
    * not answer, before the worker writes anything; with a gateway's 502 before it reaches the
-   * worker, or its 403 refusal; or at the worker, whose answer a gateway replaces with its 502.
+   * worker, or its 403 refusal; at the worker, whose answer a gateway replaces with its 502; or
+   * with a gateway's 502 once `gaveUp` settles, while the worker goes on with the request.
    */
-  let ending: "worker" | "forgejo" | "gateway" | "refused" | "lost" = "worker"
+  let ending: "worker" | "forgejo" | "gateway" | "refused" | "lost" | "timedOut" = "worker"
+  let gaveUp: Promise<unknown> = Promise.resolve()
   /** A gateway's 502, which carries no code of Tabulo's, though it may carry one of its own. */
   const gatewayAnswer = (body: { readonly error: string; readonly code?: string }) =>
     new Response(JSON.stringify(body), { status: 502 })
@@ -536,9 +543,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       hooks.sending?.()
       const how = ending
       ending = "worker"
-      const reaches = how === "worker" || how === "lost"
+      const reaches = how === "worker" || how === "lost" || how === "timedOut"
       ;(reaches ? sent : failedRequests).push({ path, body })
-      const answer = reaches ? await postJson(call, cookie, path, body) : undefined
+      const request = reaches ? postJson(call, cookie, path, body) : undefined
+      if (how === "timedOut" && request !== undefined) {
+        lateAnswers.push(request)
+        await gaveUp
+      }
+      const answer = how === "timedOut" ? undefined : await request
       if (how === "lost" && answer !== undefined) {
         lostAnswers.push({ path, status: answer.status, json: await answer.clone().json() })
       }
@@ -556,7 +568,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
                   { status: 403 },
                 )
               : gatewayAnswer(
-                  how === "lost"
+                  how === "lost" || how === "timedOut"
                     ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
                     : { error: "Bad gateway" },
                 )
@@ -1057,6 +1069,16 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    */
   const lose = () => endAs("lost")
   /**
+   * Lets the next write go to the worker, and answers a gateway's 502 that carries a code of the
+   * gateway's own once `until` settles, as a gateway that times out does, while the worker goes on
+   * with the request, which may write after any read made since (`lateAnswers`): the client cannot
+   * tell whether it was saved, or when.
+   */
+  const timeOut = (until: Promise<unknown>) => {
+    gaveUp = until
+    return endAs("timedOut")
+  }
+  /**
    * Lets every write that waits go at once, as TanStack Query resumes every paused write when the
    * browser is back online, and answers how each ended, in the order made, once the reads they
    * started have answers.
@@ -1154,6 +1176,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     failAtGateway,
     refuse,
     lose,
+    timeOut,
     online,
     settle,
     waiting,
@@ -1161,6 +1184,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     sent,
     failedRequests,
     lostAnswers,
+    lateAnswers,
     passTime,
     openEpicPicker,
   }

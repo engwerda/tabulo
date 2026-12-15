@@ -75,7 +75,7 @@ import {
   signIn,
   tabulo,
 } from "./harness.ts"
-import { type OrgClient, orgClient, type TurnHooks } from "./org-client.ts"
+import { deferred, type OrgClient, orgClient, type TurnHooks } from "./org-client.ts"
 import { FIELDS } from "./plan-client.ts"
 
 beforeEach(async () => {
@@ -7995,9 +7995,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * The board Other reads api, as the default board does. api#1 and api#2 are in the backlog, in
    * that order, and api#3, api#4, and api#5 are New, all in Todo. The page reads both boards and
    * their plans. `learnGone`: someone deletes Other, and the page's read of Other's History answers
-   * 404 board_not_found, while Other's board and plan reads stay cached.
+   * 404 board_not_found, while Other's board and plan reads stay cached. `intercept` answers
+   * Forgejo's requests as in `session`.
    */
-  const goneOther = async (hooks: TurnHooks = {}) => {
+  const goneOther = async (
+    hooks: TurnHooks = {},
+    intercept: FakeForgejoFixtures["intercept"] = () => undefined,
+  ) => {
     const all = await session(
       [
         repo(
@@ -8006,7 +8010,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           [1, 2, 3, 4, 5].map((n) => issue("api", n)),
         ),
       ],
-      () => undefined,
+      intercept,
       hooks,
     )
     const other = await all.boardOver("Other", ["api"])
@@ -8250,10 +8254,12 @@ describe("a write dropped beside an issue that a write on its way put at an end 
 
   /**
    * Other's active sprint holds api#1, one list change on, and its planned sprint nothing; api#2 is
-   * in the backlog, after api#1's rank. The page reads both boards and their plans, so the default
-   * board's plan lists api#1 in Other's sprint. Then someone ends the sprint as `ended` says.
+   * in the backlog, after api#1's rank. `closedBefore` sprints of Other, each holding nothing, were
+   * added, started, and closed before them. The page reads both boards and their plans, so the
+   * default board's plan lists api#1 in Other's sprint. Then someone ends the sprint as `ended`
+   * says.
    */
-  const sprintOnOther = async (d1 = historyRaceD1(env.DB)) => {
+  const sprintOnOther = async (d1 = historyRaceD1(env.DB), closedBefore = 0) => {
     const all = await session(
       [
         repo(
@@ -8268,6 +8274,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     )
     const { client, ok, seed, boardOver } = all
     const other = await boardOver("Other", ["api"])
+    for (let n = 1; n <= closedBefore; n += 1) {
+      const fields = { name: `Sprint 0.${n}`, startsOn: "2026-10-12", endsOn: "2026-10-23" }
+      const done = await addSprint(ok, fields, other)
+      const started = { org: "acme", sprint: done.id, version: done.version }
+      await ok("/api/sprints/start", started)
+      await ok("/api/sprints/close", { ...started, version: done.version + 1, rollover: null })
+    }
     const sprint = await addSprint(ok, FIELDS, other)
     const planned = await addSprint(
       ok,
@@ -8400,6 +8413,82 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * How someone ended Other's active sprint, which holds api#1 one list change on, after the page
+   * read History of Other, which showed two sprints closed before it, the active one, and the
+   * planned one, before Other's deletion: a deletion of the sprint, which returned api#1 to the
+   * backlog two list changes on, then of the planned one; or a close into the planned sprint, then
+   * its deletion, which returned api#1 to the backlog three list changes on. With `movedOn`,
+   * another member then moves api#1 into a sprint of the default board and back to the backlog,
+   * four list changes on. The closed sprints ended while the active one was open, so no close of
+   * it or of any sprint after rolled api#1 over into them: the page names the backlog at two and
+   * three list changes, by the planned sprint alone, and the server refuses a placement made on
+   * the picture before the other member's moves.
+   */
+  const CLOSED_BEFORE = {
+    "deleted it": { rolled: false, movedOn: false },
+    "deleted it, and another member moved api#1 on twice": { rolled: false, movedOn: true },
+    "closed it into the planned sprint and deleted that": { rolled: true, movedOn: false },
+  } as const
+
+  it.each(Object.keys(CLOSED_BEFORE) as ReadonlyArray<keyof typeof CLOSED_BEFORE>)(
+    "places an issue of Other's active sprint, once Other is gone after someone %s, from the backlog at the counts only the sprints that may have taken its rollover leave, none History showed closed while it was open",
+    async (ended) => {
+      const { rolled, movedOn } = CLOSED_BEFORE[ended]
+      const { client, ok, other, sprint, rollOver, deleteSprint, deletePlanned, deleteOther } =
+        await sprintOnOther(undefined, 2)
+      const history = await client.readHistory(other)
+      expect(history.closed).toHaveLength(2)
+      expect(history.sprints.map((each) => each.id)).toContain(sprint.id)
+      if (rolled) await rollOver()
+      else {
+        await deleteSprint()
+        await deletePlanned()
+      }
+      await deleteOther()
+      await client.open({ kind: "plan", board: other })
+      await client.landAll()
+      const read = client.queryClient.getQueryState(planQueryKey("acme", other))
+      expect(read?.error).toMatchObject({ status: 404, code: "board_not_found" })
+      if (movedOn) {
+        const elsewhere = await addSprint(
+          ok,
+          { name: "Elsewhere", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+          "default",
+        )
+        const placed = { org: "acme", board: "default", repo: "api", number: 1, repoId: API }
+        await ok("/api/plan/place", {
+          ...placed,
+          from: [{ sprint: null, listChanges: 2 }],
+          toSprint: elsewhere.id,
+          place: BOTTOM_END,
+        })
+        await ok("/api/plan/place", {
+          ...placed,
+          from: [{ sprint: elsewhere.id, listChanges: 3 }],
+          toSprint: null,
+          place: BOTTOM_END,
+        })
+      }
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+
+      client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const placed = await client.step()
+
+      expect(lastFrom(client)).toEqual([2, 3].map((listChanges) => ({ sprint: null, listChanges })))
+      if (movedOn) {
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+        expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#2", "api#1"])
+      } else {
+        expect(placed).toMatchObject(fulfilled)
+        expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#1", "api#2"])
+      }
+    },
+  )
+
+  /**
    * A write on Other (`goneOther`) of the New api#3 whose answer was lost: a move from Todo to the
    * top of Review, or a placement to the top of the backlog, made before the page knew Other gone
    * and sent `sent` it knew, while a drag held the default board's `view` or none did (`held`).
@@ -8526,21 +8615,59 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
-  it.each(["board", "plan"] as const)(
-    "takes a move on Other sent before the page knew Other gone, whose answer was lost, as one that applied before or never once a read sent since lists its card, so a drop on the default %s beside an end a refused estimate would decide only should it apply is sent",
-    async (view) => {
-      const { client, other, learnGone } = await goneOther()
+  /**
+   * A move on Other (`goneOther`) of the New api#3 to the top of Review, sent before the page knew
+   * Other gone, whose answer was lost (`lost`): a gateway answered 502 before the request reached
+   * the worker; or the worker opened Other, then waited on Forgejo's write while a gateway gave up
+   * on it, and makes that write once someone deleted Other and a read of the default board and
+   * plan, sent since the page knew, listed api#3 in Todo, since the server opens a move's board
+   * once, before its first Forgejo write. Then, as in `LOST_ON_GONE`, the member estimates api#3,
+   * moves api#1 to the top of Review, and drops a card beside api#1 on the default `view`, and the
+   * estimate is refused. The page cannot tell the two apart, and the move may apply after any
+   * read, so the drop rests on the estimate, which decides the top of Review should the move put
+   * api#3 there.
+   */
+  const READ_SINCE = (["board", "plan"] as const).flatMap((view) =>
+    (["a gateway's 502", "a gateway that gave up while Forgejo's write waited"] as const).map(
+      (lost) => [view, lost] as const,
+    ),
+  )
+
+  it.each(READ_SINCE)(
+    "keeps a move on Other sent before the page knew Other gone, whose answer was lost, as one that may apply after a read sent since lists its card, so a drop on the default %s beside an end a refused estimate decides should it apply is not sent, with %s",
+    async (view, lost) => {
+      const waits = deferred()
+      const reached = deferred()
+      let holding = lost !== "a gateway's 502"
+      const { client, other, learnGone } = await goneOther({}, async (method, path) => {
+        if (!holding || method === "GET" || !path.startsWith("/api/v1/repos/acme/api/issues/3")) {
+          return undefined
+        }
+        holding = false
+        reached.resolve()
+        await waits.promise
+        return undefined
+      })
       client.move(other, toTop("acme/api#3", REVIEW))
-      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      const answer = await (lost === "a gateway's 502"
+        ? client.failAtGateway()
+        : client.timeOut(reached.promise))
+      expect(answer).toMatchObject({ status: "rejected", reason: { status: 502 } })
       await client.landAll()
       await learnGone()
-      // A read sent since the page knew Other gone has api#3 in Todo: the move came before Other's
-      // deletion and that read shows it, or it never comes, since the server refuses it after.
+      // A read sent since the page knew Other gone has api#3 in Todo.
       await client.readBoard("default")
       await client.readPlan("default")
+      expect(column(client.views().boards.get("default"))).toContain("api#3")
+      // The worker that opened Other before its deletion writes the move now, after those reads.
+      waits.resolve()
+      for (const late of client.lateAnswers) expect((await late).status).toBe(200)
+      expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(
+        lost === "a gateway's 502" ? [] : ["api#3"],
+      )
 
-      client.estimate("default", "acme/api#3", 3)
-      client.move("default", toTop("acme/api#1", REVIEW))
+      const estimate = client.estimate("default", "acme/api#3", 3)
+      const top = client.move("default", toTop("acme/api#1", REVIEW))
       if (view === "board") {
         client.drop("default", {
           key: "acme/api#2",
@@ -8559,18 +8686,26 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         view === "board"
           ? column(client.views().boards.get("default"), REVIEW)
           : backlogOf(client.views().plans.get("default"))
-      // The plan shows api#3 at the bottom of the backlog while its estimate waits.
+      // The drop shows where the server puts it until the estimate fails, and the plan shows
+      // api#3 at the bottom of the backlog while its estimate waits.
       const dropped = view === "board" ? ["api#1", "api#2"] : ["api#1", "api#4", "api#2"]
       expect(shown()).toEqual(view === "board" ? dropped : [...dropped, "api#3"])
 
       expect(await client.refuse()).toMatchObject({ status: "rejected" })
       expect(await client.step()).toMatchObject(fulfilled)
-      expect(await client.step()).toMatchObject(fulfilled)
+      const ended = await client.step()
+      expect(ended).toMatchObject({ status: "rejected", reason: { end: top } })
+      const { reason } = ended as { reason: NeighbourNotSaved }
+      expect(reason).toBeInstanceOf(NeighbourNotSaved)
+      expect(reason.neighbour).toBe(estimate)
+      await client.landAll()
+      await client.readBoard("default")
+      await client.readPlan("default")
       const saved =
         view === "board"
           ? column(await client.fetchBoard("default"), REVIEW)
           : backlogOf(await client.fetchPlan("default"))
-      expect(saved).toEqual(dropped)
+      expect(saved).not.toContain(view === "board" ? "api#2" : "api#4")
       expect(shown()).toEqual(saved)
     },
   )

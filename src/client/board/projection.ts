@@ -2219,21 +2219,16 @@ const doneMayShow = (
  * (`BoardFacts.listedEnded`). That read has the issue where every request of the placement left
  * it, and no later request moves it. Which lists and counts it takes the issue from is each place's
  * (`unsettledFrom`). A move applies whenever the card is in the column it names, which it may be
- * again. A move or placement applies only while its board is there, and was sent before the page
- * knew the board gone (`refusedAsGone`), so came before the deletion or never: not once a read
- * sent since the page knew listed the issue (`BoardFacts.goneAt`, `OrgReads.listed`), which has it
- * where every request of the write left it.
+ * again. A move or placement on a board the page now knows is gone, sent before it knew
+ * (`refusedAsGone`), may still apply after any read: the server opens its board once, before its
+ * Forgejo writes and its plan's, and checks it no more, so one that opened the board before the
+ * deletion writes whenever it comes.
  */
 const mayStillApply = (
   facts: ReadonlyMap<string, BoardFacts>,
   listed: OrgReads["listed"],
   write: UnsettledWrite,
 ) => {
-  if (write._tag === "Move" || write._tag === "Place") {
-    const issue = identityOf(write._tag === "Move" ? write : write.shown)
-    const goneAt = facts.get(write.board)?.goneAt ?? null
-    if (goneAt !== null && (listed.get(issue) ?? 0) > goneAt) return false
-  }
   if (write._tag === "Move") return true
   if (write._tag === "Place") {
     const target = write.placement.toSprint
@@ -2289,8 +2284,8 @@ const VERSION_PASSED = new SprintVersionPassed()
  * sends none of them, and takes 404 `board_not_found` as the server's answer to each (`sendTo`,
  * `BOARD_GONE`): no write sent after the page knew its board gone has an answer that may be lost, and
  * none is kept past the queue (`keepUnsettled`, `writesAhead`). One sent before the page knew may
- * have come before the deletion, so its answer tells, or, once lost, a read sent since the page
- * knew (`mayStillApply`). An estimate or epic choice names no board.
+ * have opened the board before the deletion, so its answer tells, and once lost it may still apply,
+ * as any write whose answer was lost (`mayStillApply`). An estimate or epic choice names no board.
  */
 export const refusedAsGone = (goneAt: number | null, sentAt: number | undefined) =>
   goneAt !== null && (sentAt ?? Number.POSITIVE_INFINITY) > goneAt
@@ -2914,8 +2909,9 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * (`withSprintsSeen`), and of the sprints the reads show active each not taken, since the server
  * has one, and of the first, when the page first knew it did (`endedAt`), so a read sent since
  * reached the server after it ended; of each sprint, those that had ended when a source named it
- * open (`openPast`, `KnownSprint.openPast`), the issues a read that itself shows it ended
- * listed (`listedEnded`, `KnownSprint.listedEnded`), and how it ended, once a source told
+ * open (`openPast`, `KnownSprint.openPast`), those a source named planned while it named this one
+ * active (`plannedBeside`, `KnownSprint.plannedBeside`), the issues a read that itself shows it
+ * ended listed (`listedEnded`, `KnownSprint.listedEnded`), and how it ended, once a source told
  * (`endedBy`, `KnownSprint.endedBy`), and those the server answered it has none of (`gone`,
  * `KnownSprint.gone`); when the page first knew the board gone (`goneAt`, `KnownBoard.gone`), null
  * while it does not; every sprint of
@@ -2941,6 +2937,7 @@ export type BoardFacts = {
   readonly ended: ReadonlyMap<number, number>
   readonly endedAt: ReadonlyMap<number, number>
   readonly openPast: ReadonlyMap<number, ReadonlyArray<number>>
+  readonly plannedBeside: ReadonlyMap<number, ReadonlyArray<number>>
   readonly listedEnded: ReadonlyMap<number, ReadonlySet<string>>
   readonly endedBy: ReadonlyMap<number, SprintEndedBy>
   readonly gone: ReadonlySet<number>
@@ -2990,6 +2987,7 @@ const boardFacts = (
   const ended = new Map<number, number>()
   const endedAt = new Map<number, number>()
   const openPast = new Map<number, ReadonlyArray<number>>()
+  const plannedBeside = new Map<number, ReadonlyArray<number>>()
   const listedEnded = new Map<number, ReadonlySet<string>>()
   const endedBy = new Map<number, SprintEndedBy>()
   const gone = new Set<number>()
@@ -2999,6 +2997,7 @@ const boardFacts = (
     if (sprint.gone !== null) gone.add(id)
     if (sprint.endedAt !== null) endedAt.set(id, sprint.endedAt)
     if (sprint.openPast.length > 0) openPast.set(id, sprint.openPast)
+    if (sprint.plannedBeside.length > 0) plannedBeside.set(id, sprint.plannedBeside)
     if (sprint.listedEnded.size > 0) listedEnded.set(id, sprint.listedEnded)
   }
   const activeNow = (sprint: Sprint) => sprint.state === "active" && !ended.has(sprint.id)
@@ -3046,6 +3045,7 @@ const boardFacts = (
     ended,
     endedAt,
     openPast,
+    plannedBeside,
     listedEnded,
     endedBy,
     gone,
@@ -3091,11 +3091,11 @@ type EndingTo =
  * most list changes that took (`changes`), from one, each change of a sprint counting one
  * (`issue_plans.list_changes`): exactly one for a deletion or a close the page knows, which moved
  * each issue once; and when it cannot tell, as for a sprint the server answered it has none of,
- * one of a gone board, or one whose kind or rollover it cannot tell, up to one for each sprint of
- * its board the page knows of (`BoardFacts.known`), since a close may have rolled the issue over
- * into another, which may have ended since and sent it on in turn (`endedIn`). A rollover the page
- * never heard of is someone else's change it has not heard of, which the server refuses a
- * placement after as it refuses any (409 `plan_changed`).
+ * one of a gone board, or one whose kind or rollover it cannot tell, one more for each sprint that
+ * may have taken them on (`mayTakeOn`), since a close may have rolled the issue over into another,
+ * which may have ended since and sent it on in turn (`endedIn`). A rollover the page never heard of
+ * is someone else's change it has not heard of, which the server refuses a placement after as it
+ * refuses any (409 `plan_changed`).
  */
 type Ending = { readonly to: EndingTo; readonly changes: number }
 
@@ -3161,6 +3161,23 @@ const endedIn = ({ changes }: Ending, from: InList, to: number | null): Readonly
 const OPEN_ISSUE: Pick<ShownCard, "state" | "repo"> = { state: "open", repo: "" }
 
 /**
+ * The sprints of a board, by its facts, that a close of its sprint `id`, or of a sprint a close of
+ * it rolled the issues over to in turn, may have rolled them over into: every other sprint of the
+ * board the page knows of (`BoardFacts.known`) but each that ended while `id` was open
+ * (`BoardFacts.openPast`), and each a source named active while it named `id` planned
+ * (`BoardFacts.plannedBeside`), which ended before `id` started, since a board has one active
+ * sprint, and only an active sprint closes. A close rolls over only into a planned sprint of its
+ * own board, and a sprint never opens again once ended, so each sprint along the way was open when
+ * `id` ended.
+ */
+const mayTakeOn = ({ known, openPast, plannedBeside }: BoardFacts, id: number) => {
+  const past = openPast.get(id) ?? []
+  return [...known].filter(
+    (each) => each !== id && !past.includes(each) && !plannedBeside.get(each)?.includes(id),
+  )
+}
+
+/**
  * How each sprint a board's facts show ended (`BoardFacts.ended`) sent its issues, as they tell
  * (`BoardFacts.endedBy`): a deletion, to the backlog, one list change on; one History left out
  * (`notInHistory`) so too while the page does not know the board gone, since every History the
@@ -3173,27 +3190,27 @@ const OPEN_ISSUE: Pick<ShownCard, "state" | "repo"> = { state: "open", repo: "" 
  * sprint, its closed ones with it, and a planned or active sprint only by its own deletion, which
  * returns its issues to the backlog; and any other ending whose kind or rollover the facts do not
  * tell to the backlog or any open sprint of the board, any of which may have been planned then and
- * taken them over. A History read the server answered by reading the board apart from its sprints,
- * as it did before it read them at one moment, may have read them after the board's deletion took
- * a closed one with it, so once the page knows the board gone, History's leaving a sprint out tells
- * nothing more than the board's deletion does, unless a source sent since shows the board outlived
- * that History (`goneEnded`). An issue whose plan has it in the sprint, which no read since lists,
- * is in one of those: every plan is in the one list an ending to the backlog or a saved close sends
- * it to (`afterEndings`), and the readers that move an issue take each list of any other ending
- * (`Projecting.ended`).
+ * taken them over; each of those two at one list change more for each sprint that may have taken
+ * them on (`mayTakeOn`). A History read the server answered by reading the board apart from its
+ * sprints, as it did before it read them at one moment, may have read them after the board's
+ * deletion took a closed one with it, so once the page knows the board gone, History's leaving a
+ * sprint out tells nothing more than the board's deletion does, unless a source sent since shows
+ * the board outlived that History (`goneEnded`). An issue whose plan has it in the sprint, which no
+ * read since lists, is in one of those: every plan is in the one list an ending to the backlog or a
+ * saved close sends it to (`afterEndings`), and the readers that move an issue take each list of
+ * any other ending (`Projecting.ended`).
  */
 const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
   const endings = new Map<number, Ending>()
-  for (const { ended, endedBy, gone, goneAt, known, sprints } of facts.values()) {
+  for (const board of facts.values()) {
+    const { ended, endedBy, gone, goneAt, sprints } = board
     const boardGone = goneAt !== null
-    // One list change for the end, and one for each other sprint of the board it may have gone on to.
-    const changes = Math.max(known.size, 1)
-    const unknown: Ending = {
-      to: { _tag: "Unknown", sprints: sprints.map((sprint) => sprint.id) },
-      changes,
-    }
+    const open = sprints.map((sprint) => sprint.id)
     for (const id of ended.keys()) {
       const by = endedBy.get(id)
+      // One list change for the end, and one for each sprint it may have gone on to.
+      const changes = 1 + mayTakeOn(board, id).length
+      const unknown: Ending = { to: { _tag: "Unknown", sprints: open }, changes }
       endings.set(
         id,
         by?._tag === "deleted" || (by?._tag === "notInHistory" && !boardGone)

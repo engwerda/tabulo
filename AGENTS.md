@@ -380,8 +380,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     sprint of a board the page knows is gone, to the backlog (`EndingTo`); and any other end whose
     kind or rollover the page cannot tell to the backlog or any open sprint of its board. One rule
     says how many list changes an end took (`endedIn`, of `Ending.changes`): one for a deletion or
-    a close the page knows, else one more for each other sprint of its board the page knows of, any
-    of which a close may have rolled the issue over to first; a rollover the page never heard of is
+    a close the page knows, else one more for each sprint that may have taken the issue on
+    (`mayTakeOn`): each other sprint of its board the page knows of but those that ended while the
+    sprint was open (`BoardFacts.openPast`) and those a source named active while it named the
+    sprint planned (`BoardFacts.plannedBeside`), since a close rolls over only into a planned
+    sprint of its board, a board has one active sprint, only an active sprint closes, and an ended
+    sprint never opens again; a rollover the page never heard of is
     someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
     the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`), and every
     reader of the count takes each in it (`planStays`): the places a write takes the issue from, a
@@ -432,9 +436,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`placedFrom`); naming it would keep every order of the placements apart, exponentially many.
     Each counts while it may still apply (`mayStillApply`), since its request may come after any
     read: a move for the session, since the server applies it whenever the card is in the column it
-    names, but one on a board the page knows is gone only until a read sent since the page knew
-    lists the issue (`BoardFacts.goneAt`, `OrgReads.listed`), since the page sent it before it knew
-    (`sendTo`), so it came before the deletion or never, and so does a placement; a placement for
+    names, also one on a board the page knows is gone, which the page sent before it knew
+    (`sendTo`), since the server opens the board once, before its writes; a placement for
     the session, since each place it may apply from has the count the server
     checks, but, into a sprint the page knows ended (`BoardFacts.endedAt`), only until a read since
     the end lists the issue: one sent since, whether or not the cache still holds it

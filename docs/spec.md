@@ -465,9 +465,10 @@ the board.
     nowhere and decides no place of another write, and a drop that rests on it is not sent, as one
     beside a write not saved. The page does not send it when its turn comes, since the server would
     refuse it 404 `board_not_found`, which the page takes as its answer, so no answer of it is ever
-    lost. One sent before the page knew may have been saved before the deletion, and shows until
-    the server answers; once its answer was lost, until a read sent since the page knew lists its
-    issue (below).
+    lost. One sent before the page knew may have opened the board before the deletion, and shows
+    until the server answers; once its answer was lost, it may still apply after any read, as
+    every write whose answer was lost (below), since the server opens the board once, before the
+    write's Forgejo writes and its plan, and checks it no more.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
     at the top with no planned card below it, Move to top or bottom on the Plan page, a move to
     another list from an issue's menu or its preview, a drag to the top or bottom of the backlog or
@@ -535,10 +536,7 @@ the board.
     since the end lists the issue, any read this session, also one of a board since gone: one sent
     after the page knew of the end, or one that itself shows the end, as a plan read that no longer
     lists the sprint, since the server places no issue into an ended sprint, so that read has the
-    issue where every request of the placement left it; a move or placement on a board the page
-    knows is gone only until a read sent since the page knew lists the issue, since the page sent
-    it before it knew, so it came before the deletion or never, and that read has the issue where
-    it left it;
+    issue where every request of the placement left it;
     and, while the page has it in a
     sprint, where a deletion or close of that sprint sends it as it is there, open or closed (below),
     with the board reading any repository, since the page keeps none of its settings from when the
@@ -575,9 +573,13 @@ the board.
     through a rollover deleted since, and every end of a list, neighbour, count, and placement takes
     it there. Of the end of a gone sprint or board, which may have been a close that rolled the
     issue over into another sprint of the board that ended since, the page cannot tell how many list
-    changes it took: one, or one more for each other sprint of the board the page knows of, and a
-    placement of the issue names each of those; one through a sprint the page never knew of is
-    someone else's change, which the server refuses as it refuses any. Otherwise it is in the
+    changes it took: one, or one more for each other sprint of the board the page knows of that may
+    have taken the issue on, so not one a read showed ended while that sprint was open, nor one a
+    read showed active while that sprint was planned, since a close rolls over only into a planned
+    sprint of its board, a board has one active sprint, only an active sprint closes, and an ended
+    sprint never opens again, and a placement of the issue names each of those; one through a
+    sprint the page never knew of is someone else's change, which the server refuses as it refuses
+    any. Otherwise it is in the
     backlog or in any open sprint of that board, since the page can tell neither a deletion from a
     close, nor a close's rollover. A placement on
     its way that names none of those lists, as one from that sprint alone, shows nowhere, since the

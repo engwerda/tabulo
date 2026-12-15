@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { editCached, orgReads } from "../src/client/board/board-sync.ts"
 import { everyBoardFacts, type KnownSprint } from "../src/client/board/projection.ts"
 import type { SprintFields } from "../src/client/board/writes.ts"
-import { planQueryKey } from "../src/client/plan/plan-view.ts"
+import { historyQueryKey, planQueryKey } from "../src/client/plan/plan-view.ts"
 import type { Plan, Sprint } from "../src/shared/api.ts"
 import * as api from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -1254,4 +1254,80 @@ describe("how a sprint the server answered it has none of ended, as the page kno
       (await client.fetchPlan("default")).items.find((item) => item.key === "acme/api#1")?.plan,
     ).toMatchObject({ sprint: null, listChanges: 3 })
   })
+
+  /**
+   * What History of Other, read while `elsewhere` held api#1 one list change on, showed of another
+   * sprint of Other, `beside`, and how someone then ended `elsewhere` before deleting Other:
+   * - "closed while it was open": `beside` was added, started, and closed before `elsewhere`
+   *   started; History showed it closed and `elsewhere` active. Someone deletes `elsewhere`, which
+   *   returns api#1 to the backlog two list changes on.
+   * - "active while it was planned": `beside` was active, `elsewhere` planned. Someone closes
+   *   `beside` and deletes `elsewhere`, two list changes on. A board has one active sprint, so
+   *   `beside` ended before `elsewhere` could start, and only an active sprint closes.
+   * - "planned while it was active": `elsewhere` was active and `beside` planned. Someone closes
+   *   `elsewhere` into `beside` and deletes `beside`, three list changes on.
+   * A close rolls over only into a planned sprint of its board, and an ended sprint never opens
+   * again, so only the last may have taken `elsewhere`'s issues on: the page counts one list change
+   * more for it alone (`upTo`).
+   */
+  const BESIDE = {
+    "closed while it was open": { upTo: undefined, at: 2 },
+    "active while it was planned": { upTo: undefined, at: 2 },
+    "planned while it was active": { upTo: 3, at: 3 },
+  } as const
+
+  it.each(Object.keys(BESIDE) as ReadonlyArray<keyof typeof BESIDE>)(
+    "counts no list change more for a sprint of a gone board History showed %s beside the sprint that held the issue, unless it may have taken a rollover of it",
+    async (shown) => {
+      const { upTo, at } = BESIDE[shown]
+      const setting = await session()
+      const { client, elsewhere, other, sprint, start, close, remove, ok } = setting
+      if (shown === "closed while it was open") await close(await start(await sprint(other)))
+      const beside =
+        shown === "closed while it was open"
+          ? undefined
+          : shown === "active while it was planned"
+            ? await start(await sprint(other))
+            : await sprint(other)
+      const held = shown === "active while it was planned" ? elsewhere : await start(elsewhere)
+      await client.readPlan("default")
+      const history = await client.readHistory(other)
+      expect(history.sprints.map((each) => each.id)).toContain(held.id)
+      expect(history.closed).toHaveLength(shown === "closed while it was open" ? 1 : 0)
+
+      if (shown === "active while it was planned" && beside !== undefined) await close(beside)
+      if (shown === "planned while it was active" && beside !== undefined) {
+        await ok("/api/sprints/close", {
+          org: "acme",
+          sprint: held.id,
+          version: held.version,
+          rollover: beside.id,
+        })
+        await remove(beside)
+      } else await remove(held)
+      await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+      // The page learns Other is gone as History's page reads it.
+      await client.open({ kind: "history", board: other })
+      await client.landAll()
+      const read = client.queryClient.getQueryState(historyQueryKey("acme", other))
+      expect(read?.error).toMatchObject({ status: 404, code: "board_not_found" })
+
+      const plan = client
+        .views()
+        .plans.get("default")
+        ?.items.find((item) => item.key === "acme/api#1")?.plan
+      expect(plan).toMatchObject({ sprint: null, listChanges: 2 })
+      if (upTo === undefined) expect(plan).not.toHaveProperty("listChangesUpTo")
+      else expect(plan).toMatchObject({ listChangesUpTo: upTo })
+
+      client.place("default", { key: "acme/api#1", toSprint: null, target: BOTTOM })
+      expect(await client.step()).toMatchObject({ status: "fulfilled" })
+      expect(client.sent.at(-1)?.body).toMatchObject({
+        from: upTo === undefined ? [stay(null, 2)] : [stay(null, 2), stay(null, 3)],
+      })
+      expect(
+        (await client.fetchPlan("default")).items.find((item) => item.key === "acme/api#1")?.plan,
+      ).toMatchObject({ sprint: null, listChanges: at })
+    },
+  )
 })
