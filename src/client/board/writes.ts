@@ -114,12 +114,11 @@ export type OrgQueue = {
   /** The member's writes this session whose outcome no read may tell yet (`UnsettledWrite`). */
   readonly unsettled: ReadonlyArray<UnsettledWrite>
   /**
-   * Of each close among them, when Forgejo had last closed each issue as the reads and answers had
-   * it as the close was sent, null for one they had open, by its identity: what tells the issues
-   * the close may have read closed since (`mayHaveRead`), as `UnsettledPlacement.closedWhenSent`
-   * tells a placement's.
+   * What each close among them had of its issues as it was sent (`CloseAsSent`): with the reads
+   * and answers since, what tells the issues the close may have read closed (`mayHaveRead`), as
+   * `UnsettledPlacement.closedWhenSent` and `sentAt` tell a placement's.
    */
-  readonly closedWhenSent: ReadonlyMap<UnsettledWrite, ReadonlyMap<string, string | null>>
+  readonly closedWhenSent: ReadonlyMap<UnsettledWrite, CloseAsSent>
   /**
    * When each write on its way that names a board was sent, on the clock that dates reads
    * (`sendTo`): a move, new issue, placement, settings save, or write of a sprint. One not sent
@@ -148,14 +147,27 @@ export type UnsettledWrite =
   | Exclude<SprintWrite, { readonly _tag: "SprintCreate" }>
 
 /**
+ * What a close of the member's whose outcome no read may tell yet had of its issues as it was sent:
+ * when Forgejo had last closed each issue as the reads and answers had it then, null for one they
+ * had open, by its identity (`closed`), and, once its answer was lost, when its request was sent,
+ * on the clock that dates reads (`sentAt`), since every read sent and answer that came after then
+ * had its issues as they were at a moment it may have read them (`OrgReads.states`). A saved close
+ * read them before its answer came, while no read went.
+ */
+export type CloseAsSent = {
+  readonly closed: ReadonlyMap<string, string | null>
+  readonly sentAt?: number
+}
+
+/**
  * A placement whose answer was lost, with the lists its request named its issue in (`sent`, as
  * `PlaceIssueRequest.from`), which the server places it from only while the issue is in one of them,
  * the placement as the member made it (`made`), as a later placement's `before` names it
  * (`placedFrom`), when its request was sent, on the clock that dates reads (`sentAt`,
  * `OrgQueue.sent`), which tells the sprint ends it may have come before (`foundIn`), and when
  * Forgejo had last closed the issue as the reads and answers had it then, null while they had it
- * open or had none of it (`closedWhenSent`), which tells whether it may have read the issue open
- * since (`mayHaveRead`).
+ * open or had none of it (`closedWhenSent`), which with every read sent and answer that came since
+ * (`OrgReads.states`) tells whether it may have read the issue open (`mayHaveRead`).
  */
 export type UnsettledPlacement = PlaceWrite & {
   readonly sent: ReadonlyArray<InList>

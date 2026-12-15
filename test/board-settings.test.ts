@@ -481,6 +481,7 @@ describe("a board once the server answers a save of its settings", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
         knownSprints: new Map(),
         listed: new Map(),

@@ -135,6 +135,7 @@ import {
   type SprintEndedBy,
   type SprintsSaid,
   type SprintsSeen,
+  type StatesSeen,
   saidAtOnce,
   stillUnsettled,
   UNKNOWN_BOARD,
@@ -144,6 +145,7 @@ import {
 import {
   type Ahead,
   type BoardChange,
+  type CloseAsSent,
   type CreateWrite,
   type EpicWrite,
   endsSprint,
@@ -975,14 +977,16 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * would show that card says so again (`places`); for each listing a read sent after its answer came
  * left out where it would show it, when that listing's read and the one that left it out were
  * sent, so that every listing sent no later and answered before says no more of where it is
- * (`dead`); and whether each repository is archived, by its id, as the newest read or answer that
- * had any issue of it had it (`archived`), which no omission takes away (`keepLastSeen`).
+ * (`dead`); whether each repository is archived, by its id, as the newest read or answer that
+ * had any issue of it had it (`archived`), which no omission takes away; and when the last read or
+ * answer that had each issue closed, and open, was sent or came (`states`) (`keepLastSeen`).
  */
 type Sightings = {
   readonly cards: ReadonlyMap<string, ReadonlyArray<Sighting>>
   readonly places: ReadonlyMap<string, ReadonlyArray<Placed>>
   readonly dead: ReadonlyMap<string, ReadonlyArray<LeftOut>>
   readonly archived: ReadonlyMap<number, ArchivedAsSeen>
+  readonly states: ReadonlyMap<string, StatesSeen>
 }
 
 /**
@@ -1005,6 +1009,7 @@ const NOTHING_SEEN: Sightings = {
   places: new Map(),
   dead: new Map(),
   archived: new Map(),
+  states: new Map(),
 }
 
 const listedAt = ({ readAt, landedAt = readAt }: Sighting): ListedAt => ({ readAt, landedAt })
@@ -1104,6 +1109,7 @@ const learnSeen = (
   let places: Map<string, ReadonlyArray<Placed>> | undefined
   let dead: Map<string, ReadonlyArray<LeftOut>> | undefined
   let archived: Map<number, ArchivedAsSeen> | undefined
+  let states: Map<string, StatesSeen> | undefined
   for (const data of cards) {
     const repo = (archived ?? kept.archived).get(data.repoId)
     if (repo === undefined || repo.readAt < at.readAt) {
@@ -1111,6 +1117,11 @@ const learnSeen = (
       archived.set(data.repoId, { archived: data.readOnlyReason !== null, readAt: at.readAt })
     }
     const id = identityOf(data)
+    const state = (states ?? kept.states).get(id)
+    if ((state?.[data.state] ?? Number.NEGATIVE_INFINITY) < at.readAt) {
+      states ??= new Map(kept.states)
+      states.set(id, { ...state, [data.state]: at.readAt })
+    }
     const listing: Sighting = { data, ...at }
     const place = JSON.stringify(data)
     const placed = (places ?? kept.places).get(id) ?? []
@@ -1161,12 +1172,19 @@ const learnSeen = (
       else seen.set(id, alive)
     }
   }
-  if (seen !== undefined || places !== undefined || dead !== undefined || archived !== undefined) {
+  if (
+    seen !== undefined ||
+    places !== undefined ||
+    dead !== undefined ||
+    archived !== undefined ||
+    states !== undefined
+  ) {
     orgs.set(name, {
       cards: seen ?? kept.cards,
       places: places ?? kept.places,
       dead: dead ?? kept.dead,
       archived: archived ?? kept.archived,
+      states: states ?? kept.states,
     })
   }
 }
@@ -2372,6 +2390,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     seen: sightings.cards,
     dead: sightings.dead,
     archived: sightings.archived,
+    states: sightings.states,
     owners: names?.owners ?? knownOwners(queryClient, org),
     knownSprints: knownSprints(queryClient, org),
     replaced: names?.replaced ?? refusalsOf(queryClient).names,
@@ -2457,7 +2476,8 @@ const keepUnsettled = (queryClient: QueryClient, write: UnsettledWrite) => {
  * When Forgejo had last closed each issue as the newest read or answer of it has it now, null for
  * one that has it open, by its identity: what a request sent now may read of them
  * (`UnsettledPlacement.closedWhenSent`, `OrgQueue.closedWhenSent`), since nothing the page learns
- * comes while a request is on its way (`onItsWay`).
+ * comes while a request is on its way (`onItsWay`), until a read or answer since says more
+ * (`OrgReads.states`).
  */
 const closedAsRead = (queryClient: QueryClient, org: string): ReadonlyMap<string, string | null> =>
   new Map(
@@ -2467,8 +2487,11 @@ const closedAsRead = (queryClient: QueryClient, org: string): ReadonlyMap<string
     ]),
   )
 
-/** What `closedAsRead` answered as each close was sent (`OrgQueue.closedWhenSent`). */
-const closesWhenSent = new WeakMap<UnsettledWrite, ReadonlyMap<string, string | null>>()
+/**
+ * What `closedAsRead` answered as each close was sent, and when a lost one was sent
+ * (`OrgQueue.closedWhenSent`).
+ */
+const closesWhenSent = new WeakMap<SprintWrite, CloseAsSent>()
 
 /** The lists each placement's request named its issue in, kept as it went (`OrgQueue.sentFrom`). */
 const sentFroms = new WeakMap<PlaceWrite, ReadonlyArray<InList>>()
@@ -3191,7 +3214,8 @@ export const sprintWrites = (
     const closes = write._tag === "SprintClose"
     if (closes) closing(queryClient, org, Number.POSITIVE_INFINITY)
     const known = knownNow(queryClient, org)
-    if (write._tag === "SprintClose") closesWhenSent.set(write, closedAsRead(queryClient, org))
+    const closed = write._tag === "SprintClose" ? closedAsRead(queryClient, org) : undefined
+    if (closed !== undefined) closesWhenSent.set(write, { closed })
     const sentAt = readClock()
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, async () => {
       try {
@@ -3200,6 +3224,11 @@ export const sprintWrites = (
         return saved
       } catch (error) {
         if (write._tag !== "SprintCreate" && failedRequestAs(error) === "unknown") {
+          // A request whose answer was lost went (`sendTo`).
+          const went = sentWrites.get(write)
+          if (closed !== undefined && went !== undefined) {
+            closesWhenSent.set(write, { closed, sentAt: went })
+          }
           keepUnsettled(queryClient, write)
         }
         if (write._tag !== "SprintCreate" && sprintRefused(error, ["sprint_not_found"], 404)) {

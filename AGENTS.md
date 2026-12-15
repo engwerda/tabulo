@@ -407,16 +407,21 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     deletion or close an issue in its sprint, never one a known end of that sprint moved on, since a
     sprint ends once. One rule, `mayHaveRead`, says whether a request may have read its issue open,
     and closed: one not sent yet or on its way as the views have it, since nothing the page learns
-    comes while a request is on its way; one whose answer was lost at any moment since it was sent,
-    so closed when the reads had it closed as it went (`UnsettledPlacement.closedWhenSent`,
-    `OrgQueue.closedWhenSent`, `closedAsRead` in `board-sync.ts`), and open unless the issue is
-    still closed at that close, since Forgejo dates each close anew. A placement places only an issue
-    it may have read open, and an issue someone closed since stays closed in its list, which a
-    sprint lists by its window; a close finishes one it may have read closed (`endingSends`). A
+    comes while a request is on its way; one whose answer was lost at any moment since it was sent
+    (`readSince`), so as the reads had it as it went (`UnsettledPlacement.closedWhenSent`,
+    `CloseAsSent`, `closedAsRead` in `board-sync.ts`), as every read sent and answer that came since
+    had it (`OrgReads.states`), and as the views have it now, and open also unless the issue is
+    still closed at the close the reads had as it went, since Forgejo dates each close anew; a saved
+    close counts no read since, as it read its issues before its answer came. A placement places only
+    an issue it may have read open, and an issue someone closed since stays closed in its list, which
+    a sprint lists by its window; a close finishes one it may have read closed (`endingSends`). A
     move whose answer was lost read its card in the column it names, where the page had it as the
-    move went, and writes Forgejo by that read, so from a card someone moved since it closes an open
-    issue into Done and gives an open one a status column's label, but reopens none and, to Todo,
-    removes only the label it read (`lostMoveLeaves`). One rule, `foundIn` in `projection.ts`, says
+    move went, and writes Forgejo by that read as `columnWrites` does, so of a card someone moved
+    since (`lostMoveLeaves`): within its column it writes only the plan, and moves no card; into Done
+    it closes an open card; into a status column it gives an open card that label, and opens one it
+    read in Done; and to Todo it removes the column labels it read, so it leaves one it read in a
+    status column, and may put one it read in Done in Todo, since it opens it and may have read the
+    label someone opened it under. One rule, `foundIn` in `projection.ts`, says
     which lists a placement of the member's, unsettled or on its way, finds the issue in at a
     place the views have it in, and `landsIn` where it puts it (`unsettledFrom`, `writtenPlaces`,
     `projectPlacement`): an issue's places are its newest read's or answer's own and each one a
@@ -837,9 +842,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   A newer read dates the issue anew, also when the cache kept the card it had, and an edit keeps
   its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),
-  which no omission of that issue takes away, and every card of it shows so (`withRepoState`).
-  `orgReads` answers them (`seen`, `dead`, `archived`), and `project` finds there each issue no
-  read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
+  which no omission of that issue takes away, and every card of it shows so (`withRepoState`),
+  and when the last read or answer that had each issue closed, and open, was sent or came
+  (`states`), which `mayHaveRead` takes. `orgReads` answers them (`seen`, `dead`, `archived`,
+  `states`), and `project` finds there each issue no read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
   or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).
 - `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session,
   by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSaid`): when the

@@ -639,13 +639,19 @@ the board.
     a write may still put it from any place the page has it in or another such write may put it in,
     whatever list a read shows it in, and only from where those checks may pass: a check made as it
     writes by the issue there, and a check made as it reads unless the page knows it failed at every
-    moment since the request was sent, as for an issue the reads had closed as the request went
-    that is still closed at that close, since Forgejo dates each close anew. In the
-    column of a move of its card, for the session, from the column the move names, and, since the
-    move may have read the card there, where the page had it as the move went, before someone moved
-    it, and writes Forgejo by that read, from any other column where it closes the open issue into
-    Done or gives the open issue a status column's label, though it reopens no issue it read open
-    and, to Todo, removes only the label of the column it read; and when the move closes the open
+    moment since the request was sent: the issue was in a state that fails it as the request went,
+    is now, and was in every read sent and answer that came since, each of which has the issue as
+    it was at a moment since; or, for a check that needs the issue open, it was closed as the
+    request went and is still closed at that close, since Forgejo dates each close anew. A saved write read its issue before its answer came, while no read went.
+    In the column of a move of its card, for the session, from the column the move names, and, since
+    the move may have read the card there, where the page had it as the move went, before someone
+    moved it, and writes Forgejo by that read, from any other column where that write puts it: a
+    move within its column writes only the plan, so from none; one into Done closes the open issue;
+    one into a status column gives the open issue that column's label, and opens an issue it read in
+    Done, though it opens none it read open; and one to Todo removes the column labels it read, and
+    opens an issue it read in Done, so it may put an issue it read in Done in Todo, as it may have
+    read the label of the column someone opened it in, but leaves one it read in a status column
+    where it is; and when the move closes the open
     issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a

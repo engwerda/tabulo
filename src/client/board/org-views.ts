@@ -59,6 +59,7 @@ const SAME_READS: {
   seen: Object.is,
   dead: Object.is,
   archived: Object.is,
+  states: Object.is,
   owners: Object.is,
   replaced: Object.is,
   madeFrom: Object.is,
