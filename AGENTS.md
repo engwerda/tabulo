@@ -242,10 +242,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   write before the issue's own and tells them apart (`NeighbourNotSaved.own`, `notSavedBeside`:
   another issue of the same name as "another issue previously named" it, or "another new issue" of
   that title), and a write that moves no issue (`movesNone`): one the projection will not send
-  (`refusal`), an estimate or epic choice it found moves none, which `fromNew` cannot tell once an
-  earlier write of the issue failed, and one that ended that clears its field or whose issue the
-  server answered with a plan (`fieldMovesNone`, `writesAhead`). A move names where it goes from
-  (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove` of `was`,
+  (`refusal`) or that the server refuses as its board is gone (`refusedAsGone`), an estimate or
+  epic choice it found moves none, which `fromNew` cannot tell once an earlier write of the issue
+  failed, and one that ended that clears its field or whose issue the server answered with a plan
+  (`fieldMovesNone`, `writesAhead`). A move made on the board rests on the member's earlier moves
+  of its card on their way but those the page then knew move no issue (`MoveWrite.ahead`, by
+  `Ahead.movesNone`), which put the card nowhere the board showed it, so it starts where the board
+  shows the card and goes whatever they do (`earlierMoves`, `sentFrom`, `MoveSkipped`). A move
+  names where it goes from (`MoveOrigin`, `seenFrom`); Undo and Retry build only from their notice (`undoMove` of `was`,
   `IssueMove`, `IssuePlacement`, `retryMove`) and rest on no write on its way (`rests`, `atEnd`);
   a new issue goes again only from its composer (`sendingFrom`, `draftAfterCreate`). Sprint and
   epic record writes wait as settings saves do (`sprintWait`, `epicSaving`), a sprint's also while
@@ -319,11 +323,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     far in another column than its request names (`sentFrom`: the column the member's last earlier
     move of the card on its way puts it in, else the one the move names), which the server refuses
     (409 `board_changed`), and none, a settings save or sprint write among them, on a board the
-    page knows is gone, sent since or not sent yet (`refusedAsGone`: `BoardFacts.goneAt`,
+    page knows is gone, not sent yet or sent since (`refusedAsGone`: `BoardFacts.goneAt`,
     `OrgQueue.sent`), which the server refuses as 404 `board_not_found`: it shows, ranks, decides,
-    and changes nothing, a write that rests on it is refused as on a write not saved (`BOARD_GONE`),
-    and a move made since does not start where it puts its card (`OrgViews.boardGone`,
-    `Ahead.boardGone`, `madeMove`); one sent before the page knew may have been saved, and shows:
+    and changes nothing, moves no issue (`movesNone`), and a write that rests on it is refused as
+    on a write not saved (`BOARD_GONE`); `sendTo` does not send it and takes that answer as the
+    server's (`boardGoneAnswer`), so no write sent after the page knew its board gone ends as one
+    that may have been saved; one sent before the page knew may have been saved, and shows:
     `withCard`, `withBoardCard`,
     `placedPlan`, `withCardPlan`, `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
     its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
@@ -427,7 +432,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`placedFrom`); naming it would keep every order of the placements apart, exponentially many.
     Each counts while it may still apply (`mayStillApply`), since its request may come after any
     read: a move for the session, since the server applies it whenever the card is in the column it
-    names; a placement for the session, since each place it may apply from has the count the server
+    names, but one on a board the page knows is gone only until a read sent since the page knew
+    lists the issue (`BoardFacts.goneAt`, `OrgReads.listed`), since the page sent it before it knew
+    (`sendTo`), so it came before the deletion or never, and so does a placement; a placement for
+    the session, since each place it may apply from has the count the server
     checks, but, into a sprint the page knows ended (`BoardFacts.endedAt`), only until a read since
     the end lists the issue: one sent since, whether or not the cache still holds it
     (`OrgReads.listed`), or one that itself shows the end (`BoardFacts.listedEnded`). That read has
@@ -678,7 +686,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   go. A write whose outcome no read may tell yet is kept for the session instead (`keepUnsettled`, `UnsettledWrite`): a move, a
   placement with the lists its request named, and a start, change, deletion, or close of a sprint,
   whose answer was lost, and a saved deletion or close whose answer leaves out an issue a cache has
-  in its sprint (`leftOut`).
+  in its sprint (`leftOut`). None was sent after the page knew its board gone, since `sendTo`
+  sends none, and neither was any that a drag's view may not show (`unconfirmedWrites`).
   Undo and its Retry start only once no write is pending (`undoWhenSaved`). After a move, plan, or
   sprint write that may have been saved (`failedRequestAs`, `readAgainUnlessNotSaved`), a move
   Forgejo applied in part among them, an epic rename or deletion (`changesChips`), or a saved

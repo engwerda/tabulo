@@ -488,7 +488,9 @@ export type OrgViews = {
   readonly placedBy: ReadonlyMap<string, PlacedBy>
   /**
    * The writes on their way that move no issue: each that will not be sent (`refusal`), since a
-   * write it rests on already ended without being saved, and each estimate and epic choice that
+   * write it rests on already ended without being saved, or that the server refuses as its board is
+   * gone (`refusedAsGone`), so a move made now does not start where one of them puts its card
+   * (`MoveWrite.ahead`), and each estimate and epic choice that
    * moves none as the writes before it leave its issue (`projectField`): one of an issue with a
    * plan, which keeps its place, whether a read lists it so, the server answered it so this session
    * (`OrgReads.known`), or a write before it that will be sent gives it one, by its identity,
@@ -497,11 +499,6 @@ export type OrgViews = {
    * plan.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
-  /**
-   * The writes on their way that the server refuses as their board is gone (`refusedAsGone`),
-   * among `movesNone`: a move made now does not start where one of them puts its card.
-   */
-  readonly boardGone: ReadonlySet<OrgWrite>
   /**
    * The lists each write on its way that shows may have had its issue in just before or just after
    * it when a later write comes, by `listOn`: its column and each sprint or backlog it may be in on
@@ -2222,13 +2219,21 @@ const doneMayShow = (
  * (`BoardFacts.listedEnded`). That read has the issue where every request of the placement left
  * it, and no later request moves it. Which lists and counts it takes the issue from is each place's
  * (`unsettledFrom`). A move applies whenever the card is in the column it names, which it may be
- * again, so always.
+ * again. A move or placement applies only while its board is there, and was sent before the page
+ * knew the board gone (`refusedAsGone`), so came before the deletion or never: not once a read
+ * sent since the page knew listed the issue (`BoardFacts.goneAt`, `OrgReads.listed`), which has it
+ * where every request of the write left it.
  */
 const mayStillApply = (
   facts: ReadonlyMap<string, BoardFacts>,
   listed: OrgReads["listed"],
   write: UnsettledWrite,
 ) => {
+  if (write._tag === "Move" || write._tag === "Place") {
+    const issue = identityOf(write._tag === "Move" ? write : write.shown)
+    const goneAt = facts.get(write.board)?.goneAt ?? null
+    if (goneAt !== null && (listed.get(issue) ?? 0) > goneAt) return false
+  }
   if (write._tag === "Move") return true
   if (write._tag === "Place") {
     const target = write.placement.toSprint
@@ -2275,25 +2280,33 @@ export const versionPassed = (facts: ReadonlyMap<string, BoardFacts>, write: Spr
 const VERSION_PASSED = new SprintVersionPassed()
 
 /**
- * Whether the server refuses `write`, a write on its way that names a board, a move, new issue,
- * placement, settings save, or write of a sprint, since the page knew that board gone
- * (`BoardFacts.goneAt`) before it sent it (`OrgQueue.sent`), or has not sent it yet: the server
- * deletes a board for good and gives its id to no other, so it answers every write on it that
- * comes after 404 `board_not_found`, and a write of a sprint of it `sprint_not_found`, since its
- * sprints went first or with it. One sent before the page knew may have come before the deletion,
- * so its answer tells. An estimate or epic choice names no board.
+ * Whether the server refuses a write that names a board, a move, new issue, placement, settings
+ * save, write of a sprint, or deletion of the board, since the page knew that board gone (`goneAt`,
+ * `KnownBoard.gone`) before it sent it (`sentAt`), or has not sent it yet (undefined): the server
+ * deletes a board for good and gives its id to no other, so it answers every write on it that comes
+ * after 404 `board_not_found`, and a write of a sprint of it `sprint_not_found`, since its sprints
+ * went first or with it, which tells the page no more than that the board is gone. So the page
+ * sends none of them, and takes 404 `board_not_found` as the server's answer to each (`sendTo`,
+ * `BOARD_GONE`): no write sent after the page knew its board gone has an answer that may be lost, and
+ * none is kept past the queue (`keepUnsettled`, `writesAhead`). One sent before the page knew may
+ * have come before the deletion, so its answer tells, or, once lost, a read sent since the page
+ * knew (`mayStillApply`). An estimate or epic choice names no board.
  */
-const refusedAsGone = (
+export const refusedAsGone = (goneAt: number | null, sentAt: number | undefined) =>
+  goneAt !== null && (sentAt ?? Number.POSITIVE_INFINITY) > goneAt
+
+/** The server's answer to a write on a board the page knows is gone (`refusedAsGone`). */
+export const boardGoneAnswer = () =>
+  new RequestFailed("There is no such board", 404, "board_not_found")
+
+const BOARD_GONE = boardGoneAnswer()
+
+/** Whether the server refuses `write`, a write on its way, as its board is gone (`refusedAsGone`). */
+const onBoardGone = (
   facts: ReadonlyMap<string, BoardFacts>,
   sent: OrgQueue["sent"],
   write: { readonly board: string } & (OrgWrite | ListsChange),
-) => {
-  const goneAt = facts.get(write.board)?.goneAt ?? null
-  return goneAt !== null && (sent.get(write) ?? Number.POSITIVE_INFINITY) > goneAt
-}
-
-/** The server's answer to a write on a board the page knows is gone (`refusedAsGone`). */
-const BOARD_GONE = new RequestFailed("There is no such board", 404, "board_not_found")
+) => refusedAsGone(facts.get(write.board)?.goneAt ?? null, sent.get(write))
 
 /**
  * An open sprint of a board as it may be when a later write comes (`boardWindows`): its name, days,
@@ -3419,11 +3432,11 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
   // changes of boards on their way without it.
   const onGoneBoard = new Set<OrgWrite | ListsChange>([
     ...queue.pending.filter(
-      (write) => !isFieldWrite(write) && refusedAsGone(facts, queue.sent, write),
+      (write) => !isFieldWrite(write) && onBoardGone(facts, queue.sent, write),
     ),
     ...queue.changing.flatMap((change) => {
       const write = change._tag === "Settings" ? change.request : change.write
-      return refusedAsGone(facts, queue.sent, write) ? [write] : []
+      return onBoardGone(facts, queue.sent, write) ? [write] : []
     }),
   ])
   const changing = queue.changing.filter(
@@ -3699,7 +3712,6 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     plans: projecting.lists,
     placedBy: projecting.placedBy,
     movesNone: projecting.movesNone,
-    boardGone: new Set(queue.pending.filter((write) => onGoneBoard.has(write))),
     listedIn: projecting.listedIn,
     owners: reads.owners,
     behind: projecting.behind,

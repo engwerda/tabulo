@@ -201,8 +201,6 @@ export type Ahead = {
    * the server answered with a plan (`fieldMovesNone`). Any other that ended may have moved one.
    */
   readonly movesNone: ReadonlySet<OrgWrite>
-  /** The writes among `writes` that the server refuses as their board is gone (`OrgViews.boardGone`). */
-  readonly boardGone: ReadonlySet<OrgWrite>
   /**
    * The lists each write among `writes` on its way may have had its issue in just before or just
    * after it, as the projection showed it (`OrgViews.listedIn`); none for one it could not show, or
@@ -229,7 +227,6 @@ export const NOTHING_AHEAD: Ahead = {
   unconfirmed: 0,
   placedBy: new Map(),
   movesNone: new Set(),
-  boardGone: new Set(),
   listedIn: new Map(),
   read: new Map(),
   settings: new Map(),
@@ -661,9 +658,10 @@ export type MoveWrite = {
   readonly origin: MoveOrigin
   /**
    * The organization's writes that were on their way when it was made, in the order they were
-   * made, but those the server refuses as their board is gone (`Ahead.boardGone`), which put the
-   * card nowhere the board showed it, as one that ended not saved. Where the board showed the card
-   * rests on the member's earlier moves of it among them.
+   * made, but those the page then knew move no issue (`Ahead.movesNone`), as one that will not be
+   * sent or that the server refuses as its board is gone, which put the card nowhere the board
+   * showed it. Where the board showed the card rests on the member's earlier moves of it among
+   * them.
    */
   readonly ahead: ReadonlyArray<OrgWrite>
   /**
@@ -766,7 +764,7 @@ export const madeMove = (
   ...move,
   madeAt: made.madeAt,
   origin: made.origin,
-  ahead: made.ahead.writes.filter((write) => !made.ahead.boardGone.has(write)),
+  ahead: made.ahead.writes.filter((write) => !made.ahead.movesNone.has(write)),
   // Undo and Retry send their notice's request again, which the server decides.
   rests: made.origin === "board" ? restsOn(made.ahead, move.cardMove.target) : [],
   atEnd: made.origin === "board" ? atEndOf(made.ahead, move.cardMove.target) : [],

@@ -93,6 +93,7 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  boardGoneAnswer,
   everyBoardFacts,
   fieldMovesNone,
   identityOf,
@@ -111,6 +112,7 @@ import {
   type ReadRef,
   type RepoName,
   recordBehind,
+  refusedAsGone,
   type SprintEndedBy,
   type SprintsSeen,
   UNKNOWN_BOARD,
@@ -1609,7 +1611,10 @@ const sentWrites = new WeakMap<object, number>()
 /**
  * Sends a write, and lets go of the cached reads of the board it names when the server answers
  * that the board is gone (`boardGone`). A write the server saved shows the board was there after
- * it was sent (`learnBoardShown`). It keeps when it sent the write (`OrgQueue.sent`).
+ * it was sent (`learnBoardShown`). It keeps when it sent the write (`OrgQueue.sent`). A write on a
+ * board the page knows is gone it does not send, and takes 404 `board_not_found` as the server's
+ * answer to it (`refusedAsGone`): its outcome is known, so no lost answer keeps it as one that may
+ * have been saved.
  */
 const sendTo = async <A>(
   queryClient: QueryClient,
@@ -1617,8 +1622,10 @@ const sendTo = async <A>(
   send: () => Promise<A>,
 ) => {
   const sentAt = readClock()
-  sentWrites.set(write, sentAt)
   try {
+    const goneAt = knownSprints(queryClient, write.org).get(write.board)?.gone ?? null
+    if (refusedAsGone(goneAt, sentAt)) throw boardGoneAnswer()
+    sentWrites.set(write, sentAt)
     const answer = await send()
     learnBoardShown(queryClient, write.org, write.board, sentAt)
     return answer
@@ -1703,7 +1710,6 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
         (write) => isFieldWrite(write) && fieldMovesNone(write, reads.known.has(identityOf(write))),
       ),
     ]),
-    boardGone: views.boardGone,
     listedIn: views.listedIn,
     read: newestCards(reads),
     settings: new Map(

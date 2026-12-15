@@ -638,6 +638,55 @@ describe("a write dropped beside an issue whose own write failed", () => {
     expect(column(await client.fetchBoard("default"))).toEqual(["api#2", "api#1", "api#3", "api#4"])
   })
 
+  it.each(["before", "after"] as const)(
+    "sends a later move of a dropped card made %s the page knew the drop is not sent only when the board showed the card where the drop put it",
+    async (made) => {
+      const { client } = await setUp()
+      const layoutOf = (board: ShownBoard | undefined) => ({
+        todo: column(board),
+        [REVIEW]: column(board, REVIEW),
+        done: column(board, "done"),
+      })
+      const shown = () => layoutOf(client.views().boards.get("default"))
+      // Offline, api#4 goes to the top of Review, and api#3 directly below it, which rests on it.
+      const first = client.move("default", toTop("acme/api#4", REVIEW))
+      client.drop("default", {
+        key: "acme/api#3",
+        toColumn: REVIEW,
+        afterKey: "acme/api#4",
+        beforeKey: null,
+      })
+      // The move of api#4 is refused before or after the member moves api#3 to Done, from where
+      // the board shows it then: Review while the drop shows, or Todo once it is sure not to go.
+      if (made === "after") expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      client.move("default", toTop("acme/api#3", "done"))
+      if (made === "before") expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: first, outcome: "failed" },
+      })
+
+      const ended = await client.step()
+      if (made === "before") {
+        // The board showed api#3 in Review, where the drop that was not sent put it.
+        expect(ended).toMatchObject({ status: "rejected", reason: expect.any(MoveSkipped) })
+        expect(shown()).toEqual({
+          todo: ["api#1", "api#2", "api#3", "api#4"],
+          [REVIEW]: [],
+          done: [],
+        })
+      } else {
+        expect(ended).toMatchObject(fulfilled)
+        expect(shown()).toEqual({
+          todo: ["api#1", "api#2", "api#4"],
+          [REVIEW]: [],
+          done: ["api#3"],
+        })
+      }
+      expect(layoutOf(await client.fetchBoard("default"))).toEqual(shown())
+    },
+  )
+
   it("is not sent after the neighbour's Plan page placement fails, nor on the Plan page after its move fails", async () => {
     const { client } = await setUp()
     // Offline, on the Plan page, api#4 goes to the top; then, on the board, api#3 directly below.
@@ -8347,6 +8396,182 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(await client.step()).toMatchObject(fulfilled)
       expect(lastFrom(client)).toEqual(from.map((listChanges) => ({ sprint: null, listChanges })))
       expect(backlogOf(await client.fetchPlan("default"))).toEqual(["api#2", "api#1"])
+    },
+  )
+
+  /**
+   * A write on Other (`goneOther`) of the New api#3 whose answer was lost: a move from Todo to the
+   * top of Review, or a placement to the top of the backlog, made before the page knew Other gone
+   * and sent `sent` it knew, while a drag held the default board's `view` or none did (`held`).
+   * Then the member estimates api#3, which gives it its first plan, moves api#1 to the top of
+   * Review, and drops a card beside api#1 on `view`: api#2 below it in Review, or api#4 between it
+   * and api#2 in the backlog. The estimate is refused. It decided the top of Review only should
+   * api#3 be in Review, as only the move may have put it, and only once sent before the page knew
+   * Other gone, since the server refuses every write on Other after; a write sent so that ended
+   * while a drag held the view decides every end, as the held view may not show it.
+   */
+  const LOST_ON_GONE = (["move", "placement"] as const).flatMap((write) =>
+    (["board", "plan"] as const).flatMap((view) =>
+      (["after", "before"] as const).flatMap((sent) =>
+        (["no drag", "a drag"] as const).map((held) => [write, view, sent, held] as const),
+      ),
+    ),
+  )
+
+  it.each(LOST_ON_GONE)(
+    "takes a %s on Other whose answer was lost as one that may have applied only once sent before the page knew Other gone, so a drop on the default %s rests on a refused estimate only so, sent %s, with %s",
+    async (write, view, sent, held) => {
+      const { client, other, learnGone } = await goneOther()
+      const key =
+        view === "board" ? boardQueryKey("acme", "default") : planQueryKey("acme", "default")
+      if (write === "move") client.move(other, toTop("acme/api#3", REVIEW))
+      else client.place(other, { key: "acme/api#3", toSprint: null, target: TOP_END })
+      if (sent === "after") await learnGone()
+      const end = held === "a drag" ? holdForDrag(client.queryClient, "acme", key) : () => {}
+      // A gateway loses the answer of the write sent after, which reaches the worker, and refuses
+      // the one sent before before it reaches the worker, though the page cannot tell it apart.
+      const lost = await (sent === "after" ? client.lose() : client.failAtGateway())
+      expect(lost).toMatchObject({ status: "rejected" })
+      if (sent === "after") {
+        // The page knew Other gone, so it sent nothing and knows the server's answer.
+        expect(lost).toMatchObject({ reason: { status: 404, code: "board_not_found" } })
+        expect(client.lostAnswers).toEqual([])
+      }
+      await client.landAll()
+      if (sent === "before") await learnGone()
+      end()
+
+      const estimate = client.estimate("default", "acme/api#3", 3)
+      const top = client.move("default", toTop("acme/api#1", REVIEW))
+      const shown = () =>
+        view === "board"
+          ? column(client.views().boards.get("default"), REVIEW)
+          : backlogOf(client.views().plans.get("default"))
+      if (view === "board") {
+        client.drop("default", {
+          key: "acme/api#2",
+          toColumn: REVIEW,
+          afterKey: "acme/api#1",
+          beforeKey: null,
+        })
+      } else {
+        client.place("default", {
+          key: "acme/api#4",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+        })
+      }
+      // The drop shows where the server puts it until a write it rests on fails, as the write the
+      // drag held the view through did, and the plan shows api#3 at the bottom of the backlog while
+      // its estimate waits.
+      const rests = sent === "before" && (write === "move" || held === "a drag")
+      const stays = view === "board" ? ["api#1"] : ["api#1", "api#2"]
+      const dropped = view === "board" ? ["api#1", "api#2"] : ["api#1", "api#4", "api#2"]
+      const estimated = view === "board" ? [] : ["api#3"]
+      const failedBeside = sent === "before" && held === "a drag"
+      expect(shown()).toEqual([...(failedBeside ? stays : dropped), ...estimated])
+
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      const ended = await client.step()
+      if (rests) {
+        expect(ended).toMatchObject({ status: "rejected", reason: { end: top } })
+        const { reason } = ended as { reason: NeighbourNotSaved }
+        expect(reason).toBeInstanceOf(NeighbourNotSaved)
+        // The estimate decided the end only should the move have put api#3 in Review.
+        if (write === "move" && held === "no drag") expect(reason.neighbour).toBe(estimate)
+      } else expect(ended).toMatchObject(fulfilled)
+      const saved =
+        view === "board"
+          ? column(await client.fetchBoard("default"), REVIEW)
+          : backlogOf(await client.fetchPlan("default"))
+      expect(saved).toEqual(rests ? stays : dropped)
+      expect(shown()).toEqual(saved)
+      await client.landAll()
+    },
+  )
+
+  it.each(["move", "new issue", "settings save"] as const)(
+    "does not send a %s on Other made before the page knew Other gone whose turn comes after, whose answer a gateway would lose, and takes it as the server refuses it",
+    async (kind) => {
+      const { client, other, forgejo, learnGone } = await goneOther()
+      const todo = () => column(client.views().boards.get("default"))
+      const before = todo()
+      // A move of api#3 on Other to Done, which the member moves back on the default board from
+      // where the page showed it, so the later move rests on the first.
+      if (kind === "move") {
+        client.move(other, toTop("acme/api#3", "done"))
+        client.move("default", toTop("acme/api#3", "todo"))
+      } else if (kind === "new issue") {
+        client.create(other, { repo: "api", title: "Fresh", column: "todo" })
+      } else client.saveSettings(other, { hidden: [REVIEW] })
+      await learnGone()
+      const sentBefore = client.sent.length
+
+      const gone = { status: "rejected", reason: { status: 404, code: "board_not_found" } }
+      expect(await client.lose()).toMatchObject(gone)
+      expect(client.lostAnswers).toEqual([])
+      expect(client.sent.slice(sentBefore)).toEqual([])
+      if (kind === "move") {
+        // The later move is not sent, as after any earlier move of its card the server refused,
+        // and its notice may offer Retry, as the server's answer is known.
+        expect(await client.step()).toMatchObject({
+          status: "rejected",
+          reason: { reason: gone.reason },
+        })
+      }
+      expect(todo()).toEqual(before)
+      expect(column(await client.fetchBoard("default"))).toEqual(before)
+      expect(forgejo.issue("acme", "api", 6)).toBeUndefined()
+    },
+  )
+
+  it.each(["board", "plan"] as const)(
+    "takes a move on Other sent before the page knew Other gone, whose answer was lost, as one that applied before or never once a read sent since lists its card, so a drop on the default %s beside an end a refused estimate would decide only should it apply is sent",
+    async (view) => {
+      const { client, other, learnGone } = await goneOther()
+      client.move(other, toTop("acme/api#3", REVIEW))
+      expect(await client.failAtGateway()).toMatchObject({ status: "rejected" })
+      await client.landAll()
+      await learnGone()
+      // A read sent since the page knew Other gone has api#3 in Todo: the move came before Other's
+      // deletion and that read shows it, or it never comes, since the server refuses it after.
+      await client.readBoard("default")
+      await client.readPlan("default")
+
+      client.estimate("default", "acme/api#3", 3)
+      client.move("default", toTop("acme/api#1", REVIEW))
+      if (view === "board") {
+        client.drop("default", {
+          key: "acme/api#2",
+          toColumn: REVIEW,
+          afterKey: "acme/api#1",
+          beforeKey: null,
+        })
+      } else {
+        client.place("default", {
+          key: "acme/api#4",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+        })
+      }
+      const shown = () =>
+        view === "board"
+          ? column(client.views().boards.get("default"), REVIEW)
+          : backlogOf(client.views().plans.get("default"))
+      // The plan shows api#3 at the bottom of the backlog while its estimate waits.
+      const dropped = view === "board" ? ["api#1", "api#2"] : ["api#1", "api#4", "api#2"]
+      expect(shown()).toEqual(view === "board" ? dropped : [...dropped, "api#3"])
+
+      expect(await client.refuse()).toMatchObject({ status: "rejected" })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const saved =
+        view === "board"
+          ? column(await client.fetchBoard("default"), REVIEW)
+          : backlogOf(await client.fetchPlan("default"))
+      expect(saved).toEqual(dropped)
+      expect(shown()).toEqual(saved)
     },
   )
 })
