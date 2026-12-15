@@ -2903,13 +2903,17 @@ const withUnnamedMoved = (
         })
         .flatMap((batch) => [...batch.revisions.keys()]),
     )
-    const settled = mayBeIn(
-      order.bounds,
-      [...mayBeOne].filter((id) => !placing.has(id)),
+    // In the bounds, each batch the page cannot place is on neither side of a close, so an issue
+    // that may be one of none there is one of none in every way, and a batch that shows no other
+    // takes its place among the rest whichever way they came.
+    const bounded = mayBeIn(order.bounds, mayBeOne)
+    const settled = new Map([...bounded].filter(([id]) => !placing.has(id)))
+    const varying = new Set([...bounded.keys()].filter((id) => placing.has(id)))
+    const varies = shown.filter((batch) =>
+      [...batch.revisions.keys()].some((id) => varying.has(id)),
     )
-    const varying = [...mayBeOne].filter((id) => placing.has(id))
     const off = Math.max(
-      ...worldsOf(order, shown, new Set(varying)).map((world) =>
+      ...worldsOf(order, varies, varying).map((world) =>
         assigned(counts, new Map([...settled, ...mayBeIn(world, varying)])),
       ),
     )
