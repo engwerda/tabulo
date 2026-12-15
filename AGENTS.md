@@ -445,8 +445,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   keeps for the session each issue's plan of the highest revision the server answered, by identity
   (`identityOf`), the first of one revision; every cache update and store feeds it. It also keeps
   every plan it learned of each issue, one of each revision, and none for one it saw without a
-  plan, each with when a read that said so was last sent or an answer came (`PlanSeen`,
-  `withPlanSeen`), and of each issue a deletion's or close's answer names, the plan it had in that
+  plan, each with when a read that said so was last sent or an answer came, when the first source
+  that had it came, and when the last read that had it, by its own answer, was sent (`PlanSeen`,
+  `withPlanSeen`): the issue had that revision at every moment between, so the views take where a
+  plan read counted an issue it did not name from a revision it had before the read was sent and
+  after its answer came (`withUnnamedMoved`), before an answer's kept sprint or its newest plan;
+  and of each issue a deletion's or close's answer names, the plan it had in that
   sprint right before, one list change and one revision fewer (`storeSprintEnded`). It keeps each
   read's own answer, never a store's edit, that was on its way with a close of the member's
   (`closingUntil`, set by `sprintWrites`), as the one batch the server read its plans in: each

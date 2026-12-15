@@ -147,9 +147,17 @@ export type Overlap = { readonly other: ReadRef; readonly newest: ReadRef } & (
 
 /**
  * A plan the server answered of an issue, or none (null), and when it last said so: the latest a
- * read that listed it so was sent, or an answer that named it so came, on the clock that dates reads.
+ * read that listed it so was sent, or an answer that named it so came, on the clock that dates reads
+ * (`at`). Besides, when the first source that had it came, a read's own answer or a write's (`came`),
+ * and when the last read that had it, by its own answer, was sent (`sent`): the issue had that
+ * revision at every moment of the server's between them, since every write of a plan raises it.
  */
-export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
+export type PlanSeen = {
+  readonly plan: CardPlan | null
+  readonly at: number
+  readonly came?: number
+  readonly sent?: number
+}
 
 /**
  * What a board or plan read's own answer found of sprints at one moment of the server's, between
@@ -2795,8 +2803,11 @@ const assigned = (
  * has it in now (`planOf`, of a new issue on its way `planned`) rather than the one the read
  * counted it in. The read counted an issue of a repository whose issues it did not list
  * (`Plan.readRepos`), or one it would not list as the page knows it, as one closed before its
- * window, in the sprint an answer stored since found it in (`CachedPlan.unnamed`), else in the one
- * its newest plan before the writes on their way has (`before`); and every other in none, as a new
+ * window, in the sprint of the revision the issue had when the read read it, which the page knows
+ * when a source that came before the read was sent and a read sent after its answer came had it
+ * (`times`, `PlanSeen.came`, `PlanSeen.sent`), else in the one an answer stored since found it in
+ * (`CachedPlan.unnamed`), else in the one its newest plan before the writes on their way has
+ * (`before`); and every other in none, as a new
  * issue on its way, or one that came since of a repository it listed, which the view no longer
  * lists, as once a settings save took its repository off. Each sprint's count is at least the
  * number of the distinct issues the view does not list that the page has in it now: those, those
@@ -2830,6 +2841,7 @@ const withUnnamedMoved = (
   batches: ReadonlyArray<ReadBatch>,
   sprintsSeen: ReadonlyArray<SprintsSeen>,
   madeFrom: number | undefined,
+  times: { readonly readAt: number; readonly landedAt: number },
   plannedIssues: Iterable<IssueIdentity> = [],
 ): ShownPlan => {
   const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
@@ -2864,11 +2876,20 @@ const withUnnamedMoved = (
   const counted = (issue: IssueIdentity & { readonly repoId: number }, known?: ShownCard) => {
     const id = identityOf(issue)
     if (named.has(id)) return
+    const asRead = history(id)?.find(
+      (each) =>
+        each.came !== undefined &&
+        each.sent !== undefined &&
+        each.came <= times.readAt &&
+        each.sent >= times.landedAt,
+    )
     const was = !unnamed(issue, known)
       ? null
-      : kept.has(id)
-        ? kept.get(id)?.sprint
-        : before(issue)?.sprint
+      : asRead !== undefined
+        ? (asRead.plan?.sprint ?? null)
+        : kept.has(id)
+          ? kept.get(id)?.sprint
+          : before(issue)?.sprint
     const now = planOf(issue)?.sprint
     move(was, now)
     countedIn.push([issue, was, now])
@@ -3154,8 +3175,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       ? { ...card, plan: { ...card.plan, sprint: null, listChanges: 0 } }
       : card
   const counted = (id: string, view: ShownPlan, saved = false) => {
-    const read = reads.plans.get(id)?.data
-    if (read === undefined) return view
+    const cached = reads.plans.get(id)
+    if (cached === undefined) return view
+    const read = cached.data
     const items = saved ? view.items.map(asSaved) : view.items
     const asWritten = items.some((item, at) => item !== view.items[at]) ? { ...view, items } : view
     const off = withUnlistedOff(asWritten, read, planOf)
@@ -3177,6 +3199,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       reads.batches,
       reads.sprintsSeen,
       reads.madeFrom,
+      { readAt: cached.readAt, landedAt: cached.landedAt ?? cached.readAt },
       plannedIssues,
     )
   }

@@ -384,29 +384,56 @@ const NO_PLANS_SEEN: ReadonlyMap<string, ReadonlyArray<PlanSeen>> = new Map()
 const plansSeenOf = (queryClient: QueryClient, org: string) =>
   plansSeen.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS_SEEN
 
+/** The lesser or greater (`pick`) of two times, either of them missing. */
+const either = (
+  one: number | undefined,
+  other: number | undefined,
+  pick: (one: number, other: number) => number,
+) => (one === undefined ? other : other === undefined ? one : pick(one, other))
+
+/** When a source said a plan: its answer came (`came`), and a read's own answer was sent (`sent`). */
+type Said = { readonly came?: number | undefined; readonly sent?: number | undefined }
+
 /**
- * `seen` with `plan` said at `at`: one of each revision, none at 0, each when it was last said.
+ * `seen` with `plan` said at `at` (`said`): one of each revision, none at 0, each when it was last
+ * said, when the first source that had it came, and when the last read that had it was sent.
  */
 const withPlanSeen = (
   seen: ReadonlyArray<PlanSeen>,
   plan: CardPlan | null,
   at: number,
+  said: Said,
 ): ReadonlyArray<PlanSeen> => {
   const revision = plan?.revision ?? 0
   const kept = seen.find((each) => (each.plan?.revision ?? 0) === revision)
-  if (kept !== undefined && kept.at >= at) return seen
-  return [...seen.filter((each) => each !== kept), { plan: kept?.plan ?? plan, at }]
+  const last = Math.max(kept?.at ?? at, at)
+  const came = either(kept?.came, said.came, Math.min)
+  const sent = either(kept?.sent, said.sent, Math.max)
+  if (kept !== undefined && kept.at === last && kept.came === came && kept.sent === sent) {
+    return seen
+  }
+  return [
+    ...seen.filter((each) => each !== kept),
+    {
+      plan: kept?.plan ?? plan,
+      at: last,
+      ...(came === undefined ? {} : { came }),
+      ...(sent === undefined ? {} : { sent }),
+    },
+  ]
 }
 
 /**
  * Keeps each plan of `answered`, which the server said at `at`, that is later than the one kept of
- * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said (`withPlanSeen`).
+ * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said (`withPlanSeen`): a
+ * write's answer, which came at `at`, by default, and a read's by when it was sent and came.
  */
 const learnPlans = (
   queryClient: QueryClient,
   org: string,
   answered: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
   at: number,
+  times: Said = { came: at },
 ) => {
   const orgs = newestPlans.get(queryClient)
   const seenBy = plansSeen.get(queryClient)
@@ -421,7 +448,7 @@ const learnPlans = (
     if (answer.repoId === null) continue
     const id = identityOf(answer)
     const had = (said ?? seen).get(id) ?? []
-    const now = withPlanSeen(had, plan, at)
+    const now = withPlanSeen(had, plan, at, times)
     if (now !== had) {
       said ??= new Map(seen)
       said.set(id, now)
@@ -691,9 +718,10 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
     const sentAt = times?.sentAt ?? state.dataUpdatedAt
     // Only a read's own answer is one batch; a store's edit (`manual`) keeps the read's times.
     const batch = event.action.manual === true ? undefined : times
+    const said = { came: batch?.landedAt, sent: batch?.sentAt }
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       const { board, cards, sprint } = state.data as Board
-      learnPlans(queryClient, org, cards, sentAt)
+      learnPlans(queryClient, org, cards, sentAt, said)
       if (batch === undefined) return
       const found = sprintsFound(batch, cards, {
         active: [{ board: board.id, sprint: sprint?.id ?? null }],
@@ -703,7 +731,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       keepBatch(queryClient, org, found)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       const { board, items, otherSprints, sprints } = state.data as Plan
-      learnPlans(queryClient, org, items, sentAt)
+      learnPlans(queryClient, org, items, sentAt, said)
       if (batch === undefined) return
       // Its own board's open sprints, every one, which `loadPlan` read before its items' plans.
       const own = (state: Sprint["state"]) =>

@@ -1077,6 +1077,138 @@ describe("a confirmed card move or new issue", () => {
     },
   )
 
+  it.each([
+    {
+      // Round 205: another member moves web#7 to Sprint 5, and a close of Sprint 5 into Sprint 6
+      // names it back there, so Sprint 6 holds 199 issues.
+      case: "a close named it back there",
+      read: 199,
+      closed: true,
+    },
+    {
+      // Round 205: another member moves web#7 to the backlog, so Sprint 6 holds 199 issues.
+      case: "it left since",
+      read: 200,
+      closed: false,
+    },
+  ])(
+    "counts an issue the plan's read counted without naming it where reads on either side of it had it, when $case",
+    async ({ read, closed }) => {
+      // Reads of another board just before and just after the plan's read show web#7 in Sprint 6 at
+      // one revision, so the plan's read, which failed to list web, counted it there among the
+      // issues of Sprint 6 it leaves out. The server takes api#2 there.
+      const queryClient = new QueryClient()
+      keepBoardReads(queryClient)
+      keepNewestPlans(queryClient)
+      const two = issue(2, null)
+      const web7: BoardCard = {
+        ...issue(7, null),
+        key: "acme/web#7",
+        repo: "web",
+        repoId: testRepoId("web"),
+      }
+      const other = (plan: CardPlan): Board => ({
+        ...boardOf([{ ...web7, plan }]),
+        board: { ...SAVED, id: "other", repos: ["web"] },
+        readRepos: testReadRepos(["web"]),
+      })
+      await readBoard(queryClient, other({ ...inSprint(1), sprint: 6 }))
+      await readPlan(queryClient, {
+        ...planOf([two]),
+        board: { ...SAVED, repos: ["api", "web"] },
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+        readRepos: testReadRepos(["api"]),
+        unlisted: { 5: 0, 6: read },
+      })
+      await readBoard(queryClient, other({ ...inSprint(1), sprint: 6 }))
+      await readBoard(
+        queryClient,
+        other({ ...inSprint(2), sprint: closed ? 5 : null, listChanges: 2 }),
+      )
+      if (closed) {
+        closeInto6(queryClient, 1, [
+          {
+            key: web7.key,
+            repoId: web7.repoId,
+            number: 7,
+            plan: { ...inSprint(3), sprint: 6, listChanges: 3 },
+          },
+        ])
+      }
+
+      const before = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+      expect(knownFull(planLists(before as Plan), 6)).toBe(false)
+      const shown = project(orgReads(queryClient, "acme"), {
+        ...NO_WRITES,
+        pending: [placing(queryClient, two, 6)],
+      }).plans.get("default")
+      expect(planLists(shown as Plan).planned[0]?.items.map((each) => each.key)).toEqual([
+        "acme/api#2",
+      ])
+    },
+  )
+
+  it.each([
+    {
+      // The read counted web#7 in Sprint 5. Another member moves it to Sprint 6 and then to
+      // Sprint 7, which only reads after the plan's show.
+      case: "after",
+      before: [],
+      after: [
+        [6, 2],
+        [7, 3],
+      ],
+      unlisted: { 5: 1, 6: 199, 7: 0 },
+      six: 199,
+    },
+    {
+      // Another member moves web#7 from Sprint 6, where a read before the plan's had it, to
+      // Sprint 5, where the read counted it and a read after the plan's has it.
+      case: "before or after",
+      before: [[6, 1]],
+      after: [[5, 2]],
+      unlisted: { 5: 1, 6: 198, 7: 0 },
+      six: 198,
+    },
+  ] as const)(
+    "counts an issue the plan's read counted without naming it by its newest plan when no revision of it had it both before and after the read, only $case",
+    async ({ before, after, unlisted, six }) => {
+      // The plan's read failed to list web; no read shows which revision of web#7 it read, so it
+      // counted web#7 where its newest plan has it, and Sprint 6 holds the issues the read counted.
+      const queryClient = new QueryClient()
+      keepBoardReads(queryClient)
+      keepNewestPlans(queryClient)
+      const readOther = ([sprint, revision]: readonly [number, number]) =>
+        readBoard(queryClient, {
+          ...boardOf([
+            {
+              ...issue(7, null),
+              key: "acme/web#7",
+              repo: "web",
+              repoId: testRepoId("web"),
+              plan: { ...inSprint(revision), sprint, listChanges: revision },
+            },
+          ]),
+          board: { ...SAVED, id: "other", repos: ["web"] },
+          readRepos: testReadRepos(["web"]),
+        })
+      for (const seen of before) await readOther(seen)
+      await readPlan(queryClient, {
+        ...planOf([issue(2, null)]),
+        board: { ...SAVED, repos: ["api", "web"] },
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+        readRepos: testReadRepos(["api"]),
+        unlisted,
+      })
+      for (const seen of after) await readOther(seen)
+
+      const shown = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+      expect(sprintIssues(planLists(shown as Plan), 6)).toBe(six)
+    },
+  )
+
   it("counts in its rollover once an issue two closes moved there unnamed when the plan's read counted none there", () => {
     // Round 204: the plan's read failed to list web, and counted Sprint 5's 199 issues, web#7 among
     // them, and none in Sprint 6. A close of Sprint 5 into Sprint 6 rolls them over without naming
