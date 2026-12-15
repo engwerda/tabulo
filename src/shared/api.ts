@@ -777,7 +777,7 @@ export const Plan = Schema.Struct({
   items: Schema.Array(PlanItem),
   /**
    * The open sprints of other boards that `items` are in, as the read of their plans found them, so
-   * a refresh of the plan renews their names.
+   * a refresh of the plan renews their names, with the version each had then.
    */
   otherSprints: Schema.Array(
     Schema.Struct({
@@ -786,6 +786,7 @@ export const Plan = Schema.Struct({
       board: Schema.String,
       name: Schema.String,
       state: Schema.Literals(["planned", "active"]),
+      version: Schema.Number,
     }),
   ),
   /**

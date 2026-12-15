@@ -27,6 +27,7 @@ import {
   epicWrites,
   keepBoardReads,
   keepKnownSprints,
+  keepLastSeen,
   keepNameOwners,
   keepNewestPlans,
   moveWrites,
@@ -262,6 +263,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   keepListingReads(queryClient)
   keepReplacedReads(queryClient)
   keepNewestPlans(queryClient)
+  keepLastSeen(queryClient)
   keepNameOwners(queryClient)
   keepKnownSprints(queryClient)
   syncBoardsWithWrites(queryClient)

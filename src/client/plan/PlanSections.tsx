@@ -583,8 +583,7 @@ export const PlanSections = ({
                 {listRows(
                   list,
                   <EmptySprint
-                    sprint={sprintList.sprint}
-                    unlisted={sprintList.unlisted}
+                    sprintList={sprintList}
                     arrangeable={arrangeable}
                     over={over(list)}
                   />,

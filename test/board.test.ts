@@ -3623,6 +3623,66 @@ describe("a write to an issue whose repository's name another repository took si
     expect(await planRows()).toEqual(before)
   })
 
+  it("moves a card beside one the board showed after the organization renamed its repository", async () => {
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("api", { issues: [boardIssue("api", 3)] }),
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+        ]),
+      ],
+    })
+    // The member saw web's #9 planned in Todo; web was renamed site since, and Forgejo redirects web.
+    expect((await move({ repo: "web", number: 9, toColumn: "todo", end: "top" })).status).toBe(200)
+    const seen = actedOn("web")
+    forgejo.renameRepo("acme", "web", "site")
+
+    const response = await move({
+      repo: "api",
+      number: 3,
+      toColumn: "todo",
+      afterKey: "acme/web#9",
+      afterRepoId: seen,
+    })
+
+    expect(response.status).toBe(200)
+    const rankOf = (rows: ReadonlyArray<Record<string, unknown>>, repoId: number) =>
+      String(rows.find((row) => row.repo_id === repoId)?.rank)
+    const rows = await planRows()
+    expect(rankOf(rows, seen) < rankOf(rows, actedOn("api"))).toBe(true)
+  })
+
+  it("answers 400 to a move of a card beside itself under its repository's old name", async () => {
+    const { forgejo, move, actedOn } = await boardSession({
+      orgs: [
+        acme([
+          boardRepo("api", { issues: [boardIssue("api", 3)] }),
+          boardRepo("web", { issues: [boardIssue("web", 9)] }),
+        ]),
+      ],
+    })
+    expect((await move({ repo: "web", number: 9, toColumn: "todo", end: "top" })).status).toBe(200)
+    expect((await move({ repo: "api", number: 3, toColumn: "todo", end: "top" })).status).toBe(200)
+    const seen = actedOn("web")
+    forgejo.renameRepo("acme", "web", "site")
+    const [before, written] = [await planRows(), writes(forgejo).length]
+
+    // site#9 and web#9 name one issue, each with web's id, since Forgejo redirects web.
+    const response = await move({
+      repo: "site",
+      repoId: seen,
+      number: 9,
+      fromColumn: "todo",
+      toColumn: "todo",
+      afterKey: "acme/web#9",
+      afterRepoId: seen,
+    })
+
+    expect(response.status).toBe(400)
+    expect(writes(forgejo)).toHaveLength(written)
+    expect(await planRows()).toEqual(before)
+  })
+
   it.each([
     ["afterKey", { afterKey: "acme/web#9", beforeKey: null }],
     ["beforeKey", { afterKey: null, beforeKey: "acme/web#9" }],

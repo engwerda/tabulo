@@ -810,9 +810,18 @@ export const readsRepo = (
 ) => {
   const name = repo.toLowerCase()
   return (
-    view.board.repos.some((each) => each.toLowerCase() === name) &&
+    namesRepo(view.board, repo) &&
     !view.failedRepos.some((failure) => failure.repo.toLowerCase() === name)
   )
+}
+
+/**
+ * Whether `board`'s settings name `repo`, whatever the case, whether or not its read of the
+ * repository failed: the server refuses a write of a repository they do not name (409 off_board).
+ */
+export const namesRepo = (board: { readonly repos: ReadonlyArray<string> }, repo: string) => {
+  const name = repo.toLowerCase()
+  return board.repos.some((each) => each.toLowerCase() === name)
 }
 
 /**

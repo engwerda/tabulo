@@ -65,7 +65,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `GET /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
-  `sql/plans/statements/`. A plan and its epic's title come from one statement.
+  `sql/plans/statements/`. A plan, its epic's title, and its sprint's board, state, name, and version come
+  from one statement, so a sprint that closes after a read's batch never shows a plan it read in
+  the backlog.
   `test/plan-sql.test.ts` fails when a constant differs from its file outside comments, and
   `test/plan-queries.test.ts` fails when D1 runs one by reading all of a stored table or index, or
   every plan of an organization, except the foreign key check of `issue_plans` when a statement adds
@@ -94,9 +96,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - `placementRank` in `src/worker/plan-store.ts` alone ranks a drop, for plan placements and board
     moves alike; `readShownIssue` in `src/worker/board.ts` alone reads a drop's neighbour, and
     refuses another repository's issue than the id the request names for it (`afterRepoId`,
-    `beforeRepoId`). A request names an id for every neighbour key (`NamedBetween` in
-    `src/shared/api.ts`, 400 otherwise), which `parseNeighbours` reads for moves and placements
-    alike.
+    `beforeRepoId`) or a repository another organization holds now, and takes one the
+    organization renamed since, whose old name Forgejo redirects. A request names an id for every
+    neighbour key (`NamedBetween` in `src/shared/api.ts`, 400 otherwise), which `parseNeighbours`
+    reads for moves and placements alike, and refuses two of the issue and its neighbours that are
+    one by repository id and number, under whatever names.
 - `src/worker/sprints.ts` holds the sprint writes: add, update, start, close, and delete;
   `src/worker/epics.ts` the epic records' writes. Each checks its fields, then the organization and
   membership (`requireVisibleMember`), and makes one `PlanStore` write, whose statement decides the
@@ -214,8 +218,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`Created`), never from a cache, board, or plan; a drop names each neighbour's repository id as
   the board or plan the member saw showed it (`seenBeside`, by `seenFrom` and `planPlacement`), or
   the new issue's answer had it (`savedNeighbours`), and the projection shows it nowhere beside
-  another repository's issue under the key (`neighbourOf`). `refusal` alone decides a write not
-  sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry beside a new issue whose creation
+  another repository's issue under the key (`neighbourOf`), or once the newest claims give the
+  key's name to another repository or the neighbour's repository no name in the organization
+  (`OrgViews.owners`), or a refusal said another repository has the name (`OrgReads.replaced`,
+  `replacedAt`) and no read sent after it claims it back, whatever copy of the issue the write kept
+  (`replacedBeside`). A write keeps each neighbour under the key it names (`SeenBeside`), found by
+  its repository id and number among the newest listings, with its newest plan, whatever key they
+  show under (`Ahead.byIssue`, `sightsAhead`), when it shows under the key no more, as a Retry
+  after a rename, or another repository's issue shows there (`besideAs`). `refusal` alone decides a
+  write not sent (`MoveSkipped`, `NeighbourNotSaved`), but for a Retry beside a new issue whose creation
   failed, which fails unsent as its request is built, since a request names every neighbour's
   repository id (`namedBetween`, `NeighbourUnknown`): a drop rests on its neighbours' writes
   (`rests`), and, for each neighbour's write that ranked it and each move or placement since that
@@ -293,9 +304,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   - Issues: `withCards`, `withBoardCards`, and `newestCards` by `laterPlan`, matched by `sameIssue`
     and never by key, as a write's issue is (`PlaceWrite.shown`), and `goneIssues`, which compares
     two reads' Forgejo facts of an issue by its identity, its name among them, and still by key for
-    another repository's issue under it (`Overlap`). `resolveListings` resolves every cached
-    listing once, by which repository has each name and which name each repository has
-    (`OrgReads.owners`, `keepNameOwners`, `hasName`), and each
+    another repository's issue under it (`Overlap`), also by a read the cache replaced since
+    (`OrgReads.dead`). `resolveListings` resolves every cached listing, and each listing the session
+    keeps of a read the cache replaced since or of an answer (`OrgReads.seen`, `Sighting.from`), once, by which repository has each name and which name each repository has
+    (`OrgReads.owners`, `keepNameOwners`, `hasName`) and which names a refusal said another
+    repository has (`OrgReads.replaced`, `refusedName`), and each
     consumer takes one of its maps (`newestListings`): each issue's newest listing across
     all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a displaced issue's
     reads on either side of its rename still overlap; each key's newest listing, whichever issue
@@ -306,7 +319,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     newer one, is under no key, and `project`
     drops every other key of it from each board and plan before `withCards` places it,
     counting it in a plan's sprint that no longer lists it by its own newest plan, also when it is
-    under no key (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
+    under no key, and so every issue a plan's read lists that the plan shows nowhere, as once a
+    newer read left it out (`renamedIn`, `newestPlans`, `withUnlistedOff`, `withLeftCounted`), and each
     issue a stored answer took off a plan (`CachedPlan.takenOff`) the same way. A plan read answers
     the repositories whose issues it listed, by name and id (`Plan.readRepos`, from `loadPlan`'s
     loaded reads, never a failed one's), so `countedUnnamed` drops the nonzero counts, as a save
@@ -317,9 +331,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     answers every card with its `repoId`; only a new issue on its way, which the client shows before
     the answer, has none (`NewIssueCard`, `ShownCard`, `isAnswered` in `board-view.ts`).
   - Writes, in the order made, none whose request names its issue's repository, or a new issue's,
-    by a name the repository no longer has (`namesItsRepo`: `hasName` on `OrgReads.owners`, as
-    `renamedFrom` for a neighbour), which shows nowhere and gives no rank, since the server follows
-    no rename (409 `off_board`, `issue_replaced`, `repo_replaced`), and no move whose card is so
+    by a name the repository no longer has by the newest word (`namedBy`, `holdsName`: the claims
+    and the refusals; `namesItsRepo`: `hasName` on `OrgReads.owners`, also for a placement of a new
+    issue the server has not answered), which shows nowhere and gives no rank, since the server
+    follows no rename of the issue a write writes (409 `off_board`, `issue_replaced`,
+    `repo_replaced`), and no move whose card is so
     far in another column than its request names (`sentFrom`: the column the member's last earlier
     move of the card on its way puts it in, else the one the move names), which the server refuses
     (409 `board_changed`), and none, a settings save or sprint write among them, on a board the
@@ -331,16 +347,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     that may have been saved; one sent before the page knew may have been saved, and shows:
     `withCard`, `withBoardCard`,
     `placedPlan`, `withCardPlan`, `projectField`, `projectSprint` (`ending`; a close finishes only an issue closed under a name
-    its board reads, `movedTo`, and rolls every other over, one under no key among them, as the
+    its board names, whatever the plan's read of it did, `movedTo`, and rolls every other over, one under no key among them, as the
     server does; a kept neighbour's one plan by the last drop's copy of it, never by another
     repository's issue a read lists under its key), a placement by `placedFrom` and `endsAs` (once per run, `known`), of the issue
     under the key it names alone, so none once a newer read lists it under its repository's new
     name, `keptNeighbours`, each write's own (`beside`, `OrgQueue.answers`,
-    `answeredLater`, `endings`, `seenOn`, `accessLost`, `unreadable`, a newer read as it has it,
-    `Listings.asRead`, and none, copy or not, under a name its repository no longer has by the
-    newest read or any write's answer that named it, `OrgReads.owners`, or that an answer gave the
-    copy otherwise, `renamedFrom`, since the server takes a neighbour only under its repository's
-    name), `placedBy` (`placedAt`: by
+    `answeredLater`, `endings`, `seenOn`, `accessLost`, `keptGone`, `lost`, a newer read as it has
+    it, `Listings.sighted`; a copy a read left out since is older than a listing that read does not
+    refute, `newerCopy`; a neighbour it kept no copy of is found by the repository id and number it
+    names, `namedBeside`, and lost as a copy is, by the name the drop names it by too; each copy
+    takes the issue's newest plan once the answers decided, since the server finds the issue there;
+    a copy is no plan of its own, and only `moveCopies` moves it; the server takes a neighbour whose
+    repository the organization renamed since, whose old name Forgejo redirects), `placedBy`
+    (`placedAt`: by
     the key the write shows the issue under, its column, every move and placement since the last write that ranked it that kept the rank
     (`kept`),
     and its rank as `rankedBy` has it), `movesNone`: the writes it leaves out as not sent
@@ -507,6 +526,42 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     the shown window, and the plan counts a sprint's issues unknown once it lists one its read
     counted unnamed (`countedUnnamed`), and counts those its window leaves out
     (`withUnlistedOff`).
+  - A write whose request names its issue's repository by a name the newest word says it no
+    longer has (`namedBy`, `holdsName`) is refused there, and so is a drop beside an issue the
+    server reads under its key as another repository's (`replacedBeside`), and so is a write the
+    projection shows nowhere because the server refuses it (`Shown`, which `projectMove`,
+    `projectCreate`, `projectPlacement`, and `projectField` answer: a board's settings that do not
+    name the repository, `namesRepo`, whatever its read did, or that hide a new issue's column, a
+    card not in the column the move goes from, `sentFrom`, a placement that names none of the lists
+    its issue may be in, a repository the newest read or answer this session of any of its issues
+    shows archived, by the write's repository id, also for an issue no read shows
+    (`Projecting.archived` by `archivedRepos`, of the listings and `OrgReads.archived`), or a
+    sprint the page knows is full, `knownFull` of the counts so far, `Projecting.counted`; not one
+    on a board or plan no read shows; a move or placement of an issue no read shows is checked as
+    one of an issue that shows, by the issue as the page knows it, where a write so far put it,
+    else as the newest of the drops' copies and the newest read or answer this session that had it
+    has it (`OrgReads.seen`), unless a read since left it out where it would show it with its
+    newest plan (`keptGone`, also by `OrgReads.dead`), with its newest plan and rank
+    (`Projecting.hidden`), each drop's copy of it as the newer of that and the drop's own
+    (`keptNeighbours`), and every write ranked among it, as among every plan the client knows
+    (`Projecting.plans`), as an estimate or epic choice of it leaves its plan, its first among
+    them, though it shows nowhere (`Projecting.unseen`); every end of a column or list counts each
+    issue the server lists there that the view does not show, one no read shows or one other reads
+    show of a repository whose read on the view failed (`unshownCards`, `unshownItems`); a plan
+    whose read of the repository failed takes the issue as other reads show it), and every write
+    that rests on any of them. A plan counts each issue its read counted without naming it (its
+    repository not in `readRepos`, or closed before its window, the issue named nowhere), in the
+    sprint its plan has it in now and out of the one the read counted it in: the one an answer
+    stored since found it in (`CachedPlan.unnamed`), else its newest plan's before the writes on
+    their way; and each issue it names nowhere that came since, a new issue on its way among them,
+    in its sprint, each sprint at least as many distinct issues the view does not list as the page
+    knows in it now, those its read lists and one known only by its newest plan among them
+    (`withUnnamedMoved`, `plannedIssues`), also one whose count the page cannot tell, which holds
+    at least them, and a close's rollover at least the issues it held (`ShownPlan.undercounted`).
+    A new issue on its way into a sprint full at its turn shows there, and the writes after it
+    count it and find it as a neighbour or end in the backlog, where the server saves it
+    (`Projecting.backlogged`, `asSaved`, `counted`'s `saved`); one that no rank fits above its
+    column's first planned issue shows without a plan, as the server creates it (`projectCreate`).
   - `Projecting.plans` keeps each issue's plan so far by `rankRef` (`PlannedAs`, with the key it
     last showed under), so a write plans the issue whatever key shows it, or none, and later writes
     rank around and keep that plan (`projectedRank`, `projectField`). It starts from every
@@ -523,7 +578,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     rank it has, by its identity (`rankRef`; a new issue on its way by its key), whatever name a
     page shows it under or whether one does: a read or the server's answer this session
     (`OrgReads.known`), a write that shows and ranks it (`givesRank`), or the first that will be
-    sent, names its repository by its name now (`namesItsRepo`), and gives it a plan, shown or not
+    sent, names its repository by its name now (`namedBy`, `namesItsRepo`), is not one the server
+    refuses (`Shown`), and gives it a plan, shown or not
     (`plannedBy`, by the issue `writtenIssue` names, as
     `sameWritten` does, never by a drop's kept neighbours, which `identities` holds only to tell whose a key's neighbour or plan is). A write that ranks nothing leaves the
     rank to that one, so a drop beside the issue rests on it.
@@ -555,7 +611,66 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   repository's issue the answer takes the key of, and lets go of one it lists again; the plan's
   `unlisted` stays the server's, and only `project` counts them (`withUnlistedOff`,
   `withLeftCounted`), so an issue that leaves, comes back, or changes sprints counts once, where its
-  plan now has it, and one under no key moves with a sprint's deletion or close on its way. The
+  plan now has it, and one under no key moves with a sprint's deletion or close on its way. A plan
+  whose read counted the answered issue without naming it keeps the sprint it counted it in
+  (`CachedPlan.unnamed`, `withUnnamed` in `storePlan` and `storeBoardCard`); a plan read before a
+  saved close keeps so each issue the close names in its rollover that the plan names nowhere, one
+  of a repository its read failed to list with the closed sprint, one that came since with none
+  (`storeSprintEnded`), and counts in the rollover the issues the close rolled over unnamed,
+  keeping, of each close apart, how many, the issues it named and the new issues the member made
+  since (`storeBoardCard`), whatever plan their answers have, when its answer came, and what the
+  page knew of each issue when the close was sent, before the reads it made since: its newest plan,
+  or none for one the session saw only without one (`CachedPlan.rolledUnnamed`,
+  `RolledUnnamed.knew`, `knownWhenSent`), and the revision it gave each issue it named
+  (`RolledUnnamed.moved`). An issue may be one of them, or of several closes' into
+  one sprint, only on one path of list changes through the plans the session learned of it, in the
+  order of their revisions, each a state the server had (`OrgReads.history`, `PlanSeen`): each
+  close came after the plan the page knew when it was sent, every plan in its closed sprint, which
+  takes no issue once closed, and the plan of each read the server read before it, and before the
+  first plan a read sent, or an answer that came, after its answer came, and the plan of each read
+  the server read after it, of which there must be one learned after its answer came or of a read
+  the server read after it whichever way the other reads came (`CloseSides.proven`), and a plan
+  learned between may be from either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
+  the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
+  came before the other was sent; one found a sprint at a lower version, which every change of it
+  raises, than the other (`SprintsSeen.versions`: a board read's active sprint, a plan read's own
+  `sprints` and its `otherSprints`); one found a sprint at an earlier phase of its life, not made
+  yet, planned, active, closed, or deleted, which only goes forward, a deleted sprint never closed,
+  and a sprint is made after every sprint of a lower id, than the other (`Moment.phases`: a
+  plan's sprint is open, a board read's own active sprint, a plan read's `otherSprints` and own
+  `sprints`, and a History read's open and closed sprints say which is active, planned, or closed, the own `sprints` every open sprint of its board, so
+  one they leave out was not made yet or had ended, `SprintsSeen.openOf`, at a moment before its
+  items' plans, `SprintsSeen.earlier`, an item's sprint its `otherSprints` leave out of that board,
+  `SprintsSeen.boards`, and fewer than 12 closed sprints every closed one of History's board, so
+  one it leaves out was not closed, `SprintsSeen.closedOf`, of every read this session and every answer to the
+  member's saved add, change, or start of a sprint, `sprintWritten`, `OrgReads.sprintsSeen`, a board has one
+  active sprint, and a close is its sprint's last active moment, after the read the page took its
+  version from), each order narrowing the phases a moment between, before, or after others may
+  have had, until neither changes; a read had an issue the close named before or
+  at the revision the close gave it, or an issue before the page knew it when the close was sent;
+  or two reads, any read this session among them, had an issue at two revisions. A read the page
+  cannot place puts
+  each issue it shows on one side of the close for all of them together, so the closes' counts hold
+  the most of them that any one way the reads came among the closes allows (`mostHeld`, of the
+  issues that may be one of the closes' with every unplaced read on neither side and the reads that
+  show them: it places the reads one at a time, and follows no way whose count with the rest on
+  neither side, which bounds every way it leads to, is no more than the most found yet; past
+  `MAX_WORLDS` ways weighed, a way not followed counts its bound). Each change adds one list change and one revision,
+  and an issue came into a sprint made this session, or one of a higher id, made later, since ids
+  grow table-wide, by one, so a close of it moved the issue at its second change at the soonest
+  (`OrgReads.madeFrom`: the member's saved adds of any organization, `keepMadeFrom`, and each
+  sprint a read of any organization this session had not made yet by every order the page knows of
+  the reads, `madeAmong` of `closeOrder`'s phases), where an older sprint may hold one placed
+  before list changes were counted, at none;
+  and each
+  rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
+  `holdsCloses`, `rewrites`). Every issue the page knows may be one of them, wherever it is now,
+  and the views count the
+  sprint as many fewer as the closes' counts can hold of them, an issue once for each close of a
+  set it may have been one of together, but one of the set when the view counts it there besides
+  the closes once fewer than it is there (`lessOne`), only at least (`withUnnamedMoved`,
+  `assigned`).
+  The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
   goes on keep their dates. No store lowers a
@@ -574,13 +689,58 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   on its way; `project` shows it.
 - `keepNewestPlans` in `board-sync.ts`, installed in `main.tsx` before the cache's other readers,
   keeps for the session each issue's plan of the highest revision the server answered, by identity
-  (`identityOf`), the first of one revision; every cache update and store feeds it.
-  `orgReads` answers it (`known`), `newestCards` prefers it only when later, and `inEnded` tests
-  it. It also keeps, by identity, when the latest board or plan read that listed each issue was
-  sent, as `orgReads` dates the read, also once the cache lets that read go, as `dropBoardReads`
-  does (`listed`, `OrgReads.listed`), which `mayStillApply` takes.
+  (`identityOf`), the first of one revision; every cache update and store feeds it. It also keeps
+  every plan it learned of each issue, one of each revision, and none for one it saw without a
+  plan, each with when a read that said so was last sent or an answer came, when the first source
+  that had it came, and when the last read that had it, by its own answer, was sent (`PlanSeen`,
+  `withPlanSeen`): the issue had that revision at every moment between, so the views take where a
+  plan read counted an issue it did not name from a revision it had before the read was sent and
+  after its answer came (`withUnnamedMoved`), before an answer's kept sprint or its newest plan;
+  and of each issue a deletion's or close's answer names, the plan it had in that
+  sprint right before, one list change and one revision fewer (`storeSprintEnded`). It keeps each
+  read's own answer, never a store's edit, that was on its way with a close of the member's
+  (`closingUntil`, set by `sprintWrites`), as the one batch the server read its plans in: each
+  issue's revision, the sprints open, as its plans named them or as a board's active one, the
+  active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
+  it found active, each of those it found planned, and the version of each sprint it read whole, a
+  board read's active one and a plan read's own and `otherSprints` (`ReadBatch`, `keepBatch`). What every read's
+  own answer found of sprints, with each issue's revision, it keeps for the session apart, as
+  `sprintWrites` does each saved add's, change's, or start's answer (`sprintWritten`), a plan
+  read's own `sprints` as the
+  moment before its items' (`earlier`): of each set of facts the read whose answer came first and
+  the one sent last,
+  of the `MAX_SPRINT_FACTS` newest sets, and of each fact of a sprint's life alone the same two
+  for the session (`lifeFacts`) (`SprintsSeen`, `keepSprintsSeen`). It also keeps, by identity,
+  when the latest board or plan read that listed each issue was sent, as `orgReads` dates the read,
+  also once the cache lets that read go, as `dropBoardReads` does (`listed`, `OrgReads.listed`),
+  which `mayStillApply` takes. `orgReads` answers it (`known`, `history`, `batches`, `sprintsSeen`,
+  `listed`), `newestCards` prefers it only when later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
+  still be its newest: each board or plan read's, dated by when it was sent and its answer came,
+  and each answer's to a move, new issue, or card edit, dated by when it came (`storeBoardCard`),
+  that no other was both sent and answered after (`noNewerThan`), so a read that no longer lists
+  the issue, as once its repository's listing failed, does not take away where the server has it,
+  nor one on its way with a read sent later. A read sent after a listing's answer came that leaves
+  the issue out where it would show it lets go of it, and the session keeps when that listing's
+  read and the one that left it out were sent (`dead`, `learnSeen`), so a read that replaces that
+  read does not bring it back: every listing of the issue sent no later than that listing and
+  answered before that read was sent says no more of where it is (`refutedBy`, `deadIn`), and the
+  issue shows as its newest listing that is not so (`newestListings`' `leftOut`), an answer's among
+  them. It keeps, of each card a listing of the issue had, the listing sent last that had it, also
+  once it let go of that listing (`places`), so every later read that leaves the issue out where
+  it would show that card says so again, with the sprints the issue's plan must have it in for that
+  read to show it (`leftOutIf`, `LeftOut.ifIn`), since a read lists a closed issue by its sprint:
+  the views take it by the issue's newest plan, also one that came after that read (`leftOutWith`,
+  `deadIn`), and the session lets go of a listing only for a read that would show it whatever its
+  plan.
+  A newer read dates the issue anew, also when the cache kept the card it had, and an edit keeps
+  its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
+  repository is archived as the newest read or answer of any issue of it had it (`archived`),
+  which no omission of that issue takes away, and every card of it shows so (`withRepoState`).
+  `orgReads` answers them (`seen`, `dead`, `archived`), and `project` finds there each issue no
+  read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
+  or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).
 - `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session,
-  by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSeen`): when the
+  by board id, what every source says of each sprint (`KnownSprint`, `withSprintsSaid`): when the
   page first knew of it, when it first knew it started, its newest version answered whole, whether
   it ended and when it first knew so (`endedAt`), so every read sent since reached the server after
   it ended, the highest version the server refused a change of it at (`passed`), the sprints of
@@ -588,9 +748,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   board that had ended when a source named this one open (`openPast`): each the page knew ended
   before the source was sent, and each the source itself shows ended, so this one had not closed by
   then, of every source that names it open, each of which says when it was sent
-  (`SprintsSeen.shows`, which the type requires of a source that names a sprint open); and the
+  (`SprintsSaid.shows`, which the type requires of a source that names a sprint open); and the
   issues a board or plan read listed that itself shows this one ended, sent before the
-  page knew it did (`listedEnded`, by `SprintsSeen.listing`): a board read reads its cards' plans
+  page knew it did (`listedEnded`, by `SprintsSaid.listing`): a board read reads its cards' plans
   and its active sprint in one batch, and a plan read its plans after its sprints, so it had them
   where they were after the end, as a read sent since does; and how it ended, the first a source
   tells (`endedBy`, `SprintEndedBy`): deleted or closed into its rollover, as the answer to the
@@ -603,7 +763,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   until the board outlived History's answer as below (`goneEnded`); or
   deleted, once the server answered it has no such sprint (`KnownSprint.gone`) and the board
   outlived that answer (`goneEnded`): the default board, which the server never deletes, or one a
-  source sent after the answer came shows (`SprintsSeen.shows`), each read of the board, each
+  source sent after the answer came shows (`SprintsSaid.shows`), each read of the board, each
   source that names a sprint of it open, since the server deletes no board with an open sprint,
   and each write the server saved on it (`sendTo`, `learnBoardShown`); until then the page tells a
   deletion from a close and the board's deletion by nothing, since both answer alike. It keeps whether each board is gone (`KnownBoard.gone`): a
@@ -613,7 +773,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it once, as its answer lands, by the times `sentRead` gave it (`ReadTimes`), and a store's edit of
   a read, which keeps them (`editCached`), never does: it shows one write's answer on an older read,
   which is then no snapshot of the board, and the answer feeds what it says itself. Each field that
-  names a sprint feeds it (`sprintsSeenIn`): a board read's active sprint, or none; a plan read's
+  names a sprint feeds it (`sprintsSaidIn`): a board read's active sprint, or none; a plan read's
   and a History read's open sprints and active one, and History's closed ones; a plan read's other
   boards' sprints (`otherSprints`), each on its own board, which are not that board's every one; a
   sprint write's answer (`sprintWrites`); a new issue's sprint and the board's active sprint as its
@@ -629,7 +789,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it on from the record the write was made from (a close with no rollover has no other reason,
   `closeSprint`, `sprint-close-refusal.sql`); it refuses a start or a close with a rollover so at
   the version it has too, for another active sprint or the rollover, which tells nothing. Only `sprint-close-2.sql` closes a sprint, and only an
-  active one, so a source that says one closed says it started (`SprintsSeen.closed`): History's
+  active one, so a source that says one closed says it started (`SprintsSaid.closed`): History's
   closed ones, a `sprint_closed` refusal, and a saved close; a deletion, `sprint_not_found`, or a
   sprint a read leaves out says nothing of a start (`learnEnded`). An issue's plan names a sprint
   but not its board, so tells it nothing. One rule ends a sprint: a source the server answered after
@@ -760,7 +920,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `src/client/plan/plan-view.ts` owns the Plan page's pure logic.
   - Lists (`planLists`): the board's sprints, the backlog, New, and how many issues are in other
     boards' sprints. `sprintIssues` counts a sprint's issues, or null while the page cannot count
-    those it leaves out, and `sprintFullNote` says a full one takes no issue until one leaves.
+    those it leaves out, and `sprintFullNote` says a full one takes no issue until one leaves,
+    which `knownFull` decides by the issues it lists, and those it leaves out when it counts them,
+    else those it knows it leaves out (`SprintList.leastUnlisted`).
   - A drop's place and neighbours (`dropIndex`, `dropNeighbours`, `dropPlace`, `resolvePlace`): a
     drop with a neighbour on one side only names the end of its list, since the page hides no issue
     beyond it. A row menu's moves, keyed by where each goes: `rowMoves`, `moveEnd`, `sprintHints`.

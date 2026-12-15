@@ -328,16 +328,22 @@ the board.
     page has, so the page shows it closed since no earlier than the start of any window of closed
     issues a read's clock gives, whatever earlier time the page's clock gave the move: in Done, and
     in each sprint list that holds it. A new issue on its way shows first in its column, marked
-    Saving, and nothing opens,
-    moves, or changes it until the server answers with its number; a card dropped beside it lands
+    Saving, and nothing opens, moves, or changes it until the server answers with its number; when
+    no rank fits above the column's first planned issue, it shows among the cards without a plan,
+    as the server creates it then with none; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
-    until a read succeeds. A drop on any board or plan saves what the member saw. A write names
-    the repository of its issue, or of a new issue, by the name the member saw, and the server
-    follows no rename: once the newest word the page has of that repository's name, from any read
-    or any write's answer, is another, as once it was renamed or transferred or another repository
-    took the name, the write shows nowhere and gives the issue no place in the order, a move, new
-    issue, placement, estimate, and epic choice alike, as the server refuses it (409 `off_board`,
-    `issue_replaced`, or for a new issue `repo_replaced`) and saves nothing. What the pages
+    until a read succeeds. A write names the repository of its issue, or of a new issue, by the
+    name the member saw, and the server follows no rename: once the newest word the page has of
+    that repository's name, from any read, any write's answer, or a refusal (**Newest reads**), is
+    another, as once it was renamed or transferred or another repository took the name, the write
+    shows nowhere and gives the issue no place in the order, a move, new issue, placement,
+    estimate, and epic choice alike, as the server refuses it (409 `off_board`, `issue_replaced`,
+    or for a new issue `repo_replaced`) and saves nothing; nor does a drop beside an issue the
+    server reads under its key as another repository's (**Plan**). Nor does any write that rests on
+    a write that shows nowhere because the server refuses it, by what the page knows, as one beside
+    an issue a newer read shows in another column or list: the page does not send that write once
+    the server refused the one it rests on. A drop on any board or plan saves what the member saw.
+    What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server
     refuses the write.
@@ -346,7 +352,16 @@ the board.
     by when the page sent them, not when their answers landed, which may be in another order. A
     read sent later may still reach the server first, which the page cannot see, so that order is
     the page's best guess, and decides only what Forgejo says of an issue and which reads leave it
-    out. Its plan, its list, its place in the order, and its estimate, is the one of the highest
+    out. A read stays the newest of an issue, and one that left it out where it would show it stays
+    said, once a newer read of its board or plan replaces it, as when that read fails to list the
+    issue's repository, and a read that finds the issue as before is newer still. A read that left
+    an issue out, where it would show it with its newest plan, also one that came after it, says
+    the same of every read of it sent no later than the one it left out, also one that an earlier
+    read left out, and answered before it was sent; the issue then shows as the newest read of it that is not so has it, as one on its way with
+    that one, also once that read was replaced, and a move, new issue, or card edit the server
+    confirmed shows as its answer has it until a read sent after it came. A repository stays
+    archived or open as the newest read of any of its issues has it, also once a read leaves that
+    issue out, and every issue of it shows so. Its plan, its list, its place in the order, and its estimate, is the one of the highest
     revision the page was ever answered, by a read or a write, by the issue's repository id and
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server
@@ -355,7 +370,21 @@ the board.
     An issue shows under one name, the one the newest read that lists it, by its repository id and
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
-    and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out.
+    and a plan that then lists it nowhere counts it in its sprint among the issues it leaves out,
+    and so does a plan that lists it nowhere once a newer read left it out where it would show it,
+    since no read leaving an issue out moves it out of its sprint.
+    A plan whose read of an issue's repository failed counts the issue without naming it, so a
+    write on its way or saved since that moves it to another list counts it there instead, and a
+    new issue of that repository counts in the sprint it joins, until the plan's next read. So
+    does a new issue on its way that the plan lists nowhere, as once a settings save takes its
+    repository off the board. A sprint counts at least each issue the plan does not list that the
+    page knows in it now, one the plan's read listed among them, as one another member put there after the plan's read, which a newer read
+    of another board shows, since that read may have counted it in no sprint, also once no read
+    lists it any more and the page knows it only by its newest plan, since no statement deletes a
+    plan. That holds also while the page cannot count the sprint's other issues, as once a settings
+    save on its way reads another repository, so a sprint it knows that many issues in is full. A
+    close on its way that may roll issues the plan leaves out into a planned sprint leaves that
+    sprint holding at least the issues it held, so one full before is still full.
     When the server said since that the name is another repository's, which a rename gave it, by
     a newer read that read it, whatever issues of it that read lists and whichever columns it
     shows, or by the answer to a write that names an issue under it, the issue shows under no
@@ -382,7 +411,12 @@ the board.
     names it here again, and it says nothing of which repository has the name it left. It also
     says the repository has that name in the other organization, as of when the answer came: no
     issue that an older read of that organization lists under the name shows there, nor opens in
-    Forgejo by it, until a newer read or answer gives the name back.
+    Forgejo by it, until a newer read or answer gives the name back. A refusal of a write or read
+    under a name and a repository id as another repository's (409 `issue_replaced` or
+    `repo_replaced`) is a word too, as of when it came, that the name is not that repository's: no
+    issue of it shows under the name, and no write on its way of one, until a read sent after the
+    refusal came says the repository has the name again, or a panel read under that name and id
+    answers an issue.
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read
@@ -456,7 +490,29 @@ the board.
     repository the board no longer reads, or to a column it no longer shows, changes nothing, and a
     notice says what the board no longer shows. A move or new issue to such a column shows nowhere
     while it waits. A move from a column the board hides since it was made goes, and shows where it
-    will land, and so does a move beside an issue of a repository the board no longer reads. One on
+    will land, and so does a move beside an issue of a repository the board no longer reads, and a
+    move of a card whose repository the board's newest read failed to list, on every other board
+    that shows the card, and so does a placement of such an issue. When no read shows the issue,
+    the move or placement shows nowhere, but the page checks it as it checks one of an issue that
+    shows, by where the page last knew the issue to be: as the newest read or answer this session
+    that had it had it, until a read since leaves it out where it would show it, which a newer
+    read that fails to list its repository does not undo, and as its writes since leave it; an
+    estimate or epic choice that gives it its first plan puts it so at the bottom of the backlog.
+    Every write is ranked among its plan, and a drop beside it is checked by where the page last
+    knew it to be, though the drop saw it elsewhere. So a drop
+    beside the issue or at an end of its column or list shows where the server puts it, and one
+    from another column or list than that, beside an issue the page shows in another list, or into
+    a full sprint, shows nowhere, with every write that rests on it. An end of a column or list is
+    found among every issue the server lists there, also one the page shows only on another board
+    or plan because the view's own read of its repository failed. A move or placement of an issue
+    of a repository its board no longer reads shows nowhere, also once no read lists the issue, and
+    so does a placement from another list into a sprint the page counts full, by its counts as the
+    writes before it leave them, and a move, placement, or estimate of an issue, or a new issue,
+    of a repository the newest read of any of its issues shows archived, also while no read
+    shows the issue or once the newest read of the repository failed, and every write that rests
+    on it. A repository the
+    organization renamed since stays on its board under its new name, so a drop beside its issue
+    still shows. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board
     missing, and the deleted board's other pages let go of what they had read. Once the page knows
     the board is gone, as a read of it, its plan, or its History, or a write on it, answered 404
@@ -696,11 +752,11 @@ the board.
     goes from the column the failed move went from, never the one the board shows now or one that a
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
-    While a move waits, Undo and Retry among them, the boards and plans show it only when they have
-    the card in the column it goes from (`fromColumn` of `POST /api/board/move`), as the newest read
-    and the member's earlier writes leave it; otherwise, as once a newer read shows that someone
-    moved or closed the card since, the card stays where it is until the server answers, which
-    refuses the move, and so does a drop beside the card that rests on it.
+    While any move waits, an Undo or Retry among them, the boards and plans show it only when they
+    have the card in the column it goes from (`fromColumn` of `POST /api/board/move`), as the newest
+    read and the member's earlier writes leave it; otherwise, as once a newer read shows that
+    someone moved or closed the card since, the card stays where it is until the server answers,
+    which refuses the move, and so does a drop beside the card that rests on it.
     A new issue whose answer was lost, offline or of 500 and above, whatever its code, may have
     been created: its notice says it could not be confirmed and that the member should check the
     board before adding it again, quotes no message, since a gateway can send any code and text,
@@ -1002,13 +1058,19 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
   `owner/repo#number`, lowercased, in the request's organization, at most 200 characters. Each key
   that is not null comes with its id, the repository id the page showed that neighbour with, and a
   null key with none; the server answers 400 to a neighbour without its id, and takes an issue of
-  another repository under the key as a neighbour that is no longer there. The page names the id
-  of each neighbour as the board the member dropped on showed it, a held one included, and of a new
+  another repository under the key, or of a repository another organization holds now, as a
+  neighbour that is no longer there. A repository the organization renamed since answers the key
+  with the issue the page showed, since Forgejo redirects its old name, so that neighbour stands
+  wherever its issue is now. The page names the id of each neighbour as the board the member
+  dropped on showed it, a held one included, and of a new
   issue once the server answered it; Retry names the ids the failed move named, and a Retry beside
   a new issue whose creation failed is not sent. While the move waits, the board shows it nowhere
-  when it has another repository's issue under a neighbour's key, or when the newest word the page
-  has of a neighbour's repository's name, from any read or any write's answer, is another than the
-  key's, since the server takes a neighbour only by the name its repository has.
+  when it has another repository's issue under a neighbour's key, or the newest word the page has
+  of the key's repository name gives it to another repository or of the neighbour's repository
+  puts it in another organization, whatever copy of the issue the move kept (Plan), since the
+  server reads the neighbour by that key. A refusal of a write or read under that name and the
+  neighbour's repository id as another repository's (409 `issue_replaced` or `repo_replaced`) is
+  such a word until a read sent after it came says the name is that repository's again.
 - `{ _tag: "End", end }`: the `top` or `bottom` of the column's planned cards, which the server
   finds. A drop among the cards without a plan sends the bottom, and a drop at the top of the
   column with no planned card below it sends the top.
@@ -1019,8 +1081,9 @@ issue: a move rests on none of its moves, and the boards show no move of the fir
 The server makes every check before it writes anything:
 
 1. Answers 400 to an invalid name, key, rank, or place, a neighbour without its repository id
-   among them, 404 with the code `board_not_found` when
-   the organization has no such board, and 403 unless the user is a member of the organization or
+   among them, and a place whose two keys, or a key and the card, name one issue by repository id
+   and number, as under a renamed repository's old and new names, 404 with the code
+   `board_not_found` when the organization has no such board, and 403 unless the user is a member of the organization or
    if the repository is archived.
 2. Answers 409 with the code `off_board` when the board does not read the card's repository, as
    after a settings save since the move was made, or when Forgejo answers the repository under
@@ -1051,8 +1114,8 @@ The server makes every check before it writes anything:
    the repository read, because another repository was renamed into the name between the two
    reads, if Forgejo has the card in another column than `fromColumn`, if `afterKey` or
    `beforeKey` has no plan, is not in the destination column,
-   names an issue the user cannot read, or names one of another repository than its id, or if
-   `beforeKey` sorts before `afterKey`, it answers
+   names an issue the user cannot read, or names one of another repository than its id or of a
+   repository of another organization now, or if `beforeKey` sorts before `afterKey`, it answers
    409 with the code `board_changed` and changes nothing in Forgejo or in the plan. It answers
    the same when another plan has the rank of the neighbour the drop starts from, or `rank`
    itself, because no rank fits between equal ranks. Acting on the stale view could undo someone
@@ -1483,8 +1546,8 @@ backlog without one, and says so ("Sprint 3 is no longer planned, so unfinished 
 Sprint 2."), as screen readers hear it too, with focus where it was, or on the new choice when the
 option that had it is gone, or on Keep it open when no planned sprint is left; the close sends what
 it shows. The confirmation says how many issues of the sprint the plan does not list, which move
-on too unless finished, and, when the sprint they go to may lack room, that the server refuses a
-close that would pass 200 issues there. Once closed,
+on too unless finished, and, when the sprint they go to may lack room, by the issues the page
+knows it holds at least, that the server refuses a close that would pass 200 issues there. Once closed,
 a notice says how many unfinished issues moved and where, and what the sprint finished, such as
 "Closed Sprint 1. 2 unfinished issues moved to Sprint 2. It finished 1 issue for 3 points, which
 History keeps.", or, when its answer was lost, only that it closed. A close on its way shows at
@@ -1493,7 +1556,50 @@ under a name the board reads off the plan and every other in the sprint they rol
 closed as the member's moves on their way before it leave them, since the server reads
 Forgejo after those, and otherwise as the newest read has them. The server finishes only the closed
 issues of the repositories it reads under the board's names, so a closed issue whose repository took
-a name the board does not read rolls over, and so does one the page shows under no name. A new sprint shows at once, marked Saving, and takes no issues until
+a name the board does not read rolls over, and so does one the page shows under no name. It reads
+each of them again as it closes, so a closed issue of a repository the board names whose read on
+the plan failed is finished too: a close whose read of it fails again changes nothing. Once the
+close is saved, an issue it rolled over counts in the sprint it rolled over to, whether its answer
+names the issue or not, also one of a repository whose read on the plan failed and one made since
+the plan's read, and once: once the page counts an issue in that sprint by itself, or knows one
+elsewhere, that the answer does not name, whose plan a read sent since the close's answer came, a
+read the page can tell the server read after the close (below), or the answer to a later write,
+has shown (a later deletion's or close's answer also shows the plan the
+issue had in its sprint right before), and that the close could have rolled over without naming
+it on a path through every plan the page learned of it, in the order the server wrote them, from
+what the page last knew of it on any board or plan when the close was sent (a plan a read on its
+way with the close showed may be from either side of it, unless it is in the closed sprint, which
+takes no issue once closed, or the page can tell which side the server read it on: a read takes
+its plans, and a board read its active sprint, at one moment, which came before the close when the
+read had an issue the close named before the revision the close gave it, or had an issue before
+the page knew it when the close was sent, and after the close when it had an issue the close named
+at that revision or later; a read whose answer came before another was sent, that had an issue
+before another read had it, or that found a sprint at a lower version than another, since every
+change of a sprint raises its version, came before it; and a sprint is made planned and goes on to active and
+to closed, or is deleted, never back, and a deleted sprint is never closed, after every sprint of a lower id was made, a board has one active sprint, and a close is its sprint's last active moment, after
+the read the page took the close's version from, so a read that found a sprint at an earlier point
+of its life than another moment, any read of a board, plan, or History this session, or answer to the
+member's saved add, change, or start of a sprint, among them (a plan read
+finds every open sprint of its own board at a moment before its issues' plans, so a sprint of that
+board it leaves out had not been made yet or had ended, and a sprint an issue is in that it names
+among no other board's is of that board; History finds every open sprint of its board, and every
+closed one when it lists fewer than its 12 latest, so a sprint it leaves out was not open, or not
+closed), came before it, as one that found the closed sprint still open came before the
+close, and one that found another sprint of the closing board active, or none, after a moment that
+found the closed sprint active came after the close; a read the page cannot place came on one side of the close for every issue it shows,
+so the close could have rolled over only the issues of one way the reads came), the page counts
+that sprint only at least until the plan reads itself again. An issue two closes into the sprint could both have
+rolled over on one path counts once for each. An issue came into a sprint made this session, as one
+the member made in any organization, or one a read of any organization this session found not made
+yet, by every order the page knows of the reads, or into one made after it, by a change of list, so a close of it moved the issue
+at its second change at the soonest; an older sprint may hold one placed before changes of list were
+counted. A
+close keeps an issue's rank, points, and epic, so
+a plan that has any of them otherwise takes one write more for each. An issue that could not, as
+one the member placed there from New, or from another sprint someone else put it in, one a read
+since the close showed without a plan or in another sprint with too few changes, one whose first
+plan came since, one at another rank with no revision left for the placement that gave it, or a
+new issue the member made, whatever plan someone gave it before its answer came, counts in full. A new sprint shows at once, marked Saving, and takes no issues until
 the server answers; a change, start, or deletion of a sprint shows at once too, and while it is on
 its way the sprint is marked Saving and its menu offers no other change. Focus stays on the sprint's
 menu after a start or a save, and on New sprint after an add; after a deletion it goes to the
@@ -1603,8 +1709,18 @@ that may have been saved where it does not, since a read may already have it sav
 checks only that those issues are in the drop's list, so the page finds them among every issue it
 shows, and a drop beside an issue of a repository the board no longer reads still shows. A drop
 names the repository id of each issue it was dropped beside as the plan showed it, as a move does,
-and shows nowhere while the page has another repository's issue under that key. A drop
-keeps what the page knew of the issues it was dropped beside when the member made it, and what the
+and shows nowhere while the page has another repository's issue under that key, or the newest word
+it has of the key's repository name gives it to another repository or of the issue's repository
+puts it in another organization, whatever copy of the issue it kept, since the server reads the
+neighbour by that key, a refusal under that name as the board's says; with none there, as once
+its repository was renamed and no other took the name, its copy stands in, as follows, and so does
+the read's copy that lists the issue under its old name once the page learnt the new one. A drop,
+a Retry among them, made after a read lists the issue under its repository's new name finds it
+there by the repository id it names and the key's number, with the newest plan the page knows of
+it, and so does one made while no read listed the issue, once a read lists it so. A drop made while a read lists another repository's issue under the key keeps no copy of that
+issue, only of the one of the repository id it names, as the newest read that lists it has it,
+if any. A drop keeps what the page knew of the
+issues it was dropped beside when the member made it, and what the
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
@@ -1620,32 +1736,32 @@ issue's plan by what the last drop's copy of it says of its state and name, neve
 repository's issue an older read lists under its key, and an estimate or epic choice of an issue
 without a plan gives it its first, in the backlog, though no read lists the issue. The server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
-as it was before that write. Each of these finds a copy by the issue's repository id and number, and a
-copy of another repository's issue under the name stays. The server takes a neighbour only under
-the name its repository has when the drop comes, so the drop shows nowhere once the newest word the
-page has of that repository's name, from any read or any write's answer and whatever issues it came
-with, is another than the one the drop names the issue by, as once its repository was renamed,
-whether the page finds the issue in the drop's copy, the read the drop was made on, or a newer
-read; and also once one of these answers has the copy under another name, as one that names two
-repositories under one name, which says nothing of either, or one of the issue in another
-organization does. A read is
-newer than the drop's sight of an issue by the issue's identity too: the drop finds the issue as a
-newer read lists it under its name when a read on its way with that one lists another repository's
-issue there, and the answer to a write the drop rests on changes what that read says of it only with a
+as it was before that write. Each of these finds a copy by the issue's repository id and number, so
+one under the name the drop sent still changes once the repository was renamed, and a copy of
+another repository's issue under the name stays. A read is newer than the drop's sight of an issue
+by the issue's identity too: the drop finds the issue as a newer read lists it under the name its
+repository took since, or under its name when a read newer still lists another repository's issue
+there, and the answer to a write the drop rests on changes what that read says of it only with a
 later plan than that read lists, whatever plan the page has learnt since, and keeps the name that
-read lists it under; the copy then takes the newest plan the page knows. A drop beside a new issue on its way, which no read showed it, finds the saved issue so
+read lists it under; the copy then takes the newest plan the page knows, as every copy does once
+the answers decided, since the server finds the issue at its newest plan, whatever plan the drop
+saw it with. A drop beside a new issue on its way, which no read showed it, finds the saved issue so
 too, and otherwise as the server answered it; a newer read that lists only another repository's issue under the name leaves the
-issue out, whatever columns it shows. So does a newer read that would show the issue, one sent after the answer of the read
+issue out, whatever columns it shows. So does a newer read that would show the issue with its newest plan, one sent after the answer of the read
 the drop's copy came from came, since one on its way with that read may have reached the server
-first: it leaves the issue out, so the drop shows nowhere, whatever an older read lists, only when
-it lists no issue of that repository id and number, under whatever name. A write's projected rank leaves out
+first: it leaves the issue out, so the drop shows nowhere, whatever a read sent no later than the
+copy's and answered before it was sent lists, only when it lists no issue of that repository id and
+number, under whatever name. A read that lists the issue and was on its way with it, sent before the
+copy's read or not, is newer than the copy, and the drop finds the issue as that read lists it. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another
 repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, one per
 issue, of the highest revision any read, answer, or drop's copy has of it, as the server keeps one
 plan per issue and never lowers its revision, and a copy older than the plan the page knows of the
 issue counts only in that plan's place. Each issue counts so whatever name it is under now,
-or whether any page shows it or a drop may still name it: an
-issue whose repository was renamed away, as once another repository took its name, keeps the rank
+or whether any page shows it or a drop may still name it, the newest plan of an issue that no read
+lists any more and that no drop kept among them, as one closed since on a board that does not show
+Done, since no statement deletes a plan and the server ranks among every plan of the organization:
+an issue whose repository was renamed away, as once another repository took its name, keeps the rank
 the server keeps of it, as a read listed it, a drop kept it beside it, or an answer named it this
 session, so an estimate of the issue that took the name ranks after it as the server does. The page
 plans each issue once, by its repository id and number, as the server keeps one plan per issue,
@@ -1655,9 +1771,10 @@ every write, names the issue's repository by the name it had when the member mad
 server takes only while the repository still has it (**Writes on their way**), so once the page
 knows the repository took another name since, the estimate shows nowhere and plans nothing, and an
 estimate of the issue under the new name gives it its first plan, as the server does. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
-issue's repository says the member can no longer read it, so the drop shows nowhere, whatever another
-board's read lists; of a new issue the drop was made beside, which no read showed it, any such read
-says so. These rules decide only
+issue's repository, by the name the drop names it by or the one it took since, says the member can
+no longer read it, so the drop shows nowhere, whatever another board's read lists; of a neighbour
+the drop kept no copy of, the newest read of it is its sight; of a new issue the drop was made
+beside, which no read showed it, any such read says so. These rules decide only
 what the page shows while a drop waits, never what a later placement of its issue names. Reads may
 reach the server and land in another order than they were made, so the page shows each issue's plan
 as the read of its highest revision has it, and an answer the page stores never replaces a plan with
@@ -1696,9 +1813,13 @@ gives no advice on closing a sprint until a read answers.
   `YYYY-MM-DD` with the last not before the first, and a state: planned, active, or closed. A
   board has at most 20 planned or active sprints and at most one active sprint. A sprint holds
   at most 200 issues, and takes only issues of its board's repositories. A sprint the page knows
-  is full, the issues it lists and those it leaves out together, says so where issues drop into
+  is full, the issues it lists and those it leaves out together, or those it lists and those it
+  knows it leaves out while it cannot count the others, says so where issues drop into
   it, "Sprint A is full: a sprint holds at most 200 issues, so an issue must leave it before
-  another can join.", and its own issues still move within it. An issue whose
+  another can join.", and its own issues still move within it. A new issue made into a sprint
+  the page knows is full shows there until its answer comes, while every write after it counts it
+  in the backlog, where the server saves it, and a drop beside it in the sprint shows nowhere. An
+  issue whose
   repository later leaves the board stays in the sprint, counts in `unlisted`, and shows again
   when the repository is back on the board. On an unchanged default board of an organization
   with more than 20 repositories, which lists none, a sprint can be added but takes no issues.
@@ -1771,8 +1892,8 @@ Done window's start by the read's clock, as `closedSince` of `GET /api/board`: t
 starts there while the board has no active sprint, so with `sprintLimit` it tells the page the
 window the plan, and the board's Done, have by the board's newest active sprint (**Sprint**). An item in another
 board's sprint names that sprint, which `sprints` does not
-hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
-plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
+hold and `otherSprints` does, with its `id`, `board`, `name`, `state`, and `version`, as the read of
+the items' plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
 which that board's plan shows anyone who sees the organization. `unlisted` counts, by sprint id, the
 issues of each of the board's planned or active sprints that `items` leaves out: closed before
 `closedSince`, in a repository the board does not list or that failed to load, or in one the user
@@ -1874,7 +1995,7 @@ writes:
 
 1. Answers 400 to an invalid key or place, a neighbour without its repository id among them, a key
    of another organization, a neighbour that is the
-   issue itself, or a pull request, 404 with the code `board_not_found` when the organization has
+   issue itself, by its key or by its repository id and number, or a pull request, 404 with the code `board_not_found` when the organization has
    no such board, and 403 unless the user is a member of the organization or when the repository
    is archived. Forgejo answers 404 for an issue the user cannot read. So does an issue read that
    names another repository id than the repository read, because another repository was renamed
@@ -1905,9 +2026,10 @@ writes:
    the sprint, so a drop beside a finished issue of a sprint places the issue there, and one beside
    an issue that closed earlier answers 409. An end of a sprint counts the same issues. A neighbour
    counts by its plan and by the user's read of its issue, whether or not the board still reads its
-   repository. It answers 409 `rank_tie` when another plan has the rank of the neighbour the drop
-   starts from, because no rank fits between equal ranks; placing either tied issue elsewhere ends
-   the tie. A neighbour the user cannot read answers as one that is not in the list, so the answer
+   repository, under its repository's new name too when the organization renamed it since, as
+   Forgejo answers the key's old name. It answers 409 `rank_tie` when another plan has the rank of
+   the neighbour the drop starts from, because no rank fits between equal ranks; placing either
+   tied issue elsewhere ends the tie. A neighbour the user cannot read answers as one that is not in the list, so the answer
    does not tell which issues the user cannot read exist.
 5. Answers 400 and changes nothing when `toSprint` belongs to a board that does not list the
    issue's repository, which may be another board than `board`, and 400 `sprint_full` when

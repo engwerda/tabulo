@@ -280,7 +280,11 @@ export const placeIssue = (token: AccessToken, login: string, request: PlaceIssu
   Effect.gen(function* () {
     const org = yield* parseName("org", request.org)
     const { place } = request
-    const around = yield* parseNeighbours(org, cardKey(org, request.repo, request.number), place)
+    const around = yield* parseNeighbours(
+      org,
+      { ...request, key: cardKey(org, request.repo, request.number) },
+      place,
+    )
     const target = yield* planTarget(token, request)
     // The page listed the issue open, and someone closed it since: a plan places open issues.
     if (!target.open) return yield* new IssueClosed({ issue: `${request.repo}#${request.number}` })

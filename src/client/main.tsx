@@ -6,6 +6,7 @@ import { RequestFailed, Unauthenticated } from "./api.ts"
 import {
   keepBoardReads,
   keepKnownSprints,
+  keepLastSeen,
   keepNameOwners,
   keepNewestPlans,
   settleOverlappingReads,
@@ -45,6 +46,7 @@ keepReplacedReads(queryClient)
 // Before every other reader of the cache, which may read the newest plans, the names' owners,
 // and the sprints that were active as a read lands.
 keepNewestPlans(queryClient)
+keepLastSeen(queryClient)
 keepNameOwners(queryClient)
 keepKnownSprints(queryClient)
 syncBoardsWithWrites(queryClient)

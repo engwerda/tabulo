@@ -601,7 +601,9 @@ describe("an issue of another board's sprint that ended, which only that board's
     await place(1, s.id, other)
     await client.readBoard("default")
     const named = await client.readPlan("default")
-    expect(named.otherSprints).toEqual([{ id: s.id, board: other, name: s.name, state: "planned" }])
+    expect(named.otherSprints).toEqual([
+      { id: s.id, board: other, name: s.name, state: "planned", version: s.version },
+    ])
     const history = read === "History"
     if (ends) {
       if (history) await close(await start(s), null)
@@ -809,10 +811,10 @@ describe("another board's plan read that names a sprint of the default board act
     if (ends) await close(s, null)
     const t = await sprint("Sprint 2", "2026-11-16", "2026-11-27")
     await place(2, t.id)
-    if (ends) await start(t)
+    const now = ends ? await start(t) : t
     const named = await client.readPlan(other)
     expect(named.otherSprints).toEqual([
-      { id: t.id, board: "default", name: t.name, state: ends ? "active" : "planned" },
+      { id: t.id, board: "default", name: t.name, state: now.state, version: now.version },
     ])
     return { ...setting, s: s.id, t: t.id, into }
   }

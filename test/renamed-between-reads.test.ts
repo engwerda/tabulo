@@ -297,11 +297,14 @@ describe("two reads on either side of a rename, another repository taking the ne
     release.resolve()
     await first
 
-    // Either of the first two may have reached the worker last.
+    // Either of the first two may have reached the worker last. Service's plan, read after the
+    // Service board's answer came, lists another repository's issue under service#7, so the views
+    // take the default board's listing of api#7, whose answer came after, and the Service board's
+    // differs from it.
     expect(overlappingReads(orgReads(client.queryClient, "acme"))).toContainEqual({
-      key: "acme/service#7",
-      other: { kind: "board", board: "default" },
-      newest: { kind: "board", board: service },
+      key: "acme/api#7",
+      other: { kind: "board", board: service },
+      newest: { kind: "board", board: "default" },
     })
   })
 })
@@ -320,6 +323,7 @@ describe("newestListings", () => {
         (owners, { data, readAt }) => withNameClaims(owners, [data], readAt),
         NO_NAME_CLAIMS,
       ),
+      new Map(),
     )
   // api's #7 under its first name, then under service, the name api took; then the first service's
   // #7, once it took its name back from api, renamed again.
@@ -346,7 +350,7 @@ describe("newestListings", () => {
       NO_NAME_CLAIMS,
     )
 
-    expect(newestListings([first, replaced], owners).shown).toEqual(
+    expect(newestListings([first, replaced], owners, new Map()).shown).toEqual(
       new Map([["acme/service#7", replaced]]),
     )
   })
@@ -383,6 +387,7 @@ describe("withNameClaims", () => {
         { data: { key: "acme/service#8", repo: "service", repoId: SERVICE, number: 8 }, readAt: 1 },
       ],
       claims,
+      new Map(),
     ).shown.keys()
 
   it.each([

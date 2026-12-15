@@ -208,6 +208,11 @@ export type Ahead = {
    */
   readonly listedIn: ReadonlyMap<OrgWrite, ListedIn>
   readonly read: ReadonlyMap<string, SeenCard>
+  /**
+   * Each issue as the newest read that lists it has it, whether or not it shows under a key, with
+   * its newest plan, as `read` has it, by its identity (`Listings.byIssue`).
+   */
+  readonly byIssue: ReadonlyMap<string, SeenCard>
   /** Each board's settings as the pages show them, by board id. */
   readonly settings: ReadonlyMap<string, SeenSettings>
   /** The saves of board settings and the writes of sprints on their way (`OrgQueue.changing`). */
@@ -229,6 +234,7 @@ export const NOTHING_AHEAD: Ahead = {
   movesNone: new Set(),
   listedIn: new Map(),
   read: new Map(),
+  byIssue: new Map(),
   settings: new Map(),
   changing: [],
 }
@@ -239,18 +245,40 @@ const seenSettings = (ahead: Ahead, board: string): SeenSettings | undefined => 
   return seen && { version: seen.version, repos: seen.repos }
 }
 
+/** An issue a drop names, under the key it names it by (`key`), as a read had it (`besideAs`). */
+export type SeenBeside = SeenCard & { readonly key: string }
+
 /**
  * The issues a drop names (`target`) as the newest read of each had them when the member made the
  * drop, which the page keeps while the write is on its way (`project`): a read stored meanwhile may
  * no longer list them, as under settings without their repository, which the server does not ask.
+ * One that shows under its key no more, or whose key shows another repository's issue than the
+ * one the drop names, is the issue of the repository id the drop names for it and the key's number
+ * as the newest read that lists it has it, with the newest plan the page knows, as one under its
+ * key has, under the name its repository has now or under no key (`Ahead.byIssue`), or none, as a
+ * Retry made after a read or answer said its repository was renamed finds it: the server reads the
+ * key's old name, which Forgejo redirects.
  */
-const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenCard> =>
-  target._tag !== "Between"
-    ? []
-    : [target.afterKey, target.beforeKey].flatMap((key) => {
-        const seen = key === null ? undefined : ahead.read.get(key)
-        return seen === undefined ? [] : [seen]
-      })
+const besideAs = (ahead: Ahead, target: MovePlace | BacklogPlace): ReadonlyArray<SeenBeside> => {
+  if (target._tag !== "Between") return []
+  const named = [
+    [target.afterKey, target.afterRepoId],
+    [target.beforeKey, target.beforeRepoId],
+  ] as const
+  return named.flatMap(([key, repoId]) => {
+    if (key === null) return []
+    const number = Number(key.slice(key.lastIndexOf("#") + 1))
+    const keyed = ahead.read.get(key)
+    const seen =
+      keyed !== undefined &&
+      (repoId === undefined || !isAnswered(keyed.data) || keyed.data.repoId === repoId)
+        ? keyed
+        : [...ahead.byIssue.values()].find(
+            ({ data }) => isAnswered(data) && data.repoId === repoId && data.number === number,
+          )
+    return seen === undefined ? [] : [{ ...seen, key }]
+  })
+}
 
 /**
  * The writes among `ahead` that put the issues a drop names (`target`) where the page showed them,
@@ -676,7 +704,7 @@ export type MoveWrite = {
    */
   readonly atEnd: ReadonlyArray<AtEnd>
   /** The cards it was dropped beside, as the newest read of each had them then (`besideAs`). */
-  readonly beside: ReadonlyArray<SeenCard>
+  readonly beside: ReadonlyArray<SeenBeside>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
   readonly seenOn: SeenSettings | undefined
 }
@@ -966,7 +994,7 @@ export type PlaceWrite = {
    */
   readonly atEnd: ReadonlyArray<AtEnd>
   /** The issues it was dropped beside, as the newest read of each had them then (`besideAs`). */
-  readonly beside: ReadonlyArray<SeenCard>
+  readonly beside: ReadonlyArray<SeenBeside>
   /** The settings of its board as the page showed them then (`SeenSettings`). */
   readonly seenOn: SeenSettings | undefined
   /**

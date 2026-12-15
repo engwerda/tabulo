@@ -266,6 +266,42 @@ describe("plansOf", () => {
   })
 })
 
+describe("plansNaming", () => {
+  it("answers each plan in the sprint the statement that read it found, though the sprint closes right after", async () => {
+    const store = makePlanStore(env.DB)
+    const days = { startsOn: "2026-11-02", endsOn: "2026-11-13" }
+    const closing = await Effect.runPromise(
+      store.createSprint("acme", DEFAULT_BOARD, { name: "Sprint 1", ...days }, "ada"),
+    )
+    const rollover = await Effect.runPromise(
+      store.createSprint("acme", DEFAULT_BOARD, { name: "Sprint 2", ...days }, "ada"),
+    )
+    const issue: PlanIssue = { repoId: toRepoId(11), number: 1 }
+    await Effect.runPromise(
+      store.place("acme", issue, { from: [UNPLANNED], to: closing.id, rank: "a0" }, "ada"),
+    )
+    const active = await Effect.runPromise(store.startSprint("acme", closing, "ada"))
+    // Someone closes the sprint into the next one right after the read's batch.
+    const racing = {
+      prepare: (sql: string) => env.DB.prepare(sql),
+      batch: async (statements: Array<D1PreparedStatement>) => {
+        const results = await env.DB.batch(statements)
+        await Effect.runPromise(store.closeSprint("acme", active, rollover.id, [], "grace"))
+        return results
+      },
+    } as unknown as D1Database
+
+    const read = await Effect.runPromise(makePlanStore(racing).plansNaming("acme", [issue]))
+
+    expect(read.plans.get(planKey(issue))).toMatchObject({
+      sprint: closing.id,
+      listChanges: 1,
+      revision: 1,
+    })
+    expect([...read.sprints.keys()]).toEqual([closing.id])
+  })
+})
+
 describe("create", () => {
   it("gives a new issue its first plan and keeps one saved for it meanwhile", async () => {
     const store = makePlanStore(env.DB)
