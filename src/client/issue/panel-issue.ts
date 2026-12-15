@@ -1,4 +1,4 @@
-import type { Query, QueryClient, QueryKey } from "@tanstack/react-query"
+import { hashKey, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
 import { type AskedRepo, type HeardAsked, readClock, refusedAsk } from "../api.ts"
@@ -195,20 +195,44 @@ export const refusalsOf = (queryClient: QueryClient) => refusals.get(queryClient
 export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId: number) =>
   refusalsOf(queryClient).names.has(takenNameKey(fullName, repoId))
 
+/** A read a panel shows: what its request asks the server (`AskedRepo`), and its query's key. */
+export type ShownRead = { readonly asked: AskedRepo; readonly queryKey: QueryKey }
+
+/** The repository a card panel reads the options of, by its organization, name, and id. */
+type OptionsOf = { readonly org: string; readonly repo: string; readonly repoId: number }
+
 /**
- * The options of a card panel's read of the labels, milestones, and assignees the repository
- * `named` names offers, with `read`, by its name and id (`GET /api/board/issue-options`), which the
- * session hears as it comes (`fetchIssueOptions`): the server refuses it as 409 `repo_replaced`
- * once another repository took the name.
+ * A card panel's read of the labels, milestones, and assignees the repository `named` offers, by
+ * its name and id (`GET /api/board/issue-options`), which names no issue.
  */
-export const issueOptionsQuery = <A>(
-  named: { readonly org: string; readonly repo: string; readonly repoId: number },
-  read: () => Promise<A>,
-) => ({
+export const optionsRead = ({ org, repo, repoId }: OptionsOf): ShownRead => ({
+  asked: { repo: `${org}/${repo}`, repoId, number: null },
   // By the repository's id too: another repository may have taken the name since.
-  queryKey: ["issue-options", named.repoId, named.org.toLowerCase(), named.repo.toLowerCase()],
+  queryKey: ["issue-options", repoId, org.toLowerCase(), repo.toLowerCase()],
+})
+
+/**
+ * The options of `optionsRead` of `named` with `read`, which the session hears as it comes
+ * (`fetchIssueOptions`): the server refuses it as 409 `repo_replaced` once another repository took
+ * the name.
+ */
+export const issueOptionsQuery = <A>(named: OptionsOf, read: () => Promise<A>) => ({
+  queryKey: optionsRead(named).queryKey,
   queryFn: read,
   staleTime: 5 * 60_000,
+})
+
+/** What a request of `issue` asks the server: its repository's name and id, and its number. */
+const askedOf = (issue: QueriedIssue): AskedRepo => ({
+  repo: `${issue.owner}/${issue.repo}`,
+  repoId: issue.repoId,
+  number: issue.number,
+})
+
+/** A panel's `what` read of `issue` (`issueQueryKey`). */
+export const issueRead = (what: IssueRead, issue: QueriedIssue): ShownRead => ({
+  asked: askedOf(issue),
+  queryKey: issueQueryKey(what, issue),
 })
 
 /** An issue by the name and id a request named its repository by, and its number. */
@@ -223,33 +247,34 @@ export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
   refusalsOf(queryClient).issues.has(issueKeyOf(issue))
 
 /**
- * A refusal a panel shows in place of the issue: the server's words when it refused a request of
- * the issue itself, else none, as when it refused one of another issue, or of none, under the name.
+ * A refusal a panel shows in place of a read's answers: the server's words when it refused a
+ * request of the issue the read names, else none, as when it refused one of another issue, or of
+ * none, under the name.
  */
 export type PanelRefusal = { readonly message: string | null }
 
 /**
- * The server's refusal, of those `refusals` keeps (`refusalsOf`), of a request of `issue`, or of
- * any request under its repository's name and id, as another repository has the name; null when
- * none stands. A read under that name and id that answered, sent after the refusal came, took it
- * away (`learnAsked`), so every answer of the issue the cache holds while one stands is older than
- * it: a panel shows the refusal in their place, and reads the issue again (`panelQuery`).
+ * The server's refusal, of those `refusals` keeps (`refusalsOf`), that another repository has the
+ * name a request that asked `asked` named its repository by: of the issue it named, with its
+ * words, else of any request under that name and id; null when none stands. A read under them that
+ * answered, sent after the refusal came, took it away (`learnAsked`), so every answer of the read
+ * the cache holds while one stands is older than it.
  */
-export const panelRefusal = (refusals: KeptRefusals, issue: QueriedIssue): PanelRefusal | null => {
-  const own = refusals.issues.get(issueKeyOf(issue))
+const refusalOf = ({ issues, names }: KeptRefusals, asked: AskedRepo): PanelRefusal | null => {
+  const own =
+    asked.number === null
+      ? undefined
+      : issues.get(refusedIssueKey(asked.repo, asked.repoId, asked.number))
   if (own !== undefined) return { message: own.message }
-  const named = refusals.names.has(takenNameKey(`${issue.owner}/${issue.repo}`, issue.repoId))
-  return named ? { message: null } : null
+  return names.has(takenNameKey(asked.repo, asked.repoId)) ? { message: null } : null
 }
 
 /**
- * Whether the session keeps the server's refusal of a request that asked `asked` (`learnAsked`):
- * of the name and id it named its repository by, or of the issue it named. A read under them that
- * answered, sent after the refusal came, took it away.
+ * The refusal a panel of `issue` shows (`refusalOf` of a request of the issue), which its reads are
+ * stale under (`panelQuery`).
  */
-const refusalStands = ({ issues, names }: KeptRefusals, asked: AskedRepo) =>
-  names.has(takenNameKey(asked.repo, asked.repoId)) ||
-  (asked.number !== null && issues.has(refusedIssueKey(asked.repo, asked.repoId, asked.number)))
+export const panelRefusal = (refusals: KeptRefusals, issue: QueriedIssue) =>
+  refusalOf(refusals, askedOf(issue))
 
 /**
  * The failure a page shows of a read that failed with `error`: every failure as it is but the
@@ -259,10 +284,10 @@ const refusalStands = ({ issues, names }: KeptRefusals, asked: AskedRepo) =>
  */
 export const shownFailure = (refusals: KeptRefusals, error: Error | null) => {
   const asked = refusedAsk(error)
-  return asked === undefined || refusalStands(refusals, asked) ? error : null
+  return asked === undefined || refusalOf(refusals, asked) !== null ? error : null
 }
 
-/** A panel read as TanStack Query has it, which a panel decides by (`panelBody`, `readShown`). */
+/** A panel read as TanStack Query has it under its key now, which a panel decides by (`panelShown`). */
 export type PanelRead<A> = {
   readonly data: A | undefined
   readonly error: Error | null
@@ -273,14 +298,12 @@ export type PanelRead<A> = {
 type ReadPanel = QueriedIssue & Pick<PanelIssue, "kind">
 
 /**
- * What a panel of `issue` shows in place of the description and comments, and the reads its Retry
- * reads again (`panelRetry`), by the session's refusals and the detail read. While the session
- * keeps a refusal of the issue or its name (`panelRefusal`), every answer the cache holds is older
- * than it: the panel shows it, and Retry reads every read the panel makes, never a disabled one.
- * Else a read's refusal shows nothing (`shownFailure`): without an answer, the panel shows one on
- * its way, as it is read again; any other failure shows, with Retry of the detail.
+ * What a panel shows of one of its reads (`panelShown`): the refusal the session keeps of what the
+ * read asks, in place of its answers; its failure, with Retry; that it is on its way; or its
+ * answer, with the failure of the read since, if one failed. `retry` names the reads the notice's
+ * Retry reads again (`panelRetry`).
  */
-export type PanelBody<A> =
+export type PanelShown<A> =
   | {
       readonly shows: "refused"
       readonly message: string | null
@@ -299,53 +322,44 @@ export type PanelBody<A> =
       } | null
     }
 
-/** What a panel of `issue` shows of the description and comments (`PanelBody`). */
-export const panelBody = <A>(
+/**
+ * What a panel shows of its read `read`, as TanStack Query has it under that key now (`state`):
+ * one decision for every read a panel shows, its description and comments, its pull requests, and
+ * a card panel's options alike. A refusal the session keeps of what the read asks (`refusalOf`)
+ * shows first, whatever answer the cache keeps, with Retry of `refused`: the read, or every read
+ * the refusal stands in place of. Else any other failure (`shownFailure`) shows with Retry of the
+ * read, beside the answer the cache keeps when there is one. The read's own refusal that the
+ * session no longer keeps shows nothing: the read shows as on its way, or its kept answer, while it
+ * is read again (`readAfterRefusals`).
+ */
+export const panelShown = <A>(
   refusals: KeptRefusals,
-  issue: ReadPanel,
-  detail: PanelRead<A>,
-): PanelBody<A> => {
-  const detailRead = [issueQueryKey("issue-detail", issue)]
-  const refusal = panelRefusal(refusals, issue)
-  if (refusal !== null) {
-    const reads =
-      issue.kind === "issue" ? [...detailRead, issueQueryKey("issue-pulls", issue)] : detailRead
-    return { shows: "refused", message: refusal.message, retry: reads }
-  }
-  const failure = shownFailure(refusals, detail.error)
-  if (detail.data === undefined) {
+  read: ShownRead,
+  state: PanelRead<A>,
+  refused: ReadonlyArray<QueryKey> = [read.queryKey],
+): PanelShown<A> => {
+  const refusal = refusalOf(refusals, read.asked)
+  if (refusal !== null) return { shows: "refused", message: refusal.message, retry: refused }
+  const failure = shownFailure(refusals, state.error)
+  const retry = [read.queryKey]
+  if (state.data === undefined) {
     return failure === null
       ? { shows: "loading" }
-      : { shows: "failed", message: failure.message, retry: detailRead }
+      : { shows: "failed", message: failure.message, retry }
   }
   const refreshFailed =
-    failure === null
-      ? null
-      : { message: failure.message, loadedAt: detail.dataUpdatedAt, retry: detailRead }
-  return { shows: "answer", answer: detail.data, refreshFailed }
+    failure === null ? null : { message: failure.message, loadedAt: state.dataUpdatedAt, retry }
+  return { shows: "answer", answer: state.data, refreshFailed }
 }
 
 /**
- * What a panel shows of another read of its own, as a card panel's options and an issue's pull
- * requests while no refusal shows in their place (`panelBody`): its answer, its failure with
- * Retry of it, or that it is on its way, as when its refusal is no longer kept (`shownFailure`).
+ * Every read a panel of `issue` makes, which the Retry of a refusal in place of its description
+ * and comments reads (`panelShown`): its detail, and an issue's pull requests; a pull request's is
+ * disabled, and no Retry reads it.
  */
-export type ReadShown<A> =
-  | { readonly shows: "answer"; readonly answer: A }
-  | { readonly shows: "failed"; readonly message: string; readonly retry: ReadonlyArray<QueryKey> }
-  | { readonly shows: "waiting" }
-
-/** What a panel shows of its read `read` of `queryKey` (`ReadShown`). */
-export const readShown = <A>(
-  refusals: KeptRefusals,
-  queryKey: QueryKey,
-  read: PanelRead<A>,
-): ReadShown<A> => {
-  if (read.data !== undefined) return { shows: "answer", answer: read.data }
-  const failure = shownFailure(refusals, read.error)
-  return failure === null
-    ? { shows: "waiting" }
-    : { shows: "failed", message: failure.message, retry: [queryKey] }
+export const panelReads = (issue: ReadPanel) => {
+  const detail = issueQueryKey("issue-detail", issue)
+  return issue.kind === "issue" ? [detail, issueQueryKey("issue-pulls", issue)] : [detail]
 }
 
 /**
@@ -365,23 +379,29 @@ export const readAgain = async (queryClient: QueryClient, reads: ReadonlyArray<Q
 }
 
 /**
- * The member's Retry of a page's reads. Pressed, it reads them again (`readAgain`), and is on its
- * way until each read it sent has its answer, whatever other read is on its way meanwhile: only
- * then can it be pressed again. `changed` runs as it starts and as it ends, so the page renders
- * again. A press answers once its reads have their answers.
+ * The member's Retry of a page's reads. A press reads again the reads its notice names
+ * (`readAgain`). A notice's Retry is on its way, and cannot be pressed, while a read a press sent
+ * of a key it names now has no answer, whatever other read is on its way, a press's read of a key
+ * the page no longer reads included, as once a read gave the issue its repository's new name and
+ * the page new keys. `changed` runs as a press starts and as it ends, so the page renders again. A
+ * press answers once its reads have their answers.
  */
 export const panelRetry = (queryClient: QueryClient, changed: () => void) => {
-  let onItsWay = false
+  // The key of each read a press sent that has no answer yet, by its hash.
+  const sent = new Set<string>()
+  const onItsWay = (reads: ReadonlyArray<QueryKey>) =>
+    reads.some((queryKey) => sent.has(hashKey(queryKey)))
   return {
-    onItsWay: () => onItsWay,
+    onItsWay,
     press: async (reads: ReadonlyArray<QueryKey>) => {
-      if (onItsWay) return
-      onItsWay = true
+      if (onItsWay(reads)) return
+      const pressed = reads.map(hashKey)
+      for (const hash of pressed) sent.add(hash)
       changed()
       try {
         await readAgain(queryClient, reads)
       } finally {
-        onItsWay = false
+        for (const hash of pressed) sent.delete(hash)
         changed()
       }
     },
@@ -402,7 +422,10 @@ const refusalCame = (refusals: KeptRefusals, issue: QueriedIssue) => {
 }
 
 /** The issue each panel read is of, and when its newest request was sent (`panelQuery`). */
-const panelReads = new WeakMap<Query, { readonly issue: QueriedIssue; readonly sentAt: number }>()
+const sentPanelReads = new WeakMap<
+  Query,
+  { readonly issue: QueriedIssue; readonly sentAt: number }
+>()
 
 /**
  * The options of a panel's `what` read of `issue` (`issueQueryKey`) with `read`, which the session
@@ -422,7 +445,7 @@ export const panelQuery = <A>(
     queryKey,
     queryFn: () => {
       const query = queryClient.getQueryCache().find({ queryKey, exact: true })
-      if (query !== undefined) panelReads.set(query, { issue, sentAt: readClock() })
+      if (query !== undefined) sentPanelReads.set(query, { issue, sentAt: readClock() })
       return read()
     },
     staleTime: () => (panelRefusal(refusalsOf(queryClient), issue) === null ? 30_000 : 0),
@@ -457,7 +480,7 @@ export const readAfterRefusals = (queryClient: QueryClient) => {
   const answered = queryClient.getQueryCache().subscribe((event) => {
     const query = event.query
     const sentBeforeRefusal = () => {
-      const read = panelReads.get(query)
+      const read = sentPanelReads.get(query)
       if (read === undefined) return false
       const came = refusalCame(refusalsOf(queryClient), read.issue)
       return came !== undefined && read.sentAt < came

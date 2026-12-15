@@ -22,15 +22,15 @@ import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
 import {
-  issueQueryKey,
+  issueRead,
   type PanelIssue,
   type PanelRetry,
-  panelBody,
+  type PanelShown,
   panelMountKey,
   panelQuery,
+  panelReads,
   panelRetry,
-  type ReadShown,
-  readShown,
+  panelShown,
   storeDetailComment,
 } from "./panel-issue.ts"
 import { type ForgejoPage, forgejoPage, type RenderedUnder, unlinkedIn } from "./preview.ts"
@@ -103,8 +103,9 @@ const Rendered = ({ html, unlinked }: { html: string; unlinked: (href: string) =
 )
 
 /**
- * The member's Retry of reads on this page (`panelRetry`), which renders the component again as it
- * starts and ends.
+ * The member's Retry of reads on this page (`panelRetry`), which renders the component again as a
+ * press starts and ends. It lives as long as the component, whose reads' keys may change meanwhile:
+ * each notice asks it of the keys it names now.
  */
 export const usePanelRetry = () => {
   const queryClient = useQueryClient()
@@ -399,11 +400,12 @@ const pullRepo = (
 }
 
 /**
- * The pull requests that reference the issue, as `shown` (`readShown`): only when there is one,
- * when the read failed, or when Forgejo may list more. Nothing shows while loading, so an issue
- * without pull requests never flashes an empty section. `url` is the issue's Forgejo address, null
- * when another repository took its name, and then no pull request links to Forgejo either; nor does
- * one without its own address (`linkOf`).
+ * The pull requests that reference the issue, as `shown` (`panelShown`): only when there is one,
+ * when the read failed, a refresh of it included, or when Forgejo may list more. Nothing shows
+ * while loading, so an issue without pull requests never flashes an empty section, nor while a
+ * refusal shows in place of the description and comments. `url` is the issue's Forgejo address,
+ * null when another repository took its name, and then no pull request links to Forgejo either; nor
+ * does one without its own address (`linkOf`).
  */
 const PullRequestList = ({
   issue,
@@ -413,14 +415,22 @@ const PullRequestList = ({
   linkOf,
 }: {
   issue: PanelIssue
-  shown: ReadShown<CardPullRequests>
+  shown: PanelShown<CardPullRequests>
   retry: PanelRetry
   url: string | null
   linkOf: (page: ForgejoPage) => string | null
 }) => {
-  if (shown.shows === "waiting") return null
+  if (shown.shows === "loading" || shown.shows === "refused") return null
   const data = shown.shows === "answer" ? shown.answer : undefined
-  if (data !== undefined && data.pullRequests.length === 0 && data.complete) return null
+  const refreshFailed = shown.shows === "answer" ? shown.refreshFailed : null
+  if (
+    data !== undefined &&
+    data.pullRequests.length === 0 &&
+    data.complete &&
+    refreshFailed === null
+  ) {
+    return null
+  }
   return (
     <section aria-labelledby="card-pulls" className="mt-8">
       <h3 id="card-pulls" className={`${sectionTitle} flex w-fit items-center gap-2`}>
@@ -437,11 +447,23 @@ const PullRequestList = ({
           tone="warning"
           title="Could not load the pull requests"
           onRetry={() => void retry.press(shown.retry)}
-          retrying={retry.onItsWay()}
+          retrying={retry.onItsWay(shown.retry)}
           className="mt-3"
         />
       ) : data === undefined ? null : (
         <>
+          {refreshFailed !== null && (
+            <ErrorNotice
+              bare
+              tone="warning"
+              title="Could not refresh the pull requests"
+              onRetry={() => void retry.press(refreshFailed.retry)}
+              retrying={retry.onItsWay(refreshFailed.retry)}
+              className="mt-3"
+            >
+              {`These were loaded ${relativeTime(new Date(refreshFailed.loadedAt).toISOString())}. ${refreshFailed.message}`}
+            </ErrorNotice>
+          )}
           <ul className="mt-2 space-y-0.5">
             {data.pullRequests.map((pull) => {
               const row = (
@@ -576,13 +598,13 @@ export const IssuePanel = ({
   const detail = useQuery(
     panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(queryClient, issue)),
   )
-  // What the panel shows of the issue, by the session's refusals and the reads (`panelBody`), and
-  // the member's Retry of each notice, which waits on no read it did not send.
+  // What the panel shows of each read, by the session's refusals and the read under the key it
+  // has now (`panelShown`), and the member's Retry of each notice, on its way only while a read it
+  // sent of a key the notice names now is: never one of a name the issue had before.
   const refusals = useRefusals()
-  const body = panelBody(refusals, issue, detail)
-  const shownPulls = readShown(refusals, issueQueryKey("issue-pulls", issue), pulls)
+  const body = panelShown(refusals, issueRead("issue-detail", issue), detail, panelReads(issue))
+  const shownPulls = panelShown(refusals, issueRead("issue-pulls", issue), pulls)
   const retry = usePanelRetry()
-  const retryPulls = usePanelRetry()
   // Null while the session keeps a refusal of the name or the newest word of it names another
   // repository (`forgejoUrl`): the panel links nothing to Forgejo and says why. A referencing pull
   // request, and a description's or comment's link into a repository, go by their own names.
@@ -707,30 +729,30 @@ export const IssuePanel = ({
               {properties}
             </dl>
 
-            {issue.kind === "pull"
-              ? url !== null && (
-                  <a href={url} target="_blank" rel="noreferrer" className={`mt-6 ${forgejoLink}`}>
-                    Files, review comments, and checks
-                    <ExternalIcon className="size-3.5" />
-                    <span className="sr-only"> (opens in Forgejo)</span>
-                  </a>
-                )
-              : body.shows !== "refused" && (
-                  <PullRequestList
-                    issue={issue}
-                    shown={shownPulls}
-                    retry={retryPulls}
-                    url={url}
-                    linkOf={linkOf}
-                  />
-                )}
+            {issue.kind === "pull" ? (
+              url !== null && (
+                <a href={url} target="_blank" rel="noreferrer" className={`mt-6 ${forgejoLink}`}>
+                  Files, review comments, and checks
+                  <ExternalIcon className="size-3.5" />
+                  <span className="sr-only"> (opens in Forgejo)</span>
+                </a>
+              )
+            ) : (
+              <PullRequestList
+                issue={issue}
+                shown={shownPulls}
+                retry={retry}
+                url={url}
+                linkOf={linkOf}
+              />
+            )}
 
             {body.shows === "refused" || body.shows === "failed" ? (
               <ErrorNotice
                 bare
                 title="Could not load the description and comments"
                 onRetry={() => void retry.press(body.retry)}
-                retrying={retry.onItsWay()}
+                retrying={retry.onItsWay(body.retry)}
                 className="mt-8"
               >
                 {body.message ?? undefined}
@@ -743,7 +765,7 @@ export const IssuePanel = ({
                     tone="warning"
                     title="Could not refresh the description and comments"
                     onRetry={() => void retry.press(refreshFailed.retry)}
-                    retrying={retry.onItsWay()}
+                    retrying={retry.onItsWay(refreshFailed.retry)}
                     className="mt-8"
                   >
                     {`These were loaded ${relativeTime(new Date(refreshFailed.loadedAt).toISOString())}, so newer comments may be missing. ${refreshFailed.message}`}

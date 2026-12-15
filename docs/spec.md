@@ -251,11 +251,14 @@ while a panel shows the refusal, as one the panel waited on when the refusal cam
 one answered with a refusal is not. A panel's read that the server answered with such a refusal
 shows nothing of it once the page no longer knows the refusal: the panel shows that read as on its
 way, beside what it read before, if anything, and reads it again; a read refused again while the
-name stays taken shows the refusal, and is read no more. A card panel's read of its repository's
-options shows its refusal so too, only while the page knows it. Every other failure of a panel's
-read shows with Retry. Retry is the member's: it reads again each read its notice names, stopping
-first a read of one on its way, and is disabled only until the reads it sent have their answers,
-whatever other read of the panel is on its way. Another
+name stays taken shows the refusal, and is read no more. A card panel's pickers show the refusal
+of their repository's name in place of their choices, with Retry, only while the page knows it,
+also over choices they read before, and offer none meanwhile. Every other failure of a panel's read
+shows with Retry, also beside what the read gave before, which stays: the description and
+comments, the pull requests, or a picker's choices. Retry is the member's: it reads again each
+read its notice names, stopping first a read of one on its way, and is disabled only until the
+reads it sent have their answers, whatever other read of the panel is on its way, one a Retry sent
+under the name the issue had before a rename included. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 

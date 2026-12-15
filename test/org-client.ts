@@ -70,6 +70,7 @@ import {
   type ShownCard,
   shownSprint,
 } from "../src/client/board/board-view.ts"
+import { commentDraftKey, drafts } from "../src/client/board/drafts.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
@@ -109,12 +110,15 @@ import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
 import {
   issueOptionsQuery,
-  type PanelBody,
-  panelBody,
+  issueRead,
+  optionsRead,
+  type PanelShown,
+  panelMountKey,
   panelQuery,
+  panelReads,
   panelRetry,
+  panelShown,
   readAfterRefusals,
-  readShown,
   refusalsOf,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
@@ -234,6 +238,34 @@ const passTime = (ms: number) => {
     due[1].run()
   }
 }
+
+/**
+ * What a panel shows of a read, as a test compares it: the refusal the session keeps, with its
+ * words, the failure, a read on its way, or the answer under `answer`, with the failure of the
+ * read since, if one failed.
+ */
+const shownAs = <A>(answer: string, now: PanelShown<A>) => {
+  switch (now.shows) {
+    case "refused":
+      return { refused: now.message }
+    case "failed":
+      return { failed: now.message }
+    case "loading":
+      return { loading: true }
+    case "answer":
+      return now.refreshFailed === null
+        ? { [answer]: now.answer }
+        : { [answer]: now.answer, refreshFailed: now.refreshFailed.message }
+  }
+}
+
+/** The reads the Retry of the notice a panel shows of a read reads, if it shows one. */
+const retryOffered = (now: PanelShown<unknown>) =>
+  now.shows === "refused" || now.shows === "failed"
+    ? now.retry
+    : now.shows === "answer"
+      ? now.refreshFailed?.retry
+      : undefined
 
 export type Settled =
   | { readonly status: "fulfilled"; readonly value: unknown }
@@ -1239,8 +1271,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /**
    * Shows a card panel's choices of the repository `repo` by its id, as `CardPanel` reads them
-   * (`issueOptionsQuery`): `shows` is what its pickers show (`readShown`), `readsSent` how many reads
-   * it sent, and `landed` waits for them.
+   * (`issueOptionsQuery`): `shows` is what its pickers show (`shownAs`), `readsSent` how many reads
+   * it sent, `landed` waits for them, and `refresh` reads them again, as a stale read does once a
+   * panel shows it. `canRetry` is whether the pickers offer a Retry the member can press, and
+   * `retry` presses it as `CardPanel` wires it, answering once the reads it sent have their answers.
    */
   const showOptions = (repo: string, repoId: number) => {
     const reads: Array<Promise<unknown>> = []
@@ -1253,17 +1287,29 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       retry: false,
     })
     const stop = observer.subscribe(() => {})
+    const retry = panelRetry(queryClient, () => {})
+    const now = () =>
+      panelShown(
+        refusalsOf(queryClient),
+        optionsRead({ org, repo, repoId }),
+        observer.getCurrentResult(),
+      )
+    /** The reads the pickers' Retry reads, while the member can press it. */
+    const pressable = () => {
+      const offered = retryOffered(now())
+      return offered === undefined || retry.onItsWay(offered) ? undefined : offered
+    }
     return {
       readsSent: () => reads.length,
-      shows: () => {
-        const shown = readShown(
-          refusalsOf(queryClient),
-          observer.options.queryKey,
-          observer.getCurrentResult(),
-        )
-        return shown.shows === "failed" ? { failed: shown.message } : shown.shows
-      },
+      shows: () => shownAs("options", now()),
       landed: () => settled(reads),
+      refresh: () => void observer.refetch(),
+      canRetry: () => pressable() !== undefined,
+      retry: () => {
+        const offered = pressable()
+        if (offered === undefined) throw new Error("No Retry to press")
+        return retry.press(offered)
+      },
       close: stop,
     }
   }
@@ -1282,13 +1328,15 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * Shows an issue panel on `issue`, of `kind`, as `IssuePanel` reads it (`panelQuery`): its detail,
    * and for an issue the pull requests that reference it. `detail` and `pulls` are the reads as the
    * cache has them, `readsSent` how many reads the panel sent, `shows` what it shows of the
-   * description and comments as `IssuePanel` decides it (`panelBody`): the server's refusal the
-   * session keeps of the issue, with its words, a failure, a read on its way, or the detail's answer
-   * with the failure of the read since, if one failed. `showsPulls` is what it shows of the pull
-   * requests (`pullsShown`). `landed` waits for every read it sent, and `refresh` reads the detail
-   * again, as the panel's refresh does. `canRetry` is whether the notice in place of the
-   * description and comments offers a Retry the member can press, and `retry` presses it as
-   * `IssuePanel` wires it (`panelRetry`), answering once the reads it sent have their answers.
+   * description and comments as `IssuePanel` decides it, and `showsPulls` of the pull requests
+   * (`shownAs`). `landed` waits for every read it sent, `refresh` reads the detail again, as the
+   * panel's refresh does, and `refreshPulls` the pull requests. `canRetry` is whether the notice in
+   * place of the description and comments offers a Retry the member can press, and `retry` presses
+   * it as `IssuePanel` wires it, answering once the reads it sent have their answers;
+   * `canRetryPulls` and `retryPulls` are the pull requests' notice's. `showAs` gives the panel the
+   * issue as the page names it now, as a read gives it its repository's new name, keeping its mount,
+   * and answers once the reads it sent then have their answers. `mountKey` is what the page mounts
+   * the panel and its comment box by, and `commentDraft` the comment box's draft.
    */
   const showPanel = (issue: PanelRef, kind: "issue" | "pull" = "issue") => {
     const reads: Array<Promise<unknown>> = []
@@ -1296,56 +1344,63 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       reads.push(read)
       return read
     }
-    // In `IssuePanel`'s order: the pull requests' read first.
-    const pulls = new QueryObserver(queryClient, {
-      ...panelQuery(queryClient, "issue-pulls", issue, () => sent(readIssuePulls(issue))),
+    let shown = issue
+    const pullsOf = (named: PanelRef) => ({
+      ...panelQuery(queryClient, "issue-pulls", named, () => sent(readIssuePulls(named))),
       enabled: kind === "issue",
       retry: false,
     })
-    const detail = new QueryObserver(queryClient, {
-      ...panelQuery(queryClient, "issue-detail", issue, () => sent(readDetail(issue))),
+    const detailOf = (named: PanelRef) => ({
+      ...panelQuery(queryClient, "issue-detail", named, () => sent(readDetail(named))),
       retry: false,
     })
+    // In `IssuePanel`'s order: the pull requests' read first.
+    const pulls = new QueryObserver(queryClient, pullsOf(shown))
+    const detail = new QueryObserver(queryClient, detailOf(shown))
     const stops = [pulls.subscribe(() => {}), detail.subscribe(() => {})]
-    const shown = { ...issue, kind }
-    const body = () => panelBody(refusalsOf(queryClient), shown, detail.getCurrentResult())
+    // As `IssuePanel` decides each read, under the key it has now, with one Retry for both notices.
+    const body = () =>
+      panelShown(
+        refusalsOf(queryClient),
+        issueRead("issue-detail", shown),
+        detail.getCurrentResult(),
+        panelReads({ ...shown, kind }),
+      )
+    const pullsNow = () =>
+      panelShown(refusalsOf(queryClient), issueRead("issue-pulls", shown), pulls.getCurrentResult())
     const retry = panelRetry(queryClient, () => {})
-    /** The reads the Retry of the notice that shows in place of the description reads, if any. */
-    const offered = (now: PanelBody<unknown>) =>
-      now.shows === "refused" || now.shows === "failed"
-        ? now.retry
-        : now.shows === "answer"
-          ? now.refreshFailed?.retry
-          : undefined
+    /** The reads the Retry of the notice `now` shows reads, while the member can press it. */
+    const pressable = (now: PanelShown<unknown>) => {
+      const offered = retryOffered(now)
+      return offered === undefined || retry.onItsWay(offered) ? undefined : offered
+    }
+    const press = (now: PanelShown<unknown>) => {
+      const offered = pressable(now)
+      if (offered === undefined) throw new Error("No Retry to press")
+      return retry.press(offered)
+    }
     return {
       detail: () => detail.getCurrentResult(),
       pulls: () => pulls.getCurrentResult(),
       readsSent: () => reads.length,
-      shows: () => {
-        const now = body()
-        switch (now.shows) {
-          case "refused":
-            return { refused: now.message }
-          case "failed":
-            return { failed: now.message }
-          case "loading":
-            return { loading: true }
-          case "answer":
-            return now.refreshFailed === null
-              ? { detail: now.answer }
-              : { detail: now.answer, refreshFailed: now.refreshFailed.message }
-        }
-      },
-      showsPulls: () =>
-        readShown(refusalsOf(queryClient), pulls.options.queryKey, pulls.getCurrentResult()).shows,
+      shows: () => shownAs("detail", body()),
+      showsPulls: () => shownAs("pulls", pullsNow()),
       landed: () => settled(reads),
       refresh: () => void detail.refetch(),
-      canRetry: () => offered(body()) !== undefined && !retry.onItsWay(),
-      retry: () => {
-        const reads = offered(body())
-        if (reads === undefined || retry.onItsWay()) throw new Error("No Retry to press")
-        return retry.press(reads)
+      refreshPulls: () => void pulls.refetch(),
+      canRetry: () => pressable(body()) !== undefined,
+      retry: () => press(body()),
+      canRetryPulls: () => pressable(pullsNow()) !== undefined,
+      retryPulls: () => press(pullsNow()),
+      showAs: (named: PanelRef) => {
+        const before = reads.length
+        shown = named
+        pulls.setOptions(pullsOf(named))
+        detail.setOptions(detailOf(named))
+        return settled(reads.slice(before))
       },
+      mountKey: () => panelMountKey(shown),
+      commentDraft: () => drafts.read(commentDraftKey(shown)),
       close: () => {
         for (const stop of stops) stop()
       },

@@ -690,15 +690,23 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   name and id (`panelRefusal`, through `useRefusals`), every answer the cache holds of the issue is
   older than it: the panel shows the refusal, with the words of the issue's own, in place of the
   description, comments, comment box, and pull requests, its Retry reads again each read the panel
-  makes (a pull request's detail alone; its `issue-pulls` read is disabled), each read is stale
-  while it stands, so a panel shown reads the issue again (`panelQuery`), and the panel and `O`
-  link nothing to Forgejo. `panelBody` in `panel-issue.ts` alone decides what a panel shows of the
-  description and comments, and `readShown` of its pull requests and a card panel's options: a
-  read's own refusal shows only while `learnAsked` keeps it (`shownFailure`), else the read shows
-  as on its way, and every other failure shows with Retry. Retry is the member's (`panelRetry`,
-  `usePanelRetry`): it reads each read its notice names again, stopping one on its way first, which
-  TanStack Query would join (`readAgain`), and is disabled only while the reads it sent are on their
-  way, whatever other read is. A panel never waits on a read sent before the refusal came, which
+  makes (`panelReads`: a pull request's detail alone; its `issue-pulls` read is disabled), each
+  read is stale while it stands, so a panel shown reads the issue again (`panelQuery`), and the
+  panel and `O` link nothing to Forgejo. `panelShown` in `panel-issue.ts` alone decides what a panel shows of
+  each read, the description and comments, the pull requests, and a card panel's options alike, by
+  the record and the read as the cache has it under the key the panel reads now (`ShownRead`:
+  `issueRead`, `optionsRead`): a refusal `learnAsked` keeps of what the read asks (`refusalOf`)
+  shows first, whatever answer the cache keeps; any other failure shows with Retry, beside the kept
+  answer when there is one, so a failed refresh keeps its warning; a read's own refusal no longer
+  kept (`shownFailure`) shows the read as on its way, or its kept answer. A picker offers choices
+  only from the answer the options read shows (`Choices` in `CardPanel.tsx`): none while a refusal
+  stands or the read failed without one, and the kept ones beside a failed refresh's warning.
+  Retry is the member's (`panelRetry`, one `usePanelRetry` per panel): it reads each read its
+  notice names again, stopping one on its way first, which TanStack Query would join (`readAgain`),
+  and a notice's Retry is disabled only while a read a press sent of a key the notice names now is
+  on its way, by the key's hash, whatever other read is, a press's read of a key the panel no
+  longer reads included, as after a rename that kept the panel's mount (`panelMountKey`). A panel
+  never waits on a read sent before the refusal came, which
   cannot take it away (`readAfterRefusals`, installed in `main.tsx`, by when `panelQuery` sent
   each request): one opening on such a read on its way stops it in the cache, its request still
   heard as it comes (`heardRead`), and such a read that answers the issue while a panel shows it is
