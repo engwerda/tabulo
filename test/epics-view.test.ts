@@ -1,5 +1,7 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { claimedOwnerIds, keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   type DialogEvent,
   type EpicDialogState,
@@ -20,9 +22,9 @@ import {
   epicChoices,
   epicPreviewHome,
   epicPreviewMiss,
-  epicRepoIds,
   epicSection,
   epicSummary,
+  epicsQueryKey,
   findEpicPreview,
   incompleteNotice,
   isAtRisk,
@@ -257,16 +259,21 @@ describe("epic preview", () => {
     })
   })
 
-  it("names the repository id of each issue of a repository, in an epic or describing one", () => {
+  it("tells the session which repository each issue names, in an epic or describing one", async () => {
     const member = issue("acme/web", 9, { title: "Checkout form" })
     const replacement = read("acme/web", 9, { repoId: 99, title: "Replacement" })
     const data = answer([
       epic(1, 1, 0, { issues: [member] }),
       epic(2, 0, 0, { issue: replacement }),
     ])
+    const queryClient = new QueryClient()
+    keepNameOwners(queryClient)
 
-    expect(epicRepoIds(data, "ACME/web")).toEqual(["acme/web".length, 99])
-    expect(epicRepoIds(data, "acme/we")).toEqual([])
+    queryClient.setQueryData(epicsQueryKey("acme"), await sentRead(async () => data))
+
+    // Two repositories under one name: the page cannot tell which has it, and links neither by it.
+    expect(claimedOwnerIds(queryClient, "ACME/web")).toEqual(["acme/web".length, 99])
+    expect(claimedOwnerIds(queryClient, "acme/we")).toEqual([])
   })
 
   it("finds the issue that describes an epic, and the epic the same issue is in", () => {

@@ -505,8 +505,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   every name of this one from it until a newer read or answer names it here again, and gives this
   one's name to no repository; a board or plan read never names a repository so,
   since the server takes a transferred repository's old name as unreadable (`readBoardRepos`).
-  Each board and plan read claims its `readRepos`, dated by when it was sent (`readTimesOf`); each
-  write answer claims the name of each issue it names, by its key and `repoId` (`storeBoardCard`,
+  Every read whose answer names repositories by name and Forgejo id claims each, dated by when it
+  was sent (`readTimesOf`), in the organization its `owner/name` names: a board or plan read its
+  `readRepos`, the Epics page's read each issue's, and each read of `NAMING_READS`, the
+  organization's repository listing, the dashboard, the search, and insights, whose answer equal
+  to the one before is the newer read's (`sharedAsRead`); a page's edit of a read, as Mark read's,
+  claims nothing. Each write answer claims the name of each issue it names, by its key and `repoId` (`storeBoardCard`,
   `storePlan`, `storeSprintEnded`, through `learnAnsweredNames`), dated by when the answer came
   (`sentWrite` in `src/client/api.ts`, `answeredAt`, which the test client's writes use too),
   never when it is stored, so a read sent after it came, as `readBoardsAgain` makes before a
@@ -514,7 +518,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   move's, new issue's, or edit's with its `card`; an answer no request dated is dated as stored.
   A read or answer that names two repositories under one name, or one repository under two names,
   claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
-  a name before and after another repository took it leaves the claims kept. `storeSprintEnded`
+  a name before and after another repository took it leaves the claims kept; a name it names under
+  two repositories is contested (`NameOwners.contested`), so no Forgejo link goes by it
+  (`ownerIds`) until a newer claim of it, while the views go by the claims (`hasName`), and a
+  contest older than the name's claim is none. `storeSprintEnded`
   finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
   a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
   and lands late, gives no name back, to a repository or a repository's older name.
@@ -568,7 +575,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   answers (`refuseRepo`, `offeredRepos`), in every control that adds one and in the composer
   (`newIssueRepos`, BoardPage's `canCreate`). The refusal and each listing answer are dated on the
   clock that dates reads (`readClock`, `fetchOrgRepos` by `sentRead`), and an answer equal to the
-  one before keeps the newer read's date (`keepListingReads`, installed in `main.tsx`). An Edit waits while a read of the listing is on its way, or none
+  one before keeps the newer read's date (`sharedAsRead`, which `keepNameOwners` installs). An Edit waits while a read of the listing is on its way, or none
   answered, before it says the board takes no issues (`editOnBoard`'s `Waiting`, `listingRead`).
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen, opened, and remembered repository, and the create mutation.
@@ -700,42 +707,33 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the newest claim of the
   name this session, in the organization the address names, whatever its spelling and whichever
   organization the page shows (`claimedTaken`: `claimedOwnerIds`, `ownerIds` of
-  `sessionNameOwners` by `orgKey`), gives it to another repository, as for a pull request of
-  another organization or a transferred repository's issue, or the page's `NameTaken` says another
-  repository has the name. Components ask through `useForgejoLinks(taken)` in
+  `sessionNameOwners` by `orgKey`), gives it to another repository or contests it, as for a pull
+  request of another organization or a transferred repository's issue. Components ask through
+  `useForgejoLinks()` in
   `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf` and the claims
   (`useNameClaims`), so the page renders again when a panel answers or a claim changes and the
   function is a new one, which a memo follows. Every
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board,
   the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
-  item's `fullName`, no `taken`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
+  item's `fullName`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
   no number) and milestones (`milestonePage`, by `MilestoneInsight.fullName`, no number), and the
-  palette (`takenAmong` its repositories, by `OrgRepo.repoId`, cards, work, and search results,
-  besides the claims, whatever a stale or failed listing says), its repository commands
+  palette (cards, work, and search results), its repository commands
   included (`repositoryLinks` in
   `src/client/palette/repositories.ts`, a repository's address with no number, each remembered by
   its repository's id). A memoized row takes
-  the address as a `string | null` prop, never the function. The board and the Plan page pass no
-  `NameTaken`: their reads claim every name they list (`keepNameOwners`), so the claims decide,
-  whatever issues or columns the reads show. The dashboard's
-  and the Epics page's `NameTaken`, each of one answer, look a name up in an index of the listing's
-  repository ids by name, each id once (`repoIdsByName` in `src/client/issue/repo-ids.ts`), which
-  `listedRepoIds` and `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the
-  listing per row. Without one, a menu or palette item
+  the address as a `string | null` prop, never the function. No page decides a name by what it
+  lists: every read that names repositories claims them (`keepNameOwners`), so the claims decide,
+  also once a refresh no longer lists the name. Without an address, a menu or palette item
   offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
   and a row link that opens a preview links the page itself (`href=""`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds with the
   address it was found for (`HeldPreview`, `previewNow`), which keeps the address on that issue's
-  repository id through renames and shows it when a refresh no longer lists the issue, and whether
-  another repository has the shown issue's repository name (`nameTaken`, a `NameTaken` of a
-  repository name and id, by the page's `listed`: `listedRepoIds` and `epicRepoIds`, of any
-  number the dashboard or Epics page lists under the name; the Plan page has none, its reads'
-  claims deciding in `forgejoUrl`), which `PreviewControls` passes to `IssuePanel`
-  and the page's rows take their Forgejo address by (`forgejoLink`, `forgejoUrl`),
-  which then links nothing to Forgejo, nor a referencing pull request of a taken name, the notice for an address the page does not list, `O` and
+  repository id through renames and shows it when a refresh no longer lists the issue, the Forgejo
+  address of the preview and the page's rows (`forgejoLink`, by `forgejoUrl`), the notice for an
+  address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever
   name it lists the issue under (`rowPreviews`). Its pure
   rules, `focusAfterPreview` among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements

@@ -467,7 +467,7 @@ describe("a repository an edit's answer names under another organization", () =>
 })
 
 describe("a sprint deletion whose answer names two repositories under one name", () => {
-  it("takes the name for neither, and returns each issue to the backlog by its identity", async () => {
+  it("takes the name for neither, links neither under it, and returns each issue to the backlog by its identity", async () => {
     let deleting = false
     const checked = deferred()
     const setting = await setUp({
@@ -525,8 +525,10 @@ describe("a sprint deletion whose answer names two repositories under one name",
 
     const views = client.views()
     expect(issuesNumbered(7, views.boards.get("default")?.cards)).toEqual([["acme/service#7", API]])
+    // The answer, newer than the board read, names both under service: a link to service may open
+    // either, so it opens neither until a newer read says which has it.
     const taken = claimedTaken(client.queryClient)
-    expect(taken("acme/service", API)).toBe(false)
+    expect(taken("acme/service", API)).toBe(true)
     expect(taken("acme/service", SERVICE)).toBe(true)
     // The plan read before the deletion lists api's #7 under api, and the answer names it under
     // service, which it names service's #7 under too.
@@ -535,6 +537,11 @@ describe("a sprint deletion whose answer names two repositories under one name",
       ["acme/api#7", API, null],
       ["acme/service#7", SERVICE, null],
     ])
+
+    await client.readBoard("default")
+
+    expect(taken("acme/service", API)).toBe(false)
+    expect(taken("acme/service", SERVICE)).toBe(true)
   })
 })
 

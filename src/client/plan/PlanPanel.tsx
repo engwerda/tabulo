@@ -190,7 +190,6 @@ export const PlanPanel = ({
   onCommented,
   close,
   restoreFocus,
-  nameTaken,
 }: PlanPanelProps) => {
   const { issue, item } = preview
   const column = columns.find((candidate) => candidate.key === item.column)
@@ -308,7 +307,6 @@ export const PlanPanel = ({
       onCommented={onCommented}
       restoreFocus={restoreFocus}
       onClose={close}
-      nameTaken={nameTaken}
     />
   )
 }

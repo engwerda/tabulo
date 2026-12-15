@@ -31,7 +31,6 @@ import {
 import { NO_NAME_CLAIMS, ownerIds, withNameClaims } from "../src/client/board/projection.ts"
 import { madeMove, NOTHING_AHEAD, writtenCard } from "../src/client/board/writes.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
-import { nameTaken } from "../src/client/issue/preview.ts"
 import type { Board, BoardCard, BoardColumn } from "../src/shared/api.ts"
 import { testReadRepos, testRepoId } from "./fixtures.ts"
 
@@ -805,7 +804,7 @@ describe("the card the board's panel shows", () => {
     // repository has each of `named`, whatever issues a read lists of it.
     const taken = (named: Board["readRepos"], at = 2) => {
       const owners = withNameClaims(withNameClaims(NO_NAME_CLAIMS, held.readRepos, 1), named, at)
-      return nameTaken((repo) => ownerIds("acme", owners, repo))("ACME/api", testRepoId("api"))
+      return ownerIds("acme", owners, "ACME/api").some((owner) => owner !== testRepoId("api"))
     }
 
     expect(taken([{ repo: "API", repoId: 77 }])).toBe(true)

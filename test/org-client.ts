@@ -62,7 +62,6 @@ import {
   type ShownCard,
   shownSprint,
 } from "../src/client/board/board-view.ts"
-import { keepListingReads } from "../src/client/board/composer.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
@@ -126,9 +125,11 @@ import {
   BoardSprintList,
   CloseSprintResult,
   CreateCardResult,
+  Dashboard,
   type DeleteBoardRequest,
   EpicResult,
   Epics,
+  Insights,
   IssueOptions,
   MoveCardResult,
   OpenEpics,
@@ -137,6 +138,7 @@ import {
   PlanResult,
   type SavedBoard,
   SavedBoardResult,
+  SearchResults,
   type Sprint,
   SprintDeleted,
   SprintResult,
@@ -257,7 +259,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
-  keepListingReads(queryClient)
   keepReplacedReads(queryClient)
   keepNewestPlans(queryClient)
   keepLastSeen(queryClient)
@@ -295,14 +296,56 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
-  /** The Epics page's read, as the page holds it. */
+  /** The Epics page's read, as the page holds it, dated by when it was sent (`fetchEpics`). */
   const readEpics = async () => {
-    const read = await get(`/api/epics?${new URLSearchParams({ org })}`, Epics)
+    const read = await sentRead(() => get(`/api/epics?${new URLSearchParams({ org })}`, Epics))
     queryClient.setQueryData(epicsQueryKey(org), read, { updatedAt: clock++ })
     return read
   }
   /** The organization's repository listing, which the board's composer offers repositories by. */
   const readRepos = () => get(`/api/orgs/${encodeURIComponent(org)}/repos`, Schema.Array(OrgRepo))
+  /**
+   * A read of a page that names repositories by name and id, as its page makes it: sent now, and
+   * dated so (`sentRead`), and `land` keeps it in the cache under the page's key once it came.
+   */
+  const pageRead = <A extends object>(
+    queryKey: () => QueryKey,
+    path: () => string,
+    schema: Schema.Decoder<A>,
+  ) => {
+    const fetch = () => sentRead(() => get(path(), schema))
+    const land = (read: A) => {
+      queryClient.setQueryData(queryKey(), read, { updatedAt: clock++ })
+      return read
+    }
+    return { fetch, land, read: async () => land(await fetch()) }
+  }
+  /** The organization's repository listing, as every page that offers its repositories keeps it. */
+  const listing = pageRead(
+    () => ["org-repos", org],
+    () => `/api/orgs/${encodeURIComponent(org)}/repos`,
+    Schema.Array(OrgRepo),
+  )
+  /** The member's dashboard, as the dashboard and the palette keep it (`fetchDashboard`). */
+  const dashboard = pageRead(
+    () => ["dashboard"],
+    () => "/api/dashboard",
+    Dashboard,
+  )
+  /** The palette's search for `q` (`fetchSearch`). */
+  const search = (q: string) =>
+    pageRead(
+      () => ["search", q],
+      () => `/api/search?${new URLSearchParams({ q })}`,
+      SearchResults,
+    ).read()
+  /** Insights of the organization's repositories `repos` over 30 days (`fetchInsights`). */
+  const readInsights = (repos: ReadonlyArray<string>) =>
+    pageRead(
+      () => ["insights", org, repos.join(","), 30, "UTC", null],
+      () => `/api/insights?${new URLSearchParams({ org, repos: repos.join(","), days: "30" })}`,
+      Insights,
+    ).read()
   const readHistory = async (board: string) => {
     const read = await fetchHistory(org, board)
     queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
@@ -1085,6 +1128,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readHistory,
     readEpics,
     readRepos,
+    listing,
+    dashboard,
+    search,
+    readInsights,
     /** A card panel's read of its repository's options, by its name and id, as the page makes it. */
     readIssueOptions: (repo: string, repoId: number) =>
       queryClient.fetchQuery({

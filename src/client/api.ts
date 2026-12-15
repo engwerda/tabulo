@@ -1,3 +1,4 @@
+import { replaceEqualDeep } from "@tanstack/react-query"
 import { Schema } from "effect"
 import {
   Activity,
@@ -138,8 +139,9 @@ export const fetchSessionUser = async (): Promise<User | null> => {
   }
 }
 
-export const fetchDashboard = async (): Promise<Dashboard> =>
-  decodeDashboard(await requestJson("/api/dashboard"))
+/** The member's dashboard, dated by when its read was sent (`sentRead`). */
+export const fetchDashboard = (): Promise<Dashboard> =>
+  sentRead(async () => decodeDashboard(await requestJson("/api/dashboard")))
 
 export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
   decodeOrgs(await requestJson("/api/orgs"))
@@ -188,6 +190,18 @@ export const readTimesOf = (answer: object) => readTimes.get(answer)
 export const keepReadTimes = (answer: object, copy: object) => {
   const times = readTimes.get(answer)
   if (times !== undefined) readTimes.set(copy, times)
+}
+
+/**
+ * TanStack Query's structural sharing, which dates what it keeps by the read of `next`
+ * (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ */
+export const sharedAsRead = (previous: unknown, next: unknown) => {
+  const shared = replaceEqualDeep(previous, next)
+  if (typeof next === "object" && next !== null && typeof shared === "object" && shared !== null) {
+    keepReadTimes(next, shared)
+  }
+  return shared
 }
 
 // When each write's answer came, by the answer, on the clock that dates reads (`readClock`).
@@ -339,9 +353,12 @@ export const fetchSprints = (org: string, board: string): Promise<BoardSprintLis
     decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`)),
   )
 
-/** The organization's open epics and those closed within the Done window, with their issues. */
-export const fetchEpics = async (org: string): Promise<Epics> =>
-  decodeEpics(await requestJson(`/api/epics?${new URLSearchParams({ org })}`))
+/**
+ * The organization's open epics and those closed within the Done window, with their issues, dated
+ * by when the read was sent (`sentRead`).
+ */
+export const fetchEpics = (org: string): Promise<Epics> =>
+  sentRead(async () => decodeEpics(await requestJson(`/api/epics?${new URLSearchParams({ org })}`)))
 
 /** The organization's open epics by title, which an epic picker offers. */
 export const fetchOpenEpics = async (org: string): Promise<OpenEpics> =>
@@ -364,11 +381,14 @@ export const setEpic = (request: SetEpicRequest): Promise<PlanResult> =>
 const decodeSearchResults = Schema.decodeUnknownPromise(SearchResults)
 const decodeInstance = Schema.decodeUnknownPromise(Instance)
 
-export const fetchSearch = async (q: string, signal?: AbortSignal): Promise<SearchResults> =>
-  decodeSearchResults(
-    await requestJson(
-      `/api/search?${new URLSearchParams({ q })}`,
-      signal === undefined ? {} : { signal },
+/** The issues and pull requests matching `q`, dated by when the read was sent (`sentRead`). */
+export const fetchSearch = (q: string, signal?: AbortSignal): Promise<SearchResults> =>
+  sentRead(async () =>
+    decodeSearchResults(
+      await requestJson(
+        `/api/search?${new URLSearchParams({ q })}`,
+        signal === undefined ? {} : { signal },
+      ),
     ),
   )
 
@@ -394,23 +414,28 @@ const decodeActivity = Schema.decodeUnknownPromise(Activity)
 /** The browser's IANA time zone, which buckets weeks and hours on the server. */
 export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** The insights of `repos`, narrowed to the person whose login is `user` unless it is null. */
-export const fetchInsights = async (
+/**
+ * The insights of `repos`, narrowed to the person whose login is `user` unless it is null, dated by
+ * when the read was sent (`sentRead`).
+ */
+export const fetchInsights = (
   org: string,
   repos: ReadonlyArray<string>,
   days: InsightDays,
   tz: string,
   user: string | null,
 ): Promise<Insights> =>
-  decodeInsights(
-    await requestJson(
-      `/api/insights?${new URLSearchParams({
-        org,
-        repos: repos.join(","),
-        days: String(days),
-        tz,
-        ...(user === null ? {} : { user }),
-      })}`,
+  sentRead(async () =>
+    decodeInsights(
+      await requestJson(
+        `/api/insights?${new URLSearchParams({
+          org,
+          repos: repos.join(","),
+          days: String(days),
+          tz,
+          ...(user === null ? {} : { user }),
+        })}`,
+      ),
     ),
   )
 

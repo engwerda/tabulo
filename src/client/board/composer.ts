@@ -1,6 +1,6 @@
-import { type QueryClient, type QueryObserverResult, replaceEqualDeep } from "@tanstack/react-query"
+import type { QueryClient, QueryObserverResult } from "@tanstack/react-query"
 import type { CreateCardResult, OrgRepo, Sprint } from "../../shared/api.ts"
-import { failedRequestAs, keepReadTimes, RequestFailed, readTimesOf } from "../api.ts"
+import { failedRequestAs, RequestFailed, readTimesOf } from "../api.ts"
 import { sentence } from "../format.ts"
 import { browserStorage } from "../stored-data.ts"
 import { type CreatableRepo, composerRepo, creatableRepos, type ShownBoard } from "./board-view.ts"
@@ -348,28 +348,6 @@ export const newIssueRepos = (
     creatableRepos(board, listing),
     listing === undefined ? 0 : (readTimesOf(listing)?.sentAt ?? 0),
   )
-
-/**
- * Dates each answer of an organization's repository listing by when its read was sent
- * (`fetchOrgRepos`, `readTimesOf`), also an answer equal to the one before, which the cache keeps
- * in its place: it is now the newer read's, so a read sent after a refusal answers it whatever the
- * listing says (`newIssueRepos`).
- */
-export const keepListingReads = (queryClient: QueryClient) =>
-  queryClient.setQueryDefaults(["org-repos"], {
-    structuralSharing: (previous: unknown, next: unknown) => {
-      const shared = replaceEqualDeep(previous, next)
-      if (
-        typeof next === "object" &&
-        next !== null &&
-        typeof shared === "object" &&
-        shared !== null
-      ) {
-        keepReadTimes(next, shared)
-      }
-      return shared
-    },
-  })
 
 /**
  * Whether the organization's repository listing says which repositories the board takes, as the

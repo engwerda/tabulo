@@ -1,15 +1,10 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
-import {
-  findPreview,
-  listedRepoIds,
-  notificationPage,
-  notificationRef,
-} from "../src/client/dashboard-preview.ts"
+import { findPreview, notificationPage, notificationRef } from "../src/client/dashboard-preview.ts"
 import { isReplaced, type PanelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
-import { forgejoUrl, nameTaken, unlinkedIn } from "../src/client/issue/preview.ts"
-import { CardDetail, Dashboard } from "../src/shared/api.ts"
+import { forgejoUrl, unlinkedIn } from "../src/client/issue/preview.ts"
+import { CardDetail } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -71,7 +66,7 @@ const setUp = async () => {
   })
   const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
   const cookie = await signIn(call, forgejo)
-  const { queryClient } = orgClient(call, cookie)
+  const { queryClient, dashboard: dashboardRead } = orgClient(call, cookie)
   /** A panel's read of `issue`'s description and comments, read into the cache. */
   const panelDetail = (issue: Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">) =>
     queryClient.fetchQuery({
@@ -92,11 +87,8 @@ const setUp = async () => {
       }),
       staleTime: 0,
     })
-  const readDashboard = async () => {
-    const response = await call("/api/dashboard", { headers: { cookie } })
-    expect(response.status).toBe(200)
-    return Schema.decodeUnknownSync(Dashboard)(await response.json())
-  }
+  /** The dashboard, read into the cache as the page reads it. */
+  const readDashboard = () => dashboardRead.read()
   /**
    * web is renamed frontend, next takes the name web, and a panel of web#9 reads the issue, which
    * the server answers another repository has the name. Then next gives the name back, frontend
@@ -120,8 +112,7 @@ const setUp = async () => {
       const listed = dashboard.notifications._tag === "Loaded" ? dashboard.notifications.items : []
       const about = listed.find((each) => each.id === id)
       if (about === undefined) throw new Error(`no notification ${id}`)
-      const taken = nameTaken((repo) => listedRepoIds(dashboard, repo))
-      return { about, url: forgejoUrl(queryClient, notificationPage(about), taken) }
+      return { about, url: forgejoUrl(queryClient, notificationPage(about)) }
     }
     return { dashboard, ten, rowLink }
   }

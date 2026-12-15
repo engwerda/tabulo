@@ -90,17 +90,13 @@ browser; a tab whose session changes to another user reloads.
   repository as it was then, however late its answer comes. A comment saved on an
   issue whose read answered so is no read: it neither tells the page the name was taken nor that
   it is the repository's again. It knows so too while the
-  newest word of the server this session on which repository has the name, of any board, names
-  another repository: a board or plan read that read the name, whatever issues or columns it
-  shows (`readRepos`), as of when the read was sent, or the answer to a write that names an issue
-  under the name, as of when that answer came, also once no read the page keeps reads the name.
-  Every page follows it, by the newest word of the organization the address names, whichever
-  organization the page shows, as for a pull request of another organization that references an
-  issue, whatever a listing the page holds says, also when that listing is stale or failed; while
-  the dashboard's sections or the Epics page's issues
-  list another repository's issue, of any number, under the name; or while the command palette's
-  cards, work, and search results do, or the organization's repository listing names another
-  repository by it (`repoId`). It then
+  newest word of the server this session on which repository has the name names another
+  repository, or names another beside it (**Newest reads** in the Board section): any read on any
+  page whose answer names a repository under the name, as of when the read was sent, or the answer
+  to a write that names an issue under the name, as of when that answer came, also once no read
+  the page keeps reads the name. Every page follows it, by the newest word of the organization the
+  address names, whichever organization the page shows, as for a pull request of another
+  organization that references an issue. It then
   neither links, copies, nor opens the issue's address, nor another page of its repository by that
   name, and the palette offers no command that opens that repository in Forgejo. The palette
   remembers a repository's command, as its recent commands, by the repository's id, so it opens
@@ -219,15 +215,15 @@ others. A preview keeps the issue it first found for the
 address it was opened with, whatever name later reads give it: a link opened before a rename stays
 on that issue when another repository takes the name, and a preview whose issue a refresh no
 longer lists keeps showing it, with the notification about it that the refresh lists, so Mark
-read follows the newest read. When the page lists an issue of another repository, of any
-number, under the repository name of the issue a preview shows, in any of its sections, or the
-newest word of the server on which repository has the name, in its organization, names another
-repository (**Forgejo links**), that issue's Forgejo address may open the other
+read follows the newest read. When the newest word of the server on which repository has the
+repository name of the issue a preview shows, in its organization, names another repository
+(**Forgejo links**), as once a section lists an issue of another repository, of any number, under
+it, also after a refresh no longer lists that issue, that issue's Forgejo address may open the other
 one, so the preview links neither it nor its pull requests to Forgejo, nor the links of its
 description and comments to pages of its repository by that name, `O` does nothing, and the
-preview says why. A pull request that references the issue links nothing either while the page
-lists another repository under its own repository's name, or the newest word of the pull request's
-own organization names another repository by it, whichever organization the page shows. Forgejo
+preview says why. A pull request that references the issue links nothing either while the newest
+word of the pull request's own organization names another repository by its repository's name,
+whichever organization the page shows. Forgejo
 renders a description or comment under the name the read or the comment named the repository by,
 and its links into the repository, such as a `#12` reference's, keep that name, so each link is
 decided as that page's Forgejo address is anywhere on the page, by its text's own name and
@@ -383,12 +379,20 @@ the board.
     name until a read lists it under its repository's name now, never again under a name its
     repository had before, also once that other repository moved on to another name, and a plan
     that listed it still counts it in its sprint by its own newest plan, not by the plan of an issue
-    of the repository that took its name. A read says which repository it read under each name
-    (`readRepos`), and a write's answer says so of the name of each issue it names. One read or
+    of the repository that took its name. A read says which repository it read under each name: a
+    board or plan read each repository whose issues it read (`readRepos`), and every other read
+    whose answer names repositories by name and Forgejo id, on any page, each it names: the
+    organization's repository listing, the dashboard's sections and notifications, the search's
+    results, insights' repositories, attention items, and milestones, and the Epics page's issues.
+    A page's own change to a read it keeps, as Mark read's, says nothing. A write's answer says so
+    of the name of each issue it names. One read or
     answer that names two repositories under one name, or one repository under two names, says
     nothing of either, since the server read them at different times, as a deletion of a sprint
-    does when another repository took the name of one between its reads of the two: the word
-    before it stands until a read or answer says which. The page keeps
+    or the dashboard's sections do when another repository took the name of one between their reads
+    of the two: the word before it stands for what the page shows until a read or answer says
+    which. It does say that the name may be either's, though: no Forgejo address by the name links
+    either (**Forgejo links**) until a read or answer newer than it names one repository under the
+    name, and none older, however late it lands, does. The page keeps
     the newest word of each name, and of each repository's name, for the session, a read's as of
     when it was sent and an answer's as of when it came, not when the page stores it, so a read
     sent after it came, as the reads the page makes when a deletion's answer leaves out an issue

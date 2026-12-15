@@ -1,6 +1,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   isReplaced,
   issueQueryKey,
@@ -13,8 +14,8 @@ import {
   sentAbout,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
-import { forgejoPage, forgejoUrl, takenAmong } from "../src/client/issue/preview.ts"
-import type { CardComment, CardDetail } from "../src/shared/api.ts"
+import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
+import type { CardComment, CardDetail, OrgRepo } from "../src/shared/api.ts"
 
 const issue = (fullName: string, repoId: number, number: number) =>
   panelIssue(fullName, repoId, number, {
@@ -229,21 +230,37 @@ describe("an issue's Forgejo address", () => {
   const sessionClient = () => {
     const queryClient = new QueryClient()
     keepReplacedReads(queryClient)
+    keepNameOwners(queryClient)
     return queryClient
   }
+  /** acme's repository listing naming `repos`, read into the cache as a page reads it. */
+  const readListing = async (
+    queryClient: QueryClient,
+    repos: ReadonlyArray<{ readonly fullName: string; readonly repoId: number }>,
+  ) => {
+    const listing = repos.map(
+      ({ fullName, repoId }): OrgRepo => ({
+        name: fullName.slice(fullName.indexOf("/") + 1),
+        fullName,
+        repoId,
+        private: true,
+        archived: false,
+      }),
+    )
+    queryClient.setQueryData(["org-repos", "acme"], await sentRead(async () => listing))
+  }
 
-  it("is the issue's while nothing says another repository took its name", () => {
+  it("is the issue's while nothing says another repository took its name", async () => {
     const queryClient = sessionClient()
-    const listed = takenAmong([
-      { repo: "ACME/Web", repoId: 12 },
-      { repo: "acme/api", repoId: 13 },
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
+
+    await readListing(queryClient, [
+      { fullName: "ACME/Web", repoId: 12 },
+      { fullName: "acme/api", repoId: 13 },
     ])
 
     expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
-    expect(forgejoUrl(queryClient, web, listed)).toBe("https://forgejo.example/acme/web/issues/9")
-    expect(forgejoUrl(queryClient, commit, listed)).toBe(
-      "https://forgejo.example/acme/web/commit/a1b2c3",
-    )
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
   })
 
   it("is none once a panel's read answered that another repository's issue has the name", async () => {
@@ -431,19 +448,20 @@ describe("an issue's Forgejo address", () => {
     expect(await sentAbout(queryClient, named, () => Promise.resolve("saved"))).toBe("saved")
   })
 
-  it("is none while the page lists another repository's issue under the name, whatever the case", () => {
+  it("is none once a read names another repository under the name, whatever the case", async () => {
     const queryClient = sessionClient()
-    const taken = takenAmong([
-      { repo: "acme/api", repoId: 14 },
-      { repo: "ACME/Web", repoId: 13 },
+
+    await readListing(queryClient, [
+      { fullName: "acme/api", repoId: 14 },
+      { fullName: "ACME/Web", repoId: 13 },
     ])
 
-    expect(forgejoUrl(queryClient, web, taken)).toBeNull()
-    expect(forgejoUrl(queryClient, commit, taken)).toBeNull()
-    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9), taken)).toBe(
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9))).toBe(
       "https://forgejo.example/acme/web/issues/9",
     )
-    expect(forgejoUrl(queryClient, issue("acme/api", 14, 2), taken)).toBe(
+    expect(forgejoUrl(queryClient, issue("acme/api", 14, 2))).toBe(
       "https://forgejo.example/acme/api/issues/2",
     )
   })

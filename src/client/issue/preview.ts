@@ -1,7 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { claimedOwnerIds } from "../board/board-sync.ts"
 import { linkedRepoPage, nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
-import { repoIdsByName } from "./repo-ids.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
 export const PREVIEW_PARAM = "item"
@@ -125,43 +124,15 @@ export const previewNow = <P extends { readonly issue: PanelIssue }>(
   return holdPreview(held, ref === null ? undefined : find(ref, repoId), ref, repoId)
 }
 
-/** Whether another repository took a repository's name: `repo`, its `owner/name`, and its id. */
-export type NameTaken = (repo: string, repoId: number) => boolean
-
 /**
- * Whether the page knows that another repository took the name `repo` from the repository `repoId`:
- * it lists another repository's issue, of any number, under that name. `listed` answers the
- * repository ids of what the page lists of a repository, by its `owner/name`. A Forgejo address by
- * that name, of an issue's or of a pull request's, may then open the other repository's page.
+ * Whether the newest word this session of the name `repo`, an `owner/name`, in the organization its
+ * owner names, whatever the spelling, gives it to another repository than `repoId`, or names
+ * another repository under it besides (`claimedOwnerIds`): a read of any page that named
+ * repositories by name and id, or a write's answer, said so, also once no read the cache holds says
+ * it (`keepNameOwners`). A Forgejo address by that name may then open the other repository's page.
  */
-export const nameTaken =
-  (listed: (repo: string) => ReadonlyArray<number>): NameTaken =>
-  (repo, repoId) =>
-    listed(repo).some((listedId) => listedId !== repoId)
-
-/** Whether another repository took the name the issue was read under (`NameTaken`). */
-export const issueNameTaken = (issue: PanelIssue, taken: NameTaken) =>
-  taken(`${issue.owner}/${issue.repo}`, issue.repoId)
-
-/**
- * Whether the newest claim this session of the name `repo`, in the organization its owner names,
- * whatever the spelling, gives it to another repository than `repoId` (`claimedOwnerIds`): a board
- * or plan read of that organization read it so, or a write's answer named an issue under it, also
- * once no read the cache holds reads the name (`keepNameOwners`).
- */
-export const claimedTaken = (queryClient: QueryClient): NameTaken =>
-  nameTaken((repo) => claimedOwnerIds(queryClient, repo))
-
-/**
- * `nameTaken` over `listed`, the issues a page lists, each by its repository's `owner/name`,
- * whatever the case, and id.
- */
-export const takenAmong = (
-  listed: Iterable<{ readonly repo: string; readonly repoId: number }>,
-): NameTaken => {
-  const ids = repoIdsByName(listed)
-  return nameTaken((repo) => ids.get(repo.toLowerCase()) ?? [])
-}
+export const claimedTaken = (queryClient: QueryClient) => (repo: string, repoId: number) =>
+  claimedOwnerIds(queryClient, repo).some((owner) => owner !== repoId)
 
 /**
  * A Forgejo page by its repository's name: an issue's or a pull request's, or, without a number,
@@ -180,32 +151,22 @@ export const forgejoPage = (
   return { owner: fullName.slice(0, slash), repo: fullName.slice(slash + 1), repoId, number, url }
 }
 
-const NOTHING_TAKEN: NameTaken = () => false
-
 /**
  * The address of the Forgejo page `page`, or null once the page knows that another repository took
  * the name it names the repository by, so it would open that repository's page: a panel's read of
  * any issue of the repository under that name answered so (`nameReplaced`), or of this issue
- * (`readAsReplaced`), or the newest claim of the name this session, in the organization the
- * address names, says so (`claimedTaken`), whichever organization the page shows, or what the page
- * lists says so (`taken`). Every link to an issue or pull request in Forgejo, and every copy or
- * opening of its address, takes it from here, through `useForgejoLinks`.
+ * (`readAsReplaced`), or the newest word of the name this session, in the organization the address
+ * names, says so (`claimedTaken`), whichever organization the page shows. Every link to an issue or
+ * pull request in Forgejo, and every copy or opening of its address, takes it from here, through
+ * `useForgejoLinks`.
  */
-export const forgejoUrl = (
-  queryClient: QueryClient,
-  page: ForgejoPage,
-  taken: NameTaken = NOTHING_TAKEN,
-) => {
+export const forgejoUrl = (queryClient: QueryClient, page: ForgejoPage) => {
   const { number } = page
   const fullName = `${page.owner}/${page.repo}`
   const replaced =
     nameReplaced(queryClient, fullName, page.repoId) ||
     (number !== null && readAsReplaced(queryClient, { ...page, number }))
-  return replaced ||
-    claimedTaken(queryClient)(fullName, page.repoId) ||
-    taken(fullName, page.repoId)
-    ? null
-    : page.url
+  return replaced || claimedTaken(queryClient)(fullName, page.repoId) ? null : page.url
 }
 
 /**

@@ -1,10 +1,10 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { sentWrite } from "../src/client/api.ts"
+import { sentRead, sentWrite } from "../src/client/api.ts"
 import { storeBoardCard } from "../src/client/board/board-sync.ts"
 import { issueQueryKey, panelQuery } from "../src/client/issue/panel-issue.ts"
-import { forgejoPage, forgejoUrl, takenAmong } from "../src/client/issue/preview.ts"
-import { CardPullRequests, CardUpdateResult } from "../src/shared/api.ts"
+import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
+import { CardPullRequests, CardUpdateResult, OrgRepo } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -103,12 +103,19 @@ const setUp = async () => {
       expect(response.status).toBe(200)
       return Schema.decodeUnknownSync(CardUpdateResult)(await response.json())
     })
-  return { forgejo, client, readPulls, assignOne }
+  /** globex's repository listing, dated by when its read was sent, as a page reads it. */
+  const fetchGlobexRepos = () =>
+    sentRead(async () => {
+      const response = await call("/api/orgs/globex/repos", { headers: { cookie } })
+      expect(response.status).toBe(200)
+      return Schema.decodeUnknownSync(Schema.Array(OrgRepo))(await response.json())
+    })
+  return { forgejo, client, readPulls, assignOne, fetchGlobexRepos }
 }
 
 describe("a pull request of another organization a panel holds, once another repository takes its name", () => {
   it("links nothing to Forgejo by the name, on any page, whatever the page lists", async () => {
-    const { forgejo, client, readPulls, assignOne } = await setUp()
+    const { forgejo, client, readPulls, assignOne, fetchGlobexRepos } = await setUp()
     const read = await readPulls()
     if ("_tag" in read) throw new Error("the pull requests read answered Replaced")
     const [pull] = read.pullRequests
@@ -118,6 +125,8 @@ describe("a pull request of another organization a panel holds, once another rep
     if (pull === undefined) throw new Error("no pull request")
     const pullPage = forgejoPage(pull.repo, pull)
     expect(forgejoUrl(client.queryClient, pullPage)).toBe(`${FORGEJO}/globex/api/pulls/7`)
+    // A page reads globex's listing, which names its api under the name.
+    const stale = await fetchGlobexRepos()
     // globex's api takes another name, and acme's api goes to globex under the name api.
     forgejo.renameRepo("globex", "api", "legacy")
     forgejo.transferRepo("acme", "api", "globex")
@@ -132,8 +141,8 @@ describe("a pull request of another organization a panel holds, once another rep
     expect(client.queryClient.getQueryData(issueQueryKey("issue-pulls", service))).toBe(read)
     expect(forgejoUrl(client.queryClient, pullPage)).toBeNull()
     expect(forgejoUrl(client.queryClient, forgejoPage("GLOBEX/Api", pull))).toBeNull()
-    const stale = takenAmong([{ repo: "globex/api", repoId: GLOBEX_API }])
-    expect(forgejoUrl(client.queryClient, pullPage, stale)).toBeNull()
+    client.queryClient.setQueryData(["org-repos", "globex"], stale)
+    expect(forgejoUrl(client.queryClient, pullPage)).toBeNull()
     // Nor does a page of the repository without a number, as insights' repository rows link.
     const legacyRepo = forgejoPage("globex/api", {
       repoId: GLOBEX_API,

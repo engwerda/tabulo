@@ -5,7 +5,6 @@ import { markNotificationRead, RequestFailed } from "./api.ts"
 import { notificationState, type Preview } from "./dashboard-preview.ts"
 import { absoluteTime, relativeTime } from "./format.ts"
 import { IssuePanel, Property } from "./issue/IssuePanel.tsx"
-import type { NameTaken } from "./issue/preview.ts"
 import { IssueRef } from "./ui/IssueRef.tsx"
 import { CheckIcon } from "./ui/icons.tsx"
 import { LabelList } from "./ui/LabelChip.tsx"
@@ -24,8 +23,6 @@ type DashboardPanelProps = {
   readonly onCommented: () => void
   readonly restoreFocus: () => void
   readonly onClose: () => void
-  /** Whether another repository took a repository's name the dashboard lists (`PreviewControls`). */
-  readonly nameTaken: NameTaken
 }
 
 /**
@@ -39,7 +36,6 @@ export const DashboardPanel = ({
   onCommented,
   restoreFocus,
   onClose,
-  nameTaken,
 }: DashboardPanelProps) => {
   const toast = useToast()
   const markButton = useRef<HTMLButtonElement>(null)
@@ -130,7 +126,6 @@ export const DashboardPanel = ({
       onCommented={onCommented}
       restoreFocus={restoreFocus}
       onClose={onClose}
-      nameTaken={nameTaken}
     />
   )
 }

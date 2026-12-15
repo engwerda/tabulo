@@ -31,7 +31,6 @@ import {
   type EpicSort,
   epicPreviewHome,
   epicPreviewMiss,
-  epicRepoIds,
   epicSummary,
   epicsQueryKey,
   findEpicPreview,
@@ -207,7 +206,6 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const preview = useIssuePreview({
     find: (ref, repoId) =>
       epics.data === undefined ? undefined : findEpicPreview(epics.data, ref, repoId),
-    listed: (repo) => (epics.data === undefined ? [] : epicRepoIds(epics.data, repo)),
     fresh: epics.isFetchedAfterMount && epics.isSuccess,
     missing: (ref) => (epics.data === undefined ? null : epicPreviewMiss(epics.data, ref)),
     homeSection: (previewed) => epicPreviewHome(previewed, shown),

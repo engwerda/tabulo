@@ -1,10 +1,12 @@
+import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
+import { sentRead } from "../src/client/api.ts"
+import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   findPreview,
   homeSections,
   type ItemSection,
   itemRef,
-  listedRepoIds,
   notificationPage,
   notificationRef,
   notificationState,
@@ -13,12 +15,7 @@ import {
   withoutNotification,
 } from "../src/client/dashboard-preview.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
-import {
-  type HeldPreview,
-  issueNameTaken,
-  nameTaken,
-  previewNow,
-} from "../src/client/issue/preview.ts"
+import { claimedTaken, type HeldPreview, previewNow } from "../src/client/issue/preview.ts"
 import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
 import { toNotificationItem } from "../src/worker/dashboard.ts"
 import { testRepoId } from "./fixtures.ts"
@@ -352,41 +349,60 @@ describe("findPreview", () => {
   })
 
   describe("as the page shows it over successive reads", () => {
+    /** A session's cache, which every read the dashboard makes names repositories into. */
+    const session = () => {
+      const queryClient = new QueryClient()
+      keepNameOwners(queryClient)
+      return queryClient
+    }
+    /** Reads `data` as the dashboard into `queryClient`'s session, as the page does. */
+    const readInto = async (queryClient: QueryClient, data: Dashboard) => {
+      queryClient.setQueryData(["dashboard"], await sentRead(async () => data))
+    }
     /**
      * The preview of `ref` the page shows for each read, and whether another repository took its
-     * issue's name, as `useIssuePreview` tells them.
+     * issue's name by the session's claims, which each read fed, as `useIssuePreview` tells them.
      */
-    const previewsOver = (
+    const previewsOver = async (
       ref: string,
       entry: number | undefined,
       reads: ReadonlyArray<Dashboard>,
     ) => {
+      const queryClient = session()
       let held: HeldPreview<Preview> | null = null
-      return reads.map((data) => {
-        const now = previewNow(entry, held, ref, (wanted, repoId) =>
-          findPreview(data, wanted, repoId),
+      const previews = []
+      for (const data of reads) {
+        await readInto(queryClient, data)
+        const now: ReturnType<typeof previewNow<Preview>> = previewNow(
+          entry,
+          held,
+          ref,
+          (wanted, repoId) => findPreview(data, wanted, repoId),
         )
         held = now.held
         // The panel shows the notification the read lists about the issue, as `Dashboard` does.
         const shown = now.shown && withNotificationNow(data, now.shown)
+        const { issue } = shown ?? {}
         const taken =
-          shown !== undefined &&
-          issueNameTaken(
-            shown.issue,
-            nameTaken((wanted) => listedRepoIds(data, wanted)),
-          )
-        return { ...now, shown, nameTaken: taken }
-      })
+          issue !== undefined &&
+          claimedTaken(queryClient)(`${issue.owner}/${issue.repo}`, issue.repoId)
+        previews.push({ ...now, shown, nameTaken: taken })
+      }
+      return previews
     }
-    const shownOver = (ref: string, entry: number | undefined, reads: ReadonlyArray<Dashboard>) =>
-      previewsOver(ref, entry, reads).map(
+    const shownOver = async (
+      ref: string,
+      entry: number | undefined,
+      reads: ReadonlyArray<Dashboard>,
+    ) =>
+      (await previewsOver(ref, entry, reads)).map(
         (now) => now.shown && [now.shown.issue.key, now.shown.issue.repoId],
       )
     const web = item("acme/web", 9)
     const renamed = { ...item("acme/site", 9), repoId: web.repoId }
     const replacement = { ...item("acme/web", 9, { title: "New" }), repoId: web.repoId + 1 }
 
-    it("offers Mark read for a notification that came since a refresh stopped listing the issue", () => {
+    it("offers Mark read for a notification that came since a refresh stopped listing the issue", async () => {
       const pull = item("acme/web", 9, { kind: "pull" })
       const files = notification(
         62,
@@ -400,7 +416,7 @@ describe("findPreview", () => {
         dashboard(),
       ]
 
-      const shown = previewsOver("acme/web#9", pull.repoId, reads).map((now) => now.shown)
+      const shown = (await previewsOver("acme/web#9", pull.repoId, reads)).map((now) => now.shown)
 
       expect(shown.map((preview) => preview?.item)).toEqual([pull, pull, pull])
       expect(shown.map((preview) => preview?.notification)).toEqual([null, files, null])
@@ -409,9 +425,9 @@ describe("findPreview", () => {
       expect(findPreview(reads[1] as Dashboard, "acme/web#9", pull.repoId)).toBeUndefined()
     })
 
-    it("keeps a shared link's issue once its repository is renamed and another takes the name", () => {
+    it("keeps a shared link's issue once its repository is renamed and another takes the name", async () => {
       expect(
-        shownOver("acme/web#9", undefined, [
+        await shownOver("acme/web#9", undefined, [
           dashboard({ assigned: loaded([web]) }),
           dashboard({ assigned: loaded([renamed]) }),
           dashboard({ assigned: loaded([renamed, replacement]) }),
@@ -425,9 +441,9 @@ describe("findPreview", () => {
       ])
     })
 
-    it("keeps showing a row's issue under its new name once a read no longer lists it", () => {
+    it("keeps showing a row's issue under its new name once a read no longer lists it", async () => {
       expect(
-        shownOver("acme/web#9", web.repoId, [
+        await shownOver("acme/web#9", web.repoId, [
           dashboard({ assigned: loaded([web]) }),
           dashboard({ assigned: loaded([renamed]) }),
           dashboard({ assigned: loaded([]) }),
@@ -439,8 +455,8 @@ describe("findPreview", () => {
       ])
     })
 
-    it("says another repository took the name of an issue it keeps, whose link opens that one", () => {
-      const previews = previewsOver("acme/web#9", undefined, [
+    it("says another repository took the name of an issue it keeps, whose link opens that one", async () => {
+      const previews = await previewsOver("acme/web#9", undefined, [
         dashboard({ assigned: loaded([web]) }),
         dashboard({ assigned: loaded([replacement]) }),
       ])
@@ -454,10 +470,10 @@ describe("findPreview", () => {
       expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
     })
 
-    it("says another repository took the name once the page lists any issue of it under the name", () => {
+    it("says another repository took the name once the page lists any issue of it under the name", async () => {
       const other = { ...item("acme/web", 10), repoId: replacement.repoId }
 
-      const previews = previewsOver("acme/web#9", web.repoId, [
+      const previews = await previewsOver("acme/web#9", web.repoId, [
         dashboard({ assigned: loaded([web]) }),
         dashboard({ assigned: loaded([other]) }),
       ])
@@ -466,13 +482,13 @@ describe("findPreview", () => {
       expect(previews.map((now) => now.nameTaken)).toEqual([false, true])
     })
 
-    it("says another repository took the name of a pull request's repository that it lists", () => {
+    it("says another repository took the name of a pull request's repository that it lists", async () => {
       // The preview is of web#9; a pull request of api references it, and api's name changed hands.
       const api = item("acme/api", 3, { kind: "pull" })
       const taker = { ...item("acme/api", 4), repoId: api.repoId + 1 }
-      const taken = nameTaken((repo) =>
-        listedRepoIds(dashboard({ assigned: loaded([web, taker]) }), repo),
-      )
+      const queryClient = session()
+      await readInto(queryClient, dashboard({ assigned: loaded([web, taker]) }))
+      const taken = claimedTaken(queryClient)
 
       expect(taken("acme/api", api.repoId)).toBe(true)
       expect(taken("ACME/API", taker.repoId)).toBe(false)
@@ -480,14 +496,16 @@ describe("findPreview", () => {
       expect(taken("acme/docs", 77)).toBe(false)
     })
 
-    it("says nothing was taken of an issue it keeps under its own name or finds under a new one", () => {
+    it("says nothing was taken of an issue it keeps under its own name or finds under a new one", async () => {
       expect(
-        previewsOver("acme/web#9", web.repoId, [
-          dashboard({ assigned: loaded([web]) }),
-          dashboard({ assigned: loaded([]) }),
-          dashboard({ assigned: loaded([renamed, replacement]) }),
-          dashboard({ assigned: loaded([replacement]) }),
-        ]).map((now) => now.nameTaken),
+        (
+          await previewsOver("acme/web#9", web.repoId, [
+            dashboard({ assigned: loaded([web]) }),
+            dashboard({ assigned: loaded([]) }),
+            dashboard({ assigned: loaded([renamed, replacement]) }),
+            dashboard({ assigned: loaded([replacement]) }),
+          ])
+        ).map((now) => now.nameTaken),
       ).toEqual([false, false, false, false])
     })
 
@@ -502,14 +520,17 @@ describe("findPreview", () => {
     it.each([
       ["a section lists the other and the notifications the issue", [replacement], [original]],
       ["the notifications list the other and a section the issue", [web], [replaced]],
-    ])("says another repository took the name of an issue it finds while %s", (_, items, notes) => {
-      const [preview] = previewsOver("acme/web#9", web.repoId, [
-        dashboard({ assigned: loaded(items), notifications: loaded(notes) }),
-      ])
+    ])(
+      "says another repository took the name of an issue it finds while %s",
+      async (_, items, notes) => {
+        const [preview] = await previewsOver("acme/web#9", web.repoId, [
+          dashboard({ assigned: loaded(items), notifications: loaded(notes) }),
+        ])
 
-      expect(preview?.shown?.issue.repoId).toBe(web.repoId)
-      expect(preview?.nameTaken).toBe(true)
-    })
+        expect(preview?.shown?.issue.repoId).toBe(web.repoId)
+        expect(preview?.nameTaken).toBe(true)
+      },
+    )
   })
 
   it("attaches the unread notification about the same issue", () => {

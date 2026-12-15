@@ -17,17 +17,22 @@ import type {
   CreateCardResult,
   CreateEpicRequest,
   CreateSprintRequest,
+  Dashboard,
   DeleteBoardRequest,
   DeleteEpicRequest,
   EpicResult,
   Epics,
+  Insights,
   MoveCardRequest,
   MoveCardResult,
   OpenEpics,
+  OrgRepo,
   PlaceIssueRequest,
   Plan,
   PlanResult,
   SavedBoard,
+  SearchResults,
+  Section,
   SetEpicRequest,
   SetPointsRequest,
   Sprint,
@@ -55,6 +60,7 @@ import {
   RequestFailed,
   readClock,
   readTimesOf,
+  sharedAsRead,
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
@@ -1147,22 +1153,84 @@ export const sessionNameOwners = (queryClient: QueryClient) =>
   nameOwners.get(queryClient) ?? NO_ORGANIZATIONS
 
 /**
- * The id of the repository that has the name `repo`, an `owner/name` in any case, by the newest
- * claim of the name this session in the organization its owner names, whatever the spelling
- * (`keepNameOwners`, `ownerIds`); none for a name the server said nothing of.
+ * The ids of the repositories that may have the name `repo`, an `owner/name` in any case, by the
+ * newest word of the name this session in the organization its owner names, whatever the spelling
+ * (`keepNameOwners`, `ownerIds`): its newest claim's, or each a newer read or answer named under it;
+ * none for a name the server said nothing of.
  */
 export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
   const org = repo.slice(0, repo.indexOf("/"))
   return ownerIds(org, knownOwners(queryClient, org), repo)
 }
 
+/** A repository by its `owner/name`, in any case, and its Forgejo id, as a read named it. */
+type NamedRepo = { readonly repo: string; readonly repoId: number }
+
+const loaded = <A>(section: Section<A>) => (section._tag === "Loaded" ? section.items : [])
+
+/**
+ * The first part of the query key of each read besides the boards' that names repositories by
+ * their `owner/name` and Forgejo id, and what it names: the organization's repository listing
+ * (`fetchOrgRepos`), the dashboard's sections and notifications (`fetchDashboard`), the search's
+ * results (`fetchSearch`), and insights' repositories, attention items, and milestones
+ * (`fetchInsights`). The Epics page's read sits under the boards' key (`epicsQueryKey`).
+ */
+const NAMING_READS: Readonly<Record<string, (data: never) => Iterable<NamedRepo>>> = {
+  "org-repos": (listing: ReadonlyArray<OrgRepo>) =>
+    listing.map(({ fullName, repoId }) => ({ repo: fullName, repoId })),
+  dashboard: (data: Dashboard) => [
+    ...loaded(data.reviewRequests),
+    ...loaded(data.assigned),
+    ...loaded(data.mentioned),
+    ...loaded(data.created),
+    ...loaded(data.notifications),
+  ],
+  search: (data: SearchResults) => data.items,
+  insights: (data: Insights) =>
+    [...data.repoStats, ...data.attention, ...data.milestones].map(({ fullName, repoId }) => ({
+      repo: fullName,
+      repoId,
+    })),
+}
+
+/** Every issue the Epics page's read names, the issues that describe epics among them. */
+const epicsNames = (data: Epics): Iterable<NamedRepo> =>
+  data.epics.flatMap((epic) =>
+    [...epic.issues, ...(epic.issue === null ? [] : [epic.issue])].flatMap((issue) =>
+      issue._tag === "Issue" ? [issue] : [],
+    ),
+  )
+
+/**
+ * Keeps each repository `named` names, by the organization its `owner/name` names (`orgKey`),
+ * said `at` (`learnNames`).
+ */
+const learnNamed = (queryClient: QueryClient, named: Iterable<NamedRepo>, at: number) => {
+  const said = new Map<string, Array<RepoName>>()
+  for (const { repo, repoId } of named) {
+    const slash = repo.indexOf("/")
+    const owner = orgKey(repo.slice(0, slash))
+    const names = said.get(owner) ?? []
+    names.push({ repo: repo.slice(slash + 1), repoId })
+    said.set(owner, names)
+  }
+  learnNames(queryClient, said, at)
+}
+
 /**
  * Keeps, for the session, which repository has each name of every organization and which name each
  * repository has: the newest claim of the name, and of the repository, the server answered
- * (`withNameClaims`), by which every view shows issues and links them to Forgejo (`OrgReads.owners`,
- * `hasName`). A board or plan read claims each repository whose issues it
- * listed by the name it read it under (`readRepos`), whatever columns it shows, said when the read
- * was sent (`readTimesOf`). A write's answer claims the name of the repository of each issue it
+ * (`withNameClaims`), by which every view shows issues and every page links them to Forgejo
+ * (`OrgReads.owners`, `hasName`, `claimedTaken`). Every read whose answer names repositories by
+ * name and Forgejo id claims each by the name it read it under, said when the read was sent
+ * (`readTimesOf`), in the organization its `owner/name` names: a board or plan read each repository
+ * whose issues it listed (`readRepos`), whatever columns it shows; the Epics page's read each
+ * issue's (`epicsQueryKey`); and the reads of `NAMING_READS`, the organization's repository
+ * listing, the dashboard, the search, and insights, of any organization. Each of those is dated by
+ * when it was sent, also an answer equal to the one before, which the cache keeps in its place: it
+ * is now the newer read's (`sharedAsRead`), which the composer's refusals compare with too
+ * (`newIssueRepos`). A page's edit of a read, not dated so, as Mark read's of the dashboard, says
+ * nothing. A write's answer claims the name of the repository of each issue it
  * names, a card's (`storeBoardCard`), a plan's (`storePlan`), or a sprint's issue's
  * (`storeSprintEnded`), said when the answer came (`sentWrite`), not when it is stored, whichever
  * read the answer goes on: the server read the name while it answered, so a board read sent before
@@ -1173,7 +1241,9 @@ export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
  * organization, as after a transfer, claims the repository has that name there, whichever
  * repository an older read of that organization listed under it, and no name of this one, which
  * gives no name of this one to any repository; a board or plan read never names one so, as the
- * server takes a transferred repository's old name as unreadable. A claim keeps its name and its
+ * server takes a transferred repository's old name as unreadable. A read or answer that names two
+ * repositories under one name contests it (`NameOwners.contested`): no Forgejo link goes by it
+ * until a newer one names one repository under it. A claim keeps its name and its
  * repository until a newer one: neither a read that replaces the one that claimed it, nor one that
  * no longer reads the name, nor a board that is gone, gives the name back to a repository an older
  * read listed under it, or a repository back a name an older read listed it under, nor does a read
@@ -1182,11 +1252,26 @@ export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
  */
 export const keepNameOwners = (queryClient: QueryClient) => {
   if (!nameOwners.has(queryClient)) nameOwners.set(queryClient, new Map())
+  for (const scope of Object.keys(NAMING_READS)) {
+    queryClient.setQueryDefaults([scope], { structuralSharing: sharedAsRead })
+  }
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const { queryKey, queryHash, state } = event.query
+    if (!isAnswer(state.data)) return
     const [scope, org] = queryKey
-    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    const naming = typeof scope === "string" ? NAMING_READS[scope] : undefined
+    if (naming !== undefined) {
+      const at = readTimesOf(state.data)?.sentAt
+      if (at !== undefined) learnNamed(queryClient, naming(state.data as never), at)
+      return
+    }
+    if (scope !== BOARD_READ || typeof org !== "string") return
+    if (queryHash === hashKey(epicsQueryKey(org))) {
+      const at = readTimesOf(state.data)?.sentAt
+      if (at !== undefined) learnNamed(queryClient, epicsNames(state.data as Epics), at)
+      return
+    }
     const id = String(queryKey.at(-1))
     if (
       queryHash !== hashKey(boardQueryKey(org, id)) &&

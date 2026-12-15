@@ -6,6 +6,7 @@ import {
   NO_NAME_CLAIMS,
   newestListings,
   overlappingReads,
+  ownerIds,
   withNameClaims,
 } from "../src/client/board/projection.ts"
 import { planLists, sprintIssues } from "../src/client/plan/plan-view.ts"
@@ -408,8 +409,53 @@ describe("withNameClaims", () => {
   ])("claims nothing of what one answer names as %s", (_, named) => {
     const claimed = withNameClaims(owners, named, 2)
 
-    expect(claimed).toBe(owners)
+    expect(claimed.byName).toBe(owners.byName)
+    expect(claimed.byRepo).toBe(owners.byRepo)
     expect([...shown(claimed)]).toEqual(["acme/api#7", "acme/service#8"])
+  })
+
+  describe("of a name one answer names under two repositories", () => {
+    const contested = withNameClaims(
+      owners,
+      [
+        { repo: "api", repoId: SERVICE },
+        { repo: "api", repoId: API },
+      ],
+      2,
+    )
+    const linked = (claims: NameOwners) => ownerIds("ACME", claims, "acme/API")
+
+    it("gives a link the name of none of them, while the views keep it", () => {
+      expect(linked(contested)).toEqual([API, SERVICE])
+      expect([...shown(contested)]).toEqual(["acme/api#7", "acme/service#8"])
+    })
+
+    it("keeps the name from links until a newer claim of it, not an older one", () => {
+      const older = withNameClaims(contested, [{ repo: "api", repoId: API }], 1)
+      const newer = withNameClaims(contested, [{ repo: "api", repoId: API }], 3)
+
+      expect(linked(older)).toEqual([API, SERVICE])
+      expect(linked(newer)).toEqual([API])
+      expect(linked(withNameClaims(newer, [{ repo: "api", repoId: SERVICE }], 4))).toEqual([
+        SERVICE,
+      ])
+    })
+
+    it("contests no name a newer claim gave since", () => {
+      const claimed = withNameClaims(owners, [{ repo: "api", repoId: SERVICE }], 3)
+
+      expect(
+        withNameClaims(
+          claimed,
+          [
+            { repo: "api", repoId: SERVICE },
+            { repo: "api", repoId: API },
+          ],
+          2,
+        ),
+      ).toBe(claimed)
+      expect(linked(claimed)).toEqual([SERVICE])
+    })
   })
 
   it("takes every name from a repository an answer names in another organization, and gives none", () => {

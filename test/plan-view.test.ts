@@ -939,6 +939,7 @@ describe("a placement into a sprint whose count holds an issue the plan does not
   const renamed: NameOwners = {
     byName: new Map([["site", { name: "site", repoId: testRepoId("web"), at: 2 }]]),
     byRepo: new Map([[testRepoId("web"), { name: "site", repoId: testRepoId("web"), at: 2 }]]),
+    contested: new Map(),
   }
   const heldIn = (views: ReturnType<typeof viewsOf>) =>
     sprintIssues(planLists(views.plans.get("default") as Plan), 7)
@@ -1840,6 +1841,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       names.flatMap(([name, repoId]) => (name === null ? [] : [[name, { name, repoId, at: 2 }]])),
     ),
     byRepo: new Map(names.map(([name, repoId]) => [repoId, { name, repoId, at: 2 }])),
+    contested: new Map(),
   })
   /** What the page has ahead of a write made on `reads` with no write on its way (`writesAhead`). */
   const aheadOf = (reads: OrgReads): Ahead => ({ ...NOTHING_AHEAD, ...sightsAhead(reads) })
@@ -1948,6 +1950,7 @@ describe("a drop beside an issue that no read lists any more", () => {
             byRepo: new Map([
               [web(null).repoId, { name: "web", repoId: web(null).repoId, at: claimedAt }],
             ]),
+            contested: new Map(),
           },
           replaced: names,
         },

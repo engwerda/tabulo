@@ -11,7 +11,6 @@ import {
   settleOverlappingReads,
   syncBoardsWithWrites,
 } from "./board/board-sync.ts"
-import { keepListingReads } from "./board/composer.ts"
 import { keepReplacedReads } from "./issue/panel-issue.ts"
 import { startTheme } from "./theme.ts"
 import "./styles.css"
@@ -40,7 +39,6 @@ const queryClient = new QueryClient({
 })
 keepDataToSessionUser(queryClient)
 keepBoardReads(queryClient)
-keepListingReads(queryClient)
 keepReplacedReads(queryClient)
 // Before every other reader of the cache, which may read the newest plans and the names'
 // owners as a read lands.

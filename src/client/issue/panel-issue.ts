@@ -1,7 +1,7 @@
-import { hashKey, type Query, type QueryClient, replaceEqualDeep } from "@tanstack/react-query"
+import { hashKey, type Query, type QueryClient } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
-import { keepReadTimes, RequestFailed, readClock, readTimesOf, sentRead } from "../api.ts"
+import { RequestFailed, readClock, readTimesOf, sentRead, sharedAsRead } from "../api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -267,19 +267,6 @@ const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: Querie
   replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))?.answer
 
 /**
- * TanStack Query's structural sharing, which dates what it keeps by the read of `next`
- * (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's, so an
- * unchanged answer read after a `Replaced` one still says the name is the repository's again.
- */
-const sharedAsRead = (previous: unknown, next: unknown) => {
-  const shared = replaceEqualDeep(previous, next)
-  if (typeof next === "object" && next !== null && typeof shared === "object" && shared !== null) {
-    keepReadTimes(next, shared)
-  }
-  return shared
-}
-
-/**
  * The options of a panel's `what` read of `issue` (`issueQueryKey`, `panelRead`). One the cache
  * let go after it answered `Replaced` starts from that answer, stale (`keepReplacedReads`), so the
  * panel links nothing to Forgejo while it reads the issue again, nor once that read fails.
@@ -292,6 +279,7 @@ export const panelQuery = <A extends object>(
 ) => ({
   queryKey: issueQueryKey(what, issue),
   queryFn: () => panelRead(read),
+  // An unchanged answer read after a `Replaced` one still says the name is the repository's again.
   structuralSharing: sharedAsRead,
   staleTime: 30_000,
   initialData: (): A | Replaced | undefined => replacedAnswer(queryClient, what, issue),

@@ -29,13 +29,7 @@ import {
   sentAbout,
   storeDetailComment,
 } from "./panel-issue.ts"
-import {
-  type ForgejoPage,
-  forgejoPage,
-  type NameTaken,
-  type RenderedUnder,
-  unlinkedIn,
-} from "./preview.ts"
+import { type ForgejoPage, forgejoPage, type RenderedUnder, unlinkedIn } from "./preview.ts"
 import { useForgejoLinks } from "./use-forgejo-links.ts"
 
 /**
@@ -538,16 +532,6 @@ type IssuePanelProps = {
   /** Where focus goes when the panel closes while focus is inside it. */
   readonly restoreFocus: () => void
   readonly onClose: () => void
-  /**
-   * Whether another repository now has a repository's name, by what the page lists. One that has
-   * the name `issue` was read under makes its Forgejo address open that repository's issue: the
-   * panel links nothing to Forgejo and says why, as it does once its own read answers so
-   * (`readAsReplaced`). One that has a referencing pull request's repository's name leaves that
-   * pull request unlinked, and one that has the name a description or comment was rendered under
-   * leaves its links into that name unlinked (`unlinkedIn`). The session's claims of each name, of
-   * the organization the address names, do the same whatever the page lists (`forgejoUrl`).
-   */
-  readonly nameTaken?: NameTaken
 }
 
 /**
@@ -565,7 +549,6 @@ export const IssuePanel = ({
   onCommented,
   restoreFocus,
   onClose,
-  nameTaken,
 }: IssuePanelProps) => {
   const toast = useToast()
   const queryClient = useQueryClient()
@@ -580,8 +563,10 @@ export const IssuePanel = ({
   // The read that answered that another repository's issue has the name, which Retry reads again.
   const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
   const replaced = replacedBy?.data
-  // Null once either read answered `Replaced` or the page lists another repository under the name.
-  const linkOf = useForgejoLinks(nameTaken)
+  // Null once either read answered `Replaced` or the newest word of the name names another
+  // repository (`forgejoUrl`): the panel links nothing to Forgejo and says why. A referencing pull
+  // request, and a description's or comment's link into a repository, go by their own names.
+  const linkOf = useForgejoLinks()
   const url = linkOf(issue)
   // Each text's links into the repository carry the name Forgejo rendered it under: the
   // description the name the panel reads the issue by, and a comment its own, which a comment
