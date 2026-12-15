@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   formatChange,
   formatHours,
@@ -18,10 +18,11 @@ import {
   priorLabel,
   repoPage,
 } from "../src/client/insights/summary.ts"
-import { keepReplacedReads, panelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
+import { panelIssue } from "../src/client/issue/panel-issue.ts"
 import { type ForgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import type { Insights } from "../src/shared/api.ts"
 import { testRepoId } from "./fixtures.ts"
+import { issueReplaced, panelReadOf } from "./panel-reads.ts"
 
 /** Every page keeps its Forgejo address, as when nothing says another repository took its name. */
 const linked = (page: ForgejoPage) => page.url
@@ -201,7 +202,7 @@ describe("an attention item's Forgejo page", () => {
       url: "https://forgejo.example/other/web/issues/9",
     } as const
     const queryClient = new QueryClient()
-    keepReplacedReads(queryClient)
+    keepNameOwners(queryClient)
     const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
     const summaryOf = () => insightsSummary({ ...insights, attention: [moved] }, "acme", linkOf)
     expect(linkOf(attentionPage(moved))).toBe(moved.url)
@@ -213,16 +214,9 @@ describe("an attention item's Forgejo page", () => {
       url: moved.url,
       closed: false,
     })
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-detail", panel, () =>
-          Promise.reject(
-            new RequestFailed("other/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await panelReadOf(queryClient, "issue-detail", panel, () =>
+      Promise.reject(issueReplaced("other/web#9 is now another issue")),
+    ).catch(() => undefined)
 
     expect(linkOf(attentionPage(moved))).toBeNull()
     expect(summaryOf()).toContain("- Idle issue in web: Fix the login, #9, assigned to @ada (21d)")
@@ -261,7 +255,7 @@ describe("a repository's Forgejo page", () => {
     // Insights read web as acme/web; web was renamed since, and another repository took its
     // name, which a panel's read of web#9 under it answered.
     const queryClient = new QueryClient()
-    keepReplacedReads(queryClient)
+    keepNameOwners(queryClient)
     const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
     expect(linkOf(repoPage(web))).toBe(web.url)
 
@@ -271,16 +265,9 @@ describe("a repository's Forgejo page", () => {
       url: "https://forgejo.example/acme/web/issues/9",
       closed: false,
     })
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-detail", panel, () =>
-          Promise.reject(
-            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await panelReadOf(queryClient, "issue-detail", panel, () =>
+      Promise.reject(issueReplaced("acme/web#9 is now another issue")),
+    ).catch(() => undefined)
 
     expect(linkOf(repoPage(web))).toBeNull()
     expect(
@@ -307,7 +294,7 @@ describe("a milestone's Forgejo page", () => {
     // Insights read web as acme/web; web was renamed since, and another repository took its
     // name, which a panel's read of web#9 under it answered.
     const queryClient = new QueryClient()
-    keepReplacedReads(queryClient)
+    keepNameOwners(queryClient)
     const linkOf = (page: ForgejoPage) => forgejoUrl(queryClient, page)
     expect(linkOf(milestonePage(milestone))).toBe(milestone.url)
 
@@ -317,16 +304,9 @@ describe("a milestone's Forgejo page", () => {
       url: "https://forgejo.example/acme/web/issues/9",
       closed: false,
     })
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-detail", panel, () =>
-          Promise.reject(
-            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await panelReadOf(queryClient, "issue-detail", panel, () =>
+      Promise.reject(issueReplaced("acme/web#9 is now another issue")),
+    ).catch(() => undefined)
 
     expect(linkOf(milestonePage(milestone))).toBeNull()
     expect(

@@ -138,12 +138,13 @@ export const namesRepositories = (schema: Schema.Top) =>
 
 /**
  * Each repository `answer`, an answer of the schema `schema`, names, by its `owner/name` and id
- * (`NAMING_ANSWERS`); none for an answer that names no repository. A schema that names
- * repositories and is not among `NAMING_ANSWERS` throws, so none goes unheard.
+ * (`NAMING_ANSWERS`); none for an answer that names no repository, or names it only by the
+ * request's name (`REQUEST_NAMES`). Any other schema that names repositories and is not among
+ * `NAMING_ANSWERS` throws, so none goes unheard.
  */
 export const namedIn = <A>(schema: Schema.Decoder<A>, answer: A): ReadonlyArray<NamedRepo> => {
   const names = NAMING_ANSWERS.get(schema)
-  if (names === undefined && namesRepositories(schema)) {
+  if (names === undefined && namesRepositories(schema) && !REQUEST_NAMES.has(schema)) {
     throw new Error("An answer that names repositories has no entry in NAMING_ANSWERS")
   }
   return [...(names?.(answer) ?? [])].map(({ repo, repoId }) => ({ repo, repoId }))

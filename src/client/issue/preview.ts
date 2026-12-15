@@ -153,12 +153,13 @@ export const forgejoPage = (
 
 /**
  * The address of the Forgejo page `page`, or null once the page knows that another repository took
- * the name it names the repository by, so it would open that repository's page: a panel's read of
- * any issue of the repository under that name answered so (`nameReplaced`), or of this issue
- * (`readAsReplaced`), or the newest word of the name this session, in the organization the address
- * names, says so (`claimedTaken`), whichever organization the page shows. Every link to an issue or
- * pull request in Forgejo, and every copy or opening of its address, takes it from here, through
- * `useForgejoLinks`.
+ * the name it names the repository by, so it would open that repository's page: the server refused
+ * a read or write of the repository under that name and id as another's, of any issue
+ * (`nameReplaced`) or of this one (`readAsReplaced`), and no read under them sent after the refusal
+ * came answered since, as the session heard them as they came (`learnAsked`), or the newest word of
+ * the name this session, in the organization the address names, says so (`claimedTaken`),
+ * whichever organization the page shows. Every link to an issue or pull request in Forgejo, and
+ * every copy or opening of its address, takes it from here, through `useForgejoLinks`.
  */
 export const forgejoUrl = (queryClient: QueryClient, page: ForgejoPage) => {
   const { number } = page

@@ -12,6 +12,7 @@ import {
 } from "@tanstack/react-query"
 import { Schema } from "effect"
 import {
+  askedIn,
   failedRequestAs,
   heardRead,
   heardWrite,
@@ -61,6 +62,7 @@ import {
 import {
   type BoardFilters,
   boardQueryKey,
+  boardWriteKey,
   type CardDrop,
   type CardMove,
   cardLanding,
@@ -107,8 +109,8 @@ import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
 import {
   issueOptionsQuery,
-  keepReplacedReads,
   panelQuery,
+  storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
@@ -131,8 +133,11 @@ import {
 } from "../src/client/plan/plan-view.ts"
 import { lostSprintEnds } from "../src/client/plan/sprint-ends.ts"
 import {
+  type AddCommentRequest,
+  AddCommentResult,
   Board,
   BoardSprintList,
+  CardDetail,
   CardPullRequests,
   CloseSprintResult,
   CreateCardResult,
@@ -158,6 +163,23 @@ import {
 import { type Call, postJson } from "./harness.ts"
 
 const MADE_AT = "2026-11-09T12:00:00Z"
+
+/** An issue a panel shows, by its repository's name and Forgejo id, and its number (`IssueRef`). */
+export type PanelRef = {
+  readonly owner: string
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}
+
+/** The query a panel's read of `issue` sends, as the page's does (`fetchCardDetail`). */
+const issueParams = (issue: PanelRef) =>
+  new URLSearchParams({
+    org: issue.owner,
+    repo: issue.repo,
+    repoId: String(issue.repoId),
+    number: String(issue.number),
+  })
 
 /** How long TanStack Query keeps a query or mutation that nothing observes in a browser. */
 const BROWSER_GC_TIME = 5 * 60 * 1000
@@ -270,7 +292,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
-  keepReplacedReads(queryClient)
   keepNewestPlans(queryClient)
   keepLastSeen(queryClient)
   keepNameOwners(queryClient)
@@ -289,7 +310,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     nextHeld = { answered: answered.resolve, landed: landed.promise }
     return { answered: answered.promise, land: landed.resolve }
   }
+  /** Whether the browser is offline: each read the page sends then fails, as its fetch does. */
+  let offline = false
   const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
+    if (offline) throw new TypeError("Failed to fetch")
     const held = nextHeld
     nextHeld = null
     const response = await call(path, { headers: { cookie } })
@@ -645,11 +669,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(schema)(json)
     }
-  // A write's answer, dated by when it came and heard so, as the page's are (`heardWrite`).
+  // A write's answer, dated by when it came and heard so, as the page's are (`heardWrite`), with
+  // the server's refusal of the name it names its issue's repository by.
   const sending =
     <A extends object>(path: string, schema: Schema.Decoder<A>) =>
     (body: { readonly org: string }): Promise<A> =>
-      heardWrite(queryClient, body.org, schema, () => answerTo(path, schema)(body))
+      heardWrite(queryClient, body.org, schema, () => answerTo(path, schema)(body), askedIn(body))
   const enqueue = <W extends QueuedWrite, R>(
     options: { readonly mutationFn: (write: W) => Promise<R> } & object,
     write: W,
@@ -1157,6 +1182,100 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   /** The writes made so far that have not had their turn, in order. */
   const queued = () => queue.slice(next).map(({ write }) => write)
 
+  /** The request of each panel read on its way, which `panelReadsHeard` waits for. */
+  const panelRequests = new Set<Promise<unknown>>()
+  /** `request`, a panel read's, counted on its way until it settles, also once the cache stopped it. */
+  const tracked = <A>(request: Promise<A>) => {
+    panelRequests.add(request)
+    const done = () => panelRequests.delete(request)
+    void request.then(done, done)
+    return request
+  }
+  /** Waits until each of `requests` has its answer, and the page took it in. */
+  const settled = async (requests: Iterable<Promise<unknown>>) => {
+    await Promise.allSettled(requests)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  /** Waits until every panel read sent so far has its answer, and the page took it in. */
+  const panelReadsHeard = async () => {
+    while (panelRequests.size > 0) await settled([...panelRequests])
+  }
+  /**
+   * A panel's read of `issue`, by its repository's name and id, of `path` and `schema`, heard as it
+   * comes, as the page hears it (`heardRead`), and counted on its way (`tracked`).
+   */
+  const panelGet = <A extends object>(issue: PanelRef, path: string, schema: Schema.Decoder<A>) => {
+    const query = issueParams(issue)
+    return tracked(
+      heardRead(
+        queryClient,
+        schema,
+        () => get(`${path}?${query}`, schema),
+        askedIn(Object.fromEntries(query)),
+      ),
+    )
+  }
+  /** A panel's read of the detail of `issue`, by its repository's name and id (`fetchCardDetail`). */
+  const readDetail = (issue: PanelRef) => panelGet(issue, "/api/board/issue", CardDetail)
+  /**
+   * Opens an issue panel on `issue`, as `IssuePanel` reads its detail (`panelQuery`), and answers
+   * once that read has its answer: `detail` is the read as the cache has it, and `refresh` reads the
+   * issue again, as the panel's refresh does.
+   */
+  const openPanel = async (issue: PanelRef) => {
+    const reads: Array<Promise<unknown>> = []
+    const observer = new QueryObserver(queryClient, {
+      ...panelQuery(queryClient, "issue-detail", issue, () => {
+        const read = readDetail(issue)
+        reads.push(read)
+        return read
+      }),
+      retry: false,
+    })
+    const stop = observer.subscribe(() => {})
+    await settled(reads)
+    return {
+      detail: () => observer.getCurrentResult(),
+      refresh: () => void observer.refetch(),
+      close: stop,
+    }
+  }
+  /**
+   * The member's comment `body` on `issue`, as the panel's comment box sends it: a board write of the
+   * issue's organization, stored on every cached detail of the issue once saved
+   * (`storeDetailComment`). `answered` runs as its answer comes, before the page takes it in.
+   */
+  const comment = (issue: PanelRef, body: string, answered: () => void = () => {}) => {
+    const send = async (request: AddCommentRequest) => {
+      const response = await postJson(call, cookie, "/api/board/comment", request)
+      answered()
+      const json = (await response.json()) as { error?: string; code?: string }
+      if (response.status !== 200) {
+        throw new RequestFailed(json.error ?? "comment", response.status, json.code)
+      }
+      return Schema.decodeUnknownSync(AddCommentResult)(json)
+    }
+    const observer = new MutationObserver(queryClient, {
+      mutationKey: [...boardWriteKey(issue.owner), "comment"],
+      mutationFn: (request: AddCommentRequest) =>
+        heardWrite(
+          queryClient,
+          request.org,
+          AddCommentResult,
+          () => send(request),
+          askedIn(request),
+        ),
+      onSuccess: ({ comment: added }) => storeDetailComment(queryClient, issue, added),
+    })
+    return observer.mutate({
+      org: issue.owner,
+      repo: issue.repo,
+      repoId: issue.repoId,
+      number: issue.number,
+      body,
+    })
+  }
+
   return {
     queryClient,
     holdNextRead,
@@ -1170,44 +1289,40 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     search,
     readInsights,
     /** A card panel's read of its repository's options, by its name and id, as the page makes it. */
-    readIssueOptions: (repo: string, repoId: number) =>
-      queryClient.fetchQuery({
-        ...issueOptionsQuery(queryClient, { org, repo, repoId }, () =>
-          get(
-            `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
+    readIssueOptions: (repo: string, repoId: number) => {
+      const query = new URLSearchParams({ org, repo, repoId: String(repoId) })
+      return queryClient.fetchQuery({
+        ...issueOptionsQuery({ org, repo, repoId }, () =>
+          heardRead(
+            queryClient,
             IssueOptions,
+            () => get(`/api/board/issue-options?${query}`, IssueOptions),
+            askedIn(Object.fromEntries(query)),
           ),
         ),
         retry: false,
-      }),
+      })
+    },
     /**
      * A panel's read of the pull requests that reference `issue`, by its repository's name and id,
      * as the page makes it (`panelQuery`).
      */
-    readPulls: (issue: {
-      readonly owner: string
-      readonly repo: string
-      readonly repoId: number
-      readonly number: number
-    }) =>
+    readPulls: (issue: PanelRef) =>
       queryClient.fetchQuery({
         ...panelQuery(queryClient, "issue-pulls", issue, () =>
-          heardRead(queryClient, CardPullRequests, () =>
-            get(
-              `/api/board/issue-pulls?${new URLSearchParams({
-                org: issue.owner,
-                repo: issue.repo,
-                repoId: String(issue.repoId),
-                number: String(issue.number),
-              })}`,
-              CardPullRequests,
-            ),
-          ),
+          panelGet(issue, "/api/board/issue-pulls", CardPullRequests),
         ),
         retry: false,
       }),
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
+    openPanel,
+    comment,
+    panelReadsHeard,
+    /** Takes the browser offline: every read it sends from now on fails, as its fetch does. */
+    goOffline: () => {
+      offline = true
+    },
     open,
     openPlanPage,
     leavePlanPage,

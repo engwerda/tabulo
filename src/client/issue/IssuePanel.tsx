@@ -26,7 +26,6 @@ import {
   panelMountKey,
   panelQuery,
   type Replaced,
-  sentAbout,
   storeDetailComment,
 } from "./panel-issue.ts"
 import { type ForgejoPage, forgejoPage, type RenderedUnder, unlinkedIn } from "./preview.ts"
@@ -222,8 +221,7 @@ const CommentBox = ({
   // shows by then.
   const comment = useMutation({
     mutationKey: [...boardWriteKey(issue.owner), "comment"],
-    mutationFn: (request: AddCommentRequest) =>
-      sentAbout(queryClient, request, () => addComment(request)),
+    mutationFn: (request: AddCommentRequest) => addComment(queryClient, request),
     onMutate: () => {
       if (!navigator.onLine) {
         toast({
@@ -560,7 +558,7 @@ export const IssuePanel = ({
     enabled: issue.kind === "issue",
   })
   const detail = useQuery(
-    panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(issue)),
+    panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(queryClient, issue)),
   )
   // The read that answered that another repository's issue has the name, which Retry reads again.
   const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))

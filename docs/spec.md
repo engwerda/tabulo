@@ -78,18 +78,19 @@ browser; a tab whose session changes to another user reloads.
   names. A transfer to another organization leaves the plan with the old
   organization, and the receiving organization plans the issue afresh. Pull requests have no plan.
 - **Forgejo links.** A Forgejo address names its repository by name, which another repository may
-  take once the first is renamed. A page knows another repository took an issue's name once an
-  issue panel's read of any issue of the repository under that name answered 409 `issue_replaced`,
-  or the server refused a write of an issue of the repository under that name, or a card panel's
-  read of the repository's options, as 409 `issue_replaced` or `repo_replaced` (never another
-  status, whatever its code, which a gateway may answer), since the server answers so when its read of the repository by that name answers
-  another one:
-  this holds for the session, for the issue read until a read answers it, and for the name until a
-  panel's read of any issue of the repository under it answers that issue. Only a read sent after
-  that answer came counts: one sent before, as a description that took long to render, read the
-  repository as it was then, however late its answer comes. A comment saved on an
-  issue whose read answered so is no read: it neither tells the page the name was taken nor that
-  it is the repository's again. It knows so too while the
+  take once the first is renamed. A page knows another repository took an issue's name once the
+  server refused a request that named the repository by that name and its id, as 409
+  `issue_replaced` or `repo_replaced` (never another status, whatever its code, which a gateway may
+  answer), since the server answers so when its read of the repository by that name answers
+  another one: an issue panel's read of any issue of the repository, a card panel's read of its
+  options, a write of one of its issues, or a comment. The page hears the refusal as it comes,
+  whatever it then does with the request: one it stopped on its way, as a saved comment stops the
+  panel's read of its issue, tells it too. This holds for the session, for the issue the request
+  named until a read of it answers it, and for the name until any such read under the name and id
+  answers. Only a read sent after the refusal came counts, also one the page stopped: one sent
+  before, as a description that took long to render, read the repository as it was then, however
+  late its answer comes. A comment saved on an issue is no read: it neither tells the page the name
+  was taken nor that it is the repository's again. It knows so too while the
   newest word of the server this session on which repository has the name names another
   repository, or names another beside it (**Newest reads** in the Board section): any read on any
   page whose answer names a repository under the name, as of when the read was sent, whatever the
@@ -238,7 +239,9 @@ until a read renders it again under the new one. Every issue panel, the board's 
 issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
 of the description, the comments, and the comment box, with Retry for that read, until a read
 sent after that answer came answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel
-closed and opened on the issue again change nothing for the session. Another
+closed and opened on the issue again change nothing for the session. A panel opened on an issue
+whose read or write the server refused so (**Forgejo links**) starts from that answer while it
+reads the issue again. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 
@@ -418,8 +421,8 @@ the board.
     under a name and a repository id as another repository's (409 `issue_replaced` or
     `repo_replaced`) is a word too, as of when it came, that the name is not that repository's: no
     issue of it shows under the name, and no write on its way of one, until a read sent after the
-    refusal came says the repository has the name again, or a panel read under that name and id
-    answers an issue.
+    refusal came says the repository has the name again, or a read under that name and id answers
+    (**Forgejo links**).
     When a read that the page sent after the answer of the newest read that lists an issue came
     leaves the issue out, though it would show it where the other pages have it, someone moved or
     closed it, and it shows on no board or plan until a read shows where it went. An older read

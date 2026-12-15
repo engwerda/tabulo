@@ -1,7 +1,7 @@
-import { hashKey, type Query, type QueryClient } from "@tanstack/react-query"
+import type { Query, QueryClient } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
-import { RequestFailed, readClock, readTimesOf, sentRead, sharedAsRead } from "../api.ts"
+import { type HeardAsked, refusedAsTaken } from "../api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -65,8 +65,9 @@ type QueriedIssue = Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">
 /**
  * A panel read's answer that another repository's issue now has the issue's name (409
  * `issue_replaced`), as once its repository was renamed and another took the name: its Forgejo
- * address, by that name, opens the other issue. It is the read's answer, not its failure, so it
- * stays through a read on its way, a refusal, and a stored comment, until a read answers the issue.
+ * address, by that name, opens the other issue. It is the read's answer, not its failure, so the
+ * panel shows it through a read on its way, a refusal, and a stored comment, until a read answers
+ * the issue. The links go by what the session heard instead (`learnAsked`).
  */
 export type Replaced = { readonly _tag: "Replaced"; readonly message: string }
 
@@ -74,21 +75,20 @@ export const isReplaced = (answer: unknown): answer is Replaced =>
   typeof answer === "object" && answer !== null && "_tag" in answer && answer._tag === "Replaced"
 
 /**
- * A panel's read of the issue (`issueQueryKey`), which answers `Replaced` for 409 `issue_replaced`
- * only: a gateway may answer another status with any body. Its answer keeps when the read was sent
- * (`sentRead`), which tells whether it read the issue after a `Replaced` answer came
- * (`keepReplacedReads`).
+ * A panel's read of the issue (`issueQueryKey`) with `read`, which the session hears as it comes
+ * (`heardRead`), and which answers `Replaced` for the server's refusal that another repository has
+ * the name (`refusedAsTaken`) only: a gateway may answer another status with any body.
  */
-export const panelRead = <A extends object>(read: () => Promise<A>): Promise<A | Replaced> =>
-  sentRead(async (): Promise<A | Replaced> => {
-    try {
-      return await read()
-    } catch (error) {
-      if (!(error instanceof RequestFailed) || error.status !== 409) throw error
-      if (error.code !== "issue_replaced") throw error
-      return { _tag: "Replaced", message: error.message }
-    }
-  })
+export const panelRead = async <A extends object>(
+  read: () => Promise<A>,
+): Promise<A | Replaced> => {
+  try {
+    return await read()
+  } catch (error) {
+    if (!refusedAsTaken(error)) throw error
+    return { _tag: "Replaced", message: error.message }
+  }
+}
 
 /**
  * The page of a repository by the name `fullName`, its `owner/name`, which another repository may
@@ -119,33 +119,39 @@ export const linkedRepoPage = (
 type KeptAnswer = { readonly answer: Replaced; readonly landedAt: number }
 
 /**
- * What the session keeps of the panel reads' `Replaced` answers (`keepReplacedReads`). Replaced,
- * never changed, so a page can tell it changed.
+ * What the session heard of the server's refusals that another repository has a name (`learnAsked`).
+ * Replaced, never changed, so a page can tell it changed.
  */
-type KeptReplaced = {
-  /** The `Replaced` answer of each panel read (`issueQueryKey`, by its hash) whose last answer it was. */
-  readonly reads: ReadonlyMap<string, KeptAnswer>
+type KeptRefusals = {
   /**
-   * Each repository, by its id and the name a panel read named it by (`takenNameKey`), whose name
-   * that read answered that another repository took, with when the last such answer came:
-   * whatever the issue's number, the server answers `Replaced` once the repository read by that
-   * name is another one. A write the server refused so keeps it alike (`sentAbout`).
+   * The server's refusal of each issue a request named, by its repository's id and name and its
+   * number (`refusedIssueKey`), as a panel's read answers it (`Replaced`), with when it came.
+   */
+  readonly issues: ReadonlyMap<string, KeptAnswer>
+  /**
+   * Each repository, by its id and the name a request named it by (`takenNameKey`), whose name the
+   * server answered another repository has, with when the last such refusal came: whatever the
+   * issue's number, the server refuses the name once the repository by it is another one.
    */
   readonly names: ReadonlyMap<string, number>
 }
 
-/** By query client, what the session keeps of the panel reads' `Replaced` answers. */
-const replacedReads = new WeakMap<QueryClient, KeptReplaced>()
+/** By query client, what the session heard of the server's refusals of names. */
+const refusals = new WeakMap<QueryClient, KeptRefusals>()
 
-const NOTHING_REPLACED: KeptReplaced = { reads: new Map(), names: new Map() }
+const NOTHING_REFUSED: KeptRefusals = { issues: new Map(), names: new Map() }
 
-/** A repository by its `owner/name`, whatever the case, and its id, as `KeptReplaced.names` keeps it. */
+/** A repository by its `owner/name`, whatever the case, and its id, as `KeptRefusals.names` keeps it. */
 const takenNameKey = (fullName: string, repoId: number) => `${repoId}:${fullName.toLowerCase()}`
+
+/** An issue by its repository's `owner/name` and id and its number (`KeptRefusals.issues`). */
+const refusedIssueKey = (fullName: string, repoId: number, number: number) =>
+  `${takenNameKey(fullName, repoId)}#${number}`
 
 /**
  * When the server last answered that another repository than `repoId` has the name `fullName`, an
- * `owner/name` in any case, by the names a session keeps (`KeptReplaced.names`); undefined when it
- * did not, or a read under that name and id answered an issue since.
+ * `owner/name` in any case, by the names a session keeps (`KeptRefusals.names`); undefined when it
+ * did not, or a read under that name and id answered since.
  */
 export const replacedAt = (names: ReadonlyMap<string, number>, fullName: string, repoId: number) =>
   names.get(takenNameKey(fullName, repoId))
@@ -159,117 +165,77 @@ const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
 }
 
 /**
- * Keeps for the session each panel read's `Replaced` answer, also once the cache lets the read go,
- * until a read of it answers the issue; a refusal or a failure leaves it. Keeps too the name and
- * id of the repository each such read named, until a panel read of any issue under that name and
- * id answers it, which says the name is the repository's again. Only an answer whose read was sent
- * after the `Replaced` answer came clears either (`panelRead`): one sent before read the server as
- * it was before, however late it comes. An answer the cache is given rather than read (`manual`),
- * as a comment stored on a read (`storeDetailComment`), which writes back a `Replaced` answer
- * unchanged, is no read: it neither keeps nor clears either.
+ * Keeps for the session what `heard`, one request's, says of the name it named its repository by,
+ * as the answer comes (`heardRead`, `heardWrite`), whatever the cache does with the answer: a read
+ * the cache stopped, replaced, or let go included. The server's refusal that another repository has
+ * the name keeps the name and id, and the issue the request named, with its words; a read's answer
+ * under that name and id clears the name, and the issue it read, only when the read was sent after
+ * the refusal came: one sent before read the server as it was, however late it comes. An answer
+ * the cache is given rather than read, as a comment stored on a read (`storeDetailComment`), is
+ * none. Answers whether anything changed.
  */
-export const keepReplacedReads = (queryClient: QueryClient) => {
-  replacedReads.set(queryClient, NOTHING_REPLACED)
-  return queryClient.getQueryCache().subscribe((event) => {
-    if (event.type !== "updated" || event.action.type !== "success") return
-    if (event.action.manual === true) return
-    const [what, repoId, owner, repo] = event.query.queryKey
-    if (what !== "issue-detail" && what !== "issue-pulls") return
-    const kept = replacedReadsOf(queryClient)
-    const { queryHash } = event.query
-    const answer = event.query.state.data
-    const landedAt = readClock()
-    const replaced = isReplaced(answer)
-    const sentAt =
-      !replaced && typeof answer === "object" && answer !== null
-        ? readTimesOf(answer)?.sentAt
-        : undefined
-    const sentSince = (came: number | undefined) =>
-      came !== undefined && sentAt !== undefined && sentAt > came
-    let { reads, names } = kept
-    if (replaced) reads = withEntry(reads, queryHash, { answer, landedAt })
-    else if (sentSince(reads.get(queryHash)?.landedAt)) {
-      reads = withEntry(reads, queryHash, undefined)
+export const learnAsked = (queryClient: QueryClient, { asked, refused, at }: HeardAsked) => {
+  const kept = refusalsOf(queryClient)
+  const name = takenNameKey(asked.repo, asked.repoId)
+  const issue =
+    asked.number === null ? undefined : refusedIssueKey(asked.repo, asked.repoId, asked.number)
+  let { issues, names } = kept
+  if (refused !== null) {
+    names = withEntry(names, name, at)
+    if (issue !== undefined) {
+      const answer: Replaced = { _tag: "Replaced", message: refused }
+      issues = withEntry(issues, issue, { answer, landedAt: at })
     }
-    if (typeof repoId === "number" && typeof owner === "string" && typeof repo === "string") {
-      const name = takenNameKey(`${owner}/${repo}`, repoId)
-      if (replaced) names = withEntry(names, name, landedAt)
-      else if (sentSince(names.get(name))) names = withEntry(names, name, undefined)
+  } else {
+    const sentSince = (came: number | undefined) => came !== undefined && at > came
+    if (sentSince(names.get(name))) names = withEntry(names, name, undefined)
+    if (issue !== undefined && sentSince(issues.get(issue)?.landedAt)) {
+      issues = withEntry(issues, issue, undefined)
     }
-    if (reads !== kept.reads || names !== kept.names)
-      replacedReads.set(queryClient, { reads, names })
-  })
+  }
+  if (issues === kept.issues && names === kept.names) return false
+  refusals.set(queryClient, { issues, names })
+  return true
 }
 
-/** What the session keeps of the panel reads' `Replaced` answers now, which a page subscribes to. */
-export const replacedReadsOf = (queryClient: QueryClient) =>
-  replacedReads.get(queryClient) ?? NOTHING_REPLACED
+/** What the session heard of the server's refusals of names now, which a page subscribes to. */
+export const refusalsOf = (queryClient: QueryClient) => refusals.get(queryClient) ?? NOTHING_REFUSED
 
 /**
- * Whether a panel's read under the name `fullName` answered that another repository than `repoId`
- * took it, and no read under that name and id answered an issue since (`keepReplacedReads`): a
- * Forgejo address by that name, of any issue or page of the repository, opens the other one's.
+ * Whether the server refused a request under the name `fullName` as another repository's than
+ * `repoId`, and no read under that name and id answered since (`learnAsked`): a Forgejo address by
+ * that name, of any issue or page of the repository, opens the other one's.
  */
 export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId: number) =>
-  replacedReadsOf(queryClient).names.has(takenNameKey(fullName, repoId))
-
-/** What a write's request names an issue's repository by: its organization, name, and id. */
-type NamedRepo = { readonly org: string; readonly repo: string; readonly repoId: number }
-
-/**
- * Sends a request with `send`, a write of an issue or a read the server checks the id of the
- * repository `named` names for, and when the server refuses it as another repository has that
- * name now (409 `issue_replaced` or `repo_replaced`),
- * keeps the name and id as a panel read's `Replaced` answer does (`keepReplacedReads`), dated as
- * the refusal came, so a Forgejo address by that name links nothing until a panel read under that
- * name and id, sent after, answers an issue (`nameReplaced`). Another status keeps nothing,
- * whatever its code: a gateway may answer any body.
- */
-export const sentAbout = async <A>(
-  queryClient: QueryClient,
-  named: NamedRepo,
-  send: () => Promise<A>,
-): Promise<A> => {
-  try {
-    return await send()
-  } catch (error) {
-    const replaced =
-      error instanceof RequestFailed &&
-      error.status === 409 &&
-      (error.code === "issue_replaced" || error.code === "repo_replaced")
-    if (replaced) {
-      const kept = replacedReadsOf(queryClient)
-      const name = takenNameKey(`${named.org}/${named.repo}`, named.repoId)
-      replacedReads.set(queryClient, { ...kept, names: withEntry(kept.names, name, readClock()) })
-    }
-    throw error
-  }
-}
+  refusalsOf(queryClient).names.has(takenNameKey(fullName, repoId))
 
 /**
  * The options of a card panel's read of the labels, milestones, and assignees the repository
- * `named` names offers, with `read`, by its name and id (`GET /api/board/issue-options`): the
- * server refuses it as 409 `repo_replaced` once another repository took the name, which the
- * Forgejo links keep as a write's refusal (`sentAbout`).
+ * `named` names offers, with `read`, by its name and id (`GET /api/board/issue-options`), which the
+ * session hears as it comes (`fetchIssueOptions`): the server refuses it as 409 `repo_replaced`
+ * once another repository took the name.
  */
 export const issueOptionsQuery = <A>(
-  queryClient: QueryClient,
-  named: NamedRepo,
+  named: { readonly org: string; readonly repo: string; readonly repoId: number },
   read: () => Promise<A>,
 ) => ({
   // By the repository's id too: another repository may have taken the name since.
   queryKey: ["issue-options", named.repoId, named.org.toLowerCase(), named.repo.toLowerCase()],
-  queryFn: () => sentAbout(queryClient, named, read),
+  queryFn: read,
   staleTime: 5 * 60_000,
 })
 
-const replacedAnswer = (queryClient: QueryClient, what: IssueRead, issue: QueriedIssue) =>
-  replacedReadsOf(queryClient).reads.get(hashKey(issueQueryKey(what, issue)))?.answer
+/** The server's refusal of `issue` the session keeps (`KeptRefusals.issues`), if any. */
+const refusedAnswer = (queryClient: QueryClient, issue: QueriedIssue) =>
+  refusalsOf(queryClient).issues.get(
+    refusedIssueKey(`${issue.owner}/${issue.repo}`, issue.repoId, issue.number),
+  )?.answer
 
 /**
- * The options of a panel's `what` read of `issue` (`issueQueryKey`, `panelRead`). One the cache
- * let go after it answered `Replaced` starts from that answer, stale (`keepReplacedReads`), so the
- * panel links nothing to Forgejo while it reads the issue again, nor once that read fails.
+ * The options of a panel's `what` read of `issue` (`issueQueryKey`, `panelRead`). One the session
+ * heard the server refuse as another repository's (`learnAsked`) starts from that refusal, stale,
+ * so the panel says why it links nothing to Forgejo while it reads the issue again, nor once that
+ * read fails.
  */
 export const panelQuery = <A extends object>(
   queryClient: QueryClient,
@@ -279,23 +245,18 @@ export const panelQuery = <A extends object>(
 ) => ({
   queryKey: issueQueryKey(what, issue),
   queryFn: () => panelRead(read),
-  // An unchanged answer read after a `Replaced` one still says the name is the repository's again.
-  structuralSharing: sharedAsRead,
   staleTime: 30_000,
-  initialData: (): A | Replaced | undefined => replacedAnswer(queryClient, what, issue),
+  initialData: (): A | Replaced | undefined => refusedAnswer(queryClient, issue),
   initialDataUpdatedAt: 0,
 })
 
 /**
- * Whether a panel's read of `issue`, of its detail or its pull requests, answered `Replaced`, as
- * the cache has it or, once it let the read go, as the session keeps it (`keepReplacedReads`).
+ * Whether the server refused a request of `issue` as another repository has its name, and no read
+ * of it under that name and id answered since, as the session heard them (`learnAsked`), whatever
+ * the cache holds of its panel's reads.
  */
 export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
-  (["issue-detail", "issue-pulls"] as const).some(
-    (what) =>
-      isReplaced(queryClient.getQueryData(issueQueryKey(what, issue))) ||
-      replacedAnswer(queryClient, what, issue) !== undefined,
-  )
+  refusedAnswer(queryClient, issue) !== undefined
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its

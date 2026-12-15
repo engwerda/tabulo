@@ -61,7 +61,7 @@ import {
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
-import { replacedReadsOf, sentAbout } from "../issue/panel-issue.ts"
+import { learnAsked, refusalsOf } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -1106,13 +1106,19 @@ const learnNames = (
   }
   if (learnt === undefined) return
   nameOwners.set(queryClient, learnt)
+  tellClaims(queryClient)
+}
+
+/** Tells each listener that the session's word of names changed (`subscribeNameClaims`). */
+const tellClaims = (queryClient: QueryClient) => {
   for (const listener of claimListeners.get(queryClient) ?? []) listener()
 }
 
 /**
  * Calls `listener` whenever the session's claims of any organization's names change
- * (`sessionNameOwners`), which an answer heard past the caches, as the settings dialog's read of a
- * board after a conflict, changes without a change of either cache. Answers what stops it.
+ * (`sessionNameOwners`), or the server's refusals of names it heard (`refusalsOf`), which an answer
+ * heard past the caches, as the settings dialog's read of a board after a conflict, or a panel's
+ * read the cache stopped, changes without a change of either cache. Answers what stops it.
  */
 export const subscribeNameClaims = (queryClient: QueryClient, listener: () => void) => {
   const listeners = claimListeners.get(queryClient) ?? new Set()
@@ -1191,7 +1197,9 @@ export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
  * a write's answer came, as the reads `readBoardsAgain` makes before the answer is stored, is
  * newer, and one sent before, which the write stops if it is still on its way
  * (`syncBoardsWithWrites`), says nothing newer (`learnHeard`). An answer the page did not read,
- * as a test's or a store's edit of a cached one, or a `Replaced` answer, says nothing. The
+ * as a test's or a store's edit of a cached one, or a `Replaced` answer, says nothing. It hears so
+ * too, as it comes, the server's refusal of a request as another repository has the name the
+ * request named its repository by, and each read's answer under that name (`learnAsked`). The
  * organization's repository listing, which the composer's refusals compare with
  * (`newIssueRepos`), keeps the date of its newest read also when its answer equals the one
  * before, which the cache keeps in its place (`sharedAsRead`). A claim keeps its name and its
@@ -1203,7 +1211,12 @@ export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
 export const keepNameOwners = (queryClient: QueryClient) => {
   if (!nameOwners.has(queryClient)) nameOwners.set(queryClient, new Map())
   queryClient.setQueryDefaults(["org-repos"], { structuralSharing: sharedAsRead })
-  hearNames(queryClient, (heard) => learnHeard(queryClient, heard))
+  hearNames(queryClient, {
+    names: (heard) => learnHeard(queryClient, heard),
+    asked: (heard) => {
+      if (learnAsked(queryClient, heard)) tellClaims(queryClient)
+    },
+  })
 }
 
 /**
@@ -1812,7 +1825,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     dead: sightings.dead,
     archived: sightings.archived,
     owners: knownOwners(queryClient, org),
-    replaced: replacedReadsOf(queryClient).names,
+    replaced: refusalsOf(queryClient).names,
     // Only a close's issues rolled over unnamed are counted by it (`rolledBy`).
     ...([...plans.values()].some(({ data }) => (data.rolledUnnamed?.length ?? 0) > 0)
       ? madeFromOf(queryClient)
@@ -1961,19 +1974,6 @@ const sendTo = async <A>(
     throw error
   }
 }
-
-/**
- * Sends `request`, a write of an issue it names by its repository's organization, name, and id,
- * keeping a refusal that another repository has the name now (`sentAbout`).
- */
-const sendNamed = <
-  R extends { readonly org: string; readonly repo: string; readonly repoId: number },
-  A,
->(
-  queryClient: QueryClient,
-  request: R,
-  send: (request: R) => Promise<A>,
-) => sentAbout(queryClient, request, () => send(request))
 
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
@@ -2223,7 +2223,7 @@ export const moveWrites = (
     if (refused !== undefined) throw refused
     const request = sentMove(write, queue.created)
     try {
-      const answer = await sendTo(queryClient, write, () => sendNamed(queryClient, request, send))
+      const answer = await sendTo(queryClient, write, () => send(request))
       return keepAnswerTime(answer, { ...answer, request })
     } catch (error) {
       // Forgejo changed the issue under the name the move sent, or may have, which a read since may
@@ -2275,8 +2275,7 @@ export const placeWrites = (
       org,
       reads,
       (card) => sameIssue(card, write.shown),
-      () =>
-        sendTo(queryClient, write, () => sendNamed(queryClient, sentPlacement(write, queue), send)),
+      () => sendTo(queryClient, write, () => send(sentPlacement(write, queue))),
     )
   },
 })
@@ -2308,7 +2307,7 @@ export const pointsWrites = (
       org,
       reads,
       (card) => sameIssue(card, write),
-      () => sendNamed(queryClient, sentEstimate(write), send),
+      () => send(sentEstimate(write)),
     )
   },
 })
@@ -2338,7 +2337,7 @@ export const epicWrites = (
       org,
       reads,
       (card) => sameIssue(card, write),
-      () => sendNamed(queryClient, sentEpic(write), send),
+      () => send(sentEpic(write)),
     )
   },
 })
@@ -2535,6 +2534,5 @@ export const createWrites = (
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
   ...KEPT_WRITES,
-  mutationFn: (write: CreateWrite) =>
-    sendTo(queryClient, write, () => sendNamed(queryClient, sentCreate(write), send)),
+  mutationFn: (write: CreateWrite) => sendTo(queryClient, write, () => send(sentCreate(write))),
 })

@@ -1,11 +1,12 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { heardRead, RequestFailed } from "../src/client/api.ts"
+import { heardRead } from "../src/client/api.ts"
 import { keepNameOwners } from "../src/client/board/board-sync.ts"
-import { keepReplacedReads, panelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
+import { panelIssue } from "../src/client/issue/panel-issue.ts"
 import { type ForgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
 import { type DashboardItem, type OrgRepo, OrgRepos, SearchResults } from "../src/shared/api.ts"
+import { issueReplaced, panelReadOf } from "./panel-reads.ts"
 
 const FORGEJO = "https://forgejo.example"
 
@@ -22,7 +23,6 @@ const listing = [repo("api", 11), repo("web", 12), repo("old", 13, true)]
 /** A session's cache, which every read names repositories into (`keepNameOwners`). */
 const session = () => {
   const queryClient = new QueryClient()
-  keepReplacedReads(queryClient)
   keepNameOwners(queryClient)
   return queryClient
 }
@@ -118,16 +118,9 @@ describe("the palette's repository commands", () => {
     })
     // web was renamed since the listing was read, and a new repository took its name, which the
     // palette lists nothing of.
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-detail", web, () =>
-          Promise.reject(
-            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await panelReadOf(queryClient, "issue-detail", web, () =>
+      Promise.reject(issueReplaced("acme/web#9 is now another issue")),
+    ).catch(() => undefined)
 
     const links = repositoryLinks(listing, FORGEJO, linksIn(queryClient))
 

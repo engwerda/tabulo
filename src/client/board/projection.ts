@@ -258,7 +258,7 @@ export type OrgReads = {
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
-   * named, with when (`keepReplacedReads`, `replacedAt`).
+   * named, with when, as the session heard them (`learnAsked`, `replacedAt`).
    */
   readonly replaced: ReadonlyMap<string, number>
   /**

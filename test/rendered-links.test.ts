@@ -7,7 +7,6 @@ import {
   issueQueryKey,
   type PanelIssue,
   panelIssue,
-  panelQuery,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
 import { forgejoUrl, type RenderedUnder, unlinkedIn } from "../src/client/issue/preview.ts"
@@ -17,6 +16,7 @@ import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { defaultBoardRepos, postJson, signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
+import { panelReadOf } from "./panel-reads.ts"
 import { clearPlanTables } from "./plan-session.ts"
 
 // Which links of an issue's description and comments an issue panel keeps, by the name Forgejo
@@ -82,8 +82,11 @@ const setUp = async () => {
   const { queryClient } = client
   /** The answer of a panel's read of `issue`'s description and comments, read into the cache. */
   const panelDetail = (issue: PanelIssue) =>
-    queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", issue, async () => {
+    panelReadOf(
+      queryClient,
+      "issue-detail",
+      issue,
+      async () => {
         const query = new URLSearchParams({
           org: issue.owner,
           repo: issue.repo,
@@ -97,9 +100,9 @@ const setUp = async () => {
           throw new RequestFailed(error, response.status, code)
         }
         return Schema.decodeUnknownSync(CardDetail)(json)
-      }),
-      staleTime: 0,
-    })
+      },
+      { staleTime: 0 },
+    )
   /** `issue`'s description and comments, read into the cache as its panel reads them. */
   const readDetail = async (issue: PanelIssue) => {
     const read = await panelDetail(issue)

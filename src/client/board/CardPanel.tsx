@@ -216,8 +216,8 @@ export const CardPanel = ({
   const editable = card.readOnlyReason === null
   const queryClient = useQueryClient()
   const options = useQuery({
-    ...issueOptionsQuery(queryClient, { org, repo: card.repo, repoId: card.repoId }, () =>
-      fetchIssueOptions(org, card.repo, card.repoId),
+    ...issueOptionsQuery({ org, repo: card.repo, repoId: card.repoId }, () =>
+      fetchIssueOptions(queryClient, org, card.repo, card.repoId),
     ),
     enabled: editable,
   })

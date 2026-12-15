@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { findPreview, notificationPage, notificationRef } from "../src/client/dashboard-preview.ts"
-import { isReplaced, type PanelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
+import { isReplaced, type PanelIssue } from "../src/client/issue/panel-issue.ts"
 import { forgejoUrl, unlinkedIn } from "../src/client/issue/preview.ts"
 import { CardDetail } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -10,6 +10,7 @@ import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
+import { panelReadOf } from "./panel-reads.ts"
 import { clearPlanTables } from "./plan-session.ts"
 
 // What the dashboard links to Forgejo from a notification, and from the text of the issue a
@@ -69,8 +70,11 @@ const setUp = async () => {
   const { queryClient, dashboard: dashboardRead } = orgClient(call, cookie)
   /** A panel's read of `issue`'s description and comments, read into the cache. */
   const panelDetail = (issue: Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">) =>
-    queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", issue, async () => {
+    panelReadOf(
+      queryClient,
+      "issue-detail",
+      issue,
+      async () => {
         const query = new URLSearchParams({
           org: issue.owner,
           repo: issue.repo,
@@ -84,9 +88,9 @@ const setUp = async () => {
           throw new RequestFailed(error, response.status, code)
         }
         return Schema.decodeUnknownSync(CardDetail)(json)
-      }),
-      staleTime: 0,
-    })
+      },
+      { staleTime: 0 },
+    )
   /** The dashboard, read into the cache as the page reads it. */
   const readDashboard = () => dashboardRead.read()
   /**

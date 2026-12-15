@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
-import { sightsAhead } from "../src/client/board/board-sync.ts"
+import { askedIn, failedRequestAs, heardWrite, RequestFailed } from "../src/client/api.ts"
+import { keepNameOwners, sightsAhead } from "../src/client/board/board-sync.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
 import {
   identityOf,
@@ -32,7 +32,7 @@ import {
   type SprintWrite,
   sentPlacement,
 } from "../src/client/board/writes.ts"
-import { replacedReadsOf, sentAbout } from "../src/client/issue/panel-issue.ts"
+import { refusalsOf } from "../src/client/issue/panel-issue.ts"
 import {
   addedAs,
   addsAgain,
@@ -114,6 +114,7 @@ import {
   MAX_SPRINT_ISSUES,
   type Plan,
   type PlanItem,
+  PlanResult,
   type Sprint,
 } from "../src/shared/api.ts"
 import { rankBetween } from "../src/shared/card-order.ts"
@@ -1924,13 +1925,13 @@ describe("a drop beside an issue that no read lists any more", () => {
     // An estimate of web#8 came back 409 issue_replaced; then the name moved back to web's own
     // repository, as a read sent after the refusal says.
     const queryClient = new QueryClient()
+    keepNameOwners(queryClient)
     const refusal = new RequestFailed("Another issue", 409, "issue_replaced")
+    const estimate = { org: "acme", repo: "web", repoId: web(null).repoId, number: 8 }
     await expect(
-      sentAbout(queryClient, { org: "acme", repo: "web", repoId: web(null).repoId }, () =>
-        Promise.reject(refusal),
-      ),
+      heardWrite(queryClient, "acme", PlanResult, () => Promise.reject(refusal), askedIn(estimate)),
     ).rejects.toBe(refusal)
-    const { names } = replacedReadsOf(queryClient)
+    const { names } = refusalsOf(queryClient)
     const refusedAt = Math.max(...names.values())
     const viewsWith = (claimedAt: number) =>
       project(
