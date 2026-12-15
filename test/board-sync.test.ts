@@ -959,6 +959,66 @@ describe("a confirmed card move or new issue", () => {
     },
   )
 
+  it("counts in its rollover once an issue the plan's read counted there that a close moved back unnamed", () => {
+    // Round 203: the plan's read failed to list web, so it counted web#7, which another board shows
+    // in Sprint 6, among the 199 issues of Sprint 6 it leaves out, as the member's estimate of web#7
+    // keeps. Another member moves web#7 to Sprint 5, and a close of Sprint 5 into Sprint 6 rolls it
+    // back over without naming it, as a read of the other board since shows: Sprint 6 holds 199
+    // issues, and the server takes api#2.
+    const queryClient = new QueryClient()
+    keepNewestPlans(queryClient)
+    const two = issue(2, null)
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([two]),
+        board: { ...SAVED, repos: ["api", "web"] },
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        failedRepos: [{ repo: "web", message: "Forgejo failed" }],
+        readRepos: testReadRepos(["api"]),
+        unlisted: { 5: 0, 6: 199 },
+      },
+      { updatedAt: 1 },
+    )
+    const web7: BoardCard = {
+      ...issue(7, null),
+      key: "acme/web#7",
+      repo: "web",
+      repoId: testRepoId("web"),
+    }
+    const readOther = (plan: CardPlan) =>
+      queryClient.setQueryData(
+        boardQueryKey("acme", "other"),
+        {
+          ...boardOf([{ ...web7, plan }]),
+          board: { ...SAVED, id: "other", repos: ["web"] },
+          readRepos: testReadRepos(["web"]),
+        },
+        sentSince(),
+      )
+    readOther({ ...inSprint(1), sprint: 6 })
+    storePlan(queryClient, "acme", {
+      key: web7.key,
+      repoId: web7.repoId,
+      number: 7,
+      plan: { ...inSprint(2), sprint: 6, points: 3 },
+    })
+    readOther({ ...inSprint(3), sprint: 5, points: 3, listChanges: 2 })
+
+    closeInto6(queryClient, 1, [])
+    readOther({ ...inSprint(4), sprint: 6, points: 3, listChanges: 3 })
+
+    const before = project(orgReads(queryClient, "acme"), NO_WRITES).plans.get("default")
+    expect(knownFull(planLists(before as Plan), 6)).toBe(false)
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    expect(planLists(shown as Plan).planned[0]?.items.map((each) => each.key)).toEqual([
+      "acme/api#2",
+    ])
+  })
+
   it.each([
     { case: "on its way", saved: false },
     // Round 168: the server saved it, whose answer the plan stores.

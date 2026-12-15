@@ -2803,7 +2803,8 @@ const assigned = (
  * the reads on their way with each close, `OrgReads.batches`, and what reads found of sprints,
  * `OrgReads.sprintsSeen`),
  * when the view counts it in that sprint one by one (an item, one the read lists that the view does
- * not, or one whose count moved there), or elsewhere now, unless its count moved out already. Each
+ * not, or one whose count moved there), or in the read's own count of it, which it is in now, when
+ * that count holds any, or elsewhere now, unless its count moved out already. Each
  * close's issues are at most its count, so the sprint counts as many fewer as the closes' counts
  * can hold of them (`assigned`), and only at least (`ShownPlan.undercounted`).
  */
@@ -2842,8 +2843,8 @@ const withUnnamedMoved = (
   const holds = (sprint: number | null | undefined, id: string) => {
     if (sprint != null) inSprint.set(sprint, (inSprint.get(sprint) ?? new Set()).add(id))
   }
-  /** The issues whose count moved, from the sprint and into the sprint. */
-  const shifted: Array<
+  /** Each issue the read does not name that the page knows: where the read counted it, and now. */
+  const countedIn: Array<
     readonly [IssueIdentity, number | null | undefined, number | null | undefined]
   > = []
   /** Whether the read counted `issue`, which it does not name, without naming it. */
@@ -2859,7 +2860,7 @@ const withUnnamedMoved = (
         : before(issue)?.sprint
     const now = planOf(issue)?.sprint
     move(was, now)
-    if (was !== now) shifted.push([issue, was, now])
+    countedIn.push([issue, was, now])
     holds(now, id)
   }
   const seen = new Set<string>()
@@ -2896,7 +2897,11 @@ const withUnnamedMoved = (
   for (const [sprint, closes] of rolledInto) {
     if (order === undefined || !Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
     // The issues that may be one of the closes' by identity: each the view counts in the sprint one
-    // by one, and each elsewhere now whose count did not move out of it already.
+    // by one, each the read counted there that is there now, when its own count, without the
+    // closes' (`storeSprintEnded`), holds any, and each elsewhere now whose count did not move out
+    // of it already.
+    const readCounted =
+      (read.unlisted[sprint] ?? 0) > closes.reduce((sum, close) => sum + close.count, 0)
     const mayBeOne = new Set([
       ...view.items
         .filter(isAnswered)
@@ -2905,10 +2910,12 @@ const withUnnamedMoved = (
       ...[...read.items, ...(read.takenOff ?? [])]
         .filter((each) => !inView.has(identityOf(each)) && planOf(each)?.sprint === sprint)
         .map(identityOf),
-      ...shifted.flatMap(([issue, , now]) => (now === sprint ? [identityOf(issue)] : [])),
+      ...countedIn.flatMap(([issue, was, now]) =>
+        now === sprint && (was !== now || readCounted) ? [identityOf(issue)] : [],
+      ),
     ])
     const leftAlready = new Set(
-      shifted.flatMap(([issue, was]) => (was === sprint ? [identityOf(issue)] : [])),
+      countedIn.flatMap(([issue, was]) => (was === sprint ? [identityOf(issue)] : [])),
     )
     for (const issue of known) {
       const id = identityOf(issue)
