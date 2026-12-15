@@ -3,7 +3,6 @@ import { beforeEach, describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { claimedOwnerIds } from "../src/client/board/board-sync.ts"
 import {
-  isReplaced,
   issueQueryKey,
   type PanelIssue,
   panelIssue,
@@ -80,7 +79,7 @@ const setUp = async () => {
   const cookie = await signIn(call, forgejo)
   const client = orgClient(call, cookie)
   const { queryClient } = client
-  /** The answer of a panel's read of `issue`'s description and comments, read into the cache. */
+  /** `issue`'s description and comments, read into the cache as its panel reads them. */
   const panelDetail = (issue: PanelIssue) =>
     panelReadOf(
       queryClient,
@@ -103,12 +102,6 @@ const setUp = async () => {
       },
       { staleTime: 0 },
     )
-  /** `issue`'s description and comments, read into the cache as its panel reads them. */
-  const readDetail = async (issue: PanelIssue) => {
-    const read = await panelDetail(issue)
-    if (isReplaced(read)) throw new Error("the detail read answered Replaced")
-    return read
-  }
   /** Comments on `issue` from its panel, and answers as the comment box's write does. */
   const comment = async (issue: PanelIssue, body: string) => {
     const response = await postJson(call, cookie, "/api/board/comment", {
@@ -126,16 +119,16 @@ const setUp = async () => {
     const unlinked = unlinkedIn((page) => forgejoUrl(queryClient, page), issue, rendered)
     return links(html).filter((href) => !unlinked(href))
   }
-  return { forgejo, call, cookie, client, queryClient, panelDetail, readDetail, comment, kept }
+  return { forgejo, call, cookie, client, queryClient, panelDetail, comment, kept }
 }
 
 describe("a comment saved under the name its repository gave up, on a panel of the new name", () => {
   it("links nothing into that name once another repository has it, and links it again rendered anew", async () => {
-    const { forgejo, call, cookie, client, queryClient, readDetail, comment, kept } = await setUp()
+    const { forgejo, call, cookie, client, queryClient, panelDetail, comment, kept } = await setUp()
     // web is renamed frontend, and a panel of frontend#9 reads the issue.
     forgejo.renameRepo("acme", "web", "frontend")
     const frontend = webIssue("acme/frontend", 9)
-    await readDetail(frontend)
+    await panelDetail(frontend)
     // The member comments from a panel that still shows the issue as web#9: Forgejo renders the
     // comment under that name, whose #10 is still web's, now frontend's.
     const saved = await comment(webIssue("acme/web", 9), "Fixed by #10")
@@ -165,7 +158,7 @@ describe("a comment saved under the name its repository gave up, on a panel of t
     expect(kept(frontend, stored.bodyHtml, stored)).toEqual([])
 
     // A read since renders the comment under frontend, which links it.
-    const again = await readDetail(frontend)
+    const again = await panelDetail(frontend)
     expect(again.comments).toEqual([
       expect.objectContaining({ id: saved.id, repo: "acme/frontend", repoId: WEB }),
     ])
@@ -177,14 +170,14 @@ describe("a comment saved under the name its repository gave up, on a panel of t
 
 describe("a text's link to an issue whose own read answered that another repository has its name", () => {
   it("shows as text while that issue's read stands, though the name is the repository's again", async () => {
-    const { forgejo, queryClient, panelDetail, readDetail, kept } = await setUp()
+    const { forgejo, queryClient, panelDetail, kept } = await setUp()
     // web is renamed frontend, next takes the name web, and a panel of web#9 reads the issue: the
     // server answers that another repository has the name.
     forgejo.renameRepo("acme", "web", "frontend")
     forgejo.renameRepo("acme", "next", "web")
     const nine = webIssue("acme/web", 9)
     const ten = webIssue("acme/web", 10)
-    expect(isReplaced(await panelDetail(nine))).toBe(true)
+    await expect(panelDetail(nine)).rejects.toMatchObject({ status: 409, code: "issue_replaced" })
     expect(forgejoUrl(queryClient, nine)).toBeNull()
     expect(forgejoUrl(queryClient, ten)).toBeNull()
 
@@ -192,7 +185,7 @@ describe("a text's link to an issue whose own read answered that another reposit
     // the name is the repository's again, but web#9's own read still answered otherwise.
     forgejo.renameRepo("acme", "web", "next")
     forgejo.renameRepo("acme", "frontend", "web")
-    const read = await readDetail(ten)
+    const read = await panelDetail(ten)
     expect(forgejoUrl(queryClient, ten)).toBe(`${FORGEJO}/acme/web/issues/10`)
     expect(forgejoUrl(queryClient, nine)).toBeNull()
     expect(links(read.bodyHtml)).toEqual([
@@ -203,7 +196,7 @@ describe("a text's link to an issue whose own read answered that another reposit
     expect(kept(ten, read.bodyHtml, readUnder(ten))).toEqual([`${FORGEJO}/acme/web/issues/11`])
 
     // A read of web#9 since answers the issue, and the link is live again.
-    await readDetail(nine)
+    await panelDetail(nine)
     expect(forgejoUrl(queryClient, nine)).toBe(`${FORGEJO}/acme/web/issues/9`)
     expect(kept(ten, read.bodyHtml, readUnder(ten))).toEqual([
       `${FORGEJO}/acme/web/issues/9`,

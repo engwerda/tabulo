@@ -8,7 +8,9 @@ import {
   REQUEST_NAMES,
   reachedFrom,
 } from "../src/client/answer-names.ts"
-import { askedIn, heardRead, heardWrite, RequestFailed, refusedAsTaken } from "../src/client/api.ts"
+import { askedIn, heardRead, heardWrite, RequestFailed } from "../src/client/api.ts"
+import { keepNameOwners } from "../src/client/board/board-sync.ts"
+import { panelRefusal, refusalsOf } from "../src/client/issue/panel-issue.ts"
 import * as api from "../src/shared/api.ts"
 
 // Every answer of the server that names a repository by its Forgejo id reaches the name claims
@@ -107,39 +109,57 @@ describe("the requests that name a repository by its id", () => {
 describe("a refusal that another repository has the name a request named", () => {
   const web = askedIn({ org: "acme", repo: "web", repoId: 12, number: 9 })
   const refused = () => new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced")
-
-  it("is read only once the session heard it as it came", async () => {
+  /** A session's cache, which hears each answer as it comes (`keepNameOwners`). */
+  const session = () => {
     const queryClient = new QueryClient()
-    const read = refused()
-    const write = refused()
-    expect(() => refusedAsTaken(read)).toThrow(/heard/)
+    keepNameOwners(queryClient)
+    return queryClient
+  }
+  /** The refusal the session keeps of web#9, as its panel shows it. */
+  const kept = (queryClient: QueryClient) =>
+    panelRefusal(refusalsOf(queryClient), { owner: "acme", repo: "web", repoId: 12, number: 9 })
 
-    await expect(
-      heardRead(queryClient, api.CardDetail, () => Promise.reject(read), web),
-    ).rejects.toBe(read)
-    await expect(
-      heardWrite(queryClient, "acme", api.PlanResult, () => Promise.reject(write), web),
-    ).rejects.toBe(write)
+  it.each([
+    [
+      "a read",
+      (queryClient: QueryClient, error: Error) =>
+        heardRead(queryClient, api.CardDetail, () => Promise.reject(error), web),
+    ],
+    [
+      "a write",
+      (queryClient: QueryClient, error: Error) =>
+        heardWrite(queryClient, "acme", api.PlanResult, () => Promise.reject(error), web),
+    ],
+  ])("of %s reaches the session as it comes, with its words", async (_, send) => {
+    const queryClient = session()
+    const error = refused()
 
-    expect(refusedAsTaken(read)).toBe(true)
-    expect(refusedAsTaken(write)).toBe(true)
+    await expect(send(queryClient, error)).rejects.toBe(error)
+
+    expect(kept(queryClient)).toEqual({ message: "acme/web#9 is now another issue" })
   })
 
   it("is not heard of a request that named no repository by its id", async () => {
-    const queryClient = new QueryClient()
+    const queryClient = session()
     const error = refused()
 
     await expect(heardRead(queryClient, api.CardDetail, () => Promise.reject(error))).rejects.toBe(
       error,
     )
 
-    expect(() => refusedAsTaken(error)).toThrow(/heard/)
+    expect(refusalsOf(queryClient)).toEqual({ issues: new Map(), names: new Map() })
   })
 
   it.each([
     ["another refusal", new RequestFailed("The board no longer shows web", 409, "off_board")],
     ["a gateway's answer", new RequestFailed("Bad gateway", 502, "issue_replaced")],
-  ])("is not %s", (_, error) => {
-    expect(refusedAsTaken(error)).toBe(false)
+  ])("is not %s", async (_, error) => {
+    const queryClient = session()
+
+    await expect(
+      heardRead(queryClient, api.CardDetail, () => Promise.reject(error), web),
+    ).rejects.toBe(error)
+
+    expect(kept(queryClient)).toBeNull()
   })
 })

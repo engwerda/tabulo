@@ -235,13 +235,17 @@ link to an issue whose own read answered 409 `issue_replaced` shows as text whil
 links into the repository stay, and another page of the repository by the name alone. A comment
 saved from a panel that showed the repository's old name shows on every panel of the issue, and
 once another repository has that name links nothing into it, also on a panel of the new name,
-until a read renders it again under the new one. Every issue panel, the board's included, does the same once its read of the
-issue's description or pull requests answers 409 `issue_replaced`, and shows that answer in place
-of the description, the comments, and the comment box, with Retry for that read, until a read
-sent after that answer came answers the issue: a read on its way, a failed read, a comment saved meanwhile, and a panel
-closed and opened on the issue again change nothing for the session. A panel opened on an issue
-whose read or write the server refused so (**Forgejo links**) starts from that answer while it
-reads the issue again. Another
+until a read renders it again under the new one. Every issue panel, the board's included, does the same while the page
+knows the server refused a request of its issue, or any request under its repository's name and
+id, as another repository's (**Forgejo links**): its own read of the description or pull
+requests, a comment, a write, or another panel's read. The panel then shows that refusal, with the
+server's words when it refused the issue itself, in place of the description, the comments, the
+comment box, and the pull requests, whatever it read of them before, which the refusal came after,
+with Retry, which reads again the issue's description and, for an issue, its pull requests. A
+panel that opens, or opens again, on the issue meanwhile reads it again at once. It shows the issue
+again once the page no longer knows so, by a read sent after the refusal came (**Forgejo links**):
+a read on its way, a failed read, a comment saved meanwhile, and a panel closed and opened on the
+issue again change nothing. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 

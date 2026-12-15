@@ -521,10 +521,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `panel-issue.ts` keeps them (`refusalsOf`): a refusal the name and id, and the issue the request
   named; a read's answer clears the name, and the issue it read, only when it was sent after the
   refusal came, however late one sent before lands; a write's answer, and an answer the cache is
-  given, as a stored comment's, neither keeps nor clears one. `refusedAsTaken` alone reads such a
-  refusal, and throws for one the session did not hear. The test client's reads and writes hear
-  their answers so too. A `Replaced` answer, a
-  page's edit of a read, as Mark read's, and an answer a test stores itself say nothing. Each name
+  given, as a stored comment's, neither keeps nor clears one. Every reader of such a refusal goes
+  by what `learnAsked` keeps, never by a request's failure: an issue panel (`panelRefusal`) and
+  every Forgejo link (`forgejoUrl`). The test client's reads and writes hear their answers so too.
+  A page's edit of a read, as Mark read's, and an answer a test stores itself say nothing. Each name
   is a claim of the organization its `owner/name` names (`learnHeard`, by `orgKey`): a write's
   answer that names an issue under another organization than its request's, as after a transfer,
   claims its repository has that name there, which takes it from any repository an older read of
@@ -681,11 +681,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
   four share the `issue-detail` and `issue-pulls` queries (`issueQueryKey`), which name the issue's
   repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
-  under the name, and once either answers so (`panelRead` makes the refusal, `refusedAsTaken`, the
-  read's answer, `Replaced`, and a panel's reads start from the one the session keeps of the issue,
-  `panelQuery`, until a read sent after it came answers the issue, `learnAsked`), the panel and `O`
-  link nothing to Forgejo; and the comment draft, kept by the issue's repository id and number
-  (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
+  under the name; the cache holds only the issue's answers, never a refusal. While `learnAsked`
+  keeps the server's refusal of a request of the issue, or of any request under its repository's
+  name and id (`panelRefusal`, through `useRefusals`), every answer the cache holds of the issue is
+  older than it: the panel shows the refusal, with the words of the issue's own, in place of the
+  description, comments, comment box, and pull requests, its Retry reads again each read the panel
+  makes (a pull request's detail alone; its `issue-pulls` read is disabled), each read is stale
+  while it stands, so a panel shown reads the issue again (`panelQuery`), and the panel and `O`
+  link nothing to Forgejo. They share the comment draft, kept by the issue's repository id and
+  number (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
   rendered it under, the description the name the panel reads the issue by and a comment its own
   (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link by that
   name and id and the page it opens alone, whichever name the panel shows: an issue's or pull
@@ -720,10 +724,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `sessionNameOwners` by `orgKey`), gives it to another repository or contests it, as for a pull
   request of another organization or a transferred repository's issue. Components ask through
   `useForgejoLinks()` in
-  `src/client/issue/use-forgejo-links.ts`, which subscribes to the refusals (`refusalsOf`, by
-  `subscribeNameClaims`) and the claims (`useNameClaims`), so the page renders again when the
-  session hears a refusal or a read since or a claim changes, and the function is a new one, which
-  a memo follows. Every
+  `src/client/issue/use-forgejo-links.ts`, which subscribes to the refusals (`useRefusals`:
+  `refusalsOf`, by `subscribeNameClaims`) and the claims (`useNameClaims`), so the page renders
+  again when the session hears a refusal or a read since or a claim changes, and the function is a
+  new one, which a memo follows. Every
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board,
   the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the

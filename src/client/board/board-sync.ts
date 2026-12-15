@@ -1197,7 +1197,7 @@ export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
  * a write's answer came, as the reads `readBoardsAgain` makes before the answer is stored, is
  * newer, and one sent before, which the write stops if it is still on its way
  * (`syncBoardsWithWrites`), says nothing newer (`learnHeard`). An answer the page did not read,
- * as a test's or a store's edit of a cached one, or a `Replaced` answer, says nothing. It hears so
+ * as a test's or a store's edit of a cached one, says nothing. It hears so
  * too, as it comes, the server's refusal of a request as another repository has the name the
  * request named its repository by, and each read's answer under that name (`learnAsked`). The
  * organization's repository listing, which the composer's refusals compare with

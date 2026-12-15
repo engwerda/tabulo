@@ -21,15 +21,14 @@ import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
 import {
-  isReplaced,
   type PanelIssue,
   panelMountKey,
   panelQuery,
-  type Replaced,
+  panelRefusal,
   storeDetailComment,
 } from "./panel-issue.ts"
 import { type ForgejoPage, forgejoPage, type RenderedUnder, unlinkedIn } from "./preview.ts"
-import { useForgejoLinks } from "./use-forgejo-links.ts"
+import { useForgejoLinks, useRefusals } from "./use-forgejo-links.ts"
 
 /**
  * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
@@ -396,12 +395,10 @@ const PullRequestList = ({
   linkOf,
 }: {
   issue: PanelIssue
-  pulls: UseQueryResult<CardPullRequests | Replaced>
+  pulls: UseQueryResult<CardPullRequests>
   url: string | null
   linkOf: (page: ForgejoPage) => string | null
 }) => {
-  // A `Replaced` answer lists nothing; the panel says why it links nothing to Forgejo.
-  if (isReplaced(pulls.data)) return null
   const data = pulls.data
   if (data === undefined && !pulls.isError) return null
   if (data !== undefined && data.pullRequests.length === 0 && data.complete) return null
@@ -550,7 +547,7 @@ export const IssuePanel = ({
 }: IssuePanelProps) => {
   const toast = useToast()
   const queryClient = useQueryClient()
-  // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
+  // An issue's pull requests are read with it; a pull request reads none of its own.
   const pulls = useQuery({
     ...panelQuery(queryClient, "issue-pulls", issue, () =>
       fetchCardPullRequests(queryClient, issue),
@@ -560,10 +557,11 @@ export const IssuePanel = ({
   const detail = useQuery(
     panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(queryClient, issue)),
   )
-  // The read that answered that another repository's issue has the name, which Retry reads again.
-  const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
-  const replaced = replacedBy?.data
-  // Null once either read answered `Replaced` or the newest word of the name names another
+  // The server's refusal the session keeps of the issue or its name, which came after every answer
+  // the cache holds of these reads: the panel shows it in their place, and Retry reads them again.
+  const refusal = panelRefusal(useRefusals(), issue)
+  const reads = issue.kind === "issue" ? [detail, pulls] : [detail]
+  // Null while the session keeps that refusal or the newest word of the name names another
   // repository (`forgejoUrl`): the panel links nothing to Forgejo and says why. A referencing pull
   // request, and a description's or comment's link into a repository, go by their own names.
   const linkOf = useForgejoLinks()
@@ -574,8 +572,8 @@ export const IssuePanel = ({
   // id and the issue or pull request it opens, as any other link to that page.
   const unlinked = (rendered: RenderedUnder) => unlinkedIn(linkOf, issue, rendered)
   const readUnder = { repo: `${issue.owner}/${issue.repo}`, repoId: issue.repoId }
-  // The description and comments as the last read answered them, while it answered the issue.
-  const answer = isReplaced(detail.data) ? undefined : detail.data
+  // The description and comments as the last read answered them, while no refusal came since.
+  const answer = refusal === null ? detail.data : undefined
   const heading = useRef<HTMLHeadingElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const wide = useSyncExternalStore(subscribeWide, () => wideQuery.matches)
@@ -685,27 +683,29 @@ export const IssuePanel = ({
               {properties}
             </dl>
 
-            {issue.kind === "pull" ? (
-              url !== null && (
-                <a href={url} target="_blank" rel="noreferrer" className={`mt-6 ${forgejoLink}`}>
-                  Files, review comments, and checks
-                  <ExternalIcon className="size-3.5" />
-                  <span className="sr-only"> (opens in Forgejo)</span>
-                </a>
-              )
-            ) : (
-              <PullRequestList issue={issue} pulls={pulls} url={url} linkOf={linkOf} />
-            )}
+            {issue.kind === "pull"
+              ? url !== null && (
+                  <a href={url} target="_blank" rel="noreferrer" className={`mt-6 ${forgejoLink}`}>
+                    Files, review comments, and checks
+                    <ExternalIcon className="size-3.5" />
+                    <span className="sr-only"> (opens in Forgejo)</span>
+                  </a>
+                )
+              : refusal === null && (
+                  <PullRequestList issue={issue} pulls={pulls} url={url} linkOf={linkOf} />
+                )}
 
-            {replacedBy !== undefined && isReplaced(replaced) ? (
+            {refusal !== null ? (
               <ErrorNotice
                 bare
                 title="Could not load the description and comments"
-                onRetry={() => void replacedBy.refetch()}
-                retrying={replacedBy.isFetching}
+                onRetry={() => {
+                  for (const read of reads) void read.refetch()
+                }}
+                retrying={reads.some((read) => read.isFetching)}
                 className="mt-8"
               >
-                {replaced.message}
+                {refusal.message ?? undefined}
               </ErrorNotice>
             ) : answer === undefined && detail.isError ? (
               <ErrorNotice

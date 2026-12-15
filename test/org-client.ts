@@ -110,6 +110,8 @@ import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
 import {
   issueOptionsQuery,
   panelQuery,
+  panelRefusal,
+  refusalsOf,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
@@ -1217,28 +1219,58 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /** A panel's read of the detail of `issue`, by its repository's name and id (`fetchCardDetail`). */
   const readDetail = (issue: PanelRef) => panelGet(issue, "/api/board/issue", CardDetail)
+  /** A panel's read of the pull requests that reference `issue` (`fetchCardPullRequests`). */
+  const readIssuePulls = (issue: PanelRef) =>
+    panelGet(issue, "/api/board/issue-pulls", CardPullRequests)
   /**
-   * Opens an issue panel on `issue`, as `IssuePanel` reads its detail (`panelQuery`), and answers
-   * once that read has its answer: `detail` is the read as the cache has it, and `refresh` reads the
-   * issue again, as the panel's refresh does.
+   * Shows an issue panel on `issue`, of `kind`, as `IssuePanel` reads it (`panelQuery`): its detail,
+   * and for an issue the pull requests that reference it. `detail` and `pulls` are the reads as the
+   * cache has them, `readsSent` how many reads the panel sent, `shows` what it shows of the
+   * description and comments: the server's refusal the session keeps of the issue, with its words
+   * (`panelRefusal`), else the detail's answer, `landed` waits for every read it sent, `refresh`
+   * reads the detail again, as the panel's refresh does, and `retry` is the refusal's Retry.
    */
-  const openPanel = async (issue: PanelRef) => {
+  const showPanel = (issue: PanelRef, kind: "issue" | "pull" = "issue") => {
     const reads: Array<Promise<unknown>> = []
-    const observer = new QueryObserver(queryClient, {
-      ...panelQuery(queryClient, "issue-detail", issue, () => {
-        const read = readDetail(issue)
-        reads.push(read)
-        return read
-      }),
+    const sent = <A>(read: Promise<A>) => {
+      reads.push(read)
+      return read
+    }
+    const detail = new QueryObserver(queryClient, {
+      ...panelQuery(queryClient, "issue-detail", issue, () => sent(readDetail(issue))),
       retry: false,
     })
-    const stop = observer.subscribe(() => {})
-    await settled(reads)
+    const pulls = new QueryObserver(queryClient, {
+      ...panelQuery(queryClient, "issue-pulls", issue, () => sent(readIssuePulls(issue))),
+      enabled: kind === "issue",
+      retry: false,
+    })
+    const stops = [detail.subscribe(() => {}), pulls.subscribe(() => {})]
     return {
-      detail: () => observer.getCurrentResult(),
-      refresh: () => void observer.refetch(),
-      close: stop,
+      detail: () => detail.getCurrentResult(),
+      pulls: () => pulls.getCurrentResult(),
+      readsSent: () => reads.length,
+      shows: () => {
+        const refusal = panelRefusal(refusalsOf(queryClient), issue)
+        return refusal === null
+          ? { detail: detail.getCurrentResult().data }
+          : { refused: refusal.message }
+      },
+      landed: () => settled(reads),
+      refresh: () => void detail.refetch(),
+      retry: () => {
+        for (const read of kind === "issue" ? [detail, pulls] : [detail]) void read.refetch()
+      },
+      close: () => {
+        for (const stop of stops) stop()
+      },
     }
+  }
+  /** Opens an issue panel on `issue` (`showPanel`), and answers once its reads have their answers. */
+  const openPanel = async (issue: PanelRef, kind: "issue" | "pull" = "issue") => {
+    const panel = showPanel(issue, kind)
+    await panel.landed()
+    return panel
   }
   /**
    * The member's comment `body` on `issue`, as the panel's comment box sends it: a board write of the
@@ -1309,13 +1341,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
      */
     readPulls: (issue: PanelRef) =>
       queryClient.fetchQuery({
-        ...panelQuery(queryClient, "issue-pulls", issue, () =>
-          panelGet(issue, "/api/board/issue-pulls", CardPullRequests),
-        ),
+        ...panelQuery(queryClient, "issue-pulls", issue, () => readIssuePulls(issue)),
         retry: false,
       }),
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
+    showPanel,
     openPanel,
     comment,
     panelReadsHeard,

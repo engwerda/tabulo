@@ -212,7 +212,7 @@ export const fetchOrgRepos = (client: QueryClient, org: string): Promise<Readonl
  * answer came (`landedAt`), on one clock that never goes back. The server read what it answered in
  * between, so a read sent after another's answer came says what the server had later, and two
  * reads on their way together may have reached the server in either order (`orgReads`,
- * `keepReplacedReads`).
+ * `learnAsked`).
  */
 export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 
@@ -329,9 +329,6 @@ const hear = <A extends object>(
   return answer
 }
 
-// Each refusal that another repository has a name that the session heard as it came (`refusal`).
-const heardRefusals = new WeakSet<object>()
-
 /** Whether `error` is the server's 409 `issue_replaced` or `repo_replaced`: a gateway's is not. */
 const nameTaken = (error: unknown): error is RequestFailed =>
   error instanceof RequestFailed &&
@@ -345,24 +342,9 @@ const nameTaken = (error: unknown): error is RequestFailed =>
  */
 const refusal = (client: QueryClient, asked: AskedRepo | null, error: unknown) => {
   if (asked !== null && nameTaken(error)) {
-    heardRefusals.add(error)
     hearers.get(client)?.asked({ asked, refused: error.message, at: readClock() })
   }
   return error
-}
-
-/**
- * Whether `error` is the server's refusal of a request as another repository has the name it named
- * its repository by (409 `issue_replaced` or `repo_replaced`), which the session heard as it came
- * (`heardRead`, `heardWrite`). Throws for one the session did not hear, so no reader of such a
- * refusal goes around the hearing.
- */
-export const refusedAsTaken = (error: unknown): error is RequestFailed => {
-  if (!nameTaken(error)) return false
-  if (!heardRefusals.has(error)) {
-    throw new Error("A refusal that another repository has a name is heard (heardRead, heardWrite)")
-  }
-  return true
 }
 
 /**

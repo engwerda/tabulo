@@ -119,7 +119,6 @@ describe("a pull request of another organization a panel holds, once another rep
   it("links nothing to Forgejo by the name, on any page, whatever the page lists", async () => {
     const { forgejo, client, readPulls, assignOne, fetchGlobexRepos } = await setUp()
     const read = await readPulls()
-    if ("_tag" in read) throw new Error("the pull requests read answered Replaced")
     const [pull] = read.pullRequests
     expect(read.pullRequests.map(({ repo, repoId, number }) => [repo, repoId, number])).toEqual([
       ["globex/api", GLOBEX_API, 7],

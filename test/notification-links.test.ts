@@ -2,7 +2,7 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
 import { findPreview, notificationPage, notificationRef } from "../src/client/dashboard-preview.ts"
-import { isReplaced, type PanelIssue } from "../src/client/issue/panel-issue.ts"
+import type { PanelIssue } from "../src/client/issue/panel-issue.ts"
 import { forgejoUrl, unlinkedIn } from "../src/client/issue/preview.ts"
 import { CardDetail } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -102,13 +102,12 @@ const setUp = async () => {
   const nameGivenBack = async () => {
     forgejo.renameRepo("acme", "web", "frontend")
     forgejo.renameRepo("acme", "next", "web")
-    expect(
-      isReplaced(await panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 9 })),
-    ).toBe(true)
+    await expect(
+      panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 9 }),
+    ).rejects.toMatchObject({ status: 409, code: "issue_replaced" })
     forgejo.renameRepo("acme", "web", "next")
     forgejo.renameRepo("acme", "frontend", "web")
     const ten = await panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 10 })
-    if (isReplaced(ten)) throw new Error("web#10's read answered Replaced")
     const dashboard = await readDashboard()
     if (dashboard.notifications._tag !== "Loaded") throw new Error("no notifications")
     /** The address a notification's row links, as the dashboard decides it. */
