@@ -8708,6 +8708,264 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * Other reads api and has one sprint, planned (`only`), which holds api#2 one list change on. The
+   * default board's backlog holds api#1 and then api#4, no list change on, and its active sprint
+   * api#3, one on, beside a planned sprint. The page reads both boards and their plans. What
+   * `whileAnswered` is given runs once, as the server's answer to the member's next write comes and
+   * before the page hears it, while that write is still on its way.
+   */
+  const lostBefore = async () => {
+    let meanwhile: (() => Promise<void>) | undefined
+    const all = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4].map((n) => issue("api", n)),
+        ),
+      ],
+      () => undefined,
+      {
+        answered: async () => {
+          const run = meanwhile
+          meanwhile = undefined
+          await run?.()
+        },
+      },
+    )
+    const { client, ok, boardOver } = all
+    const other = await boardOver("Other", ["api"])
+    const only = await addSprint(ok, FIELDS, other)
+    const active = await addSprint(ok)
+    const planned = await addSprint(ok, {
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    for (const [number, board, toSprint] of [
+      [1, "default", null],
+      [4, "default", null],
+      [2, other, only.id],
+      [3, "default", active.id],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board,
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    await ok("/api/sprints/start", { org: "acme", sprint: active.id, version: active.version })
+    for (const board of ["default", other]) {
+      await client.readBoard(board)
+      await client.readPlan(board)
+    }
+    return {
+      ...all,
+      other,
+      only,
+      active,
+      planned,
+      whileAnswered: (run: () => Promise<void>) => {
+        meanwhile = run
+      },
+    }
+  }
+
+  /** How a row of `LOST_BEFORE` goes. */
+  type LostBefore = {
+    readonly write: "into" | "out" | "close"
+    readonly reached: boolean
+    readonly learnt: "before" | "after"
+    readonly movedOn: boolean
+    readonly from: ReadonlyArray<readonly [null | "only" | "active" | "planned", number]>
+    readonly taken: boolean
+  }
+
+  /**
+   * The member's write before a placement to the bottom of the default board's backlog, which a
+   * gateway answered 502, and what happened meanwhile (`lostBefore`). The write: a placement of
+   * api#1 into Other's sprint (`into`), or of api#2 out of it into the default board's planned
+   * sprint (`out`), or a close of the default board's active sprint, which holds api#3, into its
+   * planned one; the server saved it, or it never reached the server (`reached`). Someone then
+   * deleted the sprint the write put the issue in, or took it out of, and Other with it; with
+   * `movedOn`, another member then moved api#1 into the default board's planned sprint. The page
+   * learnt of the deletion by a History read, of Other, which answers 404, or of the default board,
+   * which lists the planned sprint neither open nor closed, before the member made the placement or
+   * only after (`learnt`). The placement names the lists `from` gives, each by its sprint and count
+   * of list changes: the write's lists, and those it may have left the issue in past each end the
+   * page knew when the member made the placement; the server takes it, unless the member made it on
+   * a picture someone changed since (`taken`).
+   */
+  const LOST_BEFORE: Record<string, LostBefore> = {
+    "a placement into Other's sprint was saved, and the page learnt of the sprint's deletion before":
+      {
+        write: "into",
+        reached: true,
+        learnt: "before",
+        movedOn: false,
+        from: [
+          [null, 0],
+          [null, 2],
+        ],
+        taken: true,
+      },
+    "a placement into Other's sprint never reached the server, and the page learnt of the sprint's deletion before":
+      {
+        write: "into",
+        reached: false,
+        learnt: "before",
+        movedOn: false,
+        from: [
+          [null, 0],
+          [null, 2],
+        ],
+        taken: true,
+      },
+    "a placement into Other's sprint was saved, and the page learnt of the sprint's deletion only after":
+      {
+        write: "into",
+        reached: true,
+        learnt: "after",
+        movedOn: false,
+        from: [
+          [null, 0],
+          ["only", 1],
+        ],
+        taken: false,
+      },
+    "a placement into Other's sprint was saved, the page learnt of the sprint's deletion before, and another member moved the issue on":
+      {
+        write: "into",
+        reached: true,
+        learnt: "before",
+        movedOn: true,
+        from: [
+          [null, 0],
+          [null, 2],
+        ],
+        taken: false,
+      },
+    "a placement out of Other's sprint was saved, and the page learnt of the sprint's deletion before":
+      {
+        write: "out",
+        reached: true,
+        learnt: "before",
+        movedOn: false,
+        from: [
+          [null, 2],
+          ["planned", 2],
+        ],
+        taken: true,
+      },
+    "a close into the planned sprint was saved, and the page learnt of that sprint's deletion before":
+      {
+        write: "close",
+        reached: true,
+        learnt: "before",
+        movedOn: false,
+        from: [
+          ["active", 1],
+          [null, 3],
+          [null, 2],
+        ],
+        taken: true,
+      },
+    "a close into the planned sprint was saved, and the page learnt of that sprint's deletion only after":
+      {
+        write: "close",
+        reached: true,
+        learnt: "after",
+        movedOn: false,
+        from: [
+          ["active", 1],
+          ["planned", 2],
+          [null, 2],
+        ],
+        taken: false,
+      },
+  }
+
+  it.each(Object.keys(LOST_BEFORE))(
+    "places an issue from each list a write before it whose answer was lost may have left it in, past each sprint end the page knew when the member made it, when %s",
+    async (row) => {
+      const how = LOST_BEFORE[row] as LostBefore
+      const { client, ok, other, only, active, planned, whileAnswered } = await lostBefore()
+      const number = how.write === "into" ? 1 : how.write === "out" ? 2 : 3
+      const key = `acme/api#${number}`
+      const learn = async () => {
+        await client.open({ kind: "history", board: how.write === "close" ? "default" : other })
+        await client.landAll()
+      }
+      // The default board's backlog as the page shows it once the member made the placement, and
+      // once the write before it ended (`shown`).
+      let made: ReadonlyArray<string> = []
+      whileAnswered(async () => {
+        if (how.write === "close") {
+          await ok("/api/sprints/delete", {
+            org: "acme",
+            sprint: planned.id,
+            version: planned.version,
+          })
+        } else {
+          await ok("/api/sprints/delete", { org: "acme", sprint: only.id, version: only.version })
+          await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+        }
+        if (how.movedOn) {
+          await ok("/api/plan/place", {
+            org: "acme",
+            board: "default",
+            repo: "api",
+            number,
+            repoId: API,
+            from: [{ sprint: null, listChanges: 2 }],
+            toSprint: planned.id,
+            place: BOTTOM_END,
+          })
+        }
+        if (how.learnt === "before") await learn()
+        client.place("default", { key, toSprint: null, target: BOTTOM_END })
+        made = backlogOf(client.views().plans.get("default"))
+        if (how.learnt === "after") await learn()
+      })
+      if (how.write === "into") client.place(other, { key, toSprint: only.id, target: BOTTOM_END })
+      else if (how.write === "out") {
+        client.place("default", { key, toSprint: planned.id, target: BOTTOM_END })
+      } else client.changeSprint("default", active.id, { rollover: planned.id })
+      const lost = how.reached ? await client.lose() : await client.failAtGateway()
+      expect(lost).toMatchObject({ status: "rejected", reason: { status: 502 } })
+      const shown = backlogOf(client.views().plans.get("default"))
+
+      const placed = await client.step()
+
+      const sprints = { only: only.id, active: active.id, planned: planned.id }
+      expect(lastFrom(client)).toEqual(
+        how.from.map(([sprint, listChanges]) => ({
+          sprint: sprint === null ? null : sprints[sprint],
+          listChanges,
+        })),
+      )
+      if (how.taken) {
+        expect(placed).toMatchObject(fulfilled)
+        expect(shown.at(-1)).toBe(`api#${number}`)
+        // The History read shows the closed sprint at a later version than the close on its way
+        // names, so the view shows that close as not sent (`versionPassed`) until it ended.
+        if (how.write !== "close") expect(made).toEqual(shown)
+        expect(backlogOf(await client.fetchPlan("default"))).toEqual(shown)
+      } else {
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+      }
+    },
+  )
+
+  /**
    * Other's active sprint holds api#1 one list change on, beside its planned sprint and a second
    * planned one the page reads too (`sprintOnOther`). The member deletes the second, and then moves
    * the days of the first, whose answer, the first source since that names it, has it planned, so

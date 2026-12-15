@@ -58,7 +58,9 @@ const afterSave = (write: PlaceWrite, lists: ReadonlyArray<InList>, saved: InLis
  *   That replaces every list before it, read or worked out, unless the read is newer (`afterSave`).
  * - A write that was not saved changed nothing.
  * - A placement that may have been saved moved the issue from each list its request named, which
- *   are at most `MAX_FROM_LISTS` of them (`namedLists`), or left it.
+ *   are at most `MAX_FROM_LISTS` of them (`namedLists`), while the issue was there: in one of the
+ *   lists so far, or in one an end of a sprint the page knew of moved it on from into them, since
+ *   the placement may have come before that end. Or it left the issue.
  * - A deletion that may have been saved, or that was saved and does not name the issue while its
  *   answer leaves room for it, returned it from that sprint to the backlog, one list change later,
  *   or left it: an answer names only the issues the member can read that the server checked, so it
@@ -66,6 +68,10 @@ const afterSave = (write: PlaceWrite, lists: ReadonlyArray<InList>, saved: InLis
  *   the backlog (`endingLists`). An answer that leaves no room for it changed nothing. When
  *   another member moved the issue to that list at that count first, the server takes the
  *   placement from there, which is the same-count coincidence the spec accepts.
+ * - Each list such a placement, deletion, or close may have moved the issue to, it moved it to
+ *   while that list's sprint was open, since the server puts no issue in an ended sprint, so the
+ *   issue is there or past each end of a sprint the page knew of when the member made `write`, as
+ *   after a saved write (`PlaceWrite.pastEnds`). The lists the write may have left it in stay.
  * - A move, estimate, or epic choice that may have been saved changed no list.
  *
  * So it names every list the member's own writes can have left the issue in, and the server
@@ -92,11 +98,12 @@ export const placedFrom = (
       continue
     }
     if (earlier._tag === "Place") {
-      const named = namedLists(placedFrom(earlier, ended, known))
-      const taken = lists.filter((each) => named.some((list) => sameList(list, each)))
+      const taken = namedLists(placedFrom(earlier, ended, known)).filter((list) =>
+        [list, ...write.pastEnds(list)].some((now) => lists.some((each) => sameList(each, now))),
+      )
       lists = withLists(
         lists,
-        taken.map((each) => listMoved(each, earlier.placement.toSprint)),
+        taken.flatMap((each) => write.pastEnds(listMoved(each, earlier.placement.toSprint))),
       )
       continue
     }
@@ -106,7 +113,7 @@ export const placedFrom = (
       lists,
       lists
         .filter((each) => each.sprint === earlier.sprint)
-        .flatMap((each) => to.map((sprint) => listMoved(each, sprint))),
+        .flatMap((each) => to.flatMap((sprint) => write.pastEnds(listMoved(each, sprint)))),
     )
   }
   known.set(write, lists)

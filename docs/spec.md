@@ -1760,7 +1760,11 @@ deleted its board, which sent the issues to the backlog. Any other failure, offl
 Tabulo's own among them, since a gateway may answer the same after the server saved the write, may
 have moved the issue one list change on or left it: a placement from each list its request named, a
 deletion from that sprint to the backlog, and a close from that sprint to the sprint it rolled over
-to or the backlog. So the placement names them all, and whether the page showed an earlier write
+to or the backlog. A placement may have come before an end of a sprint the page knew of as the
+member made the later placement, so it took the issue from a list it named also when that end moved
+the issue on from there. The write moved the issue to a list only while that list's sprint was open,
+so, as after a saved write, the issue is there or where the sprint ends the page knew of then send it
+from there. So the placement names them all, and whether the page showed an earlier write
 decides nothing it sends. A list repeats when someone moves the issue away and back, and the count
 does not, so the server refuses a placement with `plan_changed` when someone else moved the issue
 since the newest answer the page had about it. It refuses one because of the member's own writes

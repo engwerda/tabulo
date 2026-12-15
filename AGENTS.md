@@ -271,7 +271,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the issue the server answers with its plan (`WriteOfIssue`), and the placement keeps where the
   ends of sprints the page knew of when the member made it send an issue on from a place
   (`PlaceWrite.pastEnds`, `Ahead.pastEnds`, `pastEndings` in `projection.ts`), since a saved
-  answer replaces the read's lists unless the read is newer (`afterSave`). A saved deletion or close
+  answer replaces the read's lists unless the read is newer (`afterSave`), and a write that may
+  have been saved left the issue in its lists or there. A saved deletion or close
   whose answer leaves no room for the issue changed nothing of it (`heldNever` in `writes.ts`).
   `orgQueue` keeps each ended deletion or close with its answer (`endings`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
