@@ -1134,21 +1134,25 @@ export const sprintEndAsRead = (
   sprint: number,
   plan: DatedRead<{ readonly sprints: ReadonlyArray<Pick<Sprint, "id">> }>,
   history: DatedRead<{ readonly closed: ReadonlyArray<Pick<Sprint, "id">> }> | undefined,
-): "open" | "unread" | SprintEndOutcome => {
+): "open" | "unread" | Exclude<SprintEndOutcome, "boardDeleted"> => {
   if (plan.data.sprints.some((each) => each.id === sprint)) return "open"
   if (history === undefined || history.sentAt <= plan.landedAt) return "unread"
   if (history.data.closed.some((each) => each.id === sprint)) return "closed"
   return history.data.closed.length < MAX_SPRINT_HISTORY ? "deleted" : "undecided"
 }
 
-/** How reads decided that a sprint was deleted or closed (`sprintEndAsRead`). */
-export type SprintEndOutcome = "closed" | "deleted" | "undecided"
+/**
+ * How reads decided that a sprint was deleted or closed (`sprintEndAsRead`), or that it ended with
+ * a board the server deleted since, which no read tells how (`boardDeleted`, `sprintEndNow`).
+ */
+export type SprintEndOutcome = "closed" | "deleted" | "undecided" | "boardDeleted"
 
 /**
  * What the plan says once reads decide how a sprint ended (`outcome`) that `write`, a deletion or
  * close whose answer was lost, named, as the page showed it (`name`, `rolloverName`): that it was
  * deleted or closed when it ended as the write would end it; that the write was not saved when it
- * ended the other way; and, undecided, only that the sprint is no longer open.
+ * ended the other way; and, undecided or once its board was deleted, only that the sprint is no
+ * longer open.
  */
 export const sprintEndedNotice = (
   write: SprintEnd,
@@ -1157,11 +1161,14 @@ export const sprintEndedNotice = (
   outcome: SprintEndOutcome,
 ) => {
   const key = `sprint:${write.sprint}`
-  if (outcome === "undecided") {
+  if (outcome === "undecided" || outcome === "boardDeleted") {
     return {
       tone: "warning" as const,
       title: `${name} is no longer open`,
-      detail: `This page cannot tell whether it was deleted or closed: History lists only the board's ${MAX_SPRINT_HISTORY} latest closed sprints.`,
+      detail:
+        outcome === "undecided"
+          ? `This page cannot tell whether it was deleted or closed: History lists only the board's ${MAX_SPRINT_HISTORY} latest closed sprints.`
+          : "Its board was deleted, so this page cannot tell whether it was deleted or closed.",
       key,
     }
   }

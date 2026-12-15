@@ -36,7 +36,9 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  *
  * - A write that was saved answered where the issue was then: a placement its plan, a deletion or
  *   close of a sprint each issue it named among those it moved. That is newer than the read unless
- *   the read counts more list changes, which it then made after that save.
+ *   the read counts more list changes, which it then made after that save. A read whose count the
+ *   page cannot tell names each count it may have (`planStays`), so a save that counts as many as
+ *   the fewest of them, but fewer than the most, may be newer or older: the placement names both.
  * - A write that was not saved changed nothing.
  * - A placement that may have been saved moved the issue from each list its request named, which
  *   are at most `MAX_FROM_LISTS` of them (`namedLists`), or left it.
@@ -62,13 +64,15 @@ export const placedFrom = (
 ): ReadonlyArray<InList> => {
   const worked = known.get(write)
   if (worked !== undefined) return worked
-  const readChanges = Math.max(...write.from.map((each) => each.listChanges))
+  const counts = write.from.map((each) => each.listChanges)
+  const [fewest, readChanges] = [Math.min(...counts), Math.max(...counts)]
   let lists = write.from
   for (const earlier of write.before) {
     const how = ended(earlier, write.shown)
     if (how._tag === "notSaved") continue
     if (how._tag === "saved") {
       if (how.list.listChanges >= readChanges) lists = [how.list]
+      else if (how.list.listChanges >= fewest) lists = withLists(lists, [how.list])
       continue
     }
     if (earlier._tag === "Place") {

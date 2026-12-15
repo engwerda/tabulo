@@ -1,7 +1,12 @@
 import { matchQuery, type QueryClient, type QueryKey } from "@tanstack/react-query"
 import type { BoardSprintList, Plan } from "../../shared/api.ts"
 import { isNotFound, readTimesOf } from "../api.ts"
-import { sprintTakenOffAt, storeSprintEnded, writingBoards } from "../board/board-sync.ts"
+import {
+  boardKnownGone,
+  sprintTakenOffAt,
+  storeSprintEnded,
+  writingBoards,
+} from "../board/board-sync.ts"
 import { orgKey } from "../board/board-view.ts"
 import type { SprintEnd, SprintWrite } from "../board/writes.ts"
 import {
@@ -16,14 +21,23 @@ import {
  * close whose answer was lost named (`sprintEndAsRead`), each dated by its read (`readTimesOf`), or
  * by when it landed when the page did not date it; undefined while no plan of the board is cached,
  * or the board answered 404. A plan a store took the sprint off (`sprintTakenOffAt`) counts as
- * read when it did, so only a history sent since tells how it ended.
+ * read when it did, so only a history sent since tells how it ended. Once the session knows the
+ * board is gone (`boardKnownGone`), and the reads have not told how the sprint ended, it is
+ * `boardDeleted`: the server deletes a board only once it has no open sprint, and its closed ones
+ * with it, so the sprint ended, and no read of the board tells how any more.
  */
 export const sprintEndNow = (
   queryClient: QueryClient,
   org: string,
   board: string,
   sprint: number,
-) => {
+): "open" | "unread" | SprintEndOutcome | undefined => {
+  const read = sprintEndRead(queryClient, org, board, sprint)
+  return decided(read) || !boardKnownGone(queryClient, org, board) ? read : "boardDeleted"
+}
+
+/** What the cached reads of `board`'s plan and history show became of `sprint` (`sprintEndNow`). */
+const sprintEndRead = (queryClient: QueryClient, org: string, board: string, sprint: number) => {
   const dated = <A extends object>(queryKey: QueryKey) => {
     const state = queryClient.getQueryState<A>(queryKey)
     if (state?.data === undefined || isNotFound(state.error)) return undefined
@@ -48,7 +62,10 @@ export const sprintEndNow = (
 type Tell = (write: SprintEnd, outcome: SprintEndOutcome) => void
 
 const decided = (outcome: ReturnType<typeof sprintEndNow>): outcome is SprintEndOutcome =>
-  outcome === "closed" || outcome === "deleted" || outcome === "undecided"
+  outcome === "closed" ||
+  outcome === "deleted" ||
+  outcome === "undecided" ||
+  outcome === "boardDeleted"
 
 /**
  * The member's deletions and closes whose answer was lost (`failedRequestAs`), each with the notice
@@ -138,13 +155,16 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
      * Decides the waiting deletions and closes of `board`'s sprints by its plan and history as
      * cached now, and again each time a read of either lands or the cache stores one, whether or not
      * its answer changed: an equal answer keeps the cached object, dated as the newer read
-     * (`readTimesOf`), so only the landing tells that a newer read came. Answers what stops it.
+     * (`readTimesOf`), so only the landing tells that a newer read came; and each time one fails,
+     * as its 404 `board_not_found` tells the board is gone (`boardKnownGone`). Answers what stops
+     * it.
      */
     watch: (queryClient: QueryClient, org: string, board: string, tell: Tell) => {
       read(queryClient, org, board, tell)
       const reads = [planQueryKey(org, board), historyQueryKey(org, board)]
       return queryClient.getQueryCache().subscribe((event) => {
-        if (event.type !== "updated" || event.action.type !== "success") return
+        if (event.type !== "updated") return
+        if (event.action.type !== "success" && event.action.type !== "error") return
         if (reads.some((queryKey) => matchQuery({ queryKey, exact: true }, event.query))) {
           read(queryClient, org, board, tell)
         }

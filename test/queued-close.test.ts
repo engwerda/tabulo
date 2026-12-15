@@ -453,6 +453,82 @@ describe("a deletion or close whose answer was lost", () => {
     },
   )
 
+  it.each([
+    ["deletion", "a read of its plan"],
+    ["deletion", "the member's settings save of it"],
+    ["close", "a read of its plan"],
+    ["close", "the member's settings save of it"],
+  ] as const)(
+    "says only that the sprint is no longer open once a %s of a sprint of another board failed at a gateway, someone deleted the sprint and the board, and the server answered %s 404 board_not_found",
+    async (kind, learnt) => {
+      const { client, ok } = await setUp()
+      const made = await ok<{ board: { id: string } }>("/api/boards", {
+        org: "acme",
+        name: "Other",
+        repos: ["api"],
+      })
+      const other = made.board.id
+      const add = async (fields: typeof FIELDS) =>
+        (await ok<{ sprint: Sprint }>("/api/sprints", { org: "acme", board: other, ...fields }))
+          .sprint
+      const planned = await add(FIELDS)
+      const next = await add({ ...FIELDS, name: "Sprint 2" })
+      const { sprint: active } = await ok<{ sprint: Sprint }>("/api/sprints/start", {
+        org: "acme",
+        sprint: planned.id,
+        version: planned.version,
+      })
+      await client.readBoard(other)
+      await client.openPlanPage(other)
+      await client.landAll()
+      const write = client.changeSprint(
+        other,
+        active.id,
+        kind === "deletion" ? "SprintDelete" : { rollover: next.id },
+      )
+      await client.failAtGateway()
+      await client.landAll()
+      // The plan, read again, still lists the sprint.
+      expect(client.lostEnds()).toEqual([write])
+
+      // Someone deletes the sprint, the other one, and Other, which the server takes only once it
+      // has no open sprint, and whose closed sprints go with it.
+      for (const each of [active, next]) {
+        await ok("/api/sprints/delete", { org: "acme", sprint: each.id, version: each.version })
+      }
+      await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+      if (learnt === "a read of its plan") {
+        client.passTime(PLAN_REFRESH_MS)
+        await client.landAll()
+      } else {
+        client.saveSettings(other, { hidden: [] })
+        expect(await client.step()).toMatchObject({
+          status: "rejected",
+          reason: { status: 404, code: "board_not_found" },
+        })
+        await client.landAll()
+      }
+      expect(client.queryClient.getQueryState(planQueryKey("acme", other))?.error).toMatchObject({
+        status: 404,
+        code: "board_not_found",
+      })
+
+      // The sprint ended, as the server deletes a board only once it has no open sprint, but no
+      // read tells how any more.
+      expect(client.endsTold()).toEqual([{ write, outcome: "boardDeleted" }])
+      expect(client.lostEnds()).toEqual([])
+      expect(sprintEndedNotice(write as SprintEnd, active.name, next.name, "boardDeleted")).toEqual(
+        {
+          tone: "warning",
+          title: "Sprint 1 is no longer open",
+          detail:
+            "Its board was deleted, so this page cannot tell whether it was deleted or closed.",
+          key: `sprint:${active.id}`,
+        },
+      )
+    },
+  )
+
   it("lets a deletion whose answer was lost go, saying nothing, once the member's close of the sprint is saved, which shows it was not", async () => {
     const { client, ok, active, next } = await closing()
     await client.openPlanPage("default")

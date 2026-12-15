@@ -550,14 +550,21 @@ the board.
     or another that a read, or a write the server saved, sent after that answer came found, since
     the server deletes a closed sprint only with its board; in the rollover of the member's saved
     close, or the backlog for a close without one, since its answer names every issue it finished,
-    so it rolled over each the answer leaves out. There every board and plan shows it, at its rank,
-    one list change on for each such end, so on again through a rollover deleted since, and every
-    end of a list, neighbour, count, and placement takes it there. Otherwise it is in the backlog
-    when the server refused a write as gone, since a close rolls over only into a planned sprint of
-    its board, and the server deletes a board only once it has no open sprint, but at a count of list
-    changes the page cannot tell; else in the backlog or in any open sprint of that board, since the
-    page can tell neither a deletion from a close, nor a close's rollover, nor how many list changes
-    a rollover that ended since added. A placement on
+    so it rolled over each the answer leaves out. It is in the backlog too when the server refused a
+    write as gone, and once the page knows the sprint's board is gone, as a read of the board, its
+    plan, or its History, or a write on it, answered 404 `board_not_found`, or the server saved the
+    member's deletion of it, since a close rolls over only into a planned sprint of its board, and
+    the server deletes a planned or active sprint only by its own deletion, which returns its issues
+    to the backlog, and a board only once it has no open sprint, its closed ones with it. There
+    every board and plan shows it, at its rank, one list change on for each such end, so on again
+    through a rollover deleted since, and every end of a list, neighbour, count, and placement takes
+    it there. Of the end of a gone sprint or board, which may have been a close that rolled the
+    issue over into another sprint of the board that ended since, the page cannot tell how many list
+    changes it took: one, or one more for each other sprint of the board the page knows of, and a
+    placement of the issue names each of those; one through a sprint the page never knew of is
+    someone else's change, which the server refuses as it refuses any. Otherwise it is in the
+    backlog or in any open sprint of that board, since the page can tell neither a deletion from a
+    close, nor a close's rollover. A placement on
     its way that names none of those lists, as one from that sprint alone, shows nowhere, since the
     server refuses it.
     Ranks are shared by every list, so a placement or an estimate of an issue
@@ -1500,8 +1507,11 @@ write was not saved: "Could not delete Sprint 1. It was closed meanwhile, so His
 "Could not close Sprint 1. It was deleted meanwhile." When that history lists 12 sprints without it,
 the sprint may be closed among older ones, and the page says only "Sprint 1 is no longer open. This
 page cannot tell whether it was deleted or closed: History lists only the board's 12 latest closed
-sprints." When the reads before the next write already decide it, the page says so in place of the
-notice. A later write of the member's to the sprint that the server saves, from an address that
+sprints." Once the page knows the board is gone, as a read of it or a write on it answered 404
+`board_not_found`, the sprint ended, since the server deletes a board only once it has no open
+sprint, and no read tells how any more: the page says only "Sprint 1 is no longer open. Its board
+was deleted, so this page cannot tell whether it was deleted or closed." When the reads before the
+next write already decide it, the page says so in place of the notice. A later write of the member's to the sprint that the server saves, from an address that
 spells the organization in any case, shows that the deletion or close was not, since the server
 refuses every write to a deleted or closed sprint; the notice then goes, and the page says nothing
 more of it. An add that failed so says

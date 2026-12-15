@@ -4576,15 +4576,21 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   }
 
   /**
-   * The sprint of api#1 ends as `learnt` says (`endSprintOfIssue`). Then api#1's reorder fails: to
-   * the bottom of Todo at "top", and to its top at "bottom". The write to the end takes api#3 to
-   * that end of Todo or the list, and the drop puts api#4 between api#3 and api#2. Every drop rests
-   * on the reorder: the column holds api#1 whatever its plan, and the list holds it, or may; but the
-   * planned sprint of a board that a gone sprint, whose board the page knows nothing more of, ended
-   * on, which took no issue of it.
+   * The sprint of api#1 ends, as `setUp` makes it, which answers the board the drops go on and the
+   * list they go to there. Then api#1's reorder on that board fails: to the bottom of Todo at "top",
+   * and to its top at "bottom". The write to the end takes api#3 to that end of Todo or the list,
+   * and the drop puts api#4 between api#3 and api#2. The drop on the board rests on the reorder, as
+   * the column holds api#1 whatever its plan, and the one on the plan does as `planRests` says.
    */
-  const endedSprintIssue = (learnt: EndedLearnt, end: "top" | "bottom"): LostCase => {
-    const setUp = () => endSprintOfIssue(learnt, end)
+  const endedIssue = (
+    setUp: () => Promise<{
+      readonly client: OrgClient
+      readonly list: number | null
+      readonly board: string
+    }>,
+    end: "top" | "bottom",
+    planRests: boolean,
+  ): LostCase => {
     const fail = (client: OrgClient, board: string) => () =>
       client.move(
         board,
@@ -4619,7 +4625,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         },
       },
       plan: {
-        rests: !learnt.endsWith("the page knows nothing more of"),
+        rests: planRests,
         drop: async () => {
           const { client, list, board } = await setUp()
           const listOf = (plan: ShownPlan | undefined) =>
@@ -4649,6 +4655,168 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       },
     }
   }
+
+  /**
+   * The sprint of api#1 ends as `learnt` says (`endSprintOfIssue`), and the drops go on its board
+   * (`endedIssue`). The list holds api#1, or may, so the drop there rests on the reorder; but the
+   * planned sprint of a board that a gone sprint, whose board the page knows nothing more of, ended
+   * on, which took no issue of it.
+   */
+  const endedSprintIssue = (learnt: EndedLearnt, end: "top" | "bottom"): LostCase =>
+    endedIssue(
+      () => endSprintOfIssue(learnt, end),
+      end,
+      !learnt.endsWith("the page knows nothing more of"),
+    )
+
+  /** How the page learns that the sprint of the board Other that holds api#1 ended (`endedOnOther`). */
+  type OtherEnded =
+    | "the server refused the member's rename of the sprint as 404 sprint_not_found"
+    | "the server refused the member's placement into the sprint as 409 sprint_not_found"
+    | "the server refused the member's settings save of Other as 404 board_not_found"
+    | "the server refused the member's move on Other as 404 board_not_found"
+    | "Other's plan read answered 404 board_not_found"
+    | "the server saved the member's deletion of Other"
+
+  /** Each way the page learns the end of Other's sprint, and whether Other stays. */
+  const OTHER_ENDED: ReadonlyArray<OtherEnded> = [
+    "the server refused the member's rename of the sprint as 404 sprint_not_found",
+    "the server refused the member's placement into the sprint as 409 sprint_not_found",
+    "the server refused the member's settings save of Other as 404 board_not_found",
+    "the server refused the member's move on Other as 404 board_not_found",
+    "Other's plan read answered 404 board_not_found",
+    "the server saved the member's deletion of Other",
+  ]
+
+  /**
+   * The board Other reads api, as the default board does. Other's active sprint holds the open
+   * api#1, ranked before api#2 in the backlog at `end` "top" and after it at "bottom", and its
+   * planned sprint holds nothing; api#3 and api#4 are New in Todo, and api#5 New in Review. The
+   * page reads both boards and their plans, and the default board's plan lists api#1 in Other's
+   * sprint. Then someone ends the sprint: deletes it, which returns api#1 to the backlog one list
+   * change on, or, `via` "a rollover", closes it into the planned sprint and deletes that one, two
+   * list changes on. Someone deletes Other after, which the server takes only once it has no open
+   * sprint, so the planned one goes first; but, after a deletion, not when the page learns the end
+   * from a refusal of `sprint_not_found`, nor when the member deletes Other. The page learns it as
+   * `learnt` says, and no read of Other answers since, so the cached plan read of the default board
+   * still lists api#1 in the sprint.
+   */
+  const endedOnOther = async (
+    learnt: OtherEnded,
+    via: "a deletion" | "a rollover",
+    end: "top" | "bottom" = "top",
+  ) => {
+    let down = false
+    const { client, ok, seed, boardOver } = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4].map((n) => issue("api", n)).concat([issue("api", 5, REVIEW)]),
+        ),
+      ],
+      () => (down ? Response.json({ message: "unavailable" }, { status: 503 }) : undefined),
+    )
+    const other = await boardOver("Other", ["api"])
+    const sprint = await addSprint(ok, FIELDS, other)
+    const planned = await addSprint(
+      ok,
+      { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+      other,
+    )
+    for (const [number, board, toSprint] of [
+      [1, other, sprint.id],
+      [2, "default", null],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board,
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    await seed(API, end === "top" ? 1 : 2, "a1")
+    await seed(API, end === "top" ? 2 : 1, "a2")
+    await ok("/api/sprints/start", { org: "acme", sprint: sprint.id, version: sprint.version })
+    for (const board of ["default", other]) {
+      await client.readBoard(board)
+      await client.readPlan(board)
+    }
+    const cachedSprint = () =>
+      client.queryClient
+        .getQueryData<Plan>(planQueryKey("acme", "default"))
+        ?.items.find((item) => item.key === "acme/api#1")?.plan?.sprint
+    expect(cachedSprint()).toBe(sprint.id)
+    const active = { org: "acme", sprint: sprint.id, version: sprint.version + 1 }
+    if (via === "a deletion") await ok("/api/sprints/delete", active)
+    else {
+      await ok("/api/sprints/close", { ...active, rollover: planned.id })
+      await ok("/api/sprints/delete", { org: "acme", sprint: planned.id, version: planned.version })
+    }
+    // Other goes only once it has no open sprint, so its planned one goes first.
+    const otherGoes =
+      via === "a rollover" ||
+      !(learnt.includes("sprint_not_found") || learnt.startsWith("the server saved"))
+    if (via === "a deletion" && !learnt.includes("sprint_not_found")) {
+      await ok("/api/sprints/delete", { org: "acme", sprint: planned.id, version: planned.version })
+    }
+    if (otherGoes) await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+    const refused = (status: number, code: string) => ({
+      status: "rejected",
+      reason: { status, code },
+    })
+    if (learnt.includes("rename")) {
+      client.changeSprint(other, sprint.id, {
+        name: "Renamed",
+        startsOn: sprint.startsOn,
+        endsOn: sprint.endsOn,
+      })
+      expect(await client.step()).toMatchObject(refused(404, "sprint_not_found"))
+    } else if (learnt.includes("placement")) {
+      client.place(other, { key: "acme/api#5", toSprint: sprint.id, target: BOTTOM_END })
+      expect(await client.step()).toMatchObject(refused(409, "sprint_not_found"))
+    } else if (learnt.includes("settings save")) {
+      client.saveSettings(other, { hidden: [REVIEW] })
+      expect(await client.step()).toMatchObject(refused(404, "board_not_found"))
+    } else if (learnt.includes("move")) {
+      client.move(other, { key: "acme/api#4", toColumn: "todo", target: TOP_END })
+      expect(await client.step()).toMatchObject(refused(404, "board_not_found"))
+    } else if (learnt.includes("plan read")) {
+      await client.open({ kind: "plan", board: other })
+      await client.landAll()
+      const read = client.queryClient.getQueryState(planQueryKey("acme", other))
+      expect(read?.error).toMatchObject({ status: 404, code: "board_not_found" })
+    } else {
+      client.deleteBoard(other)
+      expect(await client.step()).toMatchObject(fulfilled)
+    }
+    // No read of Other answers since: one of a board that stays fails.
+    down = true
+    await expect(client.readPlan(other)).rejects.toThrow()
+    down = false
+    expect(cachedSprint()).toBe(sprint.id)
+    return { client }
+  }
+
+  /**
+   * Other's sprint that holds api#1 ends, and the page learns it as `learnt` says (`endedOnOther`).
+   * The drops go on the default board, and to its backlog, which holds api#1 whichever way the
+   * sprint ended, so the drop there rests on the reorder too (`endedIssue`).
+   */
+  const otherEndedIssue = (learnt: OtherEnded, end: "top" | "bottom"): LostCase =>
+    endedIssue(
+      async () => ({
+        ...(await endedOnOther(learnt, "a deletion", end)),
+        list: null,
+        board: "default",
+      }),
+      end,
+      true,
+    )
 
   const LOST: Record<string, LostCase> = {
     "a close whose answer was lost rolls over only by ending the sprint whose window alone lists that closed issue":
@@ -4754,6 +4922,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         (["top", "bottom"] as const).map((end) => [
           `${says} sent to the list whose ${end} a New issue goes to, while the cached plan read still lists it in the sprint`,
           endedSprintIssue(learnt, end),
+        ]),
+      ),
+    ),
+    ...Object.fromEntries(
+      OTHER_ENDED.flatMap((learnt) =>
+        (["top", "bottom"] as const).map((end) => [
+          `an end of its sprint on another board sent to the default board's backlog, whose ${end} a New issue goes to, once ${learnt}, while the cached plan read still lists it in the sprint`,
+          otherEndedIssue(learnt, end),
         ]),
       ),
     ),
@@ -4988,6 +5164,76 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
       expect(backlogOf(await client.fetchPlan("default"))).toEqual(shown)
       expect(column(await client.fetchBoard("default"))).toEqual(shown)
+    },
+  )
+
+  it.each(
+    OTHER_ENDED.flatMap((learnt) =>
+      (["board", "plan"] as const).map((view) => [learnt, view] as const),
+    ),
+  )(
+    "shows a New issue at the top of the default board's backlog above an issue an end of another board's sprint returned there, once %s, though the cached plan read still lists it in the sprint, and a drop on the %s beside both, which rests on nothing that failed, is sent and lands where the server puts it",
+    async (learnt, view) => {
+      const { client } = await endedOnOther(learnt, "a deletion")
+      // api#1 is in the backlog, ahead of api#2, at a count of list changes the page may not know.
+      const plan = client.views().plans.get("default")
+      expect(backlogOf(plan)).toEqual(["api#1", "api#2"])
+      expect(plan === undefined ? undefined : planLists(plan).elsewhere).toBe(0)
+
+      // api#3 goes to the top of the backlog, so above api#1, as the server puts it.
+      client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+      const placed = ["api#3", "api#1", "api#2"]
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(placed)
+      expect(column(client.views().boards.get("default"))).toEqual([...placed, "api#4"])
+      // api#4 goes between api#3 and api#1, as the page shows them.
+      if (view === "board") {
+        client.drop("default", {
+          key: "acme/api#4",
+          toColumn: "todo",
+          afterKey: "acme/api#3",
+          beforeKey: "acme/api#1",
+        })
+      } else {
+        client.place("default", {
+          key: "acme/api#4",
+          toSprint: null,
+          target: { _tag: "Between", afterKey: "acme/api#3", beforeKey: "acme/api#1" },
+        })
+      }
+      const shown = ["api#3", "api#4", "api#1", "api#2"]
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(shown)
+      expect(column(client.views().boards.get("default"))).toEqual(shown)
+
+      expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+      expect(backlogOf(await client.fetchPlan("default"))).toEqual(shown)
+      expect(column(await client.fetchBoard("default"))).toEqual(shown)
+    },
+  )
+
+  it.each(
+    OTHER_ENDED.flatMap((learnt) =>
+      (["a deletion", "a rollover"] as const)
+        .filter(
+          (via) =>
+            via === "a deletion" ||
+            !(learnt.includes("409 sprint_not_found") || learnt.startsWith("the server saved")),
+        )
+        .map((via) => [learnt, via] as const),
+    ),
+  )(
+    "places an issue the cached plan read still lists in another board's sprint from the backlog, where the end sent it, once %s, after %s, which the server takes whatever its count of list changes",
+    async (learnt, via) => {
+      const { client } = await endedOnOther(learnt, via)
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+      client.place("default", { key: "acme/api#1", toSprint: null, target: BOTTOM_END })
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#2", "api#1"])
+      expect(await client.settle()).toMatchObject([fulfilled])
+      const saved = await client.fetchPlan("default")
+      expect(backlogOf(saved)).toEqual(["api#2", "api#1"])
+      expect(saved.items.find((item) => item.key === "acme/api#1")?.plan).toMatchObject({
+        sprint: null,
+        listChanges: via === "a deletion" ? 2 : 3,
+      })
     },
   )
 

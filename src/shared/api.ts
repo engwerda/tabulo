@@ -838,6 +838,29 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
 })
 
 /**
+ * A plan as the client may know it: one the server answered, whose count of list changes is
+ * known, or one the client moved on from that by an end of its sprint that took one list change or
+ * more, through rollovers that ended since, as far as it can tell (`afterEndings` in
+ * `projection.ts`): its count is then at least `listChanges` and at most `listChangesUpTo`.
+ */
+export type CountedPlan = Pick<CardPlan, "sprint" | "listChanges"> & {
+  readonly listChangesUpTo?: number | undefined
+}
+
+/**
+ * Every stay `plan` may have its issue in: its list at each count of list changes it may have
+ * there, the one count of a plan the server answered.
+ */
+export const planStays = (plan: CountedPlan | null): ReadonlyArray<InList> => {
+  const { sprint, listChanges } = planList(plan)
+  const most = Math.max(plan?.listChangesUpTo ?? listChanges, listChanges)
+  return Array.from({ length: most - listChanges + 1 }, (_, more) => ({
+    sprint,
+    listChanges: listChanges + more,
+  }))
+}
+
+/**
  * Whether `plan` is a later plan of an issue than `than`, whatever order the reads that hold them
  * reached the server in: it has the higher revision, since every write of a plan counts one, or the
  * issue had no plan, since no statement deletes one. Plans of one revision are the same plan.

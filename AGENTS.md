@@ -362,9 +362,16 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     board may read the issue's repository at the close's turn, as the server finishes, to the
     backlog, only a closed issue of a repository the board reads, once its own read answers it
     closed (`confirmIssue`), and rolls every other
-    over; a sprint the server answered it has none of, whose kind the page cannot tell, to the
-    backlog (`TO_BACKLOG`); and any other end whose kind or rollover the page cannot tell to the
-    backlog or any open sprint of its board. In each place the issue
+    over; a sprint the server answered it has none of, whose kind the page cannot tell, and every
+    sprint of a board the page knows is gone, to the backlog (`EndingTo`); and any other end whose
+    kind or rollover the page cannot tell to the backlog or any open sprint of its board. One rule
+    says how many list changes an end took (`endedIn`, of `Ending.changes`): one for a deletion or
+    a close the page knows, else one more for each other sprint of its board the page knows of, any
+    of which a close may have rolled the issue over to first; a rollover the page never heard of is
+    someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
+    the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`), and every
+    reader of the count takes each in it (`planStays`): the places a write takes the issue from, a
+    placement's `from`, and `placedFrom`. In each place the issue
     is in its column, and its sprint or the backlog, and of a closed issue no backlog, Done only as a
     window the board may then have shows it (`doneMayShow`, `boardWindowAt`), and a sprint only
     from the earliest its plan's window may then start on (`planSinceIf`), always without a read of
@@ -453,18 +460,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     sprint write on its way the active sprint it leaves the plan with (`showActiveOf`). An issue
     whose plan has it in an ended sprint, which no read lists since, is where its end sent it, as
     the facts tell how it ended (`knownEndings`, `endingSends`). A deletion's is in the backlog and
-    a saved close's in its rollover, since its answer names every issue it finished, at its rank,
-    one list change and one revision on, and on again once that list's sprint ended so too, as a
-    rollover deleted since: `afterEndings` in `resolveListings` puts each newest plan there once,
-    before any reader takes it, so every board and plan, every end, neighbour, and count, and the
-    writes ahead (`Ahead.read`) have it there. Any other end's is in the backlog or any open sprint
-    of the board, since the page tells neither a deletion from a close nor a close's rollover, nor
-    how many list changes a rollover that ended since added, so its plan stays as read and the
-    readers that move it take each list (`Projecting.ended`); a gone sprint's only the backlog,
-    since a close rolls over into a planned sprint of its board and the server deletes a closed
-    sprint only with its board, once it has no open sprint: `unsettledFrom` counts it in each,
-    a placement on its way that names none of those, as one from that sprint alone, shows nowhere
-    (`projectPlacement`). The plan counts the issues of no sprint any end may have sent one to
+    a saved close's in its rollover, since its answer names every issue it finished, and a gone
+    sprint's and every sprint's of a gone board in the backlog, since a close rolls over only into
+    a planned sprint of its board, and the server deletes a planned or active sprint only by its
+    own deletion, which returns its issues to the backlog, and a board only once it has no open
+    sprint, its closed ones with it; each at its rank, one revision on, at each count of list
+    changes the end may have taken (`endedIn`), and on again once that list's sprint ended so too,
+    as a rollover deleted since: `afterEndings` in `resolveListings` puts each newest plan there
+    once, before any reader takes it, so every board and plan, every end, neighbour, and count, and
+    the writes ahead (`Ahead.read`) have it there. Any other end's is in the backlog or any open
+    sprint of the board, since the page tells neither a deletion from a close nor a close's
+    rollover, so its plan stays as read and the readers that move it take each list
+    (`Projecting.ended`): `unsettledFrom` counts it in each, and a placement on its way that names
+    none of those, as one from that sprint alone, shows nowhere (`projectPlacement`). The plan counts the issues of no sprint any end may have sent one to
     while an ended sprint that may have ended after its read was answered held any
     (`withOpenSprints`: one the read lists, or one the page first knew of only after it sent the
     read): one its plan read counted unlisted, or one a plan the session knows has in it
@@ -500,8 +508,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   options. Every board and plan read stays cached for the session, shown or not
   (`keepBoardReads`, installed with `syncBoardsWithWrites` in `main.tsx`), since it may hold an
   issue's newest facts or a board's newest settings. A gone board's cached reads are dropped
-  (`dropBoardReads`) on a 404 `board_not_found` only (`boardGone`), since a gateway may answer
-  another status with any code. Every write that changes what boards, plans, or epics show runs under
+  (`dropBoardReads`) on a 404 `board_not_found` to a write or a read again only (`boardGone`),
+  since a gateway may answer another status with any code, and on the member's saved deletion of
+  it; each also ends every sprint of it (`learnBoardGone`). Every write that changes what boards, plans, or epics show runs under
   `boardWriteKey(org)`. `syncBoardsWithWrites` stops the organization's reads in flight when one
   starts, and when the last ends stops those started meanwhile and reads every board and plan again.
   `planQueryKey`, `historyQueryKey`, and `epicsQueryKey` sit under `everyBoardQueryKey(org)`, so
@@ -567,7 +576,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   source sent after the answer came shows (`SprintsSeen.shows`), each read of the board, a plan
   read's other sprints of it, which are open, and each write the server saved on it (`sendTo`,
   `learnBoardShown`); until then the page tells a deletion from a close and the board's deletion
-  by nothing, since both answer alike. Each read feeds
+  by nothing, since both answer alike. It keeps whether each board is gone (`KnownBoard.gone`): a
+  read of it, its plan, or its History, or a write on it, answered 404 `board_not_found`, or the
+  server saved the member's deletion of it (`learnBoardGone`), which ends every sprint of it the
+  page knows of or learns of since. Each read feeds
   it once, as its answer lands, by the times `sentRead` gave it (`ReadTimes`), and a store's edit of
   a read, which keeps them (`editCached`), never does: it shows one write's answer on an older read,
   which is then no snapshot of the board, and the answer feeds what it says itself. Each field that
@@ -764,7 +776,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   answer was lost, each gone once a read shows it saved (`savedAsRead`, `settledAsRead`, `addedAs`,
   `known`, `addsAgain`). `lostSprintEnds` (`sprint-ends.ts`, shared with `test/org-client.ts`)
   keeps a lost deletion or close until History, read after a plan read without its sprint, decides
-  it (`sprintEndAsRead`).
+  it (`sprintEndAsRead`), or the page knows its board is gone (`boardKnownGone`), which ended it
+  in a way no read tells any more (`boardDeleted`).
 
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

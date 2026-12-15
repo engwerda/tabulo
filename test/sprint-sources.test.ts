@@ -297,7 +297,7 @@ type Setting = Awaited<ReturnType<typeof session>>
 
 /** What the session knows of the sprint `id` of `board`. */
 const known = (client: OrgClient, board: string, id: number): KnownSprint | undefined =>
-  orgReads(client.queryClient, "acme").knownSprints.get(board)?.get(id)
+  orgReads(client.queryClient, "acme").knownSprints.get(board)?.sprints.get(id)
 
 /**
  * The record of the sprint `id` in the facts of `board` that every reader of its sprints takes
@@ -1205,7 +1205,7 @@ describe("how a sprint the server answered it has none of ended, as the page kno
     },
   )
 
-  it("keeps the end of a sprint of another board unknown, and names no count of list changes the page cannot know, once the board's deletion after a close let it go, and every issue it held went to the backlog", async () => {
+  it("shows every issue a sprint of a board gone after a close held in the backlog, at each count of list changes the page cannot tell apart, which a placement names", async () => {
     // Other's sprint `elsewhere`, active, holds api#1, one list change on. The page reads the
     // default board's plan, which names it, and Other's plan; the member's rename of it goes on
     // its way. Someone closes it into Other's planned rollover, which takes api#1, deletes the
@@ -1233,16 +1233,25 @@ describe("how a sprint the server answered it has none of ended, as the page kno
     await expect(client.readHistory(other)).rejects.toMatchObject({ code: "board_not_found" })
 
     // The page cannot tell this from a deletion of the sprint, which would have returned api#1 to
-    // the backlog one list change on, as the server's is three.
+    // the backlog one list change on, as the server's is three; either way it is in the backlog,
+    // once History answered that Other is gone, at one list change on or one more for each other
+    // sprint of Other the page knows of.
     expect(known(client, other, active.id)).toMatchObject({ ...CLOSED, endedBy: null })
     const shown = client
       .views()
       .plans.get("default")
       ?.items.find((item) => item.key === "acme/api#1")?.plan
-    expect(shown).toMatchObject({ sprint: active.id, listChanges: 1 })
+    expect(shown).toMatchObject({ sprint: null, listChanges: 2, listChangesUpTo: 3 })
     const read = (await client.fetchPlan("default")).items.find(
       (item) => item.key === "acme/api#1",
     )?.plan
     expect(read).toMatchObject({ sprint: null, listChanges: 3 })
+
+    client.place("default", { key: "acme/api#1", toSprint: null, target: BOTTOM })
+    expect(await client.step()).toMatchObject({ status: "fulfilled" })
+    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 2), stay(null, 3)] })
+    expect(
+      (await client.fetchPlan("default")).items.find((item) => item.key === "acme/api#1")?.plan,
+    ).toMatchObject({ sprint: null, listChanges: 3 })
   })
 })

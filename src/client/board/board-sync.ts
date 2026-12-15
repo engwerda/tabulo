@@ -96,6 +96,7 @@ import {
   everyBoardFacts,
   fieldMovesNone,
   identityOf,
+  type KnownBoard,
   type KnownSprint,
   type NameOwners,
   NO_NAME_CLAIMS,
@@ -112,6 +113,7 @@ import {
   recordBehind,
   type SprintEndedBy,
   type SprintsSeen,
+  UNKNOWN_BOARD,
   versionPassed,
   withNameClaims,
   withSprintsSeen,
@@ -471,21 +473,21 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
 }
 
 /**
- * By query client, organization (`orgKey`), and board id, what the session knows of each sprint of
- * the board (`KnownSprint`, `keepKnownSprints`). Each organization's map is replaced, never
+ * By query client, organization (`orgKey`), and board id, what the session knows of the board and
+ * each sprint of it (`KnownBoard`, `keepKnownSprints`). Each organization's map is replaced, never
  * changed, so a view can tell whether it is the one it projected from.
  */
-const sessionSprints = new WeakMap<
-  QueryClient,
-  Map<string, ReadonlyMap<string, ReadonlyMap<number, KnownSprint>>>
->()
+const sessionSprints = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, KnownBoard>>>()
 
-const NO_KNOWN_SPRINTS: ReadonlyMap<string, ReadonlyMap<number, KnownSprint>> = new Map()
-const NO_SPRINT_KNOWN: ReadonlyMap<number, KnownSprint> = new Map()
+const NO_KNOWN_SPRINTS: ReadonlyMap<string, KnownBoard> = new Map()
 
 /** What the session knows of the sprints of each board of `org` (`keepKnownSprints`). */
 const knownSprints = (queryClient: QueryClient, org: string) =>
   sessionSprints.get(queryClient)?.get(orgKey(org)) ?? NO_KNOWN_SPRINTS
+
+/** Whether the session learned that the server deleted `org`'s board `board` (`KnownBoard.gone`). */
+export const boardKnownGone = (queryClient: QueryClient, org: string, board: string) =>
+  (knownSprints(queryClient, org).get(board)?.gone ?? null) !== null
 
 /**
  * Learns what `seen` says of the sprints of `org`'s board `board`, as the page learns it now
@@ -504,13 +506,15 @@ const learnSprints = (
   const orgs = sessionSprints.get(queryClient)
   if (orgs === undefined) return
   const kept = knownSprints(queryClient, org)
-  const known = kept.get(board) ?? NO_SPRINT_KNOWN
+  const known = kept.get(board) ?? UNKNOWN_BOARD
   const learned = withSprintsSeen(known, board, { ...seen, at: readClock() })
   if (learned === known) return
   orgs.set(orgKey(org), new Map(kept).set(board, learned))
   const behind = (sprint: KnownSprint | undefined) =>
     sprint !== undefined && !sprint.ended && recordBehind(sprint)
-  const fellBehind = [...learned].some(([id, sprint]) => behind(sprint) && !behind(known.get(id)))
+  const fellBehind = [...learned.sprints].some(
+    ([id, sprint]) => behind(sprint) && !behind(known.sprints.get(id)),
+  )
   if (!fellBehind) return
   for (const queryKey of [planQueryKey(org, board), historyQueryKey(org, board)]) {
     void queryClient.invalidateQueries({ queryKey, exact: true })
@@ -539,6 +543,14 @@ const learnEnded = (
     gone: how === "gone" ? [sprint] : [],
     endedBy: by === undefined ? [] : [{ id: sprint, by }],
   })
+
+/**
+ * Learns that `org`'s board `board` is gone, as a 404 `board_not_found` to a read or write of it, or
+ * the server's answer to the member's deletion of it, says, so every sprint of it the page knows of,
+ * or learns of since, ended, and every issue one held went to the backlog (`KnownBoard.gone`).
+ */
+const learnBoardGone = (queryClient: QueryClient, org: string, board: string) =>
+  learnSprints(queryClient, org, board, { open: [], started: [], ended: [], boardGone: true })
 
 /**
  * Learns that `org`'s board `board` was there after `sentAt`, when a write the server saved on it
@@ -728,18 +740,29 @@ const learnSeen = (
  * read the cache holds shows it so, as when a read replaced the one that did while another still
  * lists it open (`OrgReads.knownSprints`, `BoardFacts.ended`). The facts take each sprint at the
  * newest version any source answered. An issue's plan names its sprint but not its board, so tells
- * nothing of it here. It only grows, and lives as long as `queryClient`, whose cache nothing
- * clears; answers what stops it.
+ * nothing of it here. A read of a board, its plan, or its History that answers 404
+ * `board_not_found` says the board is gone (`learnBoardGone`), as `dropBoardReads` learns of a
+ * write's. It only grows, and lives as long as `queryClient`, whose cache nothing clears; answers
+ * what stops it.
  */
 export const keepKnownSprints = (queryClient: QueryClient) => {
   if (!sessionSprints.has(queryClient)) sessionSprints.set(queryClient, new Map())
   // The reads learnt so far, by their times, which every edit of one keeps.
   const learnt = new WeakSet<ReadTimes>()
   return queryClient.getQueryCache().subscribe((event) => {
-    if (event.type !== "updated" || event.action.type !== "success") return
+    if (event.type !== "updated") return
     const { queryKey, queryHash, state } = event.query
     const [scope, org] = queryKey
-    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    if (scope !== BOARD_READ || typeof org !== "string") return
+    if (event.action.type === "error") {
+      const id = String(queryKey.at(-1))
+      const ofBoard = [boardQueryKey, planQueryKey, historyQueryKey].some(
+        (key) => queryHash === hashKey(key(org, id)),
+      )
+      if (ofBoard && boardGone(event.action.error)) learnBoardGone(queryClient, org, id)
+      return
+    }
+    if (event.action.type !== "success" || !isAnswer(state.data)) return
     const times = readTimesOf(state.data)
     if (times === undefined || learnt.has(times)) return
     learnt.add(times)
@@ -1546,12 +1569,14 @@ export const pendingWrites = (queryClient: QueryClient, org: string): ReadonlyAr
   orgQueue(queryClient, org).pending
 
 /**
- * Lets go of the cached reads of a board that is gone, deleted or answered 404 to a write, so no
- * page offers a write on it from a read that predates the deletion. A read that a page shows is
- * read again, and its 404 shows the missing board there and leaves it out of every view
- * (`orgReads`); one a drag holds still, as the drag ends (`holdForDrag`).
+ * Takes a board as gone, deleted or answered 404 `board_not_found` to a write or a read again:
+ * every sprint of it ended, and sent the issues it held to the backlog (`learnBoardGone`), and its
+ * cached reads go, so no page offers a write on it from a read that predates the deletion. A read
+ * that a page shows is read again, and its 404 shows the missing board there and leaves it out of
+ * every view (`orgReads`); one a drag holds still, as the drag ends (`holdForDrag`).
  */
 export const dropBoardReads = (queryClient: QueryClient, org: string, board: string) => {
+  learnBoardGone(queryClient, org, board)
   for (const queryKey of [
     boardQueryKey(org, board),
     planQueryKey(org, board),

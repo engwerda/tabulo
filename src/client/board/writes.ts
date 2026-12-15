@@ -13,6 +13,7 @@ import {
   type PlaceIssueRequest,
   type PlanItem,
   planList,
+  planStays,
   type SavedBoard,
   type SetEpicRequest,
   type SetPointsRequest,
@@ -1007,7 +1008,7 @@ export const planPlacement = (
     board: plan.board.id,
     shown,
     sprints: plan.sprints,
-    from: [planList(shown.plan)],
+    from: planStays(shown.plan),
     placement: { ...placement, target: seenBeside(placement.target, plan.items) },
   }
 }
@@ -1085,7 +1086,7 @@ export const madePlacement = (
     _tag: "Place",
     ...placement,
     // With no such write on its way, the page showed the issue where the newest read has it.
-    from: read === undefined || before.length === 0 ? placement.from : [planList(read.data.plan)],
+    from: read === undefined || before.length === 0 ? placement.from : planStays(read.data.plan),
     before,
     // A Retry sends the request that failed again, which the member made before these writes.
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target),
