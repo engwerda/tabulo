@@ -394,7 +394,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   plan's sprint is open, a board read's own active sprint and a plan read's `otherSprints` and own
   `sprints` say which is active or planned, the own `sprints` every open sprint of its board, so
   one they leave out was not made yet or had ended, `SprintsSeen.openOf`, at a moment before its
-  items' plans, `SprintsSeen.earlier`, of every read this session, `OrgReads.sprintsSeen`, a board has one
+  items' plans, `SprintsSeen.earlier`, of every read this session and every answer to the
+  member's saved add, change, or start of a sprint, `sprintWritten`, `OrgReads.sprintsSeen`, a board has one
   active sprint, and a close is its sprint's last active moment, after the read the page took its
   version from), each order narrowing the phases a moment between, before, or after others may
   have had, until neither changes; a read had an issue the close named before or
@@ -441,7 +442,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
   it found active, each of those it found planned, and the version of each sprint it read whole, a
   board read's active one and a plan read's own and `otherSprints` (`ReadBatch`, `keepBatch`). What every read's
-  own answer found of sprints, with each issue's revision, it keeps for the session apart, a plan
+  own answer found of sprints, with each issue's revision, it keeps for the session apart, as
+  `sprintWrites` does each saved add's, change's, or start's answer (`sprintWritten`), a plan
   read's own `sprints` as the
   moment before its items' (`earlier`): of each set of facts the read whose answer came first and
   the one sent last,

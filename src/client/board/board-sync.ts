@@ -509,6 +509,20 @@ const sprintsFound = (
   return { ...found, sentAt, landedAt, open: [...open], active, planned, versions, revisions }
 }
 
+/**
+ * What the answer to a saved add, change, or start of a sprint, sent at `sentAt` and come at
+ * `landedAt`, says of it at the moment the server wrote it (`SprintsSeen`): open, its board's
+ * active sprint when active, since a board has one, planned when planned, and at its version.
+ */
+const sprintWritten = (sprint: Sprint, sentAt: number, landedAt: number): SprintsSeen => {
+  const { id, board, state } = sprint
+  return sprintsFound({ sentAt, landedAt }, [], {
+    active: state === "active" ? [{ board, sprint: id }] : [],
+    planned: state === "planned" ? [{ board, sprint: id }] : [],
+    versions: versionsOf([sprint]),
+  })
+}
+
 /** The version of each of `sprints`, as one read found them (`SprintsSeen.versions`). */
 const versionsOf = (sprints: ReadonlyArray<Pick<Sprint, "id" | "version">>) =>
   sprints.map(({ id: sprint, version }) => ({ sprint, version }))
@@ -2340,11 +2354,15 @@ export const sprintWrites = (
     const closes = write._tag === "SprintClose"
     if (closes) closing(queryClient, org, Number.POSITIVE_INFINITY)
     const known = knownNow(queryClient, org)
+    const sentAt = readClock()
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),
     ).finally(() => {
       if (closes) closing(queryClient, org, readClock())
     })
+    if (!endsSprint(write)) {
+      keepSprintsSeen(queryClient, org, sprintWritten(answer as Sprint, sentAt, readClock()))
+    }
     if (endsSprint(write)) knownWhenSent.set(answer, known)
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
       await readBoardsAgain(queryClient, org, reads, changed)
