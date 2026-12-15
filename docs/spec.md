@@ -630,7 +630,9 @@ the board.
     placement of it, while the issue is open and in one of the lists the placement named, at the
     count of list changes it named there, which every move of the issue to another list raises by
     one, that placement's own among them, since the server places only an open issue, and only from
-    one of those at that count, or, into a sprint the page knows ended (**Sprint**), until a read
+    one of those at that count, or in a list a sprint end the page knows moved the issue on to from
+    one of them, one list change on from that one, as a later placement names its lists (**Plan**),
+    or, into a sprint the page knows ended (**Sprint**), until a read
     since the end lists the issue, any read this session, also one of a board since gone: one sent
     after the page knew of the end, or one that itself shows the end, as a plan read that no longer
     lists the sprint, since the server places no issue into an ended sprint, so that read has the

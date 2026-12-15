@@ -62,7 +62,7 @@ import {
   withCardPlan,
   withCards,
 } from "./board-view.ts"
-import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
+import { type Ended, landsFrom, namedLists, placedFrom } from "./placed-from.ts"
 import {
   ALWAYS,
   answerLost,
@@ -3470,29 +3470,20 @@ const whereOf = ({ card, list }: Place) =>
   JSON.stringify([card.column, card.state, card.closedAt, list.sprint, list.listChanges])
 
 /**
- * A write that may move an issue, as the server checks it of the issue: a move, a placement with
- * the lists its request names (`sent`: `UnsettledPlacement.sent` of one whose answer was lost, or
- * `Projecting.named` of one on its way), and a deletion or close of a sprint.
- */
-type IssueWrite = MoveWrite | UnsettledPlacement | SprintEnd
-
-/**
- * Whether the server's check of the issue passes for `write` should the issue be as `place` has it
- * when the write comes, the one rule every reader that applies a write to a place keeps, lost or on
- * its way (`unsettledFrom`, `writtenPlaces`, `afterChange`): a move's card is in the column its
- * request names (`sentFrom`); a placement's issue is open and in one of the lists its request
- * names, at the count of list changes it names there (`sameList`); and a deletion's or close's
- * issue is in its sprint. Where it fails, the server leaves the issue there, which the write's own
+ * Whether the server's check of the issue passes for `write`, a move or a deletion or close of a
+ * sprint, should the issue be as `place` has it when the write comes, the one rule every reader
+ * that applies such a write to a place keeps, lost or on its way (`unsettledFrom`, `writtenPlaces`,
+ * `afterChange`): a move's card is in the column its request names (`sentFrom`), and a deletion's
+ * or close's issue is in its sprint, which it no longer is once an end of that sprint the page
+ * knows moved it on, since a sprint ends once: a deletion takes no closed sprint
+ * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an open issue where
+ * `landsFrom` says. Where the check fails, the server leaves the issue there, which the write's own
  * lists hold should it be refused, so no later write takes the issue from a place the write left it
  * in only by applying where its check failed. What the write checks of the board's sprints is
  * `boardChecks`'.
  */
-const takesIssue = (write: IssueWrite, { card, list }: Place) =>
-  write._tag === "Move"
-    ? card.column === sentFrom(write)
-    : write._tag === "Place"
-      ? card.state === "open" && write.sent.some((sent) => sameList(sent, list))
-      : list.sprint === write.sprint
+const takesIssue = (write: MoveWrite | SprintEnd, { card, list }: Place) =>
+  write._tag === "Move" ? card.column === sentFrom(write) : list.sprint === write.sprint
 
 /**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,
@@ -3500,8 +3491,10 @@ const takesIssue = (write: IssueWrite, { card, list }: Place) =>
  * (`takesIssue`), since the server checks it whenever the request comes: a move only of a card in
  * the column its request names (`sentFrom`), which it puts in its column, closed in Done once it
  * lands (`closesAt`); a placement only of an open issue in one of the lists its request named, at
- * the count of list changes it named there (`UnsettledPlacement.sent`, `sameList`), which it puts
- * in its list; and a deletion or close of the place's sprint where it sends the issue as that place
+ * the count of list changes it named there (`UnsettledPlacement.sent`), or in one a sprint end the
+ * boards' facts know moved it on from into the place's (`landsFrom`, `pastEndings`), since the
+ * request may have come before that end, which it puts in its list one list change on from the
+ * list it named; and a deletion or close of the place's sprint where it sends the issue as that place
  * has it, open or closed, with its board reading any repository, since the page keeps no settings
  * from when it came (`endingSends`). Each that moves the issue to another list counts one list
  * change more (`listMoved`), as the server does. Each applies once, so a move or a deletion or
@@ -3541,10 +3534,13 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
         ? by(move, inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)), list)
         : [],
     ),
-    ...placements.flatMap((placement) =>
-      takesIssue(placement, place)
-        ? [{ card, list: listMoved(list, placement.placement.toSprint), needs }]
-        : [],
+    ...(card.state === "open" ? placements : []).flatMap((placement) =>
+      landsFrom(
+        placement.sent,
+        placement.placement.toSprint,
+        [list],
+        (from) => pastEndings(ended, ref ?? null, card, [from]).lists,
+      ).map((to) => ({ card, list: to, needs })),
     ),
     ...endings.flatMap((ending) =>
       takesIssue(ending, place)
@@ -3664,11 +3660,14 @@ const placesNow = (projecting: Projecting, card: ShownCard, changed: number) => 
  * The places of the issue of `write`, a write of it that shows, as it leaves them should the server
  * save it, from those just before it (`before`), now that it shows as `after`: a new issue is in
  * the list it goes to; a placement, which `made` is as the member made it, and a move take the
- * issue only from a place the server's check of it passes in (`takesIssue`), as an unsettled one
- * does (`unsettledFrom`): a placement an open issue in one of the lists it names, at the count of
- * list changes it names there (`Projecting.named`), which it puts in its list, a list change later
- * when that is another one (`listMoved`), and a move a card in the column its request names
- * (`sentFrom`), which it puts in its column; and an estimate or epic choice moves it nowhere.
+ * issue only from a place the server's check of it passes in, as an unsettled one does
+ * (`unsettledFrom`): a placement an open issue in one of the lists it names, at the count of list
+ * changes it names there (`Projecting.named`, `landsFrom`), and not from one a sprint end the page
+ * knows moved it on from, since the views take a write on its way to come after every read, as one
+ * whose answer was lost need not (`unsettledFrom`), which it puts in its list, a list change later
+ * when that is another one (`listMoved`), and a move (`takesIssue`) a card in the column its
+ * request names (`sentFrom`), which it puts in its column; and an estimate or epic choice moves it
+ * nowhere.
  * Should the server refuse the write, the issue stays where it was just before, which its own lists
  * hold (`OrgViews.listedIn`). Each unsettled write may then apply.
  */
@@ -3681,12 +3680,14 @@ const writtenPlaces = (
 ) => {
   if (write._tag === "Create") return withUnsettled(projecting, placesOf(after))
   if (write._tag === "Place" && made._tag === "Place") {
-    const placement = { ...write, sent: namedLists(projecting.named.get(made) ?? []), made }
+    const named = namedLists(projecting.named.get(made) ?? [])
     return withUnsettled(
       projecting,
       before.flatMap((place) =>
-        takesIssue(placement, place)
-          ? [{ ...place, list: listMoved(place.list, write.placement.toSprint) }]
+        place.card.state === "open"
+          ? landsFrom(named, write.placement.toSprint, [place.list], (list) => [list]).map(
+              (list) => ({ ...place, list }),
+            )
           : [],
       ),
     )

@@ -9248,6 +9248,208 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * Other reads api and has one planned sprint, `s`, which holds api#1 one list change on. The
+   * default board's planned sprint `u` holds api#2, and its backlog api#3 and api#4, and its plan
+   * orders api#2, api#3, api#4, and api#1. The page reads both boards and their plans.
+   * `loseHeld` lets the member's next write go to the worker, which waits on Forgejo's read of
+   * api#1 while a gateway answers 502, once `meanwhile` ran; `land` lets the worker go on with that
+   * request and answers the status it answered.
+   */
+  const outOfSprint = async () => {
+    const waits = deferred()
+    const reached = deferred()
+    let holding = false
+    const all = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4].map((n) => issue("api", n)),
+        ),
+      ],
+      async (method, path) => {
+        if (!holding || method !== "GET" || path !== "/api/v1/repos/acme/api/issues/1") {
+          return undefined
+        }
+        holding = false
+        reached.resolve()
+        await waits.promise
+        return undefined
+      },
+    )
+    const { client, ok, boardOver, order } = all
+    const other = await boardOver("Other", ["api"])
+    const s = await addSprint(ok, FIELDS, other)
+    const u = await addSprint(ok)
+    await order(["acme/api#2", "acme/api#3", "acme/api#4", "acme/api#1"])
+    for (const [number, board, toSprint] of [
+      [1, other, s.id],
+      [2, "default", u.id],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board,
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    for (const board of ["default", other]) {
+      await client.readBoard(board)
+      await client.readPlan(board)
+    }
+    return {
+      ...all,
+      other,
+      s,
+      u,
+      loseHeld: (meanwhile: () => Promise<unknown> = async () => undefined) => {
+        holding = true
+        return all.client.timeOut(reached.promise.then(meanwhile))
+      },
+      land: async () => {
+        waits.resolve()
+        return (await Promise.all(all.client.lateAnswers)).map((answer) => answer.status)
+      },
+    }
+  }
+
+  /** How a row of `OUT_OF_SPRINT` goes. */
+  type OutOfSprint = {
+    readonly first: "held" | "unsent"
+    readonly after: "deleted" | "open" | "movedAway"
+    readonly moveFails: boolean
+    readonly rests: boolean
+  }
+
+  /**
+   * The member places api#1 from Other's sprint `s` at the bottom of the default board's `u`
+   * (`outOfSprint`), and a gateway answers 502: while the worker waits on Forgejo's read of the
+   * issue, which goes on once the read that follows the 502 landed, and saves it (`held`), or
+   * before the request reached the worker (`unsent`). Then (`after`) someone deleted `s` and Other, which the
+   * page learnt by a History read of Other, which answers 404, before any read since lists api#1
+   * (`deleted`); or nothing changed (`open`); or, while the first waited, another member placed
+   * api#1 from `s` into the backlog, which the page read, so the server refused the first
+   * (`movedAway`). The member then moves api#1 to the top of Todo on the default board, which
+   * reorders it before api#2, places api#3 at the bottom of `u`, and drops api#4 between api#2 and
+   * api#3. The first may have put api#1 last in `u`, where the move may take it out of the way of
+   * api#3's end, unless the page knows it could not (`rests`): the drop then rests on the move. The
+   * move answers 502 as Forgejo does not answer (`moveFails`), or the server saves it.
+   */
+  const OUT_OF_SPRINT: Record<string, OutOfSprint> = {
+    "the first was saved and the page then learnt s was deleted, and the move fails": {
+      first: "held",
+      after: "deleted",
+      moveFails: true,
+      rests: true,
+    },
+    "the first was saved and the page then learnt s was deleted, and the move is saved": {
+      first: "held",
+      after: "deleted",
+      moveFails: false,
+      rests: true,
+    },
+    "the first never reached the server and the page then learnt s was deleted, and the move fails":
+      {
+        first: "unsent",
+        after: "deleted",
+        moveFails: true,
+        rests: true,
+      },
+    "the first never reached the server and the page then learnt s was deleted, and the move is saved":
+      {
+        first: "unsent",
+        after: "deleted",
+        moveFails: false,
+        rests: true,
+      },
+    "the first was saved and s is still open, and the move fails": {
+      first: "held",
+      after: "open",
+      moveFails: true,
+      rests: true,
+    },
+    "another member placed api#1 from s into the backlog before the first came, and the move fails":
+      {
+        first: "held",
+        after: "movedAway",
+        moveFails: true,
+        rests: false,
+      },
+  }
+
+  it.each(Object.keys(OUT_OF_SPRINT))(
+    "rests a drop beside an issue at the end of a list on a move of an issue a lost placement out of a sprint may have put there, as the sprint's known end leads to where the page shows it, when %s",
+    async (row) => {
+      const how = OUT_OF_SPRINT[row] as OutOfSprint
+      const { client, ok, other, s, u, loseHeld, land } = await outOfSprint()
+      const gateway = { status: "rejected", reason: { status: 502 } }
+      client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+      if (how.first === "unsent") expect(await client.failAtGateway()).toMatchObject(gateway)
+      else {
+        const meanwhile = () =>
+          ok("/api/plan/place", {
+            org: "acme",
+            board: other,
+            repo: "api",
+            number: 1,
+            repoId: API,
+            from: [{ sprint: s.id, listChanges: 1 }],
+            toSprint: null,
+            place: BOTTOM_END,
+          })
+        expect(await loseHeld(how.after === "movedAway" ? meanwhile : undefined)).toMatchObject(
+          gateway,
+        )
+      }
+      await client.landAll()
+      if (how.first === "held") {
+        expect(await land()).toEqual([how.after === "movedAway" ? 409 : 200])
+      }
+      if (how.after === "deleted") {
+        await ok("/api/sprints/delete", { org: "acme", sprint: s.id, version: s.version })
+        await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+        await client.open({ kind: "history", board: other })
+        await client.landAll()
+      }
+      const move = client.move("default", toTop("acme/api#1", "todo"))
+      const toEnd = client.place("default", {
+        key: "acme/api#3",
+        toSprint: u.id,
+        target: BOTTOM_END,
+      })
+      client.place("default", {
+        key: "acme/api#4",
+        toSprint: u.id,
+        target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+      })
+      const shown = sprintItems(client.views().plans.get("default"), u.id)
+      expect(shown.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
+
+      if (how.moveFails) expect(await client.fail()).toMatchObject({ status: "rejected" })
+      else expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = sprintItems(await client.fetchPlan("default"), u.id)
+      if (how.moveFails && how.rests) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: move, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
+      expect(saved.includes("api#1")).toBe(how.first === "held" && how.after !== "movedAway")
+    },
+  )
+
+  /**
    * The default board's planned sprint `t` holds api#1, one list change on, beside its planned
    * sprint `u` and api#2 in the backlog, and the page reads the board and its plan. `holdNext`
    * holds the worker's next read of api#1 from Forgejo, once it reached it (`reached`), until

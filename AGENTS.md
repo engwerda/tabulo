@@ -402,9 +402,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     from each place it takes the issue from, the places it leaves included (`withUnsettled`). One
     rule says which places a write takes the issue from, on its way or unsettled, as the server
     checks it whenever its request comes (`takesIssue`): a move a card in the column its request
-    names (`sentFrom`), a placement an open issue in a list it names, at the count it names there
-    (`Projecting.named` on its way, `UnsettledPlacement.sent` unsettled, `sameList`), and a
-    deletion or close an issue in its sprint. One rule says where the end of a sprint sends an issue
+    names (`sentFrom`), and a deletion or close an issue in its sprint, never one a known end of
+    that sprint moved on, since a sprint ends once. One rule, `landsFrom` in `placed-from.ts`, says
+    where a placement takes an open issue from and puts it, for a placement's lists (`movedOn`) and
+    the projection's places (`unsettledFrom`, `writtenPlaces`) alike: from a list its request names,
+    at the count it names there (`Projecting.named` on its way, `UnsettledPlacement.sent`
+    unsettled), or a place a sprint end moved the issue on to from one (`PlaceWrite.pastEnds` for a
+    request, `pastEndings` of `Projecting.ended` for an unsettled one; none on its way, which comes
+    after every read), into its list one list change on from the named list. One rule says where the end of a sprint sends an issue
     of it (`endingSends`, of an `Ending`), which every reader that moves an issue out of an ended
     sprint calls (`afterEndings`, `afterChange`, `unsettledFrom`, `projectPlacement`,
     `projectSprint`'s `movedTo`, `project`'s `planOf`, `withOpenSprints`): a deletion to the
@@ -474,7 +479,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place it takes the issue from
-    (`unsettledFrom`, `takesIssue`): a move in its column (`inColumn`), a placement in its list, and
+    (`unsettledFrom`, `takesIssue`, `landsFrom`): a move in its column (`inColumn`), a placement in its list, and
     a deletion or close where it sends the issue as it is there, open or closed, its board reading
     any repository, since the page keeps none of its settings from when it came (`endingSends`),
     each a list change later when it moves the issue to another list (`listMoved`). An unsettled move or
