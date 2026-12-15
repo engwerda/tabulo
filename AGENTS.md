@@ -516,7 +516,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     order the rollover's end before the closing sprint's (`BoardFacts.endedBefore`). A deletion or
     close sent that it does not refuse, whose sprint the facts show ended so, still sends its
     issues where its answer will, a close into a rollover the plan shows open, started since or
-    not (`Projecting.selfEnded`, `projectSprint`).
+    not, or one whose end since the facts tell (`BoardFacts.endOf`), and on past each sprint end
+    they tell, as a read's plan goes (`pastEndedPlan`, also `project`'s `planOf`), but none into
+    a rollover whose end they cannot tell (`Projecting.selfEnded`, `projectSprint`).
     Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
     never from one read, and `everyBoardFacts` builds them for every board the session knows of:
     each it holds a read of, of its plan, or knows a sprint of by any source

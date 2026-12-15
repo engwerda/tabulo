@@ -925,7 +925,10 @@ the board.
   leaves its name, days, and state at the next version, not closed. Otherwise a deletion or close
   sent shows its issues where its answer will have them, though the page knows its sprint ended,
   and a close into a rollover the plan shows open, though a read since shows it started: the close
-  may have come while it was planned, as one whose answer was lost may have. Until the
+  may have come while it was planned, as one whose answer was lost may have. A rollover that ended
+  since, as the page knows how, sent the close's issues on as it sent its own: a deletion to the
+  backlog, one list change on, where the page shows them; one whose end it cannot tell, as another
+  member's close, leaves them shown nowhere. Until the
   page has such a sprint as it is now, its menu offers no change and the sprint is marked
   Reloading. So a sprint that a read of
   either view, or History, shows started, changed, or ended since the other's read shows so on

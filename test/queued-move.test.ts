@@ -9401,6 +9401,124 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * The member closes the default board's active sprint (`lostBefore`), which holds api#3 one list
+   * change on, into its planned sprint. While the close's answer is on its way, another member
+   * ends the rollover, and a History read alone shows it ended, beside the closed sprint, before
+   * the member places api#1 at the bottom of the backlog. The close may have come while the
+   * rollover was planned (`Projecting.selfEnded`), so the page sends api#3 into the rollover and on
+   * where the rollover's end, as the page knows it (`BoardFacts.endOf`), sent it: a deletion to
+   * the backlog, two list changes on, beside api#1 as the server puts them; and nowhere when it
+   * cannot tell where a close of the rollover sent it, while the drop still lands where the server
+   * puts it among the issues it shows. Or another member deleted the rollover before the close
+   * came, so the server refuses it, and the page leaves api#3 in the closing sprint.
+   */
+  const ROLLOVER_ENDED = {
+    "another member deleted the rollover after the close came, and the member drops api#1": {
+      ended: "deleted",
+      drop: 1,
+      ahead: { active: [], backlog: ["api#1", "api#4", "api#3"], next: [] },
+      made: { active: [], backlog: ["api#4", "api#3", "api#1"], next: [] },
+    },
+    "another member deleted the rollover after the close came, and the member drops api#3": {
+      ended: "deleted",
+      drop: 3,
+      ahead: { active: [], backlog: ["api#1", "api#4", "api#3"], next: [] },
+      made: { active: [], backlog: ["api#1", "api#4", "api#3"], next: [] },
+    },
+    "another member started the rollover after the close came and closed it into the backlog": {
+      ended: "closed",
+      drop: 1,
+      ahead: { active: [], backlog: ["api#1", "api#4"], next: [] },
+      made: { active: [], backlog: ["api#4", "api#1"], next: [] },
+      saved: { active: [], backlog: ["api#4", "api#3", "api#1"], next: [] },
+    },
+    "another member started the rollover after the close came and closed it into a planned sprint":
+      {
+        ended: "closedInto",
+        drop: 1,
+        ahead: { active: [], backlog: ["api#1", "api#4"], next: [] },
+        made: { active: [], backlog: ["api#4", "api#1"], next: [] },
+        saved: { active: [], backlog: ["api#4", "api#1"], next: ["api#3"] },
+      },
+    "another member deleted the rollover before the close came": {
+      ended: "before",
+      drop: 1,
+      ahead: { active: ["api#3"], backlog: ["api#1", "api#4"], next: [] },
+      made: { active: ["api#3"], backlog: ["api#4", "api#1"], next: [] },
+    },
+  } as const satisfies Record<
+    string,
+    {
+      readonly ended: "deleted" | "closed" | "closedInto" | "before"
+      readonly drop: 1 | 3
+      readonly ahead: unknown
+      readonly made: unknown
+      readonly saved?: unknown
+    }
+  >
+
+  it.each(Object.keys(ROLLOVER_ENDED) as ReadonlyArray<keyof typeof ROLLOVER_ENDED>)(
+    "shows a drop beside the issues of the member's sent close where the server puts them when %s",
+    async (row) => {
+      const { ended, drop, ahead, made: expected, ...rest } = ROLLOVER_ENDED[row]
+      const { client, ok, active, planned, whileAnswered } = await lostBefore()
+      const rollover = { org: "acme", sprint: planned.id, version: planned.version }
+      let next: Sprint | undefined
+      const shown = (plan: ShownPlan | undefined) => ({
+        active: sprintItems(plan, active.id),
+        backlog: backlogOf(plan),
+        next: next === undefined ? [] : sprintItems(plan, next.id),
+      })
+      const endRollover = async () => {
+        if (ended === "deleted" || ended === "before") return ok("/api/sprints/delete", rollover)
+        if (ended === "closedInto") {
+          next = await addSprint(ok, {
+            name: "Sprint 3",
+            startsOn: "2026-12-07",
+            endsOn: "2026-12-18",
+          })
+        }
+        await ok("/api/sprints/start", rollover)
+        return ok("/api/sprints/close", {
+          ...rollover,
+          version: rollover.version + 1,
+          rollover: next?.id ?? null,
+        })
+      }
+      let seen: ReturnType<typeof shown> | undefined
+      let made: ReturnType<typeof shown> | undefined
+      whileAnswered(async () => {
+        if (ended !== "before") await endRollover()
+        await client.open({ kind: "history", board: "default" })
+        await client.landAll()
+        seen = shown(client.views().plans.get("default"))
+        client.place("default", { key: `acme/api#${drop}`, toSprint: null, target: BOTTOM_END })
+        made = shown(client.views().plans.get("default"))
+      })
+      if (ended === "before") await endRollover()
+      client.changeSprint("default", active.id, { rollover: planned.id })
+
+      const closed = await client.step()
+      const placed = await client.step()
+
+      expect(closed).toMatchObject(
+        ended === "before"
+          ? { status: "rejected", reason: { status: 409, code: "plan_changed" } }
+          : fulfilled,
+      )
+      expect(placed).toMatchObject(fulfilled)
+      // The drop names where the server has its issue: api#3 rolled over and then returned to the
+      // backlog by the rollover's deletion, three list changes on.
+      expect(lastFrom(client)).toEqual([{ sprint: null, listChanges: drop === 3 ? 3 : 0 }])
+      expect(seen).toEqual(ahead)
+      expect(made).toEqual(expected)
+      expect(shown(await client.fetchPlan("default"))).toEqual(
+        "saved" in rest ? rest.saved : expected,
+      )
+    },
+  )
+
+  /**
    * Other's active sprint holds api#1 one list change on, beside its planned sprint and a second
    * planned one the page reads too (`sprintOnOther`). The member deletes the second, and then moves
    * the days of the first, whose answer, the first source since that names it, has it planned, so

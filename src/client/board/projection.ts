@@ -1091,26 +1091,45 @@ const afterEndings = (
   let moved: Map<string, (CardPlan & CountedPlan) | null> | undefined
   for (const [id, plan] of plans) {
     if (plan === null) continue
-    const card = cards.get(id)?.data ?? OPEN_ISSUE
-    const { lists, ends } = pastEndings(endings, id, card, planStays(plan))
-    const [first, last] = [lists[0], lists.at(-1)]
-    if (ends === 0 || first === undefined || last === undefined) continue
-    const { listChangesUpTo: _, listChangesSkipped: __, ...known }: CardPlan & CountedPlan = plan
-    const skipped = Array.from(
-      { length: last.listChanges - first.listChanges },
-      (_, more) => first.listChanges + more,
-    ).filter((count) => !lists.some((list) => list.listChanges === count))
+    const past = pastEndedPlan(endings, id, cards.get(id)?.data ?? OPEN_ISSUE, plan)
+    if (past === plan) continue
     moved ??= new Map(plans)
-    moved.set(id, {
-      ...known,
-      sprint: first.sprint,
-      listChanges: first.listChanges,
-      ...(last.listChanges > first.listChanges ? { listChangesUpTo: last.listChanges } : {}),
-      ...(skipped.length > 0 ? { listChangesSkipped: skipped } : {}),
-      revision: plan.revision + ends,
-    })
+    moved.set(id, past)
   }
   return moved ?? plans
+}
+
+/**
+ * `plan`, of the issue `id`, null for a new issue on its way, as the server has it once each sprint
+ * end of `endings` sent it on from its list (`pastEndings`), by its card (`card`), at each count
+ * of list changes they may have taken (`CountedPlan.listChangesUpTo`,
+ * `CountedPlan.listChangesSkipped`) and one revision more for each; `plan` itself when none did.
+ * The one rule by which a plan goes past the sprint ends the page knows: a read's (`afterEndings`)
+ * and one a deletion or close of the member's on its way gives (`projectSprint`, `project`'s
+ * `planOf`).
+ */
+const pastEndedPlan = (
+  endings: ReadonlyMap<number, Ending>,
+  id: string | null,
+  card: Pick<ShownCard, "state" | "repo">,
+  plan: CardPlan & CountedPlan,
+): CardPlan & CountedPlan => {
+  const { lists, ends } = pastEndings(endings, id, card, planStays(plan))
+  const [first, last] = [lists[0], lists.at(-1)]
+  if (ends === 0 || first === undefined || last === undefined) return plan
+  const { listChangesUpTo: _, listChangesSkipped: __, ...known } = plan
+  const skipped = Array.from(
+    { length: last.listChanges - first.listChanges },
+    (_, more) => first.listChanges + more,
+  ).filter((count) => !lists.some((list) => list.listChanges === count))
+  return {
+    ...known,
+    sprint: first.sprint,
+    listChanges: first.listChanges,
+    ...(last.listChanges > first.listChanges ? { listChangesUpTo: last.listChanges } : {}),
+    ...(skipped.length > 0 ? { listChangesSkipped: skipped } : {}),
+    revision: plan.revision + ends,
+  }
 }
 
 /** An issue as an ending finds it: by its identity, and its card's state and repository. */
@@ -1127,7 +1146,7 @@ type EndingIssue = IssueIdentity & Pick<ShownCard, "state" | "repo">
  */
 const pastEndings = (
   endings: ReadonlyMap<number, Ending>,
-  id: string,
+  id: string | null,
   card: Pick<ShownCard, "state" | "repo">,
   stays: ReadonlyArray<InList>,
 ) => {
@@ -2777,7 +2796,10 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
  * there, changes nothing, as the server refuses it; but a deletion or close sent that may itself
  * have ended its sprint, which the facts show ended (`Projecting.selfEnded`), still sends its
  * issues where its answer will have them, a close into a rollover the plan shows open, as it may
- * have been planned when the close came, whichever read since shows it started.
+ * have been planned when the close came, whichever read since shows it started, or into one that
+ * ended since in a way the facts tell (`BoardFacts.endOf`), and none whose end they cannot tell.
+ * Each issue it moves then goes on past each sprint end the facts tell, as that end sent it
+ * (`pastEndedPlan`): a rollover deleted since returned it to the backlog, one list change on.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const { lists, cards, plans } = projecting
@@ -2828,7 +2850,14 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const into = others.find(
       (sprint) => sprint.id === write.rollover && (sprint.state === "planned" || selfEnded),
     )
-    if (write.rollover !== null && into === undefined) return
+    // A rollover that ended since sent the issues on where its end, as the facts tell it, sends
+    // them (`pastEndedPlan`).
+    const passed =
+      selfEnded &&
+      write.rollover !== null &&
+      pastEndings(projecting.ended, null, OPEN_ISSUE, [{ sprint: write.rollover, listChanges: 0 }])
+        .ends > 0
+    if (write.rollover !== null && into === undefined && !passed) return
   }
   const rollover = write._tag === "SprintClose" ? write.rollover : null
   const { [write.sprint]: closedUnlisted, ...unlisted } = plan.unlisted
@@ -2876,9 +2905,13 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     const read = projecting.identities.get(key)
     const issue =
       keptAs.get(ref) ?? card ?? (read !== undefined && rankRef(read) === ref ? read : undefined)
-    const moved = { ...itemPlan, ...listMoved(itemPlan, movedTo(issue)) }
+    const sent = { ...itemPlan, ...listMoved(itemPlan, movedTo(issue)) }
     // A new issue on its way has no identity the server's answer could name it by.
-    if (!ref.startsWith("new ")) moves.set(ref, planList(moved))
+    const id = ref.startsWith("new ") ? null : ref
+    if (id !== null) moves.set(id, planList(sent))
+    // The answer has the issue where the write sent it, and the server then where each sprint end
+    // the facts tell since sent it on.
+    const moved = pastEndedPlan(projecting.ended, id, issue ?? OPEN_ISSUE, sent)
     plans.set(ref, { key, plan: moved })
     if (card === undefined) continue
     const returned = { ...card, plan: moved }
@@ -5856,7 +5889,10 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     for (const end of ending.keys()) {
       if (plan == null || plan.sprint !== end.sprint) continue
       const [sent] = endingSends(endingOf(end, READS_NONE), OPEN_ISSUE)
-      plan = { ...plan, ...listMoved(plan, sent?.to ?? null) }
+      plan = pastEndedPlan(endedLists, id, OPEN_ISSUE, {
+        ...plan,
+        ...listMoved(plan, sent?.to ?? null),
+      })
     }
     return plan
   }
