@@ -57,33 +57,17 @@ const afterSave = (write: PlaceWrite, lists: ReadonlyArray<InList>, saved: InLis
   write.from.every((each) => saved.listChanges < each.listChanges) ? lists : write.pastEnds(saved)
 
 /**
- * The lists a placement whose request named its issue in `named` puts it in, `toSprint`'s, one
- * list change on from each of them the issue was in when the request came, should the issue be in
- * one of `lists` now: the server takes it from a list the request named, at that count, while the
- * issue is there, so from one of `lists`, or from one an end of a sprint (`pastEnds`) moved the
- * issue on from into them, since the request may have come before that end. The one rule by which
- * a request's lists (`movedOn`) and the projection's places (`unsettledFrom`, `writtenPlaces`)
- * land a placement of the member's.
- */
-export const landsFrom = (
-  named: ReadonlyArray<InList>,
-  toSprint: number | null,
-  lists: ReadonlyArray<InList>,
-  pastEnds: (list: InList) => ReadonlyArray<InList>,
-): ReadonlyArray<InList> =>
-  named
-    .filter((list) =>
-      [list, ...pastEnds(list)].some((now) => lists.some((each) => sameList(each, now))),
-    )
-    .map((each) => listMoved(each, toSprint))
-
-/**
  * The lists `earlier`, a write of the member's that may have moved `write`'s issue, sends it to
  * from `lists`, past each end of a sprint the page knew of when the member made `write`
  * (`PlaceWrite.pastEnds`), since it moved it only while that list's sprint was open: a placement
  * from a list its request named (`named`) while the issue was there, in one of `lists` or in one an
- * end the page knew of moved it on from into them (`landsFrom`); a deletion or close from its
- * sprint (`endingLists`).
+ * end the page knew of moved it on from into them, since the placement may have come before that
+ * end; a deletion or close from its sprint (`endingLists`). `lists` are where the issue may be, not
+ * how it came there, so the placement may take it from a list it named that an end moved it on
+ * from though the issue never was there: one a read had it past already, or one the placement came
+ * after. That names a list more, which the server takes the issue from only while it is there, so
+ * the request stays right; the views land the placement by when it was sent (`foundIn` in
+ * `projection.ts`).
  */
 const movedOn = (
   write: PlaceWrite,
@@ -92,7 +76,11 @@ const movedOn = (
   lists: ReadonlyArray<InList>,
 ): ReadonlyArray<InList> =>
   earlier._tag === "Place"
-    ? landsFrom(named, earlier.placement.toSprint, lists, write.pastEnds).flatMap(write.pastEnds)
+    ? named
+        .filter((list) =>
+          [list, ...write.pastEnds(list)].some((now) => lists.some((each) => sameList(each, now))),
+        )
+        .flatMap((each) => write.pastEnds(listMoved(each, earlier.placement.toSprint)))
     : lists
         .filter((each) => each.sprint === earlier.sprint)
         .flatMap((each) =>
@@ -153,7 +141,7 @@ const withLost = (
  * - A placement that may have been saved moved the issue from each list its request named, which
  *   are at most `MAX_FROM_LISTS` of them (`namedLists`), while the issue was there: in one of the
  *   lists so far, or in one an end of a sprint the page knew of moved it on from into them, since
- *   the placement may have come before that end (`landsFrom`). Or it left the issue.
+ *   the placement may have come before that end (`movedOn`). Or it left the issue.
  * - A deletion that may have been saved, or that was saved and does not name the issue while its
  *   answer leaves room for it, returned it from that sprint to the backlog, one list change later,
  *   or left it: an answer names only the issues the member can read that the server checked, so it

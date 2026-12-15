@@ -9253,12 +9253,15 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * orders api#2, api#3, api#4, and api#1. The page reads both boards and their plans.
    * `loseHeld` lets the member's next write go to the worker, which waits on Forgejo's read of
    * api#1 while a gateway answers 502, once `meanwhile` ran; `land` lets the worker go on with that
-   * request and answers the status it answered.
+   * request and answers the status it answered. `sendHeld` lets the member's next write go and
+   * holds it on its way, at the worker's read of api#1 (`atWorker`) or once the worker answered,
+   * until `land`, once the hold is reached, with how it ends (`ended`).
    */
   const outOfSprint = async () => {
     const waits = deferred()
     const reached = deferred()
     let holding = false
+    let holdingAnswer = false
     const all = await session(
       [
         repo(
@@ -9275,6 +9278,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reached.resolve()
         await waits.promise
         return undefined
+      },
+      {
+        answered: async () => {
+          if (!holdingAnswer) return
+          holdingAnswer = false
+          reached.resolve()
+          await waits.promise
+        },
       },
     )
     const { client, ok, boardOver, order } = all
@@ -9310,6 +9321,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         holding = true
         return all.client.timeOut(reached.promise.then(meanwhile))
       },
+      sendHeld: async (atWorker: boolean) => {
+        if (atWorker) holding = true
+        else holdingAnswer = true
+        const ended = all.client.step()
+        await reached.promise
+        return { ended }
+      },
       land: async () => {
         waits.resolve()
         return (await Promise.all(all.client.lateAnswers)).map((answer) => answer.status)
@@ -9319,24 +9337,41 @@ describe("a write dropped beside an issue that a write on its way put at an end 
 
   /** How a row of `OUT_OF_SPRINT` goes. */
   type OutOfSprint = {
-    readonly first: "held" | "unsent"
-    readonly after: "deleted" | "open" | "movedAway"
+    readonly first:
+      | "held"
+      | "unsent"
+      | "onItsWay"
+      | "refusedOnItsWay"
+      | "lostAfterEnd"
+      | "onItsWayAfterEnd"
+    readonly after: "deleted" | "open" | "movedAway" | "movedAwayThenDeleted" | "movedAwayUnseen"
     readonly moveFails: boolean
-    readonly rests: boolean
+    readonly rests: false | "move" | "first"
   }
 
   /**
    * The member places api#1 from Other's sprint `s` at the bottom of the default board's `u`
    * (`outOfSprint`), and a gateway answers 502: while the worker waits on Forgejo's read of the
    * issue, which goes on once the read that follows the 502 landed, and saves it (`held`), or
-   * before the request reached the worker (`unsent`). Then (`after`) someone deleted `s` and Other, which the
+   * before the request reached the worker (`unsent`). Or the first is on its way while the member
+   * makes the writes below: the worker saved it, and its answer comes after them (`onItsWay`); or
+   * the worker goes on with it only after `s`'s deletion, so the server refuses it
+   * (`refusedOnItsWay`). Or the member made the first before the page learnt of `s`'s deletion,
+   * and it goes only after, so the server refuses it: its answer lost at the worker
+   * (`lostAfterEnd`), or on its way while the member makes the writes below
+   * (`onItsWayAfterEnd`). Then (`after`) someone deleted `s` and Other, which the
    * page learnt by a History read of Other, which answers 404, before any read since lists api#1
    * (`deleted`); or nothing changed (`open`); or, while the first waited, another member placed
    * api#1 from `s` into the backlog, which the page read, so the server refused the first
-   * (`movedAway`). The member then moves api#1 to the top of Todo on the default board, which
+   * (`movedAway`), and someone then deleted `s` and Other, which the page learnt so
+   * (`movedAwayThenDeleted`); or another member placed it so only once the page read api#1 in `s`
+   * again, and someone then deleted `s` and Other, which the page learnt so
+   * (`movedAwayUnseen`). The member then moves api#1 to the top of Todo on the default board, which
    * reorders it before api#2, places api#3 at the bottom of `u`, and drops api#4 between api#2 and
    * api#3. The first may have put api#1 last in `u`, where the move may take it out of the way of
-   * api#3's end, unless the page knows it could not (`rests`): the drop then rests on the move. The
+   * api#3's end, unless the page knows it could not (`rests`): the drop then rests on the move; and
+   * once the page knows the server refuses the first on its way, on the first, which would have
+   * decided that end had the server saved it. The
    * move answers 502 as Forgejo does not answer (`moveFails`), or the server saves it.
    */
   const OUT_OF_SPRINT: Record<string, OutOfSprint> = {
@@ -9344,33 +9379,33 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       first: "held",
       after: "deleted",
       moveFails: true,
-      rests: true,
+      rests: "move",
     },
     "the first was saved and the page then learnt s was deleted, and the move is saved": {
       first: "held",
       after: "deleted",
       moveFails: false,
-      rests: true,
+      rests: "move",
     },
     "the first never reached the server and the page then learnt s was deleted, and the move fails":
       {
         first: "unsent",
         after: "deleted",
         moveFails: true,
-        rests: true,
+        rests: "move",
       },
     "the first never reached the server and the page then learnt s was deleted, and the move is saved":
       {
         first: "unsent",
         after: "deleted",
         moveFails: false,
-        rests: true,
+        rests: "move",
       },
     "the first was saved and s is still open, and the move fails": {
       first: "held",
       after: "open",
       moveFails: true,
-      rests: true,
+      rests: "move",
     },
     "another member placed api#1 from s into the backlog before the first came, and the move fails":
       {
@@ -9379,42 +9414,102 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         moveFails: true,
         rests: false,
       },
+    "another member placed api#1 from s into the backlog before the first came, which the page read, and s was deleted since, and the move fails":
+      {
+        first: "held",
+        after: "movedAwayThenDeleted",
+        moveFails: true,
+        rests: false,
+      },
+    "another member placed api#1 from s into the backlog once the page read it in s, and s was deleted since, and the move fails":
+      {
+        first: "held",
+        after: "movedAwayUnseen",
+        moveFails: true,
+        rests: "move",
+      },
+    "the first is on its way, saved before s was deleted, and the move fails": {
+      first: "onItsWay",
+      after: "deleted",
+      moveFails: true,
+      rests: "move",
+    },
+    "the first is on its way, saved before s was deleted, and the move is saved": {
+      first: "onItsWay",
+      after: "deleted",
+      moveFails: false,
+      rests: "move",
+    },
+    "the first is on its way, which the server takes after s was deleted, and the move fails": {
+      first: "refusedOnItsWay",
+      after: "deleted",
+      moveFails: true,
+      rests: "move",
+    },
+    "the first went only once the page learnt s was deleted, and its answer was lost, and the move fails":
+      {
+        first: "lostAfterEnd",
+        after: "deleted",
+        moveFails: true,
+        rests: false,
+      },
+    "the first went only once the page learnt s was deleted, and it is on its way, and the move fails":
+      {
+        first: "onItsWayAfterEnd",
+        after: "deleted",
+        moveFails: true,
+        rests: "first",
+      },
   }
 
   it.each(Object.keys(OUT_OF_SPRINT))(
-    "rests a drop beside an issue at the end of a list on a move of an issue a lost placement out of a sprint may have put there, as the sprint's known end leads to where the page shows it, when %s",
+    "rests a drop beside an issue at the end of a list on a move of an issue a lost or sent placement out of a sprint may have put there before the sprint's known end, when %s",
     async (row) => {
       const how = OUT_OF_SPRINT[row] as OutOfSprint
-      const { client, ok, other, s, u, loseHeld, land } = await outOfSprint()
+      const { client, ok, other, s, u, loseHeld, sendHeld, land } = await outOfSprint()
       const gateway = { status: "rejected", reason: { status: 502 } }
-      client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
-      if (how.first === "unsent") expect(await client.failAtGateway()).toMatchObject(gateway)
-      else {
-        const meanwhile = () =>
-          ok("/api/plan/place", {
-            org: "acme",
-            board: other,
-            repo: "api",
-            number: 1,
-            repoId: API,
-            from: [{ sprint: s.id, listChanges: 1 }],
-            toSprint: null,
-            place: BOTTOM_END,
-          })
-        expect(await loseHeld(how.after === "movedAway" ? meanwhile : undefined)).toMatchObject(
-          gateway,
-        )
-      }
-      await client.landAll()
-      if (how.first === "held") {
-        expect(await land()).toEqual([how.after === "movedAway" ? 409 : 200])
-      }
-      if (how.after === "deleted") {
+      const movedAway = () =>
+        ok("/api/plan/place", {
+          org: "acme",
+          board: other,
+          repo: "api",
+          number: 1,
+          repoId: API,
+          from: [{ sprint: s.id, listChanges: 1 }],
+          toSprint: null,
+          place: BOTTOM_END,
+        })
+      const deleteS = async () => {
         await ok("/api/sprints/delete", { org: "acme", sprint: s.id, version: s.version })
         await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
         await client.open({ kind: "history", board: other })
         await client.landAll()
       }
+      const afterEnd = how.first === "lostAfterEnd" || how.first === "onItsWayAfterEnd"
+      const first = client.place("default", {
+        key: "acme/api#1",
+        toSprint: u.id,
+        target: BOTTOM_END,
+      })
+      // How the first ends, when it is on its way, once the writes below were made.
+      let onItsWay: Promise<unknown> | undefined
+      if (how.first === "unsent") expect(await client.failAtGateway()).toMatchObject(gateway)
+      else if (how.first === "held") {
+        const meanwhile =
+          how.after === "movedAway" || how.after === "movedAwayThenDeleted" ? movedAway : undefined
+        expect(await loseHeld(meanwhile)).toMatchObject(gateway)
+      } else if (!afterEnd) onItsWay = (await sendHeld(how.first === "refusedOnItsWay")).ended
+      else {
+        await deleteS()
+        if (how.first === "lostAfterEnd") expect(await client.lose()).toMatchObject(gateway)
+        else onItsWay = (await sendHeld(true)).ended
+      }
+      await client.landAll()
+      if (how.first === "held") {
+        if (how.after === "movedAwayUnseen") await movedAway()
+        expect(await land()).toEqual([how.after.startsWith("movedAway") ? 409 : 200])
+      }
+      if (how.after !== "open" && how.after !== "movedAway" && !afterEnd) await deleteS()
       const move = client.move("default", toTop("acme/api#1", "todo"))
       const toEnd = client.place("default", {
         key: "acme/api#3",
@@ -9427,7 +9522,20 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
       })
       const shown = sprintItems(client.views().plans.get("default"), u.id)
-      expect(shown.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
+      expect(shown.filter((key) => key !== "api#1")).toEqual(
+        how.rests === "first" ? ["api#2", "api#3"] : ["api#2", "api#4", "api#3"],
+      )
+      const firstSaved =
+        how.first === "onItsWay" ||
+        (how.first === "held" && (how.after === "deleted" || how.after === "open"))
+      if (onItsWay !== undefined) {
+        await land()
+        expect(await onItsWay).toMatchObject(
+          firstSaved
+            ? fulfilled
+            : { status: "rejected", reason: { status: 409, code: "plan_changed" } },
+        )
+      }
 
       if (how.moveFails) expect(await client.fail()).toMatchObject({ status: "rejected" })
       else expect(await client.step()).toMatchObject(fulfilled)
@@ -9435,17 +9543,20 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const dropped = await client.step()
 
       const saved = sprintItems(await client.fetchPlan("default"), u.id)
-      if (how.moveFails && how.rests) {
+      expect(saved.includes("api#1")).toBe(firstSaved)
+      if (how.rests === "first" || (how.moveFails && how.rests === "move")) {
         expect(dropped).toMatchObject({
           status: "rejected",
-          reason: { neighbour: move, outcome: "unconfirmed", end: toEnd },
+          reason:
+            how.rests === "first"
+              ? { neighbour: first, outcome: "failed", end: toEnd }
+              : { neighbour: move, outcome: "unconfirmed", end: toEnd },
         })
         expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3"])
         return
       }
       expect(dropped).toMatchObject(fulfilled)
       expect(saved.filter((key) => key !== "api#1")).toEqual(["api#2", "api#4", "api#3"])
-      expect(saved.includes("api#1")).toBe(how.first === "held" && how.after !== "movedAway")
     },
   )
 

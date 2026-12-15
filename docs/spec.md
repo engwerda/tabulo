@@ -630,8 +630,7 @@ the board.
     placement of it, while the issue is open and in one of the lists the placement named, at the
     count of list changes it named there, which every move of the issue to another list raises by
     one, that placement's own among them, since the server places only an open issue, and only from
-    one of those at that count, or in a list a sprint end the page knows moved the issue on to from
-    one of them, one list change on from that one, as a later placement names its lists (**Plan**),
+    one of those at that count, where the request finds the issue as it comes (below),
     or, into a sprint the page knows ended (**Sprint**), until a read
     since the end lists the issue, any read this session, also one of a board since gone: one sent
     after the page knew of the end, or one that itself shows the end, as a plan read that no longer
@@ -644,7 +643,16 @@ the board.
     sprint write only to an open sprint at the version it names, and a close also until the page
     knows its rollover ended or started and a read or answer has the closing sprint open after the
     rollover ended, one sent after the page knew of that end or one that itself shows it, since the
-    server closes a sprint only into a planned rollover, so that close did not come before. The server
+    server closes a sprint only into a planned rollover, so that close did not come before. The page
+    has an issue where the newest read or answer had it, and where each sprint end the page knows
+    moved it on to from there, the last of which it shows. A request came before an end only when it
+    was sent before any source the page learnt of that end from answered, so one sent since, and one
+    not sent yet, came after it. So a placement takes the issue from one of the lists it named where
+    the page has it, while the request came before every end that moved it on from there, and from
+    each earlier list of the issue's on those terms, never one before the newest read's or answer's,
+    which no end moved it to. Where the outcome turns on whether the request came before an end, the
+    page has the issue where the placement put it and where the end left it. A later placement's own
+    lists may name more (**Plan**). The server
     applied each write whose answer was lost once or never, so the page takes it one way throughout:
     it put the issue somewhere only should it have applied as the member's writes on their way at
     its version let it, so a deletion or close whose answer was lost moves no issue should a change
@@ -728,7 +736,8 @@ the board.
     write whose answer was lost may, since that one may reach the server before or after it. A
     write of the issue on its way leaves it as one whose answer was lost does, only from where the
     server's check of it passes: a move from the column its request names, and a placement an open
-    issue from a list it names, at the count it names there. So a close finishes an issue
+    issue from a list it names, at the count it names there, which it finds by when its request
+    was sent, as one whose answer was lost does. So a close finishes an issue
     the member reopens only after it, and rolls over one the member closes only after it, and a
     deletion or close may send on an issue that a placement whose answer was lost put in its sprint.
     One made after that end comes after it, so changed nothing then. The drop rests on such a
@@ -1788,7 +1797,9 @@ have moved the issue one list change on or left it: a placement from each list i
 deletion from that sprint to the backlog, and a close from that sprint to the sprint it rolled over
 to or the backlog. A placement may have come before an end of a sprint the page knew of as the
 member made the later placement, so it took the issue from a list it named also when that end moved
-the issue on from there. The write moved the issue to a list only while that list's sprint was open,
+the issue on from there. That may name a list the issue never had, which costs nothing, since the
+server takes the issue only from a named list it is in, where the board and Plan page show it by
+when the request was sent (**Writes on their way**). The write moved the issue to a list only while that list's sprint was open,
 so, as after a saved write, the issue is there or where the sprint ends the page knew of then send it
 from there. A gateway may answer while the worker goes on with the request, so such a write's
 request may reach the server after every read and answer since, however late, and the server takes

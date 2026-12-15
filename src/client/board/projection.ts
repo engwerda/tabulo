@@ -62,7 +62,7 @@ import {
   withCardPlan,
   withCards,
 } from "./board-view.ts"
-import { type Ended, landsFrom, namedLists, placedFrom } from "./placed-from.ts"
+import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   ALWAYS,
   answerLost,
@@ -1139,8 +1139,10 @@ type EndingIssue = IssueIdentity & Pick<ShownCard, "state" | "repo">
 /**
  * The lists the ends of sprints `endings` send an issue on to from `stays`, the lists of one sprint
  * or the backlog it was in at each count of list changes it may have there (`planStays`), by its
- * identity (`id`) and its card (`card`), and how many ends sent it on (`ends`), the one rule by
- * which a plan (`afterEndings`) and a write's answer (`pastEnds`) go past them: while its sprint
+ * identity (`id`) and its card (`card`), how many ends sent it on (`ends`), and the lists it was in
+ * from `stays` on, one for each end, `stays` first and those it sends it to last (`chain`), which
+ * the views land a placement by (`foundIn`): the one rule by which a plan (`afterEndings`), a
+ * write's answer (`pastEnds`), and a placement of the member's (`foundIn`) go past them: while its sprint
  * ended and its ending sends the issue to one list (`endingSends`), there, at each count of list
  * changes the ending may have taken (`endedIn`); `stays` itself when its sprint did not end, or
  * ended so that the page cannot tell one list it sent the issue to.
@@ -1153,6 +1155,7 @@ const pastEndings = (
 ) => {
   let lists = stays
   let ends = 0
+  const chain = [stays]
   // Each end goes to another sprint, which ended later, so the ends stop; at most one per end.
   for (let sprint = lists[0]?.sprint ?? null; sprint !== null && ends < endings.size; ends += 1) {
     const ending = endings.get(sprint)
@@ -1167,9 +1170,10 @@ const pastEndings = (
     lists = [...new Set(counts)]
       .sort((one, other) => one - other)
       .map((listChanges) => ({ sprint: only.to, listChanges }))
+    chain.push(lists)
     sprint = only.to
   }
-  return { lists, ends }
+  return { lists, ends, chain }
 }
 
 /**
@@ -2175,6 +2179,17 @@ type Projecting = {
   readonly endsAs: (earlier: WriteOfIssue | SprintEnd, issue: IssueIdentity) => Ended
   /** The lists each placement so far names (`placedFrom`). */
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
+  /** When each of the member's writes on its way was sent (`OrgQueue.sent`). */
+  readonly sent: OrgQueue["sent"]
+  /**
+   * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
+   * issue in when its request comes, should the views have the issue in `list` (`foundIn`).
+   */
+  readonly foundIn: (
+    card: ShownCard,
+    list: InList,
+    sentAt: number | undefined,
+  ) => ReadonlyArray<InList>
   /** Which repository has each name of the organization, and which name each repository has. */
   readonly owners: NameOwners
   /** The names the server answered are another repository's (`OrgReads.replaced`). */
@@ -2623,14 +2638,18 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
   )
   // The server places no closed issue (409 issue_closed).
   if (place === undefined || issue.state === "closed") return "refused"
-  // The request must name a list the issue may be in so far.
+  // The request must name a list the issue may be in so far, as it finds it by when it was sent
+  // (`foundIn`): where it is now first, past an end the page cannot tell one list of.
+  const sentAt = projecting.sent.get(made)
   const stays = planStays(issue.plan).flatMap((planned) => {
     const ended = planned.sprint === null ? undefined : projecting.ended.get(planned.sprint)
-    return ended === undefined
-      ? [planned]
-      : endingSends(ended, issue).flatMap(({ to }) =>
-          endedIn(ended, issue.repoId === null ? null : identityOf(issue), planned, to),
-        )
+    const past =
+      ended === undefined
+        ? []
+        : endingSends(ended, issue).flatMap(({ to }) =>
+            endedIn(ended, issue.repoId === null ? null : identityOf(issue), planned, to),
+          )
+    return [...past, ...projecting.foundIn(issue, planned, sentAt)]
   })
   const named = namedLists(
     placedFrom(made, projecting.endsAs, projecting.answerLost, projecting.named),
@@ -3477,7 +3496,7 @@ const whereOf = ({ card, list }: Place) =>
  * or close's issue is in its sprint, which it no longer is once an end of that sprint the page
  * knows moved it on, since a sprint ends once: a deletion takes no closed sprint
  * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an open issue where
- * `landsFrom` says. Where the check fails, the server leaves the issue there, which the write's own
+ * `landsIn` says. Where the check fails, the server leaves the issue there, which the write's own
  * lists hold should it be refused, so no later write takes the issue from a place the write left it
  * in only by applying where its check failed. What the write checks of the board's sprints is
  * `boardChecks`'.
@@ -3486,15 +3505,73 @@ const takesIssue = (write: MoveWrite | SprintEnd, { card, list }: Place) =>
   write._tag === "Move" ? card.column === sentFrom(write) : list.sprint === write.sprint
 
 /**
+ * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
+ * issue in when its request comes, should the views have the issue in `list`: the one rule by which
+ * the views land a placement, lost or on its way (`landsIn`). An issue's places are its newest
+ * read's or answer's own (`newestPlans`), a fact, and each one a sprint end the boards' facts know
+ * moved it on to from the one before (`ends`, `pastEndings`' `chain`), the last of which the views
+ * start it at (`afterEndings`). A request comes before an end only when it was sent while no source
+ * the page learnt the end from had answered (`endedAt`, `BoardFacts.endedAt`): one sent since came
+ * after it, and so did one not sent yet. One no source dated may follow any request sent. So the
+ * request finds the issue in `list` while it came before every end that moved the issue on from
+ * there, none when `list`'s sprint did not end, and, when `list` is one of its places, in each
+ * earlier one on the same terms, never before the read's own, which no end moved it to: one the
+ * request came before left it where the request put it, and one it came after where the end sent
+ * it, a place the views hold too.
+ */
+const foundInBy =
+  (
+    ends: ReadonlyMap<number, Ending>,
+    endedAt: ReadonlyMap<number, number>,
+    own: (id: string) => ReadonlyArray<ReadonlyArray<InList>>,
+  ) =>
+  (card: ShownCard, list: InList, sentAt: number | undefined): ReadonlyArray<InList> => {
+    const id = isAnswered(card) ? identityOf(card) : null
+    const read = id === null ? [] : own(id)
+    const at = read.findIndex((lists) => lists.some((each) => sameList(each, list)))
+    const chain = at === -1 ? pastEndings(ends, id, card, [list]).chain : read
+    const found: Array<InList> = []
+    for (let step = chain.length - 1; step >= 0; step -= 1) {
+      const sprint = chain[step]?.[0]?.sprint ?? null
+      if (sprint !== null && ends.has(sprint)) {
+        const learnt = endedAt.get(sprint) ?? Number.POSITIVE_INFINITY
+        if (sentAt === undefined || learnt <= sentAt) break
+      }
+      if (step === Math.max(at, 0)) found.push(list)
+      else if (step < at) found.push(...(chain[step] ?? []))
+    }
+    return found
+  }
+
+/**
+ * The lists `named`, the lists a placement of the member's sent at `sentAt` names, puts `card`'s
+ * issue in, `toSprint`'s, should the views have it in `list` when the request comes: the server
+ * takes an open issue from a list the request named, at that count, while the issue is there
+ * (`foundIn`), and puts it in its list one list change on from that one (`listMoved`).
+ */
+const landsIn = (
+  projecting: Projecting,
+  named: ReadonlyArray<InList>,
+  toSprint: number | null,
+  { card, list }: Pick<Place, "card" | "list">,
+  sentAt: number | undefined,
+) => {
+  if (card.state !== "open") return []
+  const found = projecting.foundIn(card, list, sentAt)
+  return named
+    .filter((each) => found.some((now) => sameList(now, each)))
+    .map((each) => listMoved(each, toSprint))
+}
+
+/**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,
  * and only where the server's check of the write passes by the issue as that place has it
  * (`takesIssue`), since the server checks it whenever the request comes: a move only of a card in
  * the column its request names (`sentFrom`), which it puts in its column, closed in Done once it
  * lands (`closesAt`); a placement only of an open issue in one of the lists its request named, at
- * the count of list changes it named there (`UnsettledPlacement.sent`), or in one a sprint end the
- * boards' facts know moved it on from into the place's (`landsFrom`, `pastEndings`), since the
- * request may have come before that end, which it puts in its list one list change on from the
- * list it named; and a deletion or close of the place's sprint where it sends the issue as that place
+ * the count of list changes it named there (`UnsettledPlacement.sent`), where it finds the issue by
+ * when it was sent (`landsIn`), which it puts in its list one list change on from the list it
+ * named; and a deletion or close of the place's sprint where it sends the issue as that place
  * has it, open or closed, with its board reading any repository, since the page keeps no settings
  * from when it came (`endingSends`). Each that moves the issue to another list counts one list
  * change more (`listMoved`), as the server does. Each applies once, so a move or a deletion or
@@ -3534,12 +3611,13 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
         ? by(move, inColumn(card, move.cardMove.toColumn, closesAt(projecting, move.madeAt)), list)
         : [],
     ),
-    ...(card.state === "open" ? placements : []).flatMap((placement) =>
-      landsFrom(
+    ...placements.flatMap((placement) =>
+      landsIn(
+        projecting,
         placement.sent,
         placement.placement.toSprint,
-        [list],
-        (from) => pastEndings(ended, ref ?? null, card, [from]).lists,
+        place,
+        placement.sentAt,
       ).map((to) => ({ card, list: to, needs })),
     ),
     ...endings.flatMap((ending) =>
@@ -3662,10 +3740,9 @@ const placesNow = (projecting: Projecting, card: ShownCard, changed: number) => 
  * the list it goes to; a placement, which `made` is as the member made it, and a move take the
  * issue only from a place the server's check of it passes in, as an unsettled one does
  * (`unsettledFrom`): a placement an open issue in one of the lists it names, at the count of list
- * changes it names there (`Projecting.named`, `landsFrom`), and not from one a sprint end the page
- * knows moved it on from, since the views take a write on its way to come after every read, as one
- * whose answer was lost need not (`unsettledFrom`), which it puts in its list, a list change later
- * when that is another one (`listMoved`), and a move (`takesIssue`) a card in the column its
+ * changes it names there (`Projecting.named`), where it finds the issue by when it was sent
+ * (`landsIn`), which it puts in its list, a list change later when that is another one
+ * (`listMoved`), and a move (`takesIssue`) a card in the column its
  * request names (`sentFrom`), which it puts in its column; and an estimate or epic choice moves it
  * nowhere.
  * Should the server refuse the write, the issue stays where it was just before, which its own lists
@@ -3681,14 +3758,14 @@ const writtenPlaces = (
   if (write._tag === "Create") return withUnsettled(projecting, placesOf(after))
   if (write._tag === "Place" && made._tag === "Place") {
     const named = namedLists(projecting.named.get(made) ?? [])
+    const sentAt = projecting.sent.get(made)
     return withUnsettled(
       projecting,
       before.flatMap((place) =>
-        place.card.state === "open"
-          ? landsFrom(named, write.placement.toSprint, [place.list], (list) => [list]).map(
-              (list) => ({ ...place, list }),
-            )
-          : [],
+        landsIn(projecting, named, write.placement.toSprint, place, sentAt).map((list) => ({
+          ...place,
+          list,
+        })),
       ),
     )
   }
@@ -5762,6 +5839,13 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     (change) => !onGoneBoard.has(change._tag === "Settings" ? change.request : change.write),
   )
   const endedLists = knownEndings(facts)
+  // When the page first knew each sprint the facts show ended (`BoardFacts.endedAt`), and each
+  // issue's places from its newest read's or answer's own on past those ends (`foundIn`).
+  const endedAt = new Map<number, number>()
+  for (const board of facts.values()) {
+    for (const [id, at] of board.endedAt) endedAt.set(id, Math.min(at, endedAt.get(id) ?? at))
+  }
+  const ownPlaces = new Map<string, ReadonlyArray<ReadonlyArray<InList>>>()
   // Each issue's newest plan as the reads and answers have it, by which a read that leaves an issue
   // out is judged (`keptGone`, `goneIssues`), and as the server has it once the sprint ends the
   // facts tell sent it on (`afterEndings`), which every other reader takes.
@@ -6095,6 +6179,17 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       return list === undefined ? { _tag: "unknown" } : { _tag: "saved", list }
     },
     named: new Map(),
+    sent: queue.sent,
+    foundIn: foundInBy(endedLists, endedAt, (id) => {
+      const known = ownPlaces.get(id)
+      if (known !== undefined) return known
+      const own = asRead.get(id)
+      const card = listings.sighted.get(id)?.data ?? OPEN_ISSUE
+      const places =
+        own === undefined ? [] : pastEndings(endedLists, id, card, planStays(own)).chain
+      ownPlaces.set(id, places)
+      return places
+    }),
     owners: reads.owners,
     replaced: reads.replaced,
   }

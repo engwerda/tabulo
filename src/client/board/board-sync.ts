@@ -2795,8 +2795,10 @@ export const placeWrites = (
         try {
           return await sendTo(queryClient, write, () => send(request))
         } catch (error) {
-          if (failedRequestAs(error) === "unknown") {
-            keepUnsettled(queryClient, { ...write, sent: request.from, made: write })
+          // A request whose answer was lost went (`sendTo`).
+          const sentAt = sentWrites.get(write)
+          if (failedRequestAs(error) === "unknown" && sentAt !== undefined) {
+            keepUnsettled(queryClient, { ...write, sent: request.from, made: write, sentAt })
           }
           const { toSprint } = write.placement
           if (

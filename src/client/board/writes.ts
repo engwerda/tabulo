@@ -143,12 +143,14 @@ export type UnsettledWrite =
 /**
  * A placement whose answer was lost, with the lists its request named its issue in (`sent`, as
  * `PlaceIssueRequest.from`), which the server places it from only while the issue is in one of them,
- * and the placement as the member made it (`made`), as a later placement's `before` names it
- * (`placedFrom`).
+ * the placement as the member made it (`made`), as a later placement's `before` names it
+ * (`placedFrom`), and when its request was sent, on the clock that dates reads (`sentAt`,
+ * `OrgQueue.sent`), which tells the sprint ends it may have come before (`foundIn`).
  */
 export type UnsettledPlacement = PlaceWrite & {
   readonly sent: ReadonlyArray<InList>
   readonly made: PlaceWrite
+  readonly sentAt: number
 }
 
 /**

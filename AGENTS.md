@@ -403,13 +403,21 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     rule says which places a write takes the issue from, on its way or unsettled, as the server
     checks it whenever its request comes (`takesIssue`): a move a card in the column its request
     names (`sentFrom`), and a deletion or close an issue in its sprint, never one a known end of
-    that sprint moved on, since a sprint ends once. One rule, `landsFrom` in `placed-from.ts`, says
-    where a placement takes an open issue from and puts it, for a placement's lists (`movedOn`) and
-    the projection's places (`unsettledFrom`, `writtenPlaces`) alike: from a list its request names,
-    at the count it names there (`Projecting.named` on its way, `UnsettledPlacement.sent`
-    unsettled), or a place a sprint end moved the issue on to from one (`PlaceWrite.pastEnds` for a
-    request, `pastEndings` of `Projecting.ended` for an unsettled one; none on its way, which comes
-    after every read), into its list one list change on from the named list. One rule says where the end of a sprint sends an issue
+    that sprint moved on, since a sprint ends once. One rule, `foundIn` in `projection.ts`, says
+    which lists a placement of the member's, unsettled or on its way, finds an open issue in at a
+    place the views have it in, and `landsIn` where it puts it (`unsettledFrom`, `writtenPlaces`,
+    `projectPlacement`): an issue's places are its newest read's or answer's own and each one a
+    sprint end the boards' facts know moved it on to (`pastEndings`' `chain`). A request finds the
+    issue at a place while it came before every end that moved it on from there, which it did only
+    when it was sent (`OrgQueue.sent`, `UnsettledPlacement.sentAt`) before any source the page
+    learnt that end from answered (`BoardFacts.endedAt`), so one not sent yet finds it only where
+    the views have it now; and, when that place is one of the issue's places, at each earlier one on
+    the same terms, never before the read's own. It takes the issue from a list its request names, at
+    the count it names there (`Projecting.named` on its way, `UnsettledPlacement.sent` unsettled),
+    into its list one list change on from that one. A placement's own lists (`movedOn` in
+    `placed-from.ts`) take it from a list an end the page knew of moved it on from, whenever the
+    earlier placement came, which may name a list the issue never had but never too few, since the
+    server takes it only from a list it is in. One rule says where the end of a sprint sends an issue
     of it (`endingSends`, of an `Ending`), which every reader that moves an issue out of an ended
     sprint calls (`afterEndings`, `afterChange`, `unsettledFrom`, `projectPlacement`,
     `projectSprint`'s `movedTo`, `project`'s `planOf`, `withOpenSprints`): a deletion to the
@@ -479,7 +487,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place it takes the issue from
-    (`unsettledFrom`, `takesIssue`, `landsFrom`): a move in its column (`inColumn`), a placement in its list, and
+    (`unsettledFrom`, `takesIssue`, `landsIn`): a move in its column (`inColumn`), a placement in its list, and
     a deletion or close where it sends the issue as it is there, open or closed, its board reading
     any repository, since the page keeps none of its settings from when it came (`endingSends`),
     each a list change later when it moves the issue to another list (`listMoved`). An unsettled move or
