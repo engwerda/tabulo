@@ -3,7 +3,8 @@ import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { NEW_ISSUE_PREFIX } from "../src/client/board/board-view.ts"
 import { type Ended, namedLists, placedFrom } from "../src/client/board/placed-from.ts"
 import {
-  placementOutcome,
+  type FailedPlacement,
+  placementOutcome as outcomeAsSent,
   retryWithheld,
   type SprintNow,
 } from "../src/client/board/placement-outcome.ts"
@@ -165,6 +166,25 @@ const queueWith = (
   ),
   endings: new Map(ends),
 })
+
+/**
+ * How `failure` ended, its request built at its turn with the writes as `queue` has them, which
+ * kept the lists it named (`OrgQueue.sentFrom`), as `placeWrites` does; none when its request
+ * could not be built, which then went nowhere.
+ */
+const placementOutcome = (failure: FailedPlacement, queue: OrgQueue) => {
+  const sent = (() => {
+    try {
+      return sentPlacement(failure.write, queue).from
+    } catch {
+      return undefined
+    }
+  })()
+  return outcomeAsSent(
+    failure,
+    sent === undefined ? queue : { ...queue, sentFrom: new Map([[failure.write, sent]]) },
+  )
+}
 
 const offline = new TypeError("Failed to fetch")
 // A refusal below 500 says the placement was not saved; Tabulo's own 502 may follow a save.
@@ -718,6 +738,15 @@ describe("placementOutcome", () => {
     ).toEqual([stay(1, 1)])
   })
 
+  it("retries from the lists the failed request named, kept as it went, whatever the page learned since, and not one whose request it did not keep", () => {
+    const sent = [stay(1, 1), stay(null, 2)]
+    const failure = { write: failing, error: full }
+    expect(
+      outcomeAsSent(failure, { ...queueWith(), sentFrom: new Map([[failing, sent]]) }).retry?.from,
+    ).toEqual(sent)
+    expect(outcomeAsSent(failure, queueWith()).retry).toBeUndefined()
+  })
+
   it("tells the failure of the member's placement that put the issue in the list the page showed, and whether it was refused below 500", () => {
     expect(outcomeOf(planChanged).earlier).toBeUndefined()
     for (const firstError of [refused, planChanged, full, neighbour]) {
@@ -822,21 +851,20 @@ describe("placementFailedNotice", () => {
     const gone = deleting(1)
     const after: PlaceWrite = { ...placing(null, 2, [first]), before: [first, gone] }
     // It named every list those writes may have left the issue in, so someone else moved it.
-    const refusedAfter = (deleted: Error, firstError?: Error) =>
-      noticeFor(
-        placementOutcome(
-          { write: after, error: planChanged },
-          {
-            ...queueWith(
-              firstError === undefined ? [] : [[first, firstError]],
-              firstError === undefined ? [[first, stay(1, 1)]] : [],
-            ),
-            endings: new Map([[gone, deleted]]),
-          },
+    const refusedAfter = (deleted: Error, firstError?: Error) => {
+      const queue: OrgQueue = {
+        ...queueWith(
+          firstError === undefined ? [] : [[first, firstError]],
+          firstError === undefined ? [[first, stay(1, 1)]] : [],
         ),
+        endings: new Map([[gone, deleted]]),
+      }
+      return noticeFor(
+        placementOutcome({ write: after, error: planChanged }, queue),
         SPRINTS,
         listed,
       )
+    }
     for (const deleted of [forgejo, gateway, planChanged]) {
       expect(refusedAfter(deleted)).toEqual({
         tone: "warning",

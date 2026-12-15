@@ -119,6 +119,12 @@ export type OrgQueue = {
    * yet has none: it reaches the server after every time the page has now.
    */
   readonly sent: ReadonlyMap<OrgWrite | ListsChange, number>
+  /**
+   * The lists each placement's request named its issue in (`PlaceIssueRequest.from`), kept as it
+   * went, of those the client still keeps: what a failed one's notice and Retry name
+   * (`placementOutcome`), whatever the page learned since.
+   */
+  readonly sentFrom: ReadonlyMap<PlaceWrite, ReadonlyArray<InList>>
 }
 
 /**
@@ -218,6 +224,12 @@ export type Ahead = {
    * that ended, which may have had its issue in any list.
    */
   readonly listedIn: ReadonlyMap<OrgWrite, ListedIn>
+  /**
+   * The member's writes whose answer was lost that may still apply, as the page knows now
+   * (`OrgQueue.unsettled` as `stillUnsettled` keeps it), which a placement made now names the lists
+   * of (`PlaceWrite.lost`).
+   */
+  readonly lost: ReadonlyArray<UnsettledWrite>
   readonly read: ReadonlyMap<string, SeenCard>
   /**
    * Each issue as the newest read that lists it has it, whether or not it shows under a key, with
@@ -250,6 +262,7 @@ export const NOTHING_AHEAD: Ahead = {
   placedBy: new Map(),
   movesNone: new Set(),
   listedIn: new Map(),
+  lost: [],
   read: new Map(),
   byIssue: new Map(),
   settings: new Map(),
@@ -1007,6 +1020,13 @@ export type PlaceWrite = {
    */
   readonly pastEnds: (list: InList) => ReadonlyArray<InList>
   /**
+   * The member's writes whose answer was lost that the page knew may still apply when the member
+   * made it (`Ahead.lost`), which may land after the read it was made on and after every answer:
+   * it names the lists they may move its issue to (`placedFrom`), also once a read since tells one
+   * applies no more, as `pastEnds` keeps the ends the page knew of then.
+   */
+  readonly lost: ReadonlyArray<UnsettledWrite>
+  /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
    * in the order made.
@@ -1160,6 +1180,7 @@ export const madePlacement = (
     from: read === undefined || before.length === 0 ? placement.from : planStays(read.data.plan),
     before,
     pastEnds: (list) => ahead.pastEnds(shown, list),
+    lost: ahead.lost,
     // A Retry sends the request that failed again, which the member made before these writes.
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target),
     atEnd: origin === "retry" ? [] : atEndOf(ahead, placement.placement.target),
@@ -1209,6 +1230,20 @@ export const endedAs =
   }
 
 /**
+ * The member's writes this session whose answer was lost (`OrgQueue.unsettled`), whose request
+ * may reach the server after any later answer: not a saved deletion or close that left out an
+ * issue (`endings`), which applied at its turn.
+ */
+export const answerLost = (queue: Pick<OrgQueue, "unsettled" | "endings">) =>
+  queue.unsettled.filter((write) => {
+    const ending =
+      write._tag === "SprintDelete" || write._tag === "SprintClose"
+        ? queue.endings.get(write)
+        : undefined
+    return ending === undefined || ending instanceof Error
+  })
+
+/**
  * `write` naming the keys and repository ids new issues got, where it was dropped beside one
  * before it had one (`savedNeighbours`).
  */
@@ -1221,8 +1256,9 @@ export const savedPlacement = (write: PlaceWrite, created: Created): PlaceWrite 
 /**
  * What a placement sends when its turn comes: the member's placement, naming the keys new issues
  * got (`created`), from the list the member's writes before it left its issue in as they ended
- * (`placedFrom`, by `queue`). An end of the backlog goes as an end, which the server finds on the
- * board's plan as it is then.
+ * (`placedFrom`, by `queue`), and those its lost writes may move it to (`PlaceWrite.lost`, with
+ * each write of `before` whose answer was lost, `answerLost`). An end of the backlog goes as an
+ * end, which the server finds on the board's plan as it is then.
  */
 export const sentPlacement = (
   write: PlaceWrite,
@@ -1235,7 +1271,7 @@ export const sentPlacement = (
     repo: shown.repo,
     number: shown.number,
     repoId: shown.repoId,
-    from: namedLists(placedFrom(write, endedAs(queue), queue.unsettled)),
+    from: namedLists(placedFrom(write, endedAs(queue), answerLost(queue))),
     toSprint: placement.toSprint,
     place: placement.target._tag === "Between" ? namedBetween(placement.target) : placement.target,
   }

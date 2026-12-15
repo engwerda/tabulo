@@ -61,7 +61,7 @@ import type {
   SavedBoard,
   Sprint,
 } from "../src/shared/api.ts"
-import { MAX_OPEN_SPRINTS, MAX_SPRINT_HISTORY } from "../src/shared/api.ts"
+import { MAX_OPEN_SPRINTS, MAX_SPRINT_HISTORY, MAX_SPRINT_ISSUES } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
   createFakeForgejo,
@@ -9244,6 +9244,290 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const saved = await client.fetchPlan("default")
       expect(sprintItems(saved, u.id)).toEqual(["api#1"])
       expect(saved.items.find((item) => item.key === key)?.plan?.listChanges).toBe(unsent ? 2 : 3)
+    },
+  )
+
+  /**
+   * The default board's planned sprint `t` holds api#1, one list change on, beside its planned
+   * sprint `u` and api#2 in the backlog, and the page reads the board and its plan. `holdNext`
+   * holds the worker's next read of api#1 from Forgejo, once it reached it (`reached`), until
+   * `waits` settles. `deleteT` deletes `t`, and a gateway answers 502: once the worker waits on its
+   * read of api#1 (`held`), or before the request reached the worker (`unsent`); the read that
+   * follows lands, with `t` still open. What it answers lets a held deletion go on, and answers
+   * the statuses the worker answered.
+   */
+  const lostDeletion = async () => {
+    type Deferred = ReturnType<typeof deferred>
+    const holds: Array<{ readonly reached: Deferred; readonly waits: Deferred }> = []
+    const all = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2].map((n) => issue("api", n)),
+        ),
+      ],
+      async (method, path) => {
+        if (method !== "GET" || path !== "/api/v1/repos/acme/api/issues/1") return undefined
+        const hold = holds.shift()
+        if (hold === undefined) return undefined
+        hold.reached.resolve()
+        await hold.waits.promise
+        return undefined
+      },
+    )
+    const t = await addSprint(all.ok)
+    const u = await addSprint(all.ok, {
+      name: "Sprint 2",
+      startsOn: "2026-11-23",
+      endsOn: "2026-12-04",
+    })
+    await all.order(["acme/api#1", "acme/api#2"])
+    await all.ok("/api/plan/place", {
+      org: "acme",
+      board: "default",
+      repo: "api",
+      number: 1,
+      repoId: API,
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: t.id,
+      place: BOTTOM_END,
+    })
+    await all.client.readBoard("default")
+    await all.client.readPlan("default")
+    const holdNext = () => {
+      const hold = { reached: deferred(), waits: deferred() }
+      holds.push(hold)
+      return hold
+    }
+    const deleteT = async (how: "held" | "unsent") => {
+      all.client.changeSprint("default", t.id, "SprintDelete")
+      const hold = how === "held" ? holdNext() : undefined
+      const ended =
+        hold === undefined ? all.client.failAtGateway() : all.client.timeOut(hold.reached.promise)
+      expect(await ended).toMatchObject({ status: "rejected", reason: { status: 502 } })
+      await all.client.landAll()
+      return async () => {
+        hold?.waits.resolve()
+        return (await Promise.all(all.client.lateAnswers)).map((answer) => answer.status)
+      }
+    }
+    return { ...all, t, u, holdNext, deleteT }
+  }
+
+  /** How a row of `RETIRED` goes. */
+  type Retired = {
+    readonly deletion: "held" | "unsent"
+    readonly made: "beforeRead" | "afterRead"
+    readonly movedAfter: boolean
+    readonly from: ReadonlyArray<readonly [null | "t", number]>
+    readonly taken: readonly ["u", number] | "plan_changed"
+  }
+
+  /**
+   * The member deletes `t` (`lostDeletion`), and its answer is lost, then estimates api#2. The
+   * deletion lands while the estimate waits, unless it never reached the server (`unsent`), and the
+   * estimate's answer is lost too: the read that follows lists api#1 where the deletion left it,
+   * which tells the page the deletion applies no more. The member places api#1 at the bottom of
+   * `u`: queued behind the estimate, as the page knew the deletion may still land (`beforeRead`), or
+   * once that read landed (`afterRead`). With `movedAfter`, another member placed api#1 into `u`
+   * once that read landed. The placement names the lists `from` gives, each by its sprint and count
+   * of list changes, and the server takes it at the bottom of `u` with the count `taken` gives, or
+   * refuses it, as made on a picture another member changed since.
+   */
+  const RETIRED: Record<string, Retired> = {
+    "a read before its turn shows the deletion landed": {
+      deletion: "held",
+      made: "beforeRead",
+      movedAfter: false,
+      from: [
+        ["t", 1],
+        [null, 2],
+      ],
+      taken: ["u", 3],
+    },
+    "the deletion never reached the server": {
+      deletion: "unsent",
+      made: "beforeRead",
+      movedAfter: false,
+      from: [
+        ["t", 1],
+        [null, 2],
+      ],
+      taken: ["u", 2],
+    },
+    "the member made it once a read showed the deletion landed": {
+      deletion: "held",
+      made: "afterRead",
+      movedAfter: false,
+      from: [[null, 2]],
+      taken: ["u", 3],
+    },
+    "another member placed the issue into u once a read showed the deletion landed": {
+      deletion: "held",
+      made: "beforeRead",
+      movedAfter: true,
+      from: [
+        ["t", 1],
+        [null, 2],
+      ],
+      taken: "plan_changed",
+    },
+  }
+
+  it.each(Object.keys(RETIRED))(
+    "places an issue from each list a deletion whose answer was lost, as the page knew it when the member made the placement, may return it to, also once a read since tells the deletion applies no more, when %s",
+    async (row) => {
+      const how = RETIRED[row] as Retired
+      const { client, ok, t, u, deleteT } = await lostDeletion()
+      const key = "acme/api#1"
+      const placeLast = () => client.place("default", { key, toSprint: u.id, target: BOTTOM_END })
+      const land = await deleteT(how.deletion)
+      client.estimate("default", "acme/api#2", 3)
+      if (how.made === "beforeRead") placeLast()
+      expect(await land()).toEqual(how.deletion === "held" ? [200] : [])
+      expect(await client.failAtGateway()).toMatchObject({
+        status: "rejected",
+        reason: { status: 502 },
+      })
+      await client.landAll()
+      if (how.movedAfter) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number: 1,
+          repoId: API,
+          from: [{ sprint: null, listChanges: 2 }],
+          toSprint: u.id,
+          place: BOTTOM_END,
+        })
+      }
+      if (how.made === "afterRead") placeLast()
+
+      const placed = await client.step()
+
+      const sprints = { t: t.id }
+      expect(lastFrom(client)).toEqual(
+        how.from.map(([sprint, listChanges]) => ({
+          sprint: sprint === null ? null : sprints[sprint],
+          listChanges,
+        })),
+      )
+      if (how.taken === "plan_changed") {
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+        return
+      }
+      expect(placed).toMatchObject(fulfilled)
+      const saved = await client.fetchPlan("default")
+      expect(sprintItems(saved, u.id)).toEqual(["api#1"])
+      expect(saved.items.find((item) => item.key === key)?.plan?.listChanges).toBe(how.taken[1])
+    },
+  )
+
+  /** How a row of `FULL_THEN` goes. */
+  type FullThen = {
+    readonly deletion: "held" | "unsent"
+    readonly movedAfter: boolean
+    readonly taken: readonly ["u", number] | "plan_changed"
+  }
+
+  /**
+   * The member deletes `t` (`lostDeletion`), and its answer is lost, then places api#1 at the
+   * bottom of `u`, which another member filled meanwhile. While the placement's request waits on
+   * Forgejo's read of api#1, the deletion lands, unless it never reached the server (`unsent`), and
+   * a read of the plan lands, as a page that opens it reads it, which tells the page whether the
+   * deletion applies no more. The server refuses the placement (400 `sprint_full`). Once `u` has
+   * room, with `movedAfter` another member places api#1 into it, and the member presses Retry: the
+   * server takes it at the bottom of `u` with the count `taken` gives, or refuses it.
+   */
+  const FULL_THEN: Record<string, FullThen> = {
+    "a read while it was on its way tells the deletion landed": {
+      deletion: "held",
+      movedAfter: false,
+      taken: ["u", 3],
+    },
+    "the deletion never reached the server": {
+      deletion: "unsent",
+      movedAfter: false,
+      taken: ["u", 2],
+    },
+    "another member placed the issue into u before Retry": {
+      deletion: "held",
+      movedAfter: true,
+      taken: "plan_changed",
+    },
+  }
+
+  it.each(Object.keys(FULL_THEN))(
+    "offers Retry of a placement the server refused, which sends the lists its request named, when %s",
+    async (row) => {
+      const how = FULL_THEN[row] as FullThen
+      const { client, ok, t, u, deleteT, holdNext } = await lostDeletion()
+      const key = "acme/api#1"
+      const land = await deleteT(how.deletion)
+      const ranks = generateNKeysBetween(null, "a0", MAX_SPRINT_ISSUES)
+      await env.DB.batch(
+        ranks.map((rank, index) =>
+          env.DB.prepare(
+            `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, updated_at, updated_by)
+             VALUES ('acme', 999999, ?1, ?2, ?3, 0, 'ada')`,
+          ).bind(index + 1, rank, u.id),
+        ),
+      )
+      const write = client.place("default", { key, toSprint: u.id, target: BOTTOM_END })
+      const hold = holdNext()
+      const placing = client.step()
+      await hold.reached.promise
+      expect(await land()).toEqual(how.deletion === "held" ? [200] : [])
+      await client.readPlan("default")
+      hold.waits.resolve()
+      expect(await placing).toMatchObject({
+        status: "rejected",
+        reason: { status: 400, code: "sprint_full" },
+      })
+      await client.landAll()
+      const named = [
+        { sprint: t.id, listChanges: 1 },
+        { sprint: null, listChanges: 2 },
+      ]
+      expect(lastFrom(client)).toEqual(named)
+      expect(client.notice(write)?.retry?.from).toEqual(named)
+      await env.DB.prepare(
+        "UPDATE issue_plans SET sprint_id = NULL WHERE org = 'acme' AND repo_id = 999999 AND number = 1",
+      ).run()
+      if (how.movedAfter) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number: 1,
+          repoId: API,
+          from: [{ sprint: null, listChanges: 2 }],
+          toSprint: u.id,
+          place: BOTTOM_END,
+        })
+      }
+      await client.readPlan("default")
+
+      expect(client.retry(write)).toMatchObject({ _tag: "Place" })
+      const placed = await client.step()
+
+      expect(lastFrom(client)).toEqual(named)
+      if (how.taken === "plan_changed") {
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+        return
+      }
+      expect(placed).toMatchObject(fulfilled)
+      const saved = await client.fetchPlan("default")
+      expect(sprintItems(saved, u.id)).toEqual(["api#1"])
+      expect(saved.items.find((item) => item.key === key)?.plan?.listChanges).toBe(how.taken[1])
     },
   )
 

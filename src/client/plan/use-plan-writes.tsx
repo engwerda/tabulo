@@ -4,11 +4,11 @@ import { type IdentityKey, identityKey, type PlanItem } from "../../shared/api.t
 import { boardReads, placeIssue, setEpic, setPoints } from "../api.ts"
 import {
   epicWrites,
+  orgQueue,
   orgReads,
   orgViews,
   pendingWrites,
   placeWrites,
-  placingQueue,
   pointsWrites,
   sprintNow,
   storePlan,
@@ -164,7 +164,7 @@ export const usePlanWrites = (
     onError: (error, write) => {
       // A later placement of the same issue decides where it ends, and tells how that went.
       if (placedAgain(write, pendingWrites(queryClient, org))) return
-      const outcome = placementOutcome({ write, error }, placingQueue(queryClient, org))
+      const outcome = placementOutcome({ write, error }, orgQueue(queryClient, org))
       const told = placementFailedNotice(
         outcome,
         shownPlan()?.sprints ?? [],

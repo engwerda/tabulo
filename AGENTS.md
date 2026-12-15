@@ -273,18 +273,22 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`PlaceWrite.pastEnds`, `Ahead.pastEnds`, `pastEndings` in `projection.ts`), since a saved
   answer replaces the read's lists unless the read is newer (`afterSave`), and a write that may
   have been saved left the issue in its lists or there. A placement, deletion, or close whose
-  answer was lost and that may still apply (`OrgQueue.unsettled` as `stillUnsettled` in
-  `projection.ts` keeps it: `placingQueue` in `board-sync.ts` for a request and a Retry,
-  `Projecting.mayLand` for the projection) may land after the read and after every answer, so the
-  placement also names where each may move the issue from there (`withLost`); such a placement
-  named the lists its request did (`UnsettledPlacement.sent`, found by `made`). A saved deletion or close
+  answer was lost may land after the read and after every answer, so the placement also names
+  where each may move the issue from there (`withLost`): each the page knew may still apply when
+  the member made it (`PlaceWrite.lost`, from `Ahead.lost`: `OrgQueue.unsettled` as
+  `stillUnsettled` in `projection.ts` keeps it), also once a read since tells it applies no more,
+  and each write of `before` whose answer was lost since (`answerLost` in `writes.ts`, not a saved
+  deletion or close, which the request and the projection, `Projecting.answerLost`, pass alike);
+  such a placement named the lists its request did (`UnsettledPlacement.sent`, found by `made`).
+  A saved deletion or close
   whose answer leaves no room for the issue changed nothing of it (`heldNever` in `writes.ts`).
   `orgQueue` keeps each ended deletion or close with its answer (`endings`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
   and Retry.
   - Retry sends the failed request again, from the lists it named, only after a refusal below 500
     (`failedRequestAs`), never after one the server would repeat (`FINAL_REFUSALS`) or beside a
-    write not saved.
+    write not saved. `placeWrites` keeps those lists as the request goes (`OrgQueue.sentFrom`),
+    which Retry and the notice (`retryWithheld`) read, never worked out again.
   - A Retry rests on no earlier write (`PlaceOrigin`) and sends nothing once the issue was placed
     again.
   - A placement keeps the member's last placement of its issue on its way (`earlier`); its notice

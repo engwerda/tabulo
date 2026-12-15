@@ -149,12 +149,14 @@ const withLost = (
  *   issue is there or past each end of a sprint the page knew of when the member made `write`, as
  *   after a saved write (`PlaceWrite.pastEnds`). The lists the write may have left it in stay.
  * - A move, estimate, or epic choice that may have been saved changed no list.
- * - A placement, deletion, or close of the member's whose answer was lost, kept for the session,
- *   and that may still apply (`lost`: `OrgQueue.unsettled` as `stillUnsettled` keeps it) may land
- *   after the read `write` was made on and after every answer, however late, since a gateway may
- *   answer while the worker goes on with the request; one `before` names among them. So after the
- *   read and after each write of `before`, the issue may also be wherever such a write sends it
- *   from there, as above, and from those in turn, each once (`withLost`).
+ * - A placement, deletion, or close of the member's whose answer was lost may land after the read
+ *   `write` was made on and after every answer, however late, since a gateway may answer while the
+ *   worker goes on with the request: those the page knew may still apply when the member made
+ *   `write` (`PlaceWrite.lost`), and each write of `before` whose answer was lost since (among
+ *   `answerLost`), also once a read since tells one applies no more, since no read made after
+ *   `write` names a list it sends. So after the read and after each write of `before`, the issue
+ *   may also be wherever such a write sends it from there, as above, and from those in turn, each
+ *   once (`withLost`).
  *
  * So it names every list the member's own writes can have left the issue in, and the server
  * refuses it only when someone else moved the issue since, unless there are more than
@@ -167,11 +169,18 @@ const withLost = (
 export const placedFrom = (
   write: PlaceWrite,
   ended: (earlier: WriteOfIssue | SprintEnd, issue: IssueIdentity) => Ended,
-  lost: ReadonlyArray<UnsettledWrite> = [],
+  answerLost: ReadonlyArray<UnsettledWrite> = [],
   known: Map<PlaceWrite, ReadonlyArray<InList>> = new Map(),
 ): ReadonlyArray<InList> => {
   const worked = known.get(write)
   if (worked !== undefined) return worked
+  const before = new Set<unknown>(write.before)
+  const lost = [
+    ...new Set([
+      ...write.lost,
+      ...answerLost.filter((each) => before.has(each._tag === "Place" ? each.made : each)),
+    ]),
+  ]
   let lists: ReadonlyArray<InList> = withLost(write, write.from, lost)
   for (const earlier of write.before) {
     const how = ended(earlier, write.shown)
@@ -182,7 +191,7 @@ export const placedFrom = (
       const named =
         lost.find(
           (each): each is UnsettledPlacement => each._tag === "Place" && each.made === earlier,
-        )?.sent ?? namedLists(placedFrom(earlier, ended, lost, known))
+        )?.sent ?? namedLists(placedFrom(earlier, ended, answerLost, known))
       lists = withLists(lists, movedOn(write, earlier, named, lists))
     } else if (earlier._tag === "SprintDelete" || earlier._tag === "SprintClose") {
       lists = withLists(lists, movedOn(write, earlier, [], lists))

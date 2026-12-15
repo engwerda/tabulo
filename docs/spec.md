@@ -1533,9 +1533,10 @@ repository was renamed takes them back, and one of another issue that took the n
 nothing. A Retry chosen after the member placed its issue again sends nothing, since that placement
 decides where the issue ends.
 
-A placement's Retry sends the request that failed again: from the list it named, to the same place.
-Only the server knows where the issue is once another member may have moved it, so no other list is
-safe. When the member's last placement of the issue that was on its way when they made this one
+A placement's Retry sends the request that failed again: from the lists it named, as the request
+went, whatever the page learned since, to the same place, and its notice judges a Retry into or out
+of a sprint by those lists. Only the server knows where the issue is once another member may have
+moved it, so no other list is safe. When the member's last placement of the issue that was on its way when they made this one
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
 "Could not move api#2 to Sprint 2. Its place in the plan no longer matches the move. Its move to
@@ -1791,9 +1792,13 @@ from there. A gateway may answer while the worker goes on with the request, so s
 request may reach the server after every read and answer since, however late, and the server takes
 it whenever the issue is where it checks: a placement's in a list its request named, at that count,
 and a deletion's or close's in its sprint. So after the read the placement was made on, and after
-each answer of the writes before it, the placement also names where each such write of the session
-may move the issue from there, each once, and from those in turn, until the page knows the write no
-longer applies, as once a read sent after its sprint ended lists the issue. The Plan page and the
+each answer of the writes before it, the placement also names where each such write may move the
+issue from there, each once, and from those in turn: each the page knew may still apply when the
+member made the placement, which one no longer does once a read sent after its sprint ended lists
+the issue, and each of the writes before it whose answer was lost since. A read sent after the
+member made the placement is a picture the member did not see, so the placement names those lists
+also once such a read tells a write no longer applies, since the write may have moved the issue
+before that read. The Plan page and the
 board show the placement from those same lists. So the placement names them all, and whether the page showed an earlier write
 decides nothing it sends. A list repeats when someone moves the issue away and back, and the count
 does not, so the server refuses a placement with `plan_changed` when someone else moved the issue
@@ -1804,7 +1809,7 @@ member made the drop (`neighbour_moved`). When a write of the member's whose end
 tell and another member's single move left the issue in the same list at the same count, the server
 takes the placement, since either may have put it there. A placement names at most 128 lists, those
 with the most list changes, and a placement after it takes it to have moved the issue only from
-those. A Retry sends the request that failed again, from the lists it named. A placement whose
+those. A placement whose
 failure says nothing of whether it was saved reads the boards and plans again before the next write,
 as a sprint write does, and so does an estimate: also each the client keeps a read of that lists its
 issue, shown or not, since a plan the member opens next shows its kept read until its own lands.

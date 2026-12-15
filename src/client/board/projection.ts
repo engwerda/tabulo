@@ -65,6 +65,7 @@ import {
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   ALWAYS,
+  answerLost,
   type BoardChange,
   both,
   type ChangeOutcome,
@@ -2076,8 +2077,11 @@ type Projecting = {
   readonly taken: ReadonlyMap<UnsettledWrite | SprintWrite, Maybe>
   /** The member's writes that may apply after any read, by what they write (`Elsewhere`). */
   readonly elsewhere: Elsewhere
-  /** The same writes, which each placement names the lists of (`placedFrom`). */
-  readonly mayLand: ReadonlyArray<UnsettledWrite>
+  /**
+   * The member's writes this session whose answer was lost (`answerLost`), among which each
+   * placement finds those of its `before` (`placedFrom`).
+   */
+  readonly answerLost: ReadonlyArray<UnsettledWrite>
   /**
    * The latest start of a window of closed issues any board's clock gives (`BoardFacts.clock`),
    * Done's or the limit of a sprint's, in epoch milliseconds, no later than the server's clock when
@@ -2629,7 +2633,7 @@ const projectPlacement = (projecting: Projecting, write: PlaceWrite, made: Place
         )
   })
   const named = namedLists(
-    placedFrom(made, projecting.endsAs, projecting.mayLand, projecting.named),
+    placedFrom(made, projecting.endsAs, projecting.answerLost, projecting.named),
   )
   const from = stays.find((stay) => named.some((list) => sameList(list, stay)))
   if (from === undefined) return "refused"
@@ -3083,8 +3087,8 @@ const mayStillApply = (
 /**
  * `queue` with only those of the member's writes whose outcome no read may tell yet that may still
  * apply, by what `reads` tell now (`mayStillApply`, by the boards' `facts`): the writes the
- * projection takes to apply after any read (`Elsewhere`), and a placement takes to move its issue
- * after any read or answer (`placedFrom`), whether it is on its way or its request goes now.
+ * projection takes to apply after any read (`Elsewhere`), and a placement made now takes to move
+ * its issue after any read or answer (`Ahead.lost`, `PlaceWrite.lost`), whenever its request goes.
  */
 export const stillUnsettled = <Q extends Pick<OrgQueue, "unsettled">>(
   reads: OrgReads,
@@ -6043,7 +6047,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     windows,
     taken,
     elsewhere: elsewhereBy(mayApply, taken),
-    mayLand: mayApply,
+    answerLost: answerLost(queue),
     closesFrom: Math.max(
       ...[...facts.values()].flatMap(({ clock }) =>
         clock === undefined ? [] : [clock.doneSince, clock.sprintLimit],

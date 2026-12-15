@@ -100,6 +100,7 @@ const writesOf = (state: State) => {
             from: [each.from],
             before: each.before.map((id) => writes[id]),
             pastEnds: (list: InList) => [list],
+            lost: [],
           } as unknown as PlaceWrite),
     )
   }

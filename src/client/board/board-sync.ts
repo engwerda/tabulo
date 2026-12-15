@@ -39,6 +39,7 @@ import type {
 } from "../../shared/api.ts"
 import {
   type IdentityKey,
+  type InList,
   type IssueIdentity,
   identityKey,
   laterPlan,
@@ -2323,6 +2324,9 @@ const keepUnsettled = (queryClient: QueryClient, write: UnsettledWrite) => {
   byOrg.set(org, [...(byOrg.get(org) ?? []), write])
 }
 
+/** The lists each placement's request named its issue in, kept as it went (`OrgQueue.sentFrom`). */
+const sentFroms = new WeakMap<PlaceWrite, ReadonlyArray<InList>>()
+
 /**
  * The organization's writes as the mutation cache holds them, in the order made, and its writes
  * this session whose outcome no read may tell yet.
@@ -2338,6 +2342,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const changedNothing = new Set<ListsChange>()
   const changedAsSent = new Set<ListsChange>()
   const sent = new Map<OrgWrite | ListsChange, number>()
+  const sentFrom = new Map<PlaceWrite, ReadonlyArray<InList>>()
   const settings = hashKey(settingsMutationKey(org))
   const sprints = hashKey(sprintMutationKey(org))
   for (const { options, state } of queryClient
@@ -2366,6 +2371,8 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       else if (status === "success") changedAsSent.add(sprint)
     }
     if (!isOrgWrite(write)) continue
+    const from = write._tag === "Place" ? sentFroms.get(write) : undefined
+    if (from !== undefined) sentFrom.set(write as PlaceWrite, from)
     if (status === "pending") pending.push(write)
     if (status === "error" && error !== null) failed.set(write, error)
     if (status !== "success") continue
@@ -2387,6 +2394,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     changedAsSent,
     unsettled,
     sent,
+    sentFrom,
   }
 }
 
@@ -2454,14 +2462,6 @@ const sendTo = async <A>(
     throw error
   }
 }
-
-/**
- * The organization's writes as a placement takes them as its request goes or it fails, the
- * projection's too (`project`): with only those whose outcome no read may tell yet that may still
- * apply (`stillUnsettled`), which may move its issue after any read or answer (`placedFrom`).
- */
-export const placingQueue = (queryClient: QueryClient, org: string): OrgQueue =>
-  stillUnsettled(orgReads(queryClient, org), orgQueue(queryClient, org))
 
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
@@ -2537,6 +2537,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
       ),
     ]),
     listedIn: views.listedIn,
+    lost: stillUnsettled(reads, queue).unsettled,
     ...sightsAhead(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
@@ -2749,12 +2750,13 @@ export const moveWrites = (
  * writes can have left its issue in: the one the newest read had it in when the member made it, as
  * the member's placements of the issue and deletions and closes of sprints on their way then left
  * it by how each ended, and as those whose answer was lost may still move it (`placedFrom`,
- * `placingQueue`), so the server refuses it only once someone else moved the issue since
+ * `PlaceWrite.lost`), so the server refuses it only once someone else moved the issue since
  * or a neighbour is in another list. It is not sent when it was dropped beside an issue whose move
- * or placement made before it was not saved (`NeighbourNotSaved`). One that may have been saved is
- * read again with `reads` before the write queued behind it starts (`readAgainUnlessNotSaved`), and
- * kept for the session with the lists it named (`keepUnsettled`), since its request may still reach
- * the server after those reads. As
+ * or placement made before it was not saved (`NeighbourNotSaved`). The lists its request names are
+ * kept as it goes (`OrgQueue.sentFrom`), which its notice and Retry name should it fail. One that
+ * may have been saved is read again with `reads` before the write queued behind it starts
+ * (`readAgainUnlessNotSaved`), and kept for the session with the lists it named (`keepUnsettled`),
+ * since its request may still reach the server after those reads. As
  * the member makes it, it decides where its issue ends, so it closes the notice about the issue
  * (`notices`, `placementNotices`), whose Retry would name the lists the issue was in before.
  */
@@ -2780,7 +2782,8 @@ export const placeWrites = (
       reads,
       (card) => sameIssue(card, write.shown),
       async () => {
-        const request = sentPlacement(write, placingQueue(queryClient, org))
+        const request = sentPlacement(write, orgQueue(queryClient, org))
+        sentFroms.set(write, request.from)
         try {
           return await sendTo(queryClient, write, () => send(request))
         } catch (error) {
