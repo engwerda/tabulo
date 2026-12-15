@@ -2056,8 +2056,9 @@ type Projecting = {
   readonly behind: ReadonlySet<number>
   /**
    * Each deletion or close on its way, sent, of a sprint the boards' facts show ended in a way that
-   * may follow from that write itself (`BoardFacts.followsFrom`): it still sends the sprint's
-   * issues where its answer will have them (`projectSprint`).
+   * may follow from that write itself (`BoardFacts.followsFrom`), a close only while its rollover
+   * may have been planned when it came (`rolloverMayBePlanned`): it still sends the sprint's issues
+   * where its answer will have them (`projectSprint`).
    */
   readonly selfEnded: ReadonlySet<SprintWrite>
   /**
@@ -2746,7 +2747,9 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
  * change that names another version than the sprint's so far, of a sprint whose record is behind
  * the server's (`Projecting.behind`), or of a sprint that is not there, changes nothing, as the
  * server refuses it; but a deletion or close sent that may itself have ended its sprint, which the
- * facts show ended (`Projecting.selfEnded`), still sends its issues where its answer will have them.
+ * facts show ended (`Projecting.selfEnded`), still sends its issues where its answer will have them,
+ * a close into a rollover the plan shows open, as it may have been planned when the close came
+ * (`rolloverMayBePlanned`), whichever read since shows it started.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const { lists, cards, plans } = projecting
@@ -2794,7 +2797,9 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   }
   if (write._tag === "SprintClose") {
     if (known !== undefined && known.state !== "active") return
-    const into = others.find((sprint) => sprint.id === write.rollover && sprint.state === "planned")
+    const into = others.find(
+      (sprint) => sprint.id === write.rollover && (sprint.state === "planned" || selfEnded),
+    )
     if (write.rollover !== null && into === undefined) return
   }
   const rollover = write._tag === "SprintClose" ? write.rollover : null
@@ -3109,20 +3114,26 @@ const written = (record: SprintRecord, write: VersionedWrite): SprintRecord | un
  * Whether the rollover `close` names may be a planned sprint of its board when the server's check
  * of it comes (`sprint-close-*.sql`), by what the page knows of the board (`facts`): a close into
  * the backlog names none, and a board the page knows nothing of says nothing. A rollover only
- * leaves planned, as it starts or ends. One on its way comes after every source the facts have, so
- * not once they have it ended or active. One whose answer was lost (`lost`) may have come before
- * that, while it was planned, but not once the page knows the rollover ended before its own sprint
- * did, should that one have started, as it had to for the close (`BoardFacts.endedBefore`): no close
- * into the rollover is taken after it ended.
+ * leaves planned, as it starts or ends. A close not sent yet comes after every source the facts
+ * have, so not once they have it ended or active. One `sent`, on its way or whose answer was lost,
+ * may have come before every source the page learned of since, while it was planned, but not once
+ * the page knows the rollover ended before the close's own sprint did, should that one have
+ * started, as it had to for the close (`BoardFacts.endedBefore`): no close into the rollover is
+ * taken after it ended. So one whose answer was lost may still apply (`mayStillApply`), and one on
+ * its way whose sprint may have ended by it rolls over into a rollover the plan shows open, which
+ * may have started since (`Projecting.selfEnded`). `boardChecks` checks a close on its way only of
+ * a sprint the facts show open, which is refused once they show its rollover ended or active: the
+ * page learned that from an answer to an earlier write of the member's, before it sent the close,
+ * or from a read that shows that sprint open, so the rollover ended first.
  */
-const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose, lost: boolean) => {
+const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose, sent: boolean) => {
   const { rollover } = close
   if (rollover === null || facts === undefined) return true
   const record = facts.records.get(rollover)
   if (!facts.ended.has(rollover) && (record === undefined || record.state === "planned")) {
     return true
   }
-  return lost && !facts.endedBefore(close.sprint).has(rollover)
+  return sent && !facts.endedBefore(close.sprint).has(rollover)
 }
 
 /**
@@ -5919,7 +5930,8 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
           endsSprint(write) &&
           queue.sent.has(write) &&
           board?.ended.has(write.sprint) === true &&
-          board.followsFrom(write)
+          board.followsFrom(write) &&
+          (write._tag !== "SprintClose" || rolloverMayBePlanned(board, write, true))
         )
       }),
     ),

@@ -458,12 +458,17 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     every other sprint of its board not active, as the server starts none beside another: where one
     of each other sprint's records that is not active holds, as once a deletion or close of the
     active one is saved first, at the turn of the write that finds it (`atTurn`). A rollover only
-    leaves planned, as it starts or ends: a close on its way comes after every source the facts
-    have, so not once they have the rollover ended or active, and an unsettled one may have come
-    before that, while it was planned, but not once the facts order the rollover's end before the
-    closing sprint's (`BoardFacts.endedBefore`). What each write of a sprint, on its way or
-    unsettled, needs to have been taken is that of the records it left that `boardChecks` keeps
-    (`Projecting.taken`), which the windows, `afterChange`, and `unsettledFrom` all read.
+    leaves planned, as it starts or ends: a close not sent yet comes after every source the facts
+    have, so not once they have the rollover ended or active, and a sent one, unsettled or on its
+    way, may have come before every source learned since, while it was planned, but not once the
+    facts order the rollover's end before the closing sprint's (`BoardFacts.endedBefore`). So a
+    close on its way whose sprint may have ended by it rolls over into a rollover the plan shows
+    open, started since or not (`Projecting.selfEnded`, `projectSprint`). `boardChecks` checks one
+    on its way only of a sprint the facts show open, and a fact that its rollover ended came before
+    it then: an answer that came before it was sent, or a read that shows that sprint open. What
+    each write of a sprint, on its way or unsettled, needs to have been taken is that of the
+    records it left that `boardChecks` keeps (`Projecting.taken`), which the windows,
+    `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place it takes the issue from
     (`unsettledFrom`, `takesIssue`): a move in its column (`inColumn`), a placement in its list, and

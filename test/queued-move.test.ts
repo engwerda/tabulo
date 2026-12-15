@@ -9054,6 +9054,166 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * The member ends the default board's active sprint (`lostBefore`), which holds api#3 one list
+   * change on, and places api#3 at the top of the planned sprint, from that sprint. Another member
+   * renamed the sprint and then closed it into the backlog, or closed it before the member's
+   * deletion came, so it is closed at a version no write of the member's leaves
+   * (`BoardFacts.followsFrom`). The server refuses the end, so the placement names the sprint
+   * api#3 left, and the server refuses it too (409 `plan_changed`). History and a plan read sent
+   * after the end was sent land before its answer comes: the page takes the end as one the server
+   * refused (`versionPassed`), so it shows the placement nowhere, as it names no list api#3 is in.
+   */
+  const ENDED_BEFORE = {
+    "renamed and then closed it before the member's close came": {
+      write: { rollover: null },
+      renamed: true,
+    },
+    "closed it before the member's deletion came": { write: "SprintDelete", renamed: false },
+  } as const
+
+  it.each(Object.keys(ENDED_BEFORE) as ReadonlyArray<keyof typeof ENDED_BEFORE>)(
+    "shows nowhere a placement made after the member's sprint end on its way, which the server refused, once reads sent after it was sent show another member %s",
+    async (row) => {
+      const { write, renamed } = ENDED_BEFORE[row]
+      const { client, ok, active, planned, whileAnswered } = await lostBefore()
+      const shown = (plan: ShownPlan | undefined) => ({
+        planned: sprintItems(plan, planned.id),
+        backlog: backlogOf(plan),
+      })
+      let made: ReturnType<typeof shown> | undefined
+      whileAnswered(async () => {
+        await client.open({ kind: "history", board: "default" })
+        await client.open({ kind: "plan", board: "default" })
+        await client.landAll()
+        made = shown(client.views().plans.get("default"))
+      })
+      client.changeSprint("default", active.id, write)
+      client.place("default", { key: "acme/api#3", toSprint: planned.id, target: TOP_END })
+      expect(shown(client.views().plans.get("default"))).toEqual({
+        planned: ["api#3"],
+        backlog: ["api#1", "api#4"],
+      })
+      const sprint = { org: "acme", sprint: active.id, version: active.version + 1 }
+      if (renamed) {
+        const { name, startsOn, endsOn } = active
+        await ok("/api/sprints/update", { ...sprint, name: `${name} again`, startsOn, endsOn })
+      }
+      await ok("/api/sprints/close", {
+        ...sprint,
+        version: sprint.version + (renamed ? 1 : 0),
+        rollover: null,
+      })
+
+      const ended = await client.step()
+      const placed = await client.step()
+
+      expect(ended).toMatchObject({ status: "rejected", reason: { status: 409 } })
+      expect(placed).toMatchObject({
+        status: "rejected",
+        reason: { status: 409, code: "plan_changed" },
+      })
+      expect(lastFrom(client)).toEqual([{ sprint: active.id, listChanges: 1 }])
+      expect(made).toEqual({ planned: [], backlog: ["api#1", "api#4", "api#3"] })
+      expect(shown(await client.fetchPlan("default"))).toEqual(made)
+    },
+  )
+
+  /**
+   * The default board's planned sprint (`lostBefore`) holds api#4. The member renames Other's only
+   * sprint, closes the active sprint, which holds api#3, into the planned one, and drops api#1 there
+   * between api#4 and api#3, where only that close put api#3. Another member starts the rollover
+   * once the close came, and a plan read or History sent since lands before the close's answer, with
+   * the rollover active: the close may have come while it was planned, so the page shows the close
+   * and the drop beside api#3 where the server puts them (`rolloverMayBePlanned`). Or another
+   * member deleted the rollover before the close was sent, which a History read sent before or
+   * after it shows beside the closed sprint still active: the rollover ended before that sprint did
+   * (`BoardFacts.endedBefore`), so the server refuses the close, and the page shows neither.
+   */
+  const ROLLOVER_LEFT = {
+    "another member started the rollover after the close came, which a plan read sent since shows":
+      { left: "started", read: "plan", sent: "after" },
+    "another member started the rollover after the close came, which History sent since shows": {
+      left: "started",
+      read: "history",
+      sent: "after",
+    },
+    "another member deleted the rollover before the close was sent, which History sent before shows":
+      { left: "deleted", read: "history", sent: "before" },
+    "another member deleted the rollover before the close was sent, which History sent since shows":
+      { left: "deleted", read: "history", sent: "after" },
+  } as const
+
+  it.each(Object.keys(ROLLOVER_LEFT) as ReadonlyArray<keyof typeof ROLLOVER_LEFT>)(
+    "shows the member's sent close into a planned sprint, and a drop beside an issue it rolled over, where the server puts them when %s",
+    async (row) => {
+      const { left, read, sent } = ROLLOVER_LEFT[row]
+      const { client, ok, other, only, active, planned, whileAnswered } = await lostBefore()
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: "default",
+        repo: "api",
+        number: 4,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: planned.id,
+        place: BOTTOM_END,
+      })
+      await client.readPlan("default")
+      const shown = (plan: ShownPlan | undefined) => ({
+        rollover: sprintItems(plan, planned.id),
+        backlog: backlogOf(plan),
+      })
+      const rollover = { org: "acme", sprint: planned.id, version: planned.version }
+      const view = { kind: read, board: "default" } as const
+      let made: ReturnType<typeof shown> | undefined
+      // The rename's answer comes before the close is sent, and the close's before the drop is.
+      whileAnswered(async () => {
+        if (left === "deleted") await ok("/api/sprints/delete", rollover)
+        if (sent === "before") await client.open(view)
+        whileAnswered(async () => {
+          if (left === "started") await ok("/api/sprints/start", rollover)
+          if (sent === "after") await client.open(view)
+          await client.landAll()
+          made = shown(client.views().plans.get("default"))
+        })
+      })
+      const { startsOn, endsOn } = only
+      client.changeSprint(other, only.id, { name: "Only", startsOn, endsOn })
+      client.changeSprint("default", active.id, { rollover: planned.id })
+      client.place("default", {
+        key: "acme/api#1",
+        toSprint: planned.id,
+        target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#3" },
+      })
+      expect(shown(client.views().plans.get("default"))).toEqual({
+        rollover: ["api#4", "api#1", "api#3"],
+        backlog: [],
+      })
+
+      expect(await client.step()).toMatchObject(fulfilled)
+      const closed = await client.step()
+      const placed = await client.step()
+
+      if (left === "started") {
+        expect(closed).toMatchObject(fulfilled)
+        expect(placed).toMatchObject(fulfilled)
+        expect(made).toEqual({ rollover: ["api#4", "api#1", "api#3"], backlog: [] })
+      } else {
+        expect(closed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "sprint_not_found" },
+        })
+        expect(made).toEqual({ rollover: [], backlog: ["api#1", "api#4"] })
+      }
+      expect(shown(await client.fetchPlan("default"))).toEqual(made)
+    },
+  )
+
+  /**
    * Other's active sprint holds api#1 one list change on, beside its planned sprint and a second
    * planned one the page reads too (`sprintOnOther`). The member deletes the second, and then moves
    * the days of the first, whose answer, the first source since that names it, has it planned, so
