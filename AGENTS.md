@@ -402,24 +402,31 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     closed (`confirmIssue`), and rolls every other
     over; a sprint the server answered it has none of, whose kind the page cannot tell, and every
     sprint of a board the page knows is gone, to the backlog (`EndingTo`); and any other end whose
-    kind or rollover the page cannot tell to the backlog or any open sprint of its board. One rule
-    says how many list changes an end took (`endedIn`, of `Ending.changes`): one for a deletion or
-    a close the page knows, else one more for each link of the longest chain of rollovers the
-    sprints of its board the page knows of allow (`mostTakenOn`): a close rolls over only into a
-    planned sprint of its board, so each link ended after the one before it, and is none the facts
-    order before that one or an earlier link by any chain of them, closed once per board
-    (`BoardFacts.endedBefore`, `endedBeforeOf`): one that ended while another was open
-    (`KnownSprint.openPast`) or that a close rolled over from ended before that other did, and one a
-    source named active while it named another planned (`KnownSprint.plannedBeside`) was active
-    before that other ended, so ended before a link started, since a board has one active sprint,
-    only an active sprint closes, and an ended sprint never opens again; a link the
-    page knows was deleted or closed into the backlog ends the chain, and one it knows closed into a
-    rollover goes on only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may
-    still have held the issue, since an answer names no issue of a repository its write did not
-    read; a sprint whose saved deletion or close by the member answered no room for the issue is no
-    link (`heldNever`, `BoardFacts.answers`), so the count is the
-    issue's, by its identity (`Ending.changes`); past `MAX_CHAIN_STEPS` links followed it counts
-    every sprint that may have taken the issue on from the first. A rollover the page never heard of is
+    kind or rollover the page cannot tell to the backlog or any open sprint of its board a chain of
+    rollovers may leave it in (`chainLinks`). One rule
+    says how many list changes an end took toward each list (`endedIn`, of `Ending.changes`): one
+    for a deletion or a close the page knows, else each count from one to one more for each link of
+    the longest chain of rollovers the sprints of its board the page knows of allow that leaves the
+    issue in that list, or none when no chain does (`chainLinks`, which finds it exactly, without a
+    search; a shorter chain goes from the sprint straight into any later link of a longer one, so
+    the counts are one range): a close rolls over only into a planned sprint of its board, so each
+    link ended after the one before it, and is none the facts order before that one or an earlier
+    link by any chain of them, closed once per board (`BoardFacts.endedBefore`, `endedBeforeOf`):
+    one that ended while another was open (`KnownSprint.openPast`) or that a close rolled over from
+    ended before that other did, one a source named active while it named another planned
+    (`KnownSprint.plannedBeside`) was active before that other ended, so ended before a link
+    started, since a board has one active sprint, only an active sprint closes, and an ended sprint
+    never opens again, and the member's saved deletions and closes ended in the order the page
+    stored their answers (`KnownSprint.savedAt`), as the member's writes reach the server one at a
+    time; of two sprints each ordered before the other, one the page does not know started never
+    did once it knows the other did (`BoardFacts.neverStarted`), so ended planned, by its deletion,
+    which sends its issues to the backlog alone; a link the page knows was deleted or closed into
+    the backlog, or never started, ends the chain, and one it knows closed into a rollover goes on
+    only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may still have held the
+    issue, since an answer names no issue of a repository its write did not read; a sprint whose
+    saved deletion or close by the member answered no room for the issue is no link (`heldNever`,
+    `BoardFacts.answers`), so the count is the issue's, by its identity (`Ending.changes`). A
+    rollover the page never heard of is
     someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
     the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`), and every
     reader of the count takes each in it (`planStays`): the places a write takes the issue from, a
@@ -504,7 +511,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     that active sprint leaves them (`openSprints`); each sprint that ended, with when the page
     first knew of it (`ended`, `KnownSprint`, `keepKnownSprints`), and of the sprints the two reads
     show active, each not taken, since the server has one; and of each sprint, those of its board
-    the facts order before its end (`endedBefore`), the issues a read that itself
+    the facts order before its end (`endedBefore`), whether it never started (`neverStarted`), the
+    issues a read that itself
     shows it ended listed (`listedEnded`), and how it ended, once a source told (`endedBy`). The
     board's sprint and windows
     (`boardBy`),

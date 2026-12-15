@@ -640,7 +640,12 @@ the board.
     ended before that other did, and one a read showed active while another was planned was active
     before that other ended; and a sprint active before one that closed ended had ended before that
     one started, since a board has one active sprint, only an active sprint closes, and an ended
-    sprint never opens again. One the page knows was deleted or closed into the backlog ends the
+    sprint never opens again; and the member's deletions and closes the server saved ended in the
+    order their answers came, since the member's writes reach it one at a time. Of two sprints the
+    page can tell each ended, or was active, before the other ended, one never started, and once
+    the page knows the other started, that one did not: it ended planned, by its deletion, which
+    sent its issues to the backlog. One the page knows was deleted or closed into the backlog, or
+    never started, ends the
     chain, and one it knows closed into a rollover goes on only into that one, though either may
     have held the issue, since an answer names no issue of a repository the server did not read
     for it. A sprint the member deleted or closed is no link of the chain when the answer leaves no
@@ -648,8 +653,8 @@ the board.
     through a sprint the page
     never knew of is someone else's change, which the server refuses as it refuses any. Otherwise
     it is in the
-    backlog or in any open sprint of that board, since the page can tell neither a deletion from a
-    close, nor a close's rollover. A placement on
+    backlog, or in any open sprint of that board such a chain may have left it in, since the page
+    can tell neither a deletion from a close, nor a close's rollover. A placement on
     its way that names none of those lists, as one from that sprint alone, shows nowhere, since the
     server refuses it.
     Ranks are shared by every list, so a placement or an estimate of an issue

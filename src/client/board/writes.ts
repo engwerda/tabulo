@@ -1353,7 +1353,7 @@ export const movedBy = (answer: SprintEnded): ReadonlyArray<MovedIssue> =>
  *   but one its own read could not confirm (`confirmIssue`), so of no repository every one, but
  *   when it names as many as it moved, every one.
  * An issue leaves a sprint only by its own change or the sprint's end, so the sprint was never a
- * place of the issue's on the way to where the server has it (`mostTakenOn`), and the write moved
+ * place of the issue's on the way to where the server has it (`chainLinks`), and the write moved
  * it nowhere (`endedAs`).
  */
 export const heldNever = (answer: SprintEnded, issue: IssueIdentity) => {
