@@ -906,7 +906,14 @@ the board.
   older than the newest the page has, or at that one of such a sprint, so one on its way shows
   nowhere and changes nothing meanwhile, neither a list nor a sprint a Retry goes into or out of,
   may not still apply once its answer was lost, and is not sent when its turn comes: its
-  notice says someone changed the sprint meanwhile and the plan shows it as it is now. Until the
+  notice says someone changed the sprint meanwhile and the plan shows it as it is now. One the
+  page already sent may itself have moved the sprint on, since the server may have taken it before
+  every read or answer the page had since, so the page takes it as refused only where what it
+  knows of the sprint cannot follow from that write and the server's writes after it: a close
+  leaves the sprint closed at the next version, for good; a deletion leaves no version, so none
+  past the one it named, and the sprint neither closed nor started from planned; a start leaves it
+  active; and a change leaves its name and days at the next version. Otherwise a deletion or close
+  sent shows its issues where its answer will have them, though the page knows its sprint ended. Until the
   page has such a sprint as it is now, its menu offers no change and the sprint is marked
   Reloading. So a sprint that a read of
   either view, or History, shows started, changed, or ended since the other's read shows so on

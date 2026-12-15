@@ -2055,6 +2055,12 @@ type Projecting = {
    */
   readonly behind: ReadonlySet<number>
   /**
+   * Each deletion or close on its way, sent, of a sprint the boards' facts show ended in a way that
+   * may follow from that write itself (`BoardFacts.followsFrom`): it still sends the sprint's
+   * issues where its answer will have them (`projectSprint`).
+   */
+  readonly selfEnded: ReadonlySet<SprintWrite>
+  /**
    * The placements on their way so far that the server takes, each saved in the list it puts its
    * issue in, whether or not a read shows the issue.
    */
@@ -2739,7 +2745,8 @@ const withSprints = (plan: ShownPlan, sprints: ReadonlyArray<Sprint>): ShownPlan
  * board and the plan then show by the active sprint it leaves the plan with (`showActiveOf`). A
  * change that names another version than the sprint's so far, of a sprint whose record is behind
  * the server's (`Projecting.behind`), or of a sprint that is not there, changes nothing, as the
- * server refuses it.
+ * server refuses it; but a deletion or close sent that may itself have ended its sprint, which the
+ * facts show ended (`Projecting.selfEnded`), still sends its issues where its answer will have them.
  */
 const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   const { lists, cards, plans } = projecting
@@ -2764,33 +2771,41 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
     (sprint) =>
       sprint.id === write.sprint && sprint.version === write.version && sprint.state !== "closed",
   )
-  if (known === undefined || projecting.behind.has(known.id)) return
+  const selfEnded = projecting.selfEnded.has(write)
+  if (!selfEnded && (known === undefined || projecting.behind.has(known.id))) return
   const others = plan.sprints.filter((sprint) => sprint !== known)
   if (write._tag === "SprintUpdate") {
+    if (known === undefined) return
     const changed = { ...known, ...write.fields, version: known.version + 1 }
     lists.set(write.board, withSprints(plan, [...others, changed]))
     return
   }
   if (write._tag === "SprintStart") {
-    if (known.state !== "planned" || others.some((sprint) => sprint.state === "active")) return
+    if (
+      known === undefined ||
+      known.state !== "planned" ||
+      others.some((sprint) => sprint.state === "active")
+    ) {
+      return
+    }
     const started = { ...known, state: "active" as const, version: known.version + 1 }
     lists.set(write.board, withSprints(plan, [...others, started]))
     return
   }
   if (write._tag === "SprintClose") {
-    if (known.state !== "active") return
+    if (known !== undefined && known.state !== "active") return
     const into = others.find((sprint) => sprint.id === write.rollover && sprint.state === "planned")
     if (write.rollover !== null && into === undefined) return
   }
   const rollover = write._tag === "SprintClose" ? write.rollover : null
-  const { [known.id]: closedUnlisted, ...unlisted } = plan.unlisted
+  const { [write.sprint]: closedUnlisted, ...unlisted } = plan.unlisted
   // The sprint's issues the plan leaves out may roll over too, so the rollover holds at least the
   // issues it held.
-  const kept = (plan.undercounted ?? []).filter((id) => id !== known.id)
+  const kept = (plan.undercounted ?? []).filter((id) => id !== write.sprint)
   const unsure =
     rollover !== null &&
     Object.hasOwn(unlisted, rollover) &&
-    (closedUnlisted !== 0 || plan.undercounted?.includes(known.id) === true)
+    (closedUnlisted !== 0 || plan.undercounted?.includes(write.sprint) === true)
       ? rollover
       : null
   const undercounted = unsure === null || kept.includes(unsure) ? kept : [...kept, unsure]
@@ -2823,7 +2838,7 @@ const projectSprint = (projecting: Projecting, write: SprintWrite) => {
   // pages show, so a move into or out of Done before the close counts, else as the newest read has
   // it, never as another repository's issue that a read lists under its key.
   for (const [ref, { key, plan: itemPlan }] of plans) {
-    if (itemPlan?.sprint !== known.id) continue
+    if (itemPlan?.sprint !== write.sprint) continue
     const card = shownAs.get(ref)
     const read = projecting.identities.get(key)
     const issue =
@@ -2956,7 +2971,8 @@ const doneMayShow = (
  * the server decides it when it comes, by what the page knows now. A write of an existing sprint
  * applies only while the sprint is open at the version it names, so not once its board's facts
  * (`facts`) show it ended, whichever read says so, or the page knows the server passed that
- * version (`versionPassed`); and a close into a rollover only while that rollover may have been
+ * version (`versionPassed`), by it or another write, since one it took shows in what the facts
+ * learned of it and applies no more; and a close into a rollover only while that rollover may have been
  * planned when it came (`rolloverMayBePlanned`). A placement applies only into an open sprint, so
  * not once the page knows its sprint ended (`BoardFacts.endedAt`) and a read since the end listed
  * the issue: one sent since, by when the latest read that listed it this session was sent
@@ -2989,7 +3005,7 @@ const mayStillApply = (
   const board = facts.get(write.board)
   return !(
     board?.ended.has(write.sprint) === true ||
-    versionPassed(facts, write) ||
+    versionPassed(facts, write, false) ||
     (write._tag === "SprintClose" && !rolloverMayBePlanned(board, write, true))
   )
 }
@@ -3002,9 +3018,17 @@ const mayStillApply = (
  * page never sends one (`SprintVersionPassed` in `sprintWrites`), and one on its way changes
  * nothing at its turn: no list, no window, and no sprint a Retry would go into or out of
  * (`project`, `refusal`, `sprintNow`); and none whose answer was lost may still apply
- * (`mayStillApply`). A new sprint names no version, so none has passed.
+ * (`mayStillApply`). A write already `sent` passed that check on every fact the page had when it
+ * sent it, and the server may have taken it before any source the page learned of since, so it
+ * changed nothing only where those facts cannot follow from the write itself, at the version it
+ * names, and the server's writes after it (`BoardFacts.followsFrom`). A new sprint names no
+ * version, so none has passed.
  */
-export const versionPassed = (facts: ReadonlyMap<string, BoardFacts>, write: SprintWrite) => {
+export const versionPassed = (
+  facts: ReadonlyMap<string, BoardFacts>,
+  write: SprintWrite,
+  sent: boolean,
+) => {
   if (write._tag === "SprintCreate") return false
   const board = facts.get(write.board)
   const record = board?.records.get(write.sprint)
@@ -3012,7 +3036,8 @@ export const versionPassed = (facts: ReadonlyMap<string, BoardFacts>, write: Spr
     board !== undefined &&
     record !== undefined &&
     (record.version > write.version ||
-      (board.behind.has(write.sprint) && record.version >= write.version))
+      (board.behind.has(write.sprint) && record.version >= write.version)) &&
+    !(sent && board.followsFrom(write))
   )
 }
 
@@ -3660,7 +3685,13 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * reached the server after it ended; of each sprint, those the page knows ended before it did,
  * should it have started (`endedBefore`, `endedBeforeOf`), the issues a read that itself shows it
  * ended listed (`listedEnded`, `KnownSprint.listedEnded`), how it ended, once the facts tell
- * (`endOf`, `KnownEnd`), and the answer to the member's saved deletion or close of it
+ * (`endOf`, `KnownEnd`), whether what they know of it may follow from a write of the member's of
+ * it, taken at the version it names (`followsFrom`): each write of a sprint raises its version by
+ * one, a start makes it active, a close closed for good, and a deletion leaves no version, so a
+ * close only at the next version closed, a deletion at none past it, nor once it closed or started
+ * from planned, a start at none past it still planned, and a change at the next version only with
+ * its name and days, not closed, and its record as each source answered it, not as the session
+ * takes it behind; and the answer to the member's saved deletion or close of it
  * (`answers`, `KnownSprint.answer`), and those the server answered it has none of (`gone`,
  * `KnownSprint.gone`); when the page first knew the board gone (`goneAt`, `KnownBoard.gone`), null
  * while it does not; every sprint of
@@ -3691,6 +3722,7 @@ export type BoardFacts = {
   readonly endedBefore: (sprint: number) => ReadonlySet<number>
   readonly listedEnded: ReadonlyMap<number, ReadonlySet<string>>
   readonly endOf: (sprint: number) => KnownEnd | null
+  readonly followsFrom: (write: VersionedWrite) => boolean
   readonly answers: ReadonlyMap<number, SprintEnded>
   readonly gone: ReadonlySet<number>
   readonly goneAt: number | null
@@ -3807,6 +3839,8 @@ const boardFacts = (
       records.set(sprint.id, sprint)
     }
   }
+  // Each record as a source answered it, before the session's facts take it as behind.
+  const answered = new Map(records)
   // A planned record of a sprint the session knows started is older than its start: the sprint is
   // active, at a later version than any the page has. An open record of one it knows ended is
   // older than its end, and one at a version the server refused a change at is older than that.
@@ -3877,6 +3911,40 @@ const boardFacts = (
     const leftOut = by?._tag === "notInHistory" && knownBoard.gone === null
     return leftOut || neverStarted(sprint) ? ENDED_DELETED : null
   }
+  const followsFrom = (write: VersionedWrite) => {
+    const record = answered.get(write.sprint)
+    const { passed = 0, started = null } = known.get(write.sprint) ?? {}
+    const at = write.version
+    // The server had the sprint at the version the write names, or an older one.
+    const before = record === undefined || record.version <= at
+    const next = !before && record.version === at + 1
+    switch (write._tag) {
+      case "SprintClose":
+        return (
+          (before || (next && record.state === "closed")) &&
+          passed <= at &&
+          endOf(write.sprint)?._tag !== "deleted"
+        )
+      case "SprintDelete":
+        return (
+          before &&
+          passed < at &&
+          endOf(write.sprint)?._tag !== "closed" &&
+          !(record?.version === at && record.state === "planned" && started !== null)
+        )
+      case "SprintStart":
+        return before || record.state !== "planned"
+      case "SprintUpdate":
+        return (
+          before ||
+          !next ||
+          (record.state !== "closed" &&
+            record.name === write.fields.name &&
+            record.startsOn === write.fields.startsOn &&
+            record.endsOn === write.fields.endsOn)
+        )
+    }
+  }
   return {
     clock: laterClock(
       board && {
@@ -3898,6 +3966,7 @@ const boardFacts = (
     endedBefore,
     listedEnded,
     endOf,
+    followsFrom,
     answers,
     gone,
     goneAt: knownBoard.gone,
@@ -5619,8 +5688,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     change._tag === "Sprint" ? [change.write] : [],
   )
   const { windows, taken } = boardWindows(facts, sprintsChanging, mayApply)
-  // Each write of a sprint on its way that the page knows it will not send, since the server passed
-  // the version it names (`versionPassed`), has failed, unsent, by the turns of the writes after it,
+  // Each write of a sprint on its way that the page knows the server refuses, since it passed the
+  // version it names before the write came (`versionPassed`, by when it was sent), has failed, by
+  // the turns of the writes after it,
   // so it changes nothing (`refusal`), as `projectSprint` and `boardWindows` show no write at such a
   // version, and a deletion or close of it moves no issue (`endedAs`); and so has each change on a
   // board the page knows is gone, which the server refuses.
@@ -5630,7 +5700,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     const write = change._tag === "Settings" ? change.request : change.write
     const why = onGoneBoard.has(write)
       ? BOARD_GONE
-      : change._tag === "Sprint" && versionPassed(facts, change.write)
+      : change._tag === "Sprint" && versionPassed(facts, change.write, queue.sent.has(change.write))
         ? VERSION_PASSED
         : undefined
     if (why === undefined) continue
@@ -5842,6 +5912,17 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     ended: endedLists,
     closingReads,
     behind: new Set([...facts.values()].flatMap(({ behind }) => [...behind])),
+    selfEnded: new Set(
+      sprintsChanging.filter((write) => {
+        const board = facts.get(write.board)
+        return (
+          endsSprint(write) &&
+          queue.sent.has(write) &&
+          board?.ended.has(write.sprint) === true &&
+          board.followsFrom(write)
+        )
+      }),
+    ),
     showing,
     ending,
     identities,

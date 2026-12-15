@@ -8952,9 +8952,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       if (how.taken) {
         expect(placed).toMatchObject(fulfilled)
         expect(shown.at(-1)).toBe(`api#${number}`)
-        // The History read shows the closed sprint at a later version than the close on its way
-        // names, so the view shows that close as not sent (`versionPassed`) until it ended.
-        if (how.write !== "close") expect(made).toEqual(shown)
+        expect(made).toEqual(shown)
         expect(backlogOf(await client.fetchPlan("default"))).toEqual(shown)
       } else {
         expect(placed).toMatchObject({
@@ -8962,6 +8960,96 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           reason: { status: 409, code: "plan_changed" },
         })
       }
+    },
+  )
+
+  /**
+   * The member renames the default board's planned sprint, then closes its active sprint, which
+   * holds api#3 (`lostBefore`), into the backlog, or deletes it, and drops api#1 between api#4 and
+   * api#3 in the backlog, where only that end put api#3. The server takes the end, and a History
+   * read sent after it did lands before the end's answer comes, with the sprint closed at the next
+   * version or left out, which may be the end's own doing; or another member renamed the sprint
+   * first, which a History read sent as the rename's answer came, before the end was sent, shows at
+   * the next version, which no close or deletion leaves, as the end's answer comes, so the server
+   * refuses the end, and the drop beside api#3 (`renamed`).
+   */
+  const OWN_VERSION = {
+    "the server closed it, and History sent since shows it closed at the next version": {
+      write: { rollover: null },
+      renamed: false,
+    },
+    "another member renamed it before the close came, which History sent before shows": {
+      write: { rollover: null },
+      renamed: true,
+    },
+    "the server deleted it, and History sent since leaves it out": {
+      write: "SprintDelete",
+      renamed: false,
+    },
+    "another member renamed it before the deletion came, which History sent before shows": {
+      write: "SprintDelete",
+      renamed: true,
+    },
+  } as const
+
+  it.each(Object.keys(OWN_VERSION) as ReadonlyArray<keyof typeof OWN_VERSION>)(
+    "shows a drop beside an issue the member's sprint end on its way sent to the backlog where the server puts it, or nowhere once the server refuses that end, when %s",
+    async (row) => {
+      const { write, renamed } = OWN_VERSION[row]
+      const { client, ok, active, planned, whileAnswered } = await lostBefore()
+      const history = { kind: "history", board: "default" } as const
+      if (renamed) {
+        // `lostBefore` started the sprint, one version on.
+        await ok("/api/sprints/update", {
+          org: "acme",
+          sprint: active.id,
+          version: active.version + 1,
+          name: "Renamed",
+          startsOn: active.startsOn,
+          endsOn: active.endsOn,
+        })
+      }
+      let made: ReadonlyArray<string> = []
+      // A write's start stops the reads in flight, so History sent before the end is sent while the
+      // write ahead of it is answered, and lands as the end is.
+      whileAnswered(async () => {
+        if (renamed) await client.open(history)
+        whileAnswered(async () => {
+          if (!renamed) await client.open(history)
+          await client.landAll()
+          client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+          made = backlogOf(client.views().plans.get("default"))
+        })
+      })
+      const { startsOn, endsOn } = planned
+      client.changeSprint("default", planned.id, { name: "Sprint 3", startsOn, endsOn })
+      client.changeSprint("default", active.id, write)
+      client.place("default", {
+        key: "acme/api#1",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#4", beforeKey: "acme/api#3" },
+      })
+
+      expect(await client.step()).toMatchObject(fulfilled)
+      const ended = await client.step()
+      const placed = await client.step()
+      const raised = await client.step()
+
+      const backlog = backlogOf(await client.fetchPlan("default"))
+      expect(raised).toMatchObject(fulfilled)
+      if (renamed) {
+        expect(ended).toMatchObject({ status: "rejected", reason: { status: 409 } })
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "neighbour_moved" },
+        })
+        expect(made).toEqual(["api#3", "api#1", "api#4"])
+      } else {
+        expect(ended).toMatchObject(fulfilled)
+        expect(placed).toMatchObject(fulfilled)
+        expect(made).toEqual(["api#3", "api#4", "api#1"])
+      }
+      expect(backlog).toEqual(made)
     },
   )
 

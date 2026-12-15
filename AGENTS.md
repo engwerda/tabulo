@@ -298,8 +298,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     moved the issue nor when.
   - It names a sprint gone since as the page showed it then (`PlaceWrite.sprints`), and withholds
     Retry into or out of a sprint it then listed that no board's facts have open
-    (`BoardFacts.sprints`) or a deletion or close on its way removes, but one the page will not
-    send (`versionPassed`), and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
+    (`BoardFacts.sprints`) or a deletion or close on its way removes, but one the page knows
+    the server refuses (`versionPassed`), and says which (`retryWithheld` of `sprintNow`, `SprintNow`).
 - `src/client/board/projection.ts` owns `project`, the one view of an organization's writes on their
   way, which every board, the Plan page, and the palette's cards of the board on screen show
   (`useOrgViews`; `cardItems` in `src/client/palette/issues.ts`), so no reader of the board and plan
@@ -498,7 +498,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     whose version they know passed (`SprintVersionPassed`, a `NotSent`), and `project` takes a
     write of a sprint on its way at such a version as ended so: it changed nothing (its
     `changedNothing`, for `refusal`), and a deletion or close moved no issue (its `endings`, for
-    `endedAs` and `endsAs`), as `projectSprint` and `boardWindows` show no write at it.
+    `endedAs` and `endsAs`), as `projectSprint` and `boardWindows` show no write at it. One
+    already sent (`OrgQueue.sent`) passed that check on what the page knew then, and the server
+    may have taken it before any source learned since, so its version passed only where the facts
+    cannot follow from it (`BoardFacts.followsFrom`); a deletion or close sent whose sprint the
+    facts show ended so still sends its issues where its answer will (`Projecting.selfEnded`).
     Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
     never from one read, and `everyBoardFacts` builds them for every board the session knows of:
     each it holds a read of, of its plan, or knows a sprint of by any source

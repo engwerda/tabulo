@@ -2275,9 +2275,12 @@ const madeFromOf = (queryClient: QueryClient) => {
  */
 export const sprintNow = (queryClient: QueryClient, org: string) => {
   const facts = everyBoardFacts(orgReads(queryClient, org))
+  const queue = orgQueue(queryClient, org)
   const ending = new Map(
-    orgQueue(queryClient, org).changing.flatMap((change) =>
-      change._tag === "Sprint" && endsSprint(change.write) && !versionPassed(facts, change.write)
+    queue.changing.flatMap((change) =>
+      change._tag === "Sprint" &&
+      endsSprint(change.write) &&
+      !versionPassed(facts, change.write, queue.sent.has(change.write))
         ? [[change.write.sprint, change.write._tag] as const]
         : [],
     ),
@@ -3000,7 +3003,7 @@ export const sprintWrites = (
   scope: placeScope(org),
   ...KEPT_WRITES,
   mutationFn: async (write: SprintWrite) => {
-    if (versionPassed(everyBoardFacts(orgReads(queryClient, org)), write)) {
+    if (versionPassed(everyBoardFacts(orgReads(queryClient, org)), write, false)) {
       throw new SprintVersionPassed()
     }
     // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
