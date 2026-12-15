@@ -332,7 +332,7 @@ export const UNKNOWN_BOARD: KnownBoard = { sprints: new Map(), gone: null }
  * null until one did; the highest version the page knows the server passed (`passed`, 0 until it
  * did): one the server refused a change, deletion, or close into the backlog of it at as changed,
  * or the one below a version a source answered of it, whole or alone, so it had the sprint at a
- * later one; the
+ * later one; what every source named of it at each version (`said`, `SprintAt`); the
  * sprints of its board a source named planned while it named this one active (`plannedBeside`); and
  * those of its board that had ended when a source named this one open (`openPast`): each the page
  * knew ended before the source was sent, and each the source itself shows ended, so this one had
@@ -357,6 +357,7 @@ export type KnownSprint = {
   readonly endedAt: number | null
   readonly sprint: Sprint | null
   readonly passed: number
+  readonly said: ReadonlyMap<number, SprintAt>
   readonly plannedBeside: ReadonlyArray<number>
   readonly openPast: ReadonlyArray<number>
   readonly listedEnded: ReadonlySet<string>
@@ -365,6 +366,17 @@ export type KnownSprint = {
   readonly answer: SprintEnded | null
   readonly savedAt: number | null
 }
+
+/**
+ * A sprint as a source named it at one of its versions (`KnownSprint.said`, by version): its state
+ * and name, and its days when the source answered it whole, which a plan read's other sprints do
+ * not (`Plan.otherSprints`). The server has one record of a sprint at each version, so every source
+ * that names a version names it alike.
+ */
+export type SprintAt = Pick<Sprint, "version" | "state" | "name"> &
+  Partial<Pick<Sprint, "startsOn" | "endsOn">>
+
+const SAID_NONE: ReadonlyMap<number, SprintAt> = new Map()
 
 /**
  * How a sprint ended, as a source the server answered tells, which decides where its issues went
@@ -437,8 +449,8 @@ const goneEnded = (board: string, gone: number, shows: number | undefined): Spri
  * server had passed (`passed`). A board or plan read also names the issues it lists, by identity
  * (`listing`, `identityOf`), each with its plan as the server had it after the read's sprints: a
  * board read reads them in one batch, and a plan read its plans after its sprints. A source that
- * answers a sprint's version without the rest of its record says it (`versions`), as a plan read's
- * other sprints do. A saved deletion or close says how its sprint ended (`endedBy`) with its
+ * answers a sprint's version, state, and name without its days says them (`versions`), as a plan
+ * read's other sprints do. A saved deletion or close says how its sprint ended (`endedBy`) with its
  * answer (`answers`), and a History read that lists fewer closed sprints
  * than `MAX_SPRINT_HISTORY` lists them all (`closedWhole`). A refusal of a write of a sprint or a
  * placement into it as `sprint_not_found` says the server had no such sprint (`gone`). A source
@@ -456,7 +468,7 @@ export type SprintsSaid = {
   readonly closed?: ReadonlyArray<number> | undefined
   readonly ended: ReadonlyArray<number>
   readonly whole?: ReadonlyArray<Sprint> | undefined
-  readonly versions?: ReadonlyArray<Pick<Sprint, "id" | "version">> | undefined
+  readonly versions?: ReadonlyArray<Pick<Sprint, "id" | "version" | "state" | "name">> | undefined
   readonly passed?: ReadonlyArray<Pick<Sprint, "id" | "version">> | undefined
   readonly listedAll?: number | undefined
   readonly namedActive?: number | undefined
@@ -562,6 +574,7 @@ export const withSprintsSaid = (
       readonly ended?: boolean
       readonly sprint?: Sprint
       readonly passed?: number
+      readonly said?: SprintAt
       readonly plannedBeside?: ReadonlyArray<number>
       readonly openPast?: ReadonlyArray<number>
       readonly listedEnded?: ReadonlyArray<string>
@@ -581,6 +594,15 @@ export const withSprintsSaid = (
     const listedNow = (fact.listedEnded ?? []).filter((each) => !listedAfter.has(each))
     const endedAt = was?.endedAt ?? null
     const goneAt = was?.gone ?? null
+    const saidBefore = was?.said ?? SAID_NONE
+    const saidThen = fact.said && saidBefore.get(fact.said.version)
+    // A source that names a version whole says more of it than one that names its days not.
+    const said =
+      fact.said === undefined ||
+      (saidThen !== undefined &&
+        (saidThen.startsOn !== undefined || fact.said.startsOn === undefined))
+        ? saidBefore
+        : new Map(saidBefore).set(fact.said.version, fact.said)
     const now = {
       since: Math.min(was?.since ?? at, at),
       started: fact.started === true ? Math.min(startedAt ?? at, at) : startedAt,
@@ -591,6 +613,7 @@ export const withSprintsSaid = (
           ? fact.sprint
           : kept,
       passed: Math.max(was?.passed ?? 0, fact.passed ?? 0),
+      said,
       plannedBeside: added.length === 0 ? beside : [...beside, ...added],
       openPast: outlives.length === 0 ? past : [...past, ...outlives],
       listedEnded: listedNow.length === 0 ? listedAfter : new Set([...listedAfter, ...listedNow]),
@@ -611,6 +634,7 @@ export const withSprintsSaid = (
       now.endedAt === was.endedAt &&
       now.sprint === was.sprint &&
       now.passed === was.passed &&
+      now.said === was.said &&
       now.plannedBeside === was.plannedBeside &&
       now.openPast === was.openPast &&
       now.listedEnded === was.listedEnded &&
@@ -626,7 +650,9 @@ export const withSprintsSaid = (
   }
   for (const sprint of whole) learn(sprint.id, { sprint })
   // A version a source answers, of a whole record or not, is past every older one.
-  for (const { id, version } of [...whole, ...versions]) learn(id, { passed: version - 1 })
+  for (const each of [...whole, ...versions]) {
+    learn(each.id, { passed: each.version - 1, said: each })
+  }
   for (const { id, version } of passed) learn(id, { passed: version })
   for (const id of open) learn(id, {})
   for (const id of started) learn(id, { started: true, plannedBeside: planned })
@@ -3700,12 +3726,13 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * it, taken at the version it names (`followsFrom`): each write of a sprint raises its version by
  * one, a start makes it active, a close closed for good, and a deletion leaves no version, so a
  * close only at the next version closed, a deletion at none past it, nor once it closed or started
- * from planned, a start at none past it still planned, and a change at the next version only with
- * its name and days, not closed, and its record as each source answered it, not as the session
- * takes it behind; and the answer to the member's saved deletion or close of it
- * (`answers`, `KnownSprint.answer`), and those the server answered it has none of (`gone`,
- * `KnownSprint.gone`); when the page first knew the board gone (`goneAt`, `KnownBoard.gone`), null
- * while it does not; every sprint of
+ * from planned, a start at none past it planned and at the next one only active, and a change at
+ * the next version only with its name and days and the state it had, not closed, by what every
+ * source named of it at each version (`KnownSprint.said`) and each cached read's record, as each
+ * answered it, not as the session takes it behind; and the answer to the member's saved deletion
+ * or close of it (`answers`, `KnownSprint.answer`), and those the server answered it has none of
+ * (`gone`, `KnownSprint.gone`); when the page first knew the board gone (`goneAt`,
+ * `KnownBoard.gone`), null while it does not; every sprint of
  * it the page knows of by any source (`known`); of each that ended, the lowest id of a sprint the
  * page knows was made after it ended, of any board (`madeAfter`, `CloseOrder.madeAfter`), null
  * while it knows none; and the board's open sprints, its plan's as those
@@ -3850,8 +3877,6 @@ const boardFacts = (
       records.set(sprint.id, sprint)
     }
   }
-  // Each record as a source answered it, before the session's facts take it as behind.
-  const answered = new Map(records)
   // A planned record of a sprint the session knows started is older than its start: the sprint is
   // active, at a later version than any the page has. An open record of one it knows ended is
   // older than its end, and one at a version the server refused a change at is older than that.
@@ -3923,37 +3948,49 @@ const boardFacts = (
     return leftOut || neverStarted(sprint) ? ENDED_DELETED : null
   }
   const followsFrom = (write: VersionedWrite) => {
-    const record = answered.get(write.sprint)
-    const { passed = 0, started = null } = known.get(write.sprint) ?? {}
+    const { passed = 0, started = null, said = SAID_NONE } = known.get(write.sprint) ?? {}
     const at = write.version
-    // The server had the sprint at the version the write names, or an older one.
-    const before = record === undefined || record.version <= at
-    const next = !before && record.version === at + 1
+    // The sprint as every source named it, the cached reads' records among them.
+    const named: ReadonlyArray<SprintAt> = [
+      ...said.values(),
+      ...[board?.data.sprint, ...read].flatMap((sprint) =>
+        sprint != null && sprint.id === write.sprint ? [sprint] : [],
+      ),
+    ]
+    const then = named.find(({ version }) => version === at)
+    // Every version past the one the write names, the next of which the write itself made.
+    const after = named.filter(({ version }) => version > at)
+    const made = (leaves: (sprint: SprintAt) => boolean) =>
+      after.every((sprint) => sprint.version > at + 1 || leaves(sprint))
     switch (write._tag) {
       case "SprintClose":
         return (
-          (before || (next && record.state === "closed")) &&
+          after.every(({ version, state }) => version === at + 1 && state === "closed") &&
           passed <= at &&
           endOf(write.sprint)?._tag !== "deleted"
         )
       case "SprintDelete":
         return (
-          before &&
+          after.length === 0 &&
           passed < at &&
           endOf(write.sprint)?._tag !== "closed" &&
-          !(record?.version === at && record.state === "planned" && started !== null)
+          !(then?.state === "planned" && started !== null)
         )
       case "SprintStart":
-        return before || record.state !== "planned"
-      case "SprintUpdate":
         return (
-          before ||
-          !next ||
-          (record.state !== "closed" &&
-            record.name === write.fields.name &&
-            record.startsOn === write.fields.startsOn &&
-            record.endsOn === write.fields.endsOn)
+          after.every(({ state }) => state !== "planned") && made(({ state }) => state === "active")
         )
+      case "SprintUpdate": {
+        const { name, startsOn, endsOn } = write.fields
+        return made(
+          (sprint) =>
+            sprint.state !== "closed" &&
+            (then === undefined || sprint.state === then.state) &&
+            sprint.name === name &&
+            (sprint.startsOn ?? startsOn) === startsOn &&
+            (sprint.endsOn ?? endsOn) === endsOn,
+        )
+      }
     }
   }
   return {

@@ -9119,6 +9119,96 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * The member closes the default board's active sprint (`lostBefore`), which holds api#3 one list
+   * change on, into the backlog, and places api#3 at the top of the planned sprint. Another member
+   * renamed the active sprint before the close came, so the server refuses the close; while its
+   * answer is on its way, a read (`read`) shows the sprint open at the version the rename gave it,
+   * which no close leaves (`BoardFacts.followsFrom`): Other's plan, which names it by its version
+   * and state alone (`Plan.otherSprints`), the default board's read, or its History. The other
+   * member then closes the sprint into the backlog, and a plan read sent since shows api#3 there two
+   * list changes on, as the member's close would. The page takes the member's close as refused, so
+   * the placement names the sprint api#3 was in, which the server refuses too (409
+   * `plan_changed`), and shows it nowhere. Or nobody renamed the sprint, so the member's close came
+   * first, and History, or Other's plan, sent since shows the sprint closed at the version the close
+   * gave it, or names it no more: the page shows the placement, which the server takes.
+   */
+  const OPEN_PAST = {
+    "Other's plan names the sprint open at the rename's version among its other sprints": {
+      renamed: true,
+      read: { kind: "plan", board: "other" },
+    },
+    "the board's read names the sprint active at the rename's version": {
+      renamed: true,
+      read: { kind: "board", board: "default" },
+    },
+    "History names the sprint open at the rename's version": {
+      renamed: true,
+      read: { kind: "history", board: "default" },
+    },
+    "History shows the sprint closed at the version the member's close gave it": {
+      renamed: false,
+      read: { kind: "history", board: "default" },
+    },
+    "Other's plan, sent after the member's close came, names the sprint no more": {
+      renamed: false,
+      read: { kind: "plan", board: "other" },
+    },
+  } as const
+
+  it.each(Object.keys(OPEN_PAST) as ReadonlyArray<keyof typeof OPEN_PAST>)(
+    "shows a placement made after the member's close on its way where the server puts it when %s",
+    async (row) => {
+      const { renamed, read } = OPEN_PAST[row]
+      const { client, ok, other, active, planned, whileAnswered } = await lostBefore()
+      const shown = (plan: ShownPlan | undefined) => ({
+        planned: sprintItems(plan, planned.id),
+        backlog: backlogOf(plan),
+      })
+      const sprint = { org: "acme", sprint: active.id, version: active.version + 1 }
+      const { name, startsOn, endsOn } = active
+      let made: ReturnType<typeof shown> | undefined
+      whileAnswered(async () => {
+        await client.open({ ...read, board: read.board === "other" ? other : read.board })
+        await client.landAll()
+        if (renamed) {
+          await ok("/api/sprints/close", { ...sprint, version: sprint.version + 1, rollover: null })
+        }
+        await client.open({ kind: "plan", board: "default" })
+        await client.landAll()
+        made = shown(client.views().plans.get("default"))
+      })
+      client.changeSprint("default", active.id, { rollover: null })
+      client.place("default", { key: "acme/api#3", toSprint: planned.id, target: TOP_END })
+      expect(shown(client.views().plans.get("default"))).toEqual({
+        planned: ["api#3"],
+        backlog: ["api#1", "api#4"],
+      })
+      if (renamed) {
+        await ok("/api/sprints/update", { ...sprint, name: `${name} again`, startsOn, endsOn })
+      }
+
+      const closed = await client.step()
+      const placed = await client.step()
+
+      if (renamed) {
+        expect(closed).toMatchObject({ status: "rejected", reason: { status: 409 } })
+        expect(placed).toMatchObject({
+          status: "rejected",
+          reason: { status: 409, code: "plan_changed" },
+        })
+        expect(lastFrom(client)).toEqual([{ sprint: active.id, listChanges: 1 }])
+        expect(made).toEqual({ planned: [], backlog: ["api#1", "api#4", "api#3"] })
+      } else {
+        expect(closed).toMatchObject(fulfilled)
+        expect(placed).toMatchObject(fulfilled)
+        expect(lastFrom(client)).toEqual([{ sprint: null, listChanges: 2 }])
+        expect(made).toEqual({ planned: ["api#3"], backlog: ["api#1", "api#4"] })
+      }
+      expect(shown(await client.fetchPlan("default"))).toEqual(made)
+    },
+  )
+
+  /**
    * The default board's planned sprint (`lostBefore`) holds api#4. The member renames Other's only
    * sprint, closes the active sprint, which holds api#3, into the planned one, and drops api#1 there
    * between api#4 and api#3, where only that close put api#3. Another member starts the rollover

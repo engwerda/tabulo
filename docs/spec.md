@@ -909,10 +909,13 @@ the board.
   notice says someone changed the sprint meanwhile and the plan shows it as it is now. One the
   page already sent may itself have moved the sprint on, since the server may have taken it before
   every read or answer the page had since, so the page takes it as refused only where what it
-  knows of the sprint cannot follow from that write and the server's writes after it: a close
-  leaves the sprint closed at the next version, for good; a deletion leaves no version, so none
-  past the one it named, and the sprint neither closed nor started from planned; a start leaves it
-  active; and a change leaves its name and days at the next version. Otherwise a deletion or close
+  knows of the sprint cannot follow from that write and the server's writes after it. It knows
+  what every read or answer named of the sprint at each version, also one that named only its
+  version, state, and name, as another board's plan names a sprint its issues are in: a close
+  leaves the sprint closed at the next version, for good, so no version past that one and none
+  open; a deletion leaves no version, so none past the one it named, and the sprint neither closed
+  nor started from planned; a start leaves it active, and no later version planned; and a change
+  leaves its name, days, and state at the next version, not closed. Otherwise a deletion or close
   sent shows its issues where its answer will have them, though the page knows its sprint ended,
   and a close into a rollover the plan shows open, though a read since shows it started: the close
   may have come while it was planned, as one whose answer was lost may have, unless the page knows

@@ -68,6 +68,7 @@ const randomBoard = (
       endedAt: ended ? 1 : null,
       sprint: null,
       passed: 0,
+      said: new Map(),
       plannedBeside: someOf(random, others, 9),
       openPast: someOf(random, others, 9),
       listedEnded: new Set(),

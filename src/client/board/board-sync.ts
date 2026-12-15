@@ -1270,8 +1270,8 @@ const sprintsSaidIn = {
   /**
    * A plan read: every open sprint of its board, the active one among them, and the other boards'
    * open sprints its issues are in (`otherSprints`), which are not each board's every one, but name
-   * its active sprint when they name one active, and each one's version, as the read of their plans
-   * found them.
+   * its active sprint when they name one active, and each one's version, state, and name, as the
+   * read of their plans found them.
    */
   plan: (id: string, { sprints, otherSprints, items }: Plan, sentAt: number) => {
     const listing = listingOf(items)
@@ -1304,7 +1304,7 @@ const sprintsSaidIn = {
         open: [...known.open, sprint.id],
         started: active ? [...known.started, sprint.id] : known.started,
         planned: active ? known.planned : [...(known.planned ?? []), sprint.id],
-        versions: [...(known.versions ?? []), { id: sprint.id, version: sprint.version }],
+        versions: [...(known.versions ?? []), sprint],
         namedActive: active ? sentAt : known.namedActive,
         shows: sentAt,
       })

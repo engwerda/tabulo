@@ -506,7 +506,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `endedAs` and `endsAs`), as `projectSprint` and `boardWindows` show no write at it. One
     already sent (`OrgQueue.sent`) passed that check on what the page knew then, and the server
     may have taken it before any source learned since, so its version passed only where the facts
-    cannot follow from it (`BoardFacts.followsFrom`); a deletion or close sent whose sprint the
+    cannot follow from it (`BoardFacts.followsFrom`): what every source named of the sprint at
+    each version, not only its newest record (`KnownSprint.said`, `SprintAt`), a version, state,
+    and name alone among them (`Plan.otherSprints`); a deletion or close sent whose sprint the
     facts show ended so still sends its issues where its answer will (`Projecting.selfEnded`).
     Every reader of a board's sprints takes them from its facts (`BoardFacts`, `boardFacts`),
     never from one read, and `everyBoardFacts` builds them for every board the session knows of:
