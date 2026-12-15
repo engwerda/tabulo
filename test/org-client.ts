@@ -109,9 +109,12 @@ import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
 import {
   issueOptionsQuery,
+  type PanelBody,
+  panelBody,
   panelQuery,
-  panelRefusal,
+  panelRetry,
   readAfterRefusals,
+  readShown,
   refusalsOf,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
@@ -1219,6 +1222,57 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       ),
     )
   }
+  /**
+   * A card panel's read of the options of `repo`, by its name and id, heard as it comes, as the page
+   * hears it (`fetchIssueOptions`), and counted on its way (`tracked`).
+   */
+  const readOptions = (repo: string, repoId: number) => {
+    const query = new URLSearchParams({ org, repo, repoId: String(repoId) })
+    return tracked(
+      heardRead(
+        queryClient,
+        IssueOptions,
+        () => get(`/api/board/issue-options?${query}`, IssueOptions),
+        askedIn(Object.fromEntries(query)),
+      ),
+    )
+  }
+  /**
+   * Shows a card panel's choices of the repository `repo` by its id, as `CardPanel` reads them
+   * (`issueOptionsQuery`): `shows` is what its pickers show (`readShown`), `readsSent` how many reads
+   * it sent, and `landed` waits for them.
+   */
+  const showOptions = (repo: string, repoId: number) => {
+    const reads: Array<Promise<unknown>> = []
+    const observer = new QueryObserver(queryClient, {
+      ...issueOptionsQuery({ org, repo, repoId }, () => {
+        const read = readOptions(repo, repoId)
+        reads.push(read)
+        return read
+      }),
+      retry: false,
+    })
+    const stop = observer.subscribe(() => {})
+    return {
+      readsSent: () => reads.length,
+      shows: () => {
+        const shown = readShown(
+          refusalsOf(queryClient),
+          observer.options.queryKey,
+          observer.getCurrentResult(),
+        )
+        return shown.shows === "failed" ? { failed: shown.message } : shown.shows
+      },
+      landed: () => settled(reads),
+      close: stop,
+    }
+  }
+  /** Shows a card panel's choices of `repo` (`showOptions`), once its read has its answer. */
+  const openOptions = async (repo: string, repoId: number) => {
+    const options = showOptions(repo, repoId)
+    await options.landed()
+    return options
+  }
   /** A panel's read of the detail of `issue`, by its repository's name and id (`fetchCardDetail`). */
   const readDetail = (issue: PanelRef) => panelGet(issue, "/api/board/issue", CardDetail)
   /** A panel's read of the pull requests that reference `issue` (`fetchCardPullRequests`). */
@@ -1228,9 +1282,13 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * Shows an issue panel on `issue`, of `kind`, as `IssuePanel` reads it (`panelQuery`): its detail,
    * and for an issue the pull requests that reference it. `detail` and `pulls` are the reads as the
    * cache has them, `readsSent` how many reads the panel sent, `shows` what it shows of the
-   * description and comments: the server's refusal the session keeps of the issue, with its words
-   * (`panelRefusal`), else the detail's answer, `landed` waits for every read it sent, `refresh`
-   * reads the detail again, as the panel's refresh does, and `retry` is the refusal's Retry.
+   * description and comments as `IssuePanel` decides it (`panelBody`): the server's refusal the
+   * session keeps of the issue, with its words, a failure, a read on its way, or the detail's answer
+   * with the failure of the read since, if one failed. `showsPulls` is what it shows of the pull
+   * requests (`pullsShown`). `landed` waits for every read it sent, and `refresh` reads the detail
+   * again, as the panel's refresh does. `canRetry` is whether the notice in place of the
+   * description and comments offers a Retry the member can press, and `retry` presses it as
+   * `IssuePanel` wires it (`panelRetry`), answering once the reads it sent have their answers.
    */
   const showPanel = (issue: PanelRef, kind: "issue" | "pull" = "issue") => {
     const reads: Array<Promise<unknown>> = []
@@ -1238,30 +1296,55 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       reads.push(read)
       return read
     }
-    const detail = new QueryObserver(queryClient, {
-      ...panelQuery(queryClient, "issue-detail", issue, () => sent(readDetail(issue))),
-      retry: false,
-    })
+    // In `IssuePanel`'s order: the pull requests' read first.
     const pulls = new QueryObserver(queryClient, {
       ...panelQuery(queryClient, "issue-pulls", issue, () => sent(readIssuePulls(issue))),
       enabled: kind === "issue",
       retry: false,
     })
-    const stops = [detail.subscribe(() => {}), pulls.subscribe(() => {})]
+    const detail = new QueryObserver(queryClient, {
+      ...panelQuery(queryClient, "issue-detail", issue, () => sent(readDetail(issue))),
+      retry: false,
+    })
+    const stops = [pulls.subscribe(() => {}), detail.subscribe(() => {})]
+    const shown = { ...issue, kind }
+    const body = () => panelBody(refusalsOf(queryClient), shown, detail.getCurrentResult())
+    const retry = panelRetry(queryClient, () => {})
+    /** The reads the Retry of the notice that shows in place of the description reads, if any. */
+    const offered = (now: PanelBody<unknown>) =>
+      now.shows === "refused" || now.shows === "failed"
+        ? now.retry
+        : now.shows === "answer"
+          ? now.refreshFailed?.retry
+          : undefined
     return {
       detail: () => detail.getCurrentResult(),
       pulls: () => pulls.getCurrentResult(),
       readsSent: () => reads.length,
       shows: () => {
-        const refusal = panelRefusal(refusalsOf(queryClient), issue)
-        return refusal === null
-          ? { detail: detail.getCurrentResult().data }
-          : { refused: refusal.message }
+        const now = body()
+        switch (now.shows) {
+          case "refused":
+            return { refused: now.message }
+          case "failed":
+            return { failed: now.message }
+          case "loading":
+            return { loading: true }
+          case "answer":
+            return now.refreshFailed === null
+              ? { detail: now.answer }
+              : { detail: now.answer, refreshFailed: now.refreshFailed.message }
+        }
       },
+      showsPulls: () =>
+        readShown(refusalsOf(queryClient), pulls.options.queryKey, pulls.getCurrentResult()).shows,
       landed: () => settled(reads),
       refresh: () => void detail.refetch(),
+      canRetry: () => offered(body()) !== undefined && !retry.onItsWay(),
       retry: () => {
-        for (const read of kind === "issue" ? [detail, pulls] : [detail]) void read.refetch()
+        const reads = offered(body())
+        if (reads === undefined || retry.onItsWay()) throw new Error("No Retry to press")
+        return retry.press(reads)
       },
       close: () => {
         for (const stop of stops) stop()
@@ -1323,20 +1406,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     search,
     readInsights,
     /** A card panel's read of its repository's options, by its name and id, as the page makes it. */
-    readIssueOptions: (repo: string, repoId: number) => {
-      const query = new URLSearchParams({ org, repo, repoId: String(repoId) })
-      return queryClient.fetchQuery({
-        ...issueOptionsQuery({ org, repo, repoId }, () =>
-          heardRead(
-            queryClient,
-            IssueOptions,
-            () => get(`/api/board/issue-options?${query}`, IssueOptions),
-            askedIn(Object.fromEntries(query)),
-          ),
-        ),
+    readIssueOptions: (repo: string, repoId: number) =>
+      queryClient.fetchQuery({
+        ...issueOptionsQuery({ org, repo, repoId }, () => readOptions(repo, repoId)),
         retry: false,
-      })
-    },
+      }),
+    openOptions,
     /**
      * A panel's read of the pull requests that reference `issue`, by its repository's name and id,
      * as the page makes it (`panelQuery`).

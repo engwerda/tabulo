@@ -4,8 +4,9 @@ import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
-import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
-import { issueOptionsQuery, type PanelIssue } from "../issue/panel-issue.ts"
+import { IssuePanel, Property, usePanelRetry } from "../issue/IssuePanel.tsx"
+import { issueOptionsQuery, type PanelIssue, readShown } from "../issue/panel-issue.ts"
+import { useRefusals } from "../issue/use-forgejo-links.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
@@ -215,29 +216,37 @@ export const CardPanel = ({
 }: CardPanelProps) => {
   const editable = card.readOnlyReason === null
   const queryClient = useQueryClient()
-  const options = useQuery({
-    ...issueOptionsQuery({ org, repo: card.repo, repoId: card.repoId }, () =>
-      fetchIssueOptions(queryClient, org, card.repo, card.repoId),
-    ),
-    enabled: editable,
-  })
+  const optionsRead = issueOptionsQuery({ org, repo: card.repo, repoId: card.repoId }, () =>
+    fetchIssueOptions(queryClient, org, card.repo, card.repoId),
+  )
+  const options = useQuery({ ...optionsRead, enabled: editable })
   const column = columns.find((candidate) => candidate.key === card.column)
   const assigned = card.assignees.some((assignee) => assignee.login === viewer)
   const closed = card.state === "closed"
   const ref = { org, repo: card.repo, repoId: card.repoId, number: card.number }
   const name = `${card.repo}#${card.number}`
 
-  const choicesFrom = (build: (data: IssueOptions) => ReadonlyArray<Choice>): Choices =>
-    options.data !== undefined
-      ? { status: "ready", list: build(options.data) }
-      : options.isError
-        ? {
-            status: "failed",
-            reason: options.error.message,
-            retry: () => void options.refetch(),
-            retrying: options.isFetching,
-          }
-        : { status: "pending" }
+  // A refusal of the name shows only while the session keeps it (`readShown`), and Retry waits on
+  // no read it did not send.
+  const shownOptions = readShown(useRefusals(), optionsRead.queryKey, options)
+  const retryOptions = usePanelRetry()
+  const choicesFrom = (build: (data: IssueOptions) => ReadonlyArray<Choice>): Choices => {
+    switch (shownOptions.shows) {
+      case "answer":
+        return { status: "ready", list: build(shownOptions.answer) }
+      case "failed": {
+        const { message, retry } = shownOptions
+        return {
+          status: "failed",
+          reason: message,
+          retry: () => void retryOptions.press(retry),
+          retrying: retryOptions.onItsWay(),
+        }
+      }
+      case "waiting":
+        return { status: "pending" }
+    }
+  }
   // The card's own assignees stay choosable even when Forgejo no longer offers them.
   const assigneeChoices = choicesFrom((data) =>
     [

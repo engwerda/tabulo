@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
-import { addComment, fetchCardDetail, fetchIssueOptions } from "../src/client/api.ts"
+import {
+  addComment,
+  fetchCardDetail,
+  fetchCardPullRequests,
+  fetchIssueOptions,
+} from "../src/client/api.ts"
 import { subscribeNameClaims } from "../src/client/board/board-sync.ts"
 import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import type { SavedBoardResult } from "../src/shared/api.ts"
@@ -42,13 +47,25 @@ const refusedWords = (number: number) =>
 /** How long TanStack Query keeps a panel's reads once no panel shows them. */
 const GC_TIME = 5 * 60 * 1000
 
+/** Forgejo's address of the repository by the name api. */
+const API_PATH = "/api/v1/repos/acme/api"
+
+/** Forgejo's address of the comments of the issue `number` of the repository by the name api. */
+const commentsPath = (number: number) => `${API_PATH}/issues/${number}/comments`
+
 /**
  * A member of acme, whose board Api reads api, with #7, while service has a #7 of its own. Once
- * `holdNext` is called, Forgejo holds its next read of the repository by the name api until the
- * test lets it go, as a slow network holds a read on its way.
+ * `holdNext` is called, Forgejo holds its next read of `path`, the repository by the name api
+ * unless it names another, until the test lets it go, as a slow network holds a read on its way.
+ * Once `failNext` is called, Forgejo fails its next read of the repository by the name api.
  */
 const setUp = async () => {
-  let armed: { readonly reached: () => void; readonly released: Promise<void> } | null = null
+  let armed: {
+    readonly path: string
+    readonly reached: () => void
+    readonly released: Promise<void>
+  } | null = null
+  let failing = false
   const forgejo = createFakeForgejo({
     orgs: [
       acme([
@@ -68,8 +85,12 @@ const setUp = async () => {
       ]),
     ],
     intercept: async (method, path) => {
+      if (failing && method === "GET" && path === API_PATH) {
+        failing = false
+        return new Response("Forgejo is down", { status: 500 })
+      }
       const hold = armed
-      if (hold === null || method !== "GET" || path !== "/api/v1/repos/acme/api") return undefined
+      if (hold === null || method !== "GET" || path !== hold.path) return undefined
       armed = null
       hold.reached()
       await hold.released
@@ -86,12 +107,16 @@ const setUp = async () => {
   expect(created.status).toBe(200)
   const board = ((await created.json()) as SavedBoardResult).board.id
   const client = orgClient(call, cookie)
-  /** Holds Forgejo's next read of the repository by the name api: `reached` once it came. */
-  const holdNext = () => {
+  /** Holds Forgejo's next read of `path`: `reached` once it came. */
+  const holdNext = (path = API_PATH) => {
     const reached = deferred()
     const released = deferred()
-    armed = { reached: reached.resolve, released: released.promise }
+    armed = { path, reached: reached.resolve, released: released.promise }
     return { reached: reached.promise, release: released.resolve }
+  }
+  /** Fails Forgejo's next read of the repository by the name api, as an outage does. */
+  const failNext = () => {
+    failing = true
   }
   /** Renames api to legacy, and service to api, which then names service's issues. */
   const replaceApi = () => {
@@ -108,7 +133,7 @@ const setUp = async () => {
     vi.stubGlobal("fetch", (path: string, init?: RequestInit) =>
       call(path, { ...init, headers: { ...init?.headers, cookie, origin: APP_URL } }),
     )
-  return { client, board, holdNext, replaceApi, restoreApi, browse }
+  return { client, board, holdNext, failNext, replaceApi, restoreApi, browse }
 }
 
 /** The address every page links api's #7 by, as `forgejoLink` gives it. */
@@ -183,7 +208,7 @@ describe("a panel's read that the page stopped on its way", () => {
 
     // The cache took neither answer, but the read the server answered since says the name is the
     // issue's: the panel shows its read, which failed offline.
-    expect(panel.shows()).toEqual({ detail: undefined })
+    expect(panel.shows()).toEqual({ failed: "Failed to fetch" })
     expect(panel.detail().isError).toBe(true)
     expect(sevenLink(client)).toBe(SEVEN_URL)
     expect(heard.told()).toBeGreaterThan(0)
@@ -473,7 +498,7 @@ describe("a panel's read sent before a refusal the panel shows", () => {
     expect(sevenLink(client)).toBeNull()
   })
 
-  it("is read again once it answers when Retry joined it, as a panel with no answer yet does", async () => {
+  it("is not what Retry waits on: Retry stops it and reads the issue again", async () => {
     const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
     await client.readBoard(board)
     const held = holdNext()
@@ -514,5 +539,187 @@ describe("a panel's read sent after the refusal came", () => {
     expect(third.readsSent()).toBe(0)
     expect(third.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
     expect(eightLink(client)).toBe(EIGHT_URL)
+  })
+})
+
+describe("a panel read whose last answer was a refusal the session let go of", () => {
+  it("shows as on its way, not as the refusal, and is read again", async () => {
+    // Service has api when the panel of api's #7 opens, while a read of #7's pull requests, sent
+    // before, is on its way: the panel's read of the detail is refused. api gets its name back, and
+    // the pull requests' read, read again once it answers, takes the refusal away.
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const pullsHeld = holdNext()
+    const pulls = client.readPulls(seven)
+    await pullsHeld.reached
+    const panel = client.showPanel(seven)
+    await panel.landed()
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    restoreApi()
+    const detailHeld = holdNext(commentsPath(7))
+
+    pullsHeld.release()
+    await pulls
+    await detailHeld.reached
+
+    // The detail's last answer was the refusal, which the session no longer keeps.
+    expect(panel.detail().fetchStatus).toBe("fetching")
+    expect(panel.shows()).toEqual({ loading: true })
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+    detailHeld.release()
+    await client.panelReadsHeard()
+    // The detail's refused read, the pull requests' read sent after the refusal came, which took it
+    // away, and the detail's read again.
+    expect(panel.readsSent()).toBe(3)
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
+    expect(panel.showsPulls()).toBe("answer")
+  })
+
+  it("shows the answer the panel kept, without the refusal, while it is read again", async () => {
+    // The panel of api's #7 refreshes its detail once service took api, which is refused. api gets
+    // its name back, and another page reads #7's pull requests past the cache.
+    const { client, board, holdNext, replaceApi, restoreApi, browse } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    replaceApi()
+    panel.refresh()
+    await panel.landed()
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    restoreApi()
+    browse()
+    const held = holdNext(commentsPath(7))
+
+    await fetchCardPullRequests(client.queryClient, seven)
+    await held.reached
+
+    expect(panel.detail().error).toMatchObject({ status: 409, code: "issue_replaced" })
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+    held.release()
+    await client.panelReadsHeard()
+    expect(panel.readsSent()).toBe(4)
+    expect(panel.detail().error).toBeNull()
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
+  })
+
+  it("keeps showing the refusal its read again answers, and reads no more while the name stays taken", async () => {
+    const { client, board, replaceApi, restoreApi, browse } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const panel = await client.openPanel(seven)
+    expect(panel.readsSent()).toBe(2)
+    // Another page reads #7 past the cache once api has its name back, which takes the refusal
+    // away; service takes api again before the panel's reads, read again, reach Forgejo.
+    restoreApi()
+    browse()
+    await fetchCardDetail(client.queryClient, seven)
+    replaceApi()
+    await client.panelReadsHeard()
+
+    expect(panel.readsSent()).toBe(4)
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    expect(sevenLink(client)).toBeNull()
+    await client.panelReadsHeard()
+    expect(panel.readsSent()).toBe(4)
+  })
+
+  it("of a card panel's options shows only while the session keeps it, and is read again", async () => {
+    const { client, board, holdNext, replaceApi, restoreApi, browse } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const options = await client.openOptions("api", API)
+    expect(options.shows()).toEqual({ failed: expect.stringContaining("acme/api") })
+    restoreApi()
+    browse()
+    const held = holdNext(`${API_PATH}/labels`)
+
+    await fetchCardDetail(client.queryClient, seven)
+    await held.reached
+
+    expect(options.shows()).toBe("waiting")
+    held.release()
+    await client.panelReadsHeard()
+    expect(options.readsSent()).toBe(2)
+    expect(options.shows()).toBe("answer")
+  })
+})
+
+describe("a panel's Retry", () => {
+  it("is the member's to press while a read sent before the refusal is on its way, and waits on its own reads alone", async () => {
+    // As the panel of api's #7 shows its refusal, a read of #7's pull requests, sent before the
+    // refusal came, stays on its way. api gets its name back.
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const pullsHeld = holdNext()
+    void client.readPulls(seven).catch(() => {})
+    await pullsHeld.reached
+    const panel = client.showPanel(seven)
+    await panel.landed()
+    restoreApi()
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    expect(panel.canRetry()).toBe(true)
+
+    const detailHeld = holdNext(commentsPath(7))
+    const retried = panel.retry()
+    await detailHeld.reached
+    expect(panel.canRetry()).toBe(false)
+    detailHeld.release()
+    await retried
+
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
+    expect(panel.showsPulls()).toBe("answer")
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+    pullsHeld.release()
+    await client.panelReadsHeard()
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
+  })
+
+  it("offers any other failure again, and shows the read it sent as on its way", async () => {
+    const { client, board, holdNext, failNext } = await setUp()
+    await client.readBoard(board)
+    failNext()
+    const panel = await client.openPanel(eight, "pull")
+    expect(panel.shows()).toEqual({ failed: expect.any(String) })
+    expect(panel.canRetry()).toBe(true)
+
+    const held = holdNext(commentsPath(8))
+    const retried = panel.retry()
+    await held.reached
+    expect(panel.shows()).toEqual({ loading: true })
+    held.release()
+    await retried
+
+    expect(panel.readsSent()).toBe(2)
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
+    expect(eightLink(client)).toBe(EIGHT_URL)
+  })
+
+  it("offers a failed refresh again beside the answer it keeps, and waits on the read it sent", async () => {
+    const { client, board, holdNext, failNext } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(eight, "pull")
+    failNext()
+    panel.refresh()
+    await panel.landed()
+    const refreshFailed = {
+      detail: expect.objectContaining({ key: "acme/api#8" }),
+      refreshFailed: expect.any(String),
+    }
+    expect(panel.shows()).toEqual(refreshFailed)
+    expect(panel.canRetry()).toBe(true)
+
+    const held = holdNext(commentsPath(8))
+    const retried = panel.retry()
+    await held.reached
+    expect(panel.shows()).toEqual(refreshFailed)
+    expect(panel.canRetry()).toBe(false)
+    expect(() => panel.retry()).toThrow()
+    held.release()
+    await retried
+
+    expect(panel.readsSent()).toBe(3)
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
   })
 })

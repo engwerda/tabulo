@@ -335,6 +335,9 @@ const nameTaken = (error: unknown): error is RequestFailed =>
   error.status === 409 &&
   (error.code === "issue_replaced" || error.code === "repo_replaced")
 
+// What each failure the session heard as the server's refusal of a name asked (`refusal`).
+const refusedAsks = new WeakMap<object, AskedRepo>()
+
 /**
  * `error`, a request's failure, which the session of `client` hears as it comes when it is the
  * server's refusal of the name the request named its repository by, `asked`, as another
@@ -342,10 +345,19 @@ const nameTaken = (error: unknown): error is RequestFailed =>
  */
 const refusal = (client: QueryClient, asked: AskedRepo | null, error: unknown) => {
   if (asked !== null && nameTaken(error)) {
+    refusedAsks.set(error, asked)
     hearers.get(client)?.asked({ asked, refused: error.message, at: readClock() })
   }
   return error
 }
+
+/**
+ * What the request that failed with `error` asked (`AskedRepo`), when the session heard that
+ * failure as the server's refusal of the name it named its repository by (`heardRead`,
+ * `heardWrite`); undefined for any other failure.
+ */
+export const refusedAsk = (error: unknown): AskedRepo | undefined =>
+  typeof error === "object" && error !== null ? refusedAsks.get(error) : undefined
 
 /**
  * `read`'s answer, of `schema`, dated as `sentRead` dates it, whose repositories (`namedIn`) the

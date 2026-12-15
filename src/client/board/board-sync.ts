@@ -61,7 +61,7 @@ import {
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
-import { learnAsked, refusalsOf } from "../issue/panel-issue.ts"
+import { learnAsked, refusalsOf, subscribeRefusals } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -1124,8 +1124,10 @@ export const subscribeNameClaims = (queryClient: QueryClient, listener: () => vo
   const listeners = claimListeners.get(queryClient) ?? new Set()
   claimListeners.set(queryClient, listeners)
   listeners.add(listener)
+  const refusals = subscribeRefusals(queryClient, listener)
   return () => {
     listeners.delete(listener)
+    refusals()
   }
 }
 
@@ -1213,9 +1215,7 @@ export const keepNameOwners = (queryClient: QueryClient) => {
   queryClient.setQueryDefaults(["org-repos"], { structuralSharing: sharedAsRead })
   hearNames(queryClient, {
     names: (heard) => learnHeard(queryClient, heard),
-    asked: (heard) => {
-      if (learnAsked(queryClient, heard)) tellClaims(queryClient)
-    },
+    asked: (heard) => learnAsked(queryClient, heard),
   })
 }
 

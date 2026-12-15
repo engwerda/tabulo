@@ -521,9 +521,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `panel-issue.ts` keeps them (`refusalsOf`): a refusal the name and id, and the issue the request
   named; a read's answer clears the name, and the issue it read, only when it was sent after the
   refusal came, however late one sent before lands; a write's answer, and an answer the cache is
-  given, as a stored comment's, neither keeps nor clears one. Every reader of such a refusal goes
-  by what `learnAsked` keeps, never by a request's failure: an issue panel (`panelRefusal`) and
-  every Forgejo link (`forgejoUrl`). The test client's reads and writes hear their answers so too.
+  given, as a stored comment's, neither keeps nor clears one; each change tells
+  `subscribeRefusals`' listeners. Every reader of such a refusal goes by what `learnAsked` keeps,
+  never by a request's failure, which shows only while it keeps it (`shownFailure`, by the request
+  `refusedAsk` says the failure refused): an issue panel (`panelRefusal`), a panel read's notice,
+  and every Forgejo link (`forgejoUrl`). The test client's reads and writes hear their answers so
+  too.
   A page's edit of a read, as Mark read's, and an answer a test stores itself say nothing. Each name
   is a claim of the organization its `owner/name` names (`learnHeard`, by `orgKey`): a write's
   answer that names an issue under another organization than its request's, as after a transfer,
@@ -545,7 +548,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   name back, to a repository or a repository's older name. `orgReads` answers it (`owners`), and
   `project` passes it on (`OrgViews.owners`); `sessionNameOwners` answers every organization's, a
   new map whenever one changes, which every Forgejo link follows (`claimedOwnerIds`,
-  `forgejoUrl`); `subscribeNameClaims` tells of each change of the claims or the refusals, which
+  `forgejoUrl`); `subscribeNameClaims` tells of each change of the claims or, through
+  `subscribeRefusals`, the refusals, which
   `useNameClaims` and `useOrgViews` in `use-org-views.ts` follow besides the caches, and so
   `useForgejoLinks`. The refusals serve every page's Forgejo links and views (`OrgReads.replaced`),
   by full name and id of any owner, and say only which repository does not have a name.
@@ -688,12 +692,21 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   description, comments, comment box, and pull requests, its Retry reads again each read the panel
   makes (a pull request's detail alone; its `issue-pulls` read is disabled), each read is stale
   while it stands, so a panel shown reads the issue again (`panelQuery`), and the panel and `O`
-  link nothing to Forgejo. A panel never waits on a read sent before the refusal came, which
+  link nothing to Forgejo. `panelBody` in `panel-issue.ts` alone decides what a panel shows of the
+  description and comments, and `readShown` of its pull requests and a card panel's options: a
+  read's own refusal shows only while `learnAsked` keeps it (`shownFailure`), else the read shows
+  as on its way, and every other failure shows with Retry. Retry is the member's (`panelRetry`,
+  `usePanelRetry`): it reads each read its notice names again, stopping one on its way first, which
+  TanStack Query would join (`readAgain`), and is disabled only while the reads it sent are on their
+  way, whatever other read is. A panel never waits on a read sent before the refusal came, which
   cannot take it away (`readAfterRefusals`, installed in `main.tsx`, by when `panelQuery` sent
-  each request): one opening on such a read on its way, which TanStack Query would join, stops it
-  in the cache, its request still heard as it comes (`heardRead`), and such a read that answers the
-  issue while a panel shows it, one Retry joined included, is read again. A refusal coming stops
-  no read on its way, since a stopped read's own refusal would stop its replacement in turn. They share the comment draft, kept by the issue's repository id and
+  each request): one opening on such a read on its way stops it in the cache, its request still
+  heard as it comes (`heardRead`), and such a read that answers the issue while a panel shows it is
+  read again. A refusal coming stops no read on its way, since a stopped read's own refusal would
+  stop its replacement in turn. Once the session lets go of a refusal, each read a page shows whose
+  last answer was it is read again (`readAfterRefusals`); one refused again while the name stays
+  taken is kept again, and reads nothing. They share the comment draft, kept by the issue's
+  repository id and
   number (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
   rendered it under, the description the name the panel reads the issue by and a comment its own
   (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link by that
