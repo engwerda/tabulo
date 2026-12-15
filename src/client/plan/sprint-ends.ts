@@ -3,6 +3,7 @@ import type { BoardSprintList, Plan } from "../../shared/api.ts"
 import { isNotFound, readTimesOf } from "../api.ts"
 import {
   boardKnownGone,
+  knownSprintEnd,
   sprintTakenOffAt,
   storeSprintEnded,
   writingBoards,
@@ -24,7 +25,10 @@ import {
  * read when it did, so only a history sent since tells how it ended. Once the session knows the
  * board is gone (`boardKnownGone`), and the reads have not told how the sprint ended, it is
  * `boardDeleted`: the server deletes a board only once it has no open sprint, and its closed ones
- * with it, so the sprint ended, and no read of the board tells how any more.
+ * with it, so the sprint ended, and no read of the board tells how any more. Where the reads
+ * cannot tell a deletion from a close, `undecided` or `boardDeleted`, it ended as the facts of
+ * every read and answer this session decide when they do (`knownSprintEnd`), as a sprint that
+ * never started was deleted.
  */
 export const sprintEndNow = (
   queryClient: QueryClient,
@@ -33,7 +37,10 @@ export const sprintEndNow = (
   sprint: number,
 ): "open" | "unread" | SprintEndOutcome | undefined => {
   const read = sprintEndRead(queryClient, org, board, sprint)
-  return decided(read) || !boardKnownGone(queryClient, org, board) ? read : "boardDeleted"
+  const now = decided(read) || !boardKnownGone(queryClient, org, board) ? read : "boardDeleted"
+  return now === "undecided" || now === "boardDeleted"
+    ? (knownSprintEnd(queryClient, org, board, sprint)?._tag ?? now)
+    : now
 }
 
 /** What the cached reads of `board`'s plan and history show became of `sprint` (`sprintEndNow`). */

@@ -37,7 +37,9 @@ const DELETED: SprintEnded = { returned: [] }
  * sources gave it against the others, and the member's saved ends of it in the order they came,
  * each a close into a rollover among them, as only a saved close's answer tells.
  */
-const randomBoard = (random: Random): BoardFacts => {
+const randomBoard = (
+  random: Random,
+): { readonly facts: BoardFacts; readonly told: ReadonlyMap<number, KnownSprint> } => {
   const ids = Array.from({ length: 3 + random(6) }, (_, at) => at + 1)
   const gone = random(4) === 0
   let saved = 0
@@ -80,16 +82,17 @@ const randomBoard = (random: Random): BoardFacts => {
     knownSprints: new Map([["board", { sprints, gone: gone ? 1 : null }]]),
   }).get("board")
   if (facts === undefined) throw new Error("no facts of the board")
-  return facts
+  return { facts, told: sprints }
 }
 
 /**
  * Every count of links of a chain the facts allow from `id` to `to`, found by walking every order of
  * every set of the board's sprints, by the rules alone: each link ended, of every sprint the page
  * knows once the board is gone or `id` is one the server has none of; none ended before a link
- * before it did, nor never held the issue; a known close goes on into its rollover alone, a known
- * deletion or close into the backlog, and a sprint that never started, nowhere; and the last leaves
- * the issue in `to`, which ended before no link.
+ * before it did, nor never held the issue; by how the facts decide each end (`BoardFacts.endOf`), a
+ * known close goes on into its rollover alone, and a known deletion, as of a sprint that never
+ * started, or close into the backlog, nowhere; and the last leaves the issue in `to`, which ended
+ * before no link.
  */
 const everyChain = (
   facts: BoardFacts,
@@ -98,14 +101,12 @@ const everyChain = (
   to: number | null,
 ) => {
   const below = (sprint: number) => facts.endedBefore(sprint)
-  const started = (sprint: number) => !facts.neverStarted(sprint)
   const boardGone = facts.goneAt !== null
   const linkable = boardGone || facts.gone.has(id) ? [...facts.known] : [...facts.ended.keys()]
   const sends = (sprint: number): number | "backlog" | "either" => {
-    const by = facts.endedBy.get(sprint)
-    if (by?._tag === "closed") return by.rollover ?? "backlog"
-    const deleted = by?._tag === "deleted" || (by?._tag === "notInHistory" && !boardGone)
-    return deleted || !started(sprint) ? "backlog" : "either"
+    const end = facts.endOf(sprint)
+    if (end === null) return "either"
+    return end._tag === "closed" ? (end.rollover ?? "backlog") : "backlog"
   }
   const counts = new Set<number>()
   const walk = (chain: ReadonlyArray<number>) => {
@@ -114,11 +115,9 @@ const everyChain = (
     const leaves =
       to === null
         ? next === "backlog" || next === "either"
-        : (next === "either" || next === to) &&
-          started(last) &&
-          chain.every((each) => !below(each).has(to))
+        : (next === "either" || next === to) && chain.every((each) => !below(each).has(to))
     if (leaves) counts.add(chain.length - 1)
-    if (next === "backlog" || !started(last)) return
+    if (next === "backlog") return
     for (const each of linkable) {
       if (chain.includes(each) || never.has(each)) continue
       if (typeof next === "number" && each !== next) continue
@@ -138,17 +137,21 @@ describe("the chain of rollovers a sprint's end may have taken an issue through"
     let long = 0
     let closesInChain = 0
     let cyclic = 0
-    let neverStarted = 0
+    let neverStartedCases = 0
     for (let board = 0; board < 1000; board += 1) {
-      const facts = randomBoard(random)
+      const { facts, told } = randomBoard(random)
       const boardGone = facts.goneAt !== null
+      // A sprint the facts decide was deleted, as one that never started, though no source said so.
+      const neverStarted = (sprint: number) => {
+        const by = told.get(sprint)?.endedBy
+        const said = by?._tag === "deleted" || (by?._tag === "notInHistory" && !boardGone)
+        return !said && facts.endOf(sprint)?._tag === "deleted"
+      }
       for (const id of facts.ended.keys()) {
         // A sprint ordered before `id` that `id` is ordered before.
         const first = (each: number) => facts.endedBefore(id).has(each)
-        const by = facts.endedBy.get(id)
         // `knownEndings` asks only of an end whose kind or rollover the page cannot tell.
-        if (by?._tag === "closed" || by?._tag === "deleted") continue
-        if (by?._tag === "notInHistory" && !boardGone) continue
+        if (facts.endOf(id) !== null) continue
         const lists =
           boardGone || facts.gone.has(id)
             ? [null]
@@ -166,22 +169,22 @@ describe("the chain of rollovers a sprint's end may have taken an issue through"
             cases += 1
             if (most === null) none += 1
             if ((most ?? 0) >= 3) long += 1
-            if ([...facts.endedBy.values()].some((each) => each._tag === "closed")) {
+            const sprints = [...facts.known]
+            if (sprints.some((each) => facts.endOf(each)?._tag === "closed")) {
               closesInChain += 1
             }
-            const sprints = [...facts.known]
             if (sprints.some((each) => facts.endedBefore(each).has(id) && first(each))) cyclic += 1
-            if (sprints.some((each) => facts.neverStarted(each))) neverStarted += 1
+            if (sprints.some(neverStarted)) neverStartedCases += 1
           }
         }
       }
     }
     // The boards reach every kind of answer.
     expect(cases).toBeGreaterThan(5000)
-    expect(none).toBeGreaterThan(1000)
+    expect(none).toBeGreaterThan(800)
     expect(long).toBeGreaterThan(300)
     expect(closesInChain).toBeGreaterThan(3000)
-    expect(cyclic).toBeGreaterThan(1500)
-    expect(neverStarted).toBeGreaterThan(2000)
+    expect(cyclic).toBeGreaterThan(1200)
+    expect(neverStartedCases).toBeGreaterThan(1500)
   })
 })

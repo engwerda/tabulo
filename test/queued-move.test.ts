@@ -10028,6 +10028,174 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   })
 
   /**
+   * Other, after `closedBefore` sprints each added, started, and closed, has an active sprint A and,
+   * with `planned`, a planned sprint S after it; api#1 is in S one list change on, or in A without
+   * S. The page reads both boards and their plans as its pages do.
+   */
+  const activeOnOther = async (closedBefore: number, planned: boolean) => {
+    const all = await session([
+      repo(
+        "api",
+        API,
+        [1, 2, 3].map((n) => issue("api", n)),
+      ),
+    ])
+    const { client, ok, seed, boardOver } = all
+    const other = await boardOver("Other", ["api"])
+    await addClosedSprints(ok, other, closedBefore)
+    const active = await addSprint(ok, FIELDS, other)
+    const later = planned
+      ? await addSprint(
+          ok,
+          { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+          other,
+        )
+      : null
+    await ok("/api/plan/place", {
+      org: "acme",
+      board: other,
+      repo: "api",
+      number: 1,
+      repoId: API,
+      from: [{ sprint: null, listChanges: 0 }],
+      toSprint: (later ?? active).id,
+      place: BOTTOM_END,
+    })
+    await seed(API, 1, "a1")
+    await ok("/api/sprints/start", { org: "acme", sprint: active.id, version: active.version })
+    for (const board of ["default", other]) await readLanded(all.client, { kind: "board", board })
+    for (const board of ["default", other]) await readLanded(all.client, { kind: "plan", board })
+    return { ...all, client, other, active, later }
+  }
+
+  /** Reads `view` as its page does, lets the read land, and closes the page again. */
+  const readLanded = async (
+    client: OrgClient,
+    view: { readonly kind: "board" | "plan" | "history"; readonly board: string },
+  ) => {
+    await client.open(view)
+    await client.landAll()
+    client.close(view)
+  }
+
+  /** History of `board` as the page last read it. */
+  const historyOf = (client: OrgClient, board: string) =>
+    client.queryClient.getQueryData<{
+      readonly sprints: ReadonlyArray<Sprint>
+      readonly closed: ReadonlyArray<Sprint>
+    }>(historyQueryKey("acme", board))
+
+  /**
+   * Other's active sprint A sits beside its planned sprint S, which holds api#1 one list change on,
+   * after `closedBefore` closed sprints. Someone deletes S, which returns api#1 to the backlog two
+   * list changes on, and History, read since, lists A active and the closed sprints, but not S. With
+   * fewer than `MAX_SPRINT_HISTORY` closed, History lists every closed sprint, so its leaving S out
+   * says S was deleted; with that many, S may be an older closed one it left out, but the plan read
+   * named S planned while A was active, so A ended after S did, should S have started; and History
+   * named A open after S ended, so S ended before A did, should A have started, as it did: S never
+   * started, so it ended by its deletion, and the page names the backlog two list changes on alone.
+   * With `away`, another member then moves api#1 on twice (`moveOnTwice`), four list changes on, and
+   * the server refuses a placement made on the picture before.
+   */
+  const NEVER_STARTED = {
+    "MAX_SPRINT_HISTORY closed sprints": { closedBefore: MAX_SPRINT_HISTORY, away: false },
+    "two closed sprints, every one the board has": { closedBefore: 2, away: false },
+    "MAX_SPRINT_HISTORY closed sprints, after another member moved api#1 on twice": {
+      closedBefore: MAX_SPRINT_HISTORY,
+      away: true,
+    },
+  } as const
+
+  it.each(Object.keys(NEVER_STARTED) as ReadonlyArray<keyof typeof NEVER_STARTED>)(
+    "places an issue of Other's planned sprint, which someone deleted while the active sprint stayed open, once History lists the active sprint and %s, from the backlog two list changes on",
+    async (listed) => {
+      const { closedBefore, away } = NEVER_STARTED[listed]
+      const { client, ok, other, active, later } = await activeOnOther(closedBefore, true)
+      const planned = later as Sprint
+      await ok("/api/sprints/delete", { org: "acme", sprint: planned.id, version: planned.version })
+      await readLanded(client, { kind: "history", board: other })
+      expect(historyOf(client, other)?.sprints.map(({ id }) => id)).toEqual([active.id])
+      expect(historyOf(client, other)?.closed).toHaveLength(closedBefore)
+      if (away) await moveOnTwice(ok, 2)
+      expect(backlogOf(client.views().plans.get("default"))).toContain("api#1")
+      expect(
+        client
+          .views()
+          .plans.get("default")
+          ?.items.find((item) => item.key === "acme/api#1")?.plan,
+      ).toMatchObject({ sprint: null, listChanges: 2 })
+
+      client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const placement = await client.step()
+
+      expect(lastFrom(client)).toEqual([{ sprint: null, listChanges: 2 }])
+      expect(placement).toMatchObject(
+        away ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
+      )
+      expect(await firstAsSaved(client)).toMatchObject({
+        sprint: null,
+        listChanges: away ? 4 : 2,
+      })
+    },
+  )
+
+  /**
+   * As above, but someone closes the active sprint A, adds a planned sprint T, deletes S, which
+   * returns api#1 to the backlog two list changes on, and then starts and closes
+   * `MAX_SPRINT_HISTORY` sprints whose first days come after S's, which History, ordered by first
+   * day, lists before any S had it closed. History lists T and those sprints, but neither A nor S.
+   * No read showed A open once S had ended, so S may have started once A closed, and closed into T
+   * or into the backlog: its end stays one the page cannot tell, so the plan keeps api#1 in S, as
+   * its read had it, and shows nowhere a placement from there, which the server refuses.
+   */
+  it("keeps an issue of Other's planned sprint where its read had it once someone closed the active sprint and deleted the planned one, which may have started and closed, and shows nowhere a placement from there, which the server refuses", async () => {
+    const { client, ok, other, active, later } = await activeOnOther(0, true)
+    const planned = later as Sprint
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version + 1,
+      rollover: null,
+    })
+    const added = await addSprint(
+      ok,
+      { name: "Sprint 3", startsOn: "2026-12-07", endsOn: "2026-12-18" },
+      other,
+    )
+    await ok("/api/sprints/delete", { org: "acme", sprint: planned.id, version: planned.version })
+    for (let n = 1; n <= MAX_SPRINT_HISTORY; n += 1) {
+      const day = `2027-01-${String(n).padStart(2, "0")}`
+      const done = await addSprint(ok, { name: `Later ${n}`, startsOn: day, endsOn: day }, other)
+      const started = { org: "acme", sprint: done.id, version: done.version }
+      await ok("/api/sprints/start", started)
+      await ok("/api/sprints/close", { ...started, version: done.version + 1, rollover: null })
+    }
+    await readLanded(client, { kind: "history", board: other })
+    expect(historyOf(client, other)?.sprints.map(({ id }) => id)).toEqual([added.id])
+    const closed = historyOf(client, other)?.closed.map(({ id }) => id)
+    expect(closed).toHaveLength(MAX_SPRINT_HISTORY)
+    expect(closed).not.toContain(active.id)
+    const shownPlan = () =>
+      client
+        .views()
+        .plans.get("default")
+        ?.items.find((item) => item.key === "acme/api#1")?.plan
+    expect(shownPlan()).toMatchObject({ sprint: planned.id, listChanges: 1 })
+
+    client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+    expect(client.views().placedBy.get("acme/api#1")).toBeUndefined()
+    expect(backlogOf(client.views().plans.get("default"))).not.toContain("api#1")
+    const placement = await client.step()
+
+    expect(lastFrom(client)).toEqual([{ sprint: planned.id, listChanges: 1 }])
+    expect(placement).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+    expect(await firstAsSaved(client)).toMatchObject({ sprint: null, listChanges: 2 })
+  })
+
+  /**
    * A write on Other (`goneOther`) of the New api#3 whose answer was lost: a move from Todo to the
    * top of Review, or a placement to the top of the backlog, made before the page knew Other gone
    * and sent `sent` it knew, while a drag held the default board's `view` or none did (`held`).

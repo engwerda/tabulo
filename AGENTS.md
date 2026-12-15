@@ -418,11 +418,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     started, since a board has one active sprint, only an active sprint closes, and an ended sprint
     never opens again, and the member's saved deletions and closes ended in the order the page
     stored their answers (`KnownSprint.savedAt`), as the member's writes reach the server one at a
-    time; of two sprints each ordered before the other, one the page does not know started never
-    did once it knows the other did (`BoardFacts.neverStarted`), so ended planned, by its deletion,
-    which sends its issues to the backlog alone; a link the page knows was deleted or closed into
-    the backlog, or never started, ends the chain, and one it knows closed into a rollover goes on
-    only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may still have held the
+    time; a link the page knows was deleted or closed into the backlog ends the chain, and one it
+    knows closed into a rollover goes on only into that one (`BoardFacts.endOf`), though either may
+    still have held the
     issue, since an answer names no issue of a repository its write did not read; a sprint whose
     saved deletion or close by the member answered no room for the issue is no link (`heldNever`,
     `BoardFacts.answers`), so the count is the issue's, by its identity (`Ending.changes`). A
@@ -511,9 +509,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     that active sprint leaves them (`openSprints`); each sprint that ended, with when the page
     first knew of it (`ended`, `KnownSprint`, `keepKnownSprints`), and of the sprints the two reads
     show active, each not taken, since the server has one; and of each sprint, those of its board
-    the facts order before its end (`endedBefore`), whether it never started (`neverStarted`), the
-    issues a read that itself
-    shows it ended listed (`listedEnded`), and how it ended, once a source told (`endedBy`). The
+    the facts order before its end (`endedBefore`), the issues a read that itself
+    shows it ended listed (`listedEnded`), and how it ended, as the facts decide (`endOf`,
+    `KnownEnd`), which every reader of a sprint's end takes (`knownEndings`, `chainLinks`,
+    `sprintEndNow`): as a source told (`endedBy`, below, `notInHistory` among them); or deleted, as
+    a sprint that never started (`neverStartedOf`): of two
+    sprints each ordered before the other, one the page does not know started never did once it
+    knows the other did, since each order is a moment when the first had started or ended and the
+    other had not ended, so ended planned, by its deletion, as only an active sprint closes. The
     board's sprint and windows
     (`boardBy`),
     the plan's sprints (`withOpenSprints`) and window (`planBy`), so the ends of every column and list
@@ -1026,7 +1029,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `known`, `addsAgain`). `lostSprintEnds` (`sprint-ends.ts`, shared with `test/org-client.ts`)
   keeps a lost deletion or close until History, read after a plan read without its sprint, decides
   it (`sprintEndAsRead`), or the page knows its board is gone (`boardKnownGone`), which ended it
-  in a way no read tells any more (`boardDeleted`).
+  in a way no read tells any more (`boardDeleted`); where those cannot tell a deletion from a close
+  (`undecided`, `boardDeleted`), the board's facts decide when they can (`sprintEndNow`,
+  `knownSprintEnd`, `BoardFacts.endOf`).
 
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`

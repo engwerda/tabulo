@@ -376,7 +376,7 @@ export type KnownSprint = {
  * lists fewer than `MAX_SPRINT_HISTORY`, once it does not list one that ended before it was sent,
  * since the server deletes no closed sprint but with its board, and answers History only of a board
  * there after it read the board's sprints (`listSprints`), so deleted, while the page does not know
- * the board gone (`knownEndings`); or closed into `rollover`, null for the backlog, as a saved close's answer
+ * the board gone (`BoardFacts.endOf`); or closed into `rollover`, null for the backlog, as a saved close's answer
  * says, which names every issue it finished, so it sent every other to the rollover.
  */
 export type SprintEndedBy =
@@ -386,6 +386,22 @@ export type SprintEndedBy =
 
 const ENDED_DELETED: SprintEndedBy = { _tag: "deleted" }
 const NOT_IN_HISTORY: SprintEndedBy = { _tag: "notInHistory" }
+
+/**
+ * How a sprint of a board ended, as its facts decide it (`BoardFacts.endOf`), the one rule every
+ * reader of a sprint's end takes (`knownEndings`, `chainLinks`, `sprintEndNow`): closed into
+ * `rollover`, null for the backlog, as a saved close's answer says; or deleted, which sent every
+ * issue to the backlog, as a source says (`SprintEndedBy`), as a sprint that never started ended
+ * (`neverStartedOf`), since only an active sprint closes, and a sprint becomes active only by its
+ * start, or as History's leaving it out (`notInHistory`) says while the page does not know the
+ * board gone. A History read the server answered by reading the board apart from its sprints, as
+ * it did before it read them at one moment, may have read them after the board's deletion took a
+ * closed one with it, so once the page knows the board gone, History's leaving a sprint out tells
+ * nothing more than the board's deletion does, unless History itself listed an open sprint of the
+ * board, so read them while the board stood, or a source sent since shows the board outlived it
+ * (`goneEnded`). Null while the facts cannot tell.
+ */
+export type KnownEnd = Exclude<SprintEndedBy, { readonly _tag: "notInHistory" }>
 
 /**
  * How a sprint of `board` ended that the server answered it has none of, as the page learned at
@@ -3638,10 +3654,9 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * (`withSprintsSaid`), and of the sprints the reads show active each not taken, since the server
  * has one, and of the first, when the page first knew it did (`endedAt`), so a read sent since
  * reached the server after it ended; of each sprint, those the page knows ended before it did,
- * should it have started (`endedBefore`, `endedBeforeOf`), and whether it never started
- * (`neverStarted`), the issues a read that itself shows it
- * ended listed (`listedEnded`, `KnownSprint.listedEnded`), how it ended, once a source told
- * (`endedBy`, `KnownSprint.endedBy`), and the answer to the member's saved deletion or close of it
+ * should it have started (`endedBefore`, `endedBeforeOf`), the issues a read that itself shows it
+ * ended listed (`listedEnded`, `KnownSprint.listedEnded`), how it ended, once the facts tell
+ * (`endOf`, `KnownEnd`), and the answer to the member's saved deletion or close of it
  * (`answers`, `KnownSprint.answer`), and those the server answered it has none of (`gone`,
  * `KnownSprint.gone`); when the page first knew the board gone (`goneAt`, `KnownBoard.gone`), null
  * while it does not; every sprint of
@@ -3654,7 +3669,8 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * issues its sprints list (`planBy`), the ends of each, the windows the member's writes rest on
  * (`boardWindows`), whether a write of theirs may still apply (`mayStillApply`) and whether the
  * rollover of a close may be planned when it comes (`rolloverMayBePlanned`), where an ended
- * sprint's issues may be (`knownEndings`), and whether a Retry's sprint is there (`sprintNow`).
+ * sprint's issues may be (`knownEndings`), how a deletion or close of the member's whose answer
+ * was lost ended (`sprintEndNow`), and whether a Retry's sprint is there (`sprintNow`).
  * They decide which issues a list holds, of those any read lists; whether the reads listed every
  * one is apart (`unloadedColumns`, `countedUnnamed`).
  */
@@ -3667,9 +3683,8 @@ export type BoardFacts = {
   readonly ended: ReadonlyMap<number, number>
   readonly endedAt: ReadonlyMap<number, number>
   readonly endedBefore: (sprint: number) => ReadonlySet<number>
-  readonly neverStarted: (sprint: number) => boolean
   readonly listedEnded: ReadonlyMap<number, ReadonlySet<string>>
-  readonly endedBy: ReadonlyMap<number, SprintEndedBy>
+  readonly endOf: (sprint: number) => KnownEnd | null
   readonly answers: ReadonlyMap<number, SprintEnded>
   readonly gone: ReadonlySet<number>
   readonly goneAt: number | null
@@ -3739,8 +3754,13 @@ const endedBeforeOf = (
 /**
  * Whether a sprint of a board never started, by `endedBefore` (`endedBeforeOf`) and the sprints the
  * page knows started (`started`): one it does not know started that is ordered before a sprint it
- * knows started, which is ordered before it, since had both started, each would have ended before
- * the other started. It ended planned, by its deletion, which sent its issues to the backlog.
+ * knows started, which is ordered before it. Each order of one sprint before another is a moment
+ * when the first had started or ended and the other had not ended, so of two that started, the
+ * first started before the other did, through any chain of them: a link that never started had
+ * ended by the moment it is ordered before the next, so after the one ordered before it. Had both
+ * started, each would have started before the other. One ordered before another had started or
+ * ended, so one that never started ended, planned, by its deletion, which sent its issues to the
+ * backlog (`BoardFacts.endOf`).
  */
 const neverStartedOf = (
   endedBefore: (sprint: number) => ReadonlySet<number>,
@@ -3842,6 +3862,13 @@ const boardFacts = (
   }
   for (const [id, sprint] of records) if (sprint.state !== "planned") started.add(id)
   const endedBefore = endedBeforeOf(known)
+  const neverStarted = neverStartedOf(endedBefore, started)
+  const endOf = (sprint: number): KnownEnd | null => {
+    const by = endedBy.get(sprint)
+    if (by?._tag === "closed" || by?._tag === "deleted") return by
+    const leftOut = by?._tag === "notInHistory" && knownBoard.gone === null
+    return leftOut || neverStarted(sprint) ? ENDED_DELETED : null
+  }
   return {
     clock: laterClock(
       board && {
@@ -3861,9 +3888,8 @@ const boardFacts = (
     ended,
     endedAt,
     endedBefore,
-    neverStarted: neverStartedOf(endedBefore, started),
     listedEnded,
-    endedBy,
+    endOf,
     answers,
     gone,
     goneAt: knownBoard.gone,
@@ -3992,16 +4018,9 @@ const endedIn = (
 const OPEN_ISSUE: Pick<ShownCard, "state" | "repo"> = { state: "open", repo: "" }
 
 /**
- * Whether `by`, how a sprint of a board ended (`BoardFacts.endedBy`), sent every issue of it to the
- * backlog as a deletion does: a deletion, and History's leaving it out while the page does not know
- * the board gone (`boardGone`), as `knownEndings` reads it.
- */
-const deletedBy = (by: SprintEndedBy | undefined, boardGone: boolean) =>
-  by?._tag === "deleted" || (by?._tag === "notInHistory" && !boardGone)
-
-/**
  * The most sprints of a board, by its facts, that a chain of rollovers may have taken an issue
- * through as its sprint `id` ended, before the last of them left it in `to`, the backlog (null) or
+ * through as its sprint `id`, whose end the facts cannot tell (`BoardFacts.endOf`), ended, before
+ * the last of them left it in `to`, the backlog (null) or
  * an open sprint, or null when no chain leaves it there (`knownEndings`): a close of `id` into one,
  * a close of that one into another, and so on, each one list change more. A chain the facts allow:
  * - goes through sprints that ended: every one of the board the page knows of once it knows the
@@ -4015,8 +4034,7 @@ const deletedBy = (by: SprintEndedBy | undefined, boardGone: boolean) =>
  *   (`never`, `heldNever`);
  * - goes on from a link the page knows closed into a rollover only into that one, and from one it
  *   knows sent its issues to the backlog, as its deletion or its close into the backlog did
- *   (`BoardFacts.endedBy`, `deletedBy`), or that never started (`BoardFacts.neverStarted`), so ended
- *   planned, by its deletion, nowhere: either may still have held the issue, as an answer names no
+ *   (`BoardFacts.endOf`), nowhere: either may still have held the issue, as an answer names no
  *   issue of a repository its write did not read, but a chain that reaches one ends there;
  * - leaves the issue in `to`: the backlog from a link whose end may have sent it there, and an
  *   open sprint from one that may have rolled it over into that sprint, which ended before none of
@@ -4042,16 +4060,15 @@ const deletedBy = (by: SprintEndedBy | undefined, boardGone: boolean) =>
  * may come before it, and the best such run, less the free links each holds inside.
  */
 export const chainLinks = (
-  { known, ended, endedBefore, neverStarted, endedBy, gone, goneAt }: BoardFacts,
+  { known, ended, endedBefore, endOf, gone, goneAt }: BoardFacts,
   id: number,
   never: ReadonlySet<number>,
   to: number | null,
 ): number | null => {
   const boardGone = goneAt !== null
-  const started = (sprint: number) => !neverStarted(sprint)
   // An open `to` was open as `sprint` ended.
   const reaches = (sprint: number) => to === null || !endedBefore(sprint).has(to)
-  if (!started(id) || !reaches(id)) return to === null ? 0 : null
+  if (!reaches(id)) return to === null ? 0 : null
   const first = endedBefore(id)
   const links = new Set(
     [...(boardGone || gone.has(id) ? known : ended.keys())].filter(
@@ -4061,9 +4078,9 @@ export const chainLinks = (
   // Where the end of `link` sends the issue: into its rollover alone, to the backlog alone, or to
   // either, as the page cannot tell.
   const sends = (link: number): number | "backlog" | "either" => {
-    const by = endedBy.get(link)
-    if (by?._tag === "closed") return by.rollover ?? "backlog"
-    return deletedBy(by, boardGone) || !started(link) ? "backlog" : "either"
+    const end = endOf(link)
+    if (end === null) return "either"
+    return end._tag === "closed" ? (end.rollover ?? "backlog") : "backlog"
   }
   type Unit = { readonly links: ReadonlyArray<number>; readonly ends: boolean }
   const unitOf = (link: number): Unit | undefined => {
@@ -4072,8 +4089,6 @@ export const chainLinks = (
       const next = sends(at)
       if (next === "either") return { links: unit, ends: false }
       if (next === "backlog") return to === null ? { links: unit, ends: true } : undefined
-      // Only a started sprint closes.
-      if (!started(at)) return undefined
       if (next === to) return { links: unit, ends: true }
       if (!links.has(next) || unit.some((each) => each === next || endedBefore(each).has(next))) {
         return undefined
@@ -4141,9 +4156,7 @@ export const chainLinks = (
 
 /**
  * How each sprint a board's facts show ended (`BoardFacts.ended`) sent its issues, as they tell
- * (`BoardFacts.endedBy`): a deletion, to the backlog, one list change on; one History left out
- * (`notInHistory`) so too while the page does not know the board gone, since every History the
- * server answers lists every closed sprint the board had as it read them; a saved close into its
+ * (`BoardFacts.endOf`): a deletion, to the backlog, one list change on; a saved close into its
  * rollover, one list change on, whose answer named every issue it finished, so it sent each other
  * to the rollover, wherever its repository; one the server answered it has none of
  * (`BoardFacts.gone`), and every other of a gone board (`BoardFacts.goneAt`), History's among them,
@@ -4154,20 +4167,16 @@ export const chainLinks = (
  * tell to the backlog or any open sprint of the board, any of which may have been planned then and
  * taken them over; each of those two at one list change more for each sprint a chain of rollovers
  * may have taken the issue through before it left it in that list (`chainLinks`), never one the
- * member's deletion or close of which shows it never held the issue (`heldNever`). A History read the server answered by reading the board
- * apart from its sprints, as it did before it read them at one moment, may have read them after the
- * board's deletion took a closed one with it, so once the page knows the board gone, History's
- * leaving a sprint out tells nothing more than the board's deletion does, unless History itself
- * listed an open sprint of the board, so read them while the board stood, or a source sent since
- * shows the board outlived it (`goneEnded`). An issue whose plan has it in the
- * sprint, which no read since lists, is in one of those: every plan is in the one list an ending to
- * the backlog or a saved close sends it to (`afterEndings`), and the readers that move an issue
+ * member's deletion or close of which shows it never held the issue (`heldNever`). An issue whose
+ * plan has it in the sprint, which no read since lists, is in one of those: every plan is in the
+ * one list an ending to the backlog or a saved close sends it to (`afterEndings`), and the readers
+ * that move an issue
  * take each list of any other ending (`Projecting.ended`).
  */
 const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
   const endings = new Map<number, Ending>()
   for (const board of facts.values()) {
-    const { ended, endedBy, answers, gone, goneAt, sprints } = board
+    const { ended, endOf, answers, gone, goneAt, sprints } = board
     const boardGone = goneAt !== null
     const open = sprints.map((sprint) => sprint.id)
     // The sprints of the board that never held `issue`, by the answers to the member's deletions
@@ -4179,14 +4188,14 @@ const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
             heldNever(answer, issueOf(issue)) ? [each] : [],
           )
     for (const id of ended.keys()) {
-      const by = endedBy.get(id)
-      if (deletedBy(by, boardGone)) {
+      const end = endOf(id)
+      if (end?._tag === "deleted") {
         endings.set(id, DELETION)
         continue
       }
-      if (by?._tag === "closed") {
+      if (end?._tag === "closed") {
         endings.set(id, {
-          to: { _tag: "Close", rollover: by.rollover, reads: READS_NONE },
+          to: { _tag: "Close", rollover: end.rollover, reads: READS_NONE },
           changes: ONE_CHANGE,
         })
         continue

@@ -661,7 +661,8 @@ the board.
     the server's refusal of a write as gone,
     once the page knows the board outlived that answer: the default board, which is never deleted,
     or another that a read, or a write the server saved, sent after that answer came found, since
-    the server deletes a closed sprint only with its board; in the rollover of the member's saved
+    the server deletes a closed sprint only with its board; or because the sprint never started, as
+    below, since only an active sprint closes; in the rollover of the member's saved
     close, or the backlog for a close without one, since its answer names every issue it finished,
     so it rolled over each the answer leaves out. It is in the backlog too when the server refused a
     write as gone, and once the page knows the sprint's board is gone, as a read of the board, its
@@ -685,9 +686,8 @@ the board.
     sprint never opens again; and the member's deletions and closes the server saved ended in the
     order their answers came, since the member's writes reach it one at a time. Of two sprints the
     page can tell each ended, or was active, before the other ended, one never started, and once
-    the page knows the other started, that one did not: it ended planned, by its deletion, which
-    sent its issues to the backlog. One the page knows was deleted or closed into the backlog, or
-    never started, ends the
+    the page knows the other started, that one did not: it ended planned, by its deletion, so the
+    page knows it was deleted. One the page knows was deleted or closed into the backlog ends the
     chain, and one it knows closed into a rollover goes on only into that one, though either may
     have held the issue, since an answer names no issue of a repository the server did not read
     for it. A sprint the member deleted or closed is no link of the chain when the answer leaves no
@@ -1700,7 +1700,9 @@ page cannot tell whether it was deleted or closed: History lists only the board'
 sprints." Once the page knows the board is gone, as a read of it or a write on it answered 404
 `board_not_found`, the sprint ended, since the server deletes a board only once it has no open
 sprint, and no read tells how any more: the page says only "Sprint 1 is no longer open. Its board
-was deleted, so this page cannot tell whether it was deleted or closed." When the reads before the
+was deleted, so this page cannot tell whether it was deleted or closed." In both, when what the page
+knows of the board's sprints tells how the sprint ended, as one that never started was deleted, the
+page says so as when History tells. When the reads before the
 next write already decide it, the page says so in place of the notice. A later write of the member's to the sprint that the server saves, from an address that
 spells the organization in any case, shows that the deletion or close was not, since the server
 refuses every write to a deleted or closed sprint; the notice then goes, and the page says nothing

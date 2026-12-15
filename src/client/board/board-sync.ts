@@ -104,6 +104,7 @@ import {
   fieldMovesNone,
   identityOf,
   type KnownBoard,
+  type KnownEnd,
   type KnownSprint,
   type LeftOut,
   type ListedAt,
@@ -1146,6 +1147,17 @@ const knownSprints = (queryClient: QueryClient, org: string) =>
 /** Whether the session learned that the server deleted `org`'s board `board` (`KnownBoard.gone`). */
 export const boardKnownGone = (queryClient: QueryClient, org: string, board: string) =>
   (knownSprints(queryClient, org).get(board)?.gone ?? null) !== null
+
+/**
+ * How `org`'s board `board`'s sprint `sprint` ended, as the facts of every read and answer this
+ * session decide it (`BoardFacts.endOf`), null while they cannot tell.
+ */
+export const knownSprintEnd = (
+  queryClient: QueryClient,
+  org: string,
+  board: string,
+  sprint: number,
+): KnownEnd | null => everyBoardFacts(orgReads(queryClient, org)).get(board)?.endOf(sprint) ?? null
 
 /**
  * Learns what `seen` says of the sprints of `org`'s board `board`, as the page learns it now

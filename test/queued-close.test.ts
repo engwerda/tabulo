@@ -436,6 +436,28 @@ describe("a deletion or close whose answer was lost", () => {
     },
   )
 
+  /**
+   * The page showed Sprint 2 planned while Sprint 1 was active, and the plan read after the deletion
+   * lists Sprint 1 open and Sprint 2 no more, so Sprint 2 ended before Sprint 1 did, and Sprint 1
+   * was active before Sprint 2 ended: Sprint 2 never started, so its deletion ended it, though
+   * History, with `MAX_SPRINT_HISTORY` closed sprints, may leave out an older closed one.
+   */
+  it.each([MAX_SPRINT_HISTORY - 1, MAX_SPRINT_HISTORY])(
+    "says a deletion of the planned sprint whose answer was lost deleted it once the plan lists the active sprint still, as the planned one never started, with %i later closed sprints",
+    async (later) => {
+      const { client, active, next } = await closing()
+      await closeLaterSprints(later)
+      const deletion = client.changeSprint("default", next.id, "SprintDelete")
+      await client.lose()
+      expect(client.lostAnswers.at(-1)?.status).toBe(200)
+      const plan = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+      expect(plan?.sprints.map(({ id }) => id)).toEqual([active.id])
+
+      expect(client.endsTold()).toEqual([{ write: deletion, outcome: "deleted" }])
+      expect(client.lostEnds()).toEqual([])
+    },
+  )
+
   it.each([
     [MAX_SPRINT_HISTORY - 1, "closed"],
     [MAX_SPRINT_HISTORY, "undecided"],
