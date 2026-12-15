@@ -2743,6 +2743,14 @@ const rolledBy = (
   )
 }
 
+/** Each set of `sets` without one of its closes, in every way: none of a set of one close. */
+const lessOne = (
+  sets: ReadonlyArray<ReadonlyArray<number>>,
+): ReadonlyArray<ReadonlyArray<number>> =>
+  sets.flatMap((set) =>
+    set.length < 2 ? [] : set.map((_, at) => set.filter((_, other) => other !== at)),
+  )
+
 /**
  * How many of the issues (`mayBe`: each with the sets of closes it may have been one of the issues
  * of together, `rolledBy`) can be one of a close's, at most `counts` of each close's: the most the
@@ -2802,11 +2810,14 @@ const assigned = (
  * on one path of its history (`rolledBy`, by the plans the page learned of it, `OrgReads.history`,
  * the reads on their way with each close, `OrgReads.batches`, and what reads found of sprints,
  * `OrgReads.sprintsSeen`),
- * when the view counts it in that sprint one by one (an item, one the read lists that the view does
- * not, or one whose count moved there), or in the read's own count of it, which it is in now, when
- * that count holds any, or elsewhere now, unless its count moved out already. Each
- * close's issues are at most its count, so the sprint counts as many fewer as the closes' counts
- * can hold of them (`assigned`), and only at least (`ShownPlan.undercounted`).
+ * wherever it is now: the view counts it in that sprint besides as often as it is there, one by
+ * one (an item, or one the read lists that the view does not) or in the read's count of it with
+ * the moves since, so each close of a set it may have been one of counted it once too many, but
+ * one of the set when the view counts it there besides once fewer than it is there, as one the
+ * page knows only by its plan, or one the read counted there by the page's belief though it
+ * counted none there. Each close's issues are at most its count, so the sprint counts as many
+ * fewer as the closes' counts can hold of them (`assigned`), and only at least
+ * (`ShownPlan.undercounted`).
  */
 const withUnnamedMoved = (
   view: ShownPlan,
@@ -2896,32 +2907,33 @@ const withUnnamedMoved = (
       : closeOrderOf(read.rolledUnnamed, batches, sprintsSeen)
   for (const [sprint, closes] of rolledInto) {
     if (order === undefined || !Object.hasOwn(unlisted ?? view.unlisted, sprint)) continue
-    // The issues that may be one of the closes' by identity: each the view counts in the sprint one
-    // by one, each the read counted there that is there now, when its own count, without the
-    // closes' (`storeSprintEnded`), holds any, and each elsewhere now whose count did not move out
-    // of it already.
+    // Every issue the page knows may be one of the closes', wherever it is now (`rolledBy`). The
+    // view counts each in the sprint besides the closes as often as it is there now: one by one,
+    // or in the read's count of it with the moves since, by where the read counted it. One it
+    // counts there once fewer than that, as one the page knows only by its plan, or one the read
+    // counted there by the page's belief though the read's own count of the sprint, without the
+    // closes' (`storeSprintEnded`), holds none, is one of a close's rightly, so each set of closes
+    // it may have been one of counts it one fewer (`lessOne`).
     const readCounted =
       (read.unlisted[sprint] ?? 0) > closes.reduce((sum, close) => sum + close.count, 0)
-    const mayBeOne = new Set([
-      ...view.items
-        .filter(isAnswered)
-        .filter((each) => each.plan?.sprint === sprint)
-        .map(identityOf),
-      ...[...read.items, ...(read.takenOff ?? [])]
-        .filter((each) => !inView.has(identityOf(each)) && planOf(each)?.sprint === sprint)
-        .map(identityOf),
-      ...countedIn.flatMap(([issue, was, now]) =>
-        now === sprint && (was !== now || readCounted) ? [identityOf(issue)] : [],
+    const besides = new Set(
+      [
+        ...view.items.filter(isAnswered),
+        ...read.items,
+        ...(read.takenOff ?? []),
+        ...countedIn.map(([issue]) => issue),
+      ].map(identityOf),
+    )
+    const oneShort = new Set(
+      countedIn.flatMap(([issue, was]) =>
+        was === sprint && !readCounted ? [identityOf(issue)] : [],
       ),
-    ])
-    const leftAlready = new Set(
-      countedIn.flatMap(([issue, was]) => (was === sprint ? [identityOf(issue)] : [])),
     )
     for (const issue of known) {
       const id = identityOf(issue)
-      const plan = planOf(issue)
-      if (plan != null && plan.sprint !== sprint && !leftAlready.has(id)) mayBeOne.add(id)
+      if (!besides.has(id) && planOf(issue)?.sprint === sprint) oneShort.add(id)
     }
+    const mayBeOne = new Set([...besides, ...known.map(identityOf)])
     // The closes' counts hold as many of them as they can in one way the reads came among the
     // closes, whichever (`mostHeld`): the most of any way.
     const counts = closes.map((close) => close.count)
@@ -2932,7 +2944,8 @@ const withUnnamedMoved = (
       const sides = sidesIn(order, world)
       const mayBe = new Map<string, ReadonlyArray<ReadonlyArray<number>>>()
       for (const id of ids) {
-        const of = rolledBy(closes, id, history(id) ?? [], sides, madeFrom)
+        const all = rolledBy(closes, id, history(id) ?? [], sides, madeFrom)
+        const of = oneShort.has(id) ? lessOne(all) : all
         if (of.length > 0) mayBe.set(id, of)
       }
       return mayBe

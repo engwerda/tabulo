@@ -418,10 +418,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   before list changes were counted, at none;
   and each
   rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
-  `holdsCloses`, `rewrites`). The views count it there, one by one or in the read's count, or
-  elsewhere, and count the
+  `holdsCloses`, `rewrites`). Every issue the page knows may be one of them, wherever it is now,
+  and the views count the
   sprint as many fewer as the closes' counts can hold of them, an issue once for each close of a
-  set it may have been one of together, only at least (`withUnnamedMoved`, `assigned`).
+  set it may have been one of together, but one of the set when the view counts it there besides
+  the closes once fewer than it is there (`lessOne`), only at least (`withUnnamedMoved`,
+  `assigned`).
   The
   projection's own
   rule (`newestCards`) does not replace it: the answer is newer than every read, but the reads it
