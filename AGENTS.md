@@ -405,11 +405,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     kind or rollover the page cannot tell to the backlog or any open sprint of its board a chain of
     rollovers may leave it in (`chainLinks`). One rule
     says how many list changes an end took toward each list (`endedIn`, of `Ending.changes`): one
-    for a deletion or a close the page knows, else each count from one to one more for each link of
-    the longest chain of rollovers the sprints of its board the page knows of allow that leaves the
-    issue in that list, or none when no chain does (`chainLinks`, which finds it exactly, without a
-    search; a shorter chain goes from the sprint straight into any later link of a longer one, so
-    the counts are one range): a close rolls over only into a planned sprint of its board, so each
+    for a deletion or a close the page knows, else one more than the links of each chain of
+    rollovers the sprints of its board the page knows of allow that leaves the issue in that list,
+    none when no chain does (`chainLinks`, which finds them exactly, without a search): a close
+    rolls over only into a sprint made already, so no link the page knows ended before a sprint of
+    an id as low as one made after the sprint ended (`early`) goes straight into one of an id that
+    high (`late`; `BoardFacts.madeAfter`, from `CloseOrder.madeAfter`: a moment that found the link
+    ended, or one after it, had not made that id yet, and ids grow table-wide); the chains with no
+    late link, into a list not late, have every count from none to the most, as a shorter chain
+    goes from the sprint straight into any later link of a longer one, and every other holds a link
+    neither early nor late that each early link and each link the facts order before it or an early
+    one comes before, and each late one and each ordered after it or a late one after, whose chains
+    have every count from its own unit's to the most; a close rolls over only into a planned sprint
+    of its board, so each
     link ended after the one before it, and is none the facts order before that one or an earlier
     link by any chain of them, closed once per board (`BoardFacts.endedBefore`, `endedBeforeOf`):
     one that ended while another was open (`KnownSprint.openPast`) or that a close rolled over from
@@ -426,7 +434,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `BoardFacts.answers`), so the count is the issue's, by its identity (`Ending.changes`). A
     rollover the page never heard of is
     someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
-    the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`), and every
+    the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`) and each
+    count in it no chain gives (`CountedPlan.listChangesSkipped`), and every
     reader of the count takes each in it (`planStays`): the places a write takes the issue from, a
     placement's `from`, and `placedFrom`. In each place the issue
     is in its column, and its sprint or the backlog, and of a closed issue no backlog, Done only as a

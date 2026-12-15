@@ -10,8 +10,9 @@ import type { SprintEnded } from "../src/client/board/writes.ts"
 
 // The chain of rollovers a sprint's end may have taken an issue through (`chainLinks`), against
 // every order of every set of a board's sprints, on small boards whose facts are drawn at random
-// from a fixed seed: the counts every chain the facts allow leaves the issue at are one range from
-// none, and `chainLinks` answers its last, or null when no chain leaves the issue in that list.
+// from a fixed seed: `chainLinks` answers every count of links of a chain the facts allow, which
+// are one range from none while the page knows no sprint was made after the sprint ended, and may
+// have gaps once it does (`BoardFacts.madeAfter`).
 
 /** Deterministic integers below `n`, from `seed` (mulberry32). */
 const randomFrom = (seed: number) => {
@@ -86,13 +87,30 @@ const randomBoard = (
 }
 
 /**
+ * `facts` with, of each sprint drawn, the lowest id of a sprint the page knows was made after it
+ * ended, above its own (`BoardFacts.madeAfter`).
+ */
+const withMadeAfter = (random: Random, facts: BoardFacts): BoardFacts => {
+  const ids = [...facts.known]
+  const most = Math.max(...ids)
+  const after = new Map(
+    ids.flatMap((id) => (random(3) === 0 ? [] : [[id, id + 1 + random(most - id + 1)] as const])),
+  )
+  return { ...facts, madeAfter: (sprint) => after.get(sprint) ?? null }
+}
+
+/**
  * Every count of links of a chain the facts allow from `id` to `to`, found by walking every order of
  * every set of the board's sprints, by the rules alone: each link ended, of every sprint the page
  * knows once the board is gone or `id` is one the server has none of; none ended before a link
  * before it did, nor never held the issue; by how the facts decide each end (`BoardFacts.endOf`), a
  * known close goes on into its rollover alone, and a known deletion, as of a sprint that never
  * started, or close into the backlog, nowhere; and the last leaves the issue in `to`, which ended
- * before no link.
+ * before no link. Of the sprints made after `id` ended (`late`: an id as high as `madeAfter(id)`)
+ * and those that ended before every one of them was made (`early`, `id` among them), but two the
+ * order says otherwise of, which are neither, no late one follows an early one straight, `to` among
+ * them, and every sprint ordered before an early one ended before every one ordered after a late
+ * one did.
  */
 const everyChain = (
   facts: BoardFacts,
@@ -100,7 +118,25 @@ const everyChain = (
   never: ReadonlySet<number>,
   to: number | null,
 ) => {
-  const below = (sprint: number) => facts.endedBefore(sprint)
+  const all = [...new Set([...facts.known, id, ...(to === null ? [] : [to])])]
+  const since = facts.madeAfter(id)
+  const madeLate = (sprint: number) => since !== null && sprint >= since
+  const endedEarly = (sprint: number) => {
+    const after = facts.madeAfter(sprint)
+    return since !== null && after !== null && after <= since
+  }
+  const late = (sprint: number) =>
+    madeLate(sprint) && !all.some((one) => endedEarly(one) && facts.endedBefore(one).has(sprint))
+  const early = (sprint: number) =>
+    endedEarly(sprint) && ![...facts.endedBefore(sprint)].some(madeLate)
+  const lowered = all.filter(
+    (each) => early(each) || all.some((one) => early(one) && facts.endedBefore(one).has(each)),
+  )
+  const raised = all.filter((each) => late(each) || [...facts.endedBefore(each)].some(late))
+  const below = (sprint: number): ReadonlySet<number> =>
+    raised.includes(sprint)
+      ? new Set([...facts.endedBefore(sprint), ...lowered].filter((each) => each !== sprint))
+      : facts.endedBefore(sprint)
   const boardGone = facts.goneAt !== null
   const linkable = boardGone || facts.gone.has(id) ? [...facts.known] : [...facts.ended.keys()]
   const sends = (sprint: number): number | "backlog" | "either" => {
@@ -115,13 +151,16 @@ const everyChain = (
     const leaves =
       to === null
         ? next === "backlog" || next === "either"
-        : (next === "either" || next === to) && chain.every((each) => !below(each).has(to))
+        : (next === "either" || next === to) &&
+          chain.every((each) => !below(each).has(to)) &&
+          !(early(last) && late(to))
     if (leaves) counts.add(chain.length - 1)
     if (next === "backlog") return
     for (const each of linkable) {
       if (chain.includes(each) || never.has(each)) continue
       if (typeof next === "number" && each !== next) continue
       if (chain.some((link) => below(link).has(each))) continue
+      if (early(last) && late(each)) continue
       walk([...chain, each])
     }
   }
@@ -130,16 +169,21 @@ const everyChain = (
 }
 
 describe("the chain of rollovers a sprint's end may have taken an issue through", () => {
-  it("answers the most links of every chain the facts allow, and every count from none to it is a chain's, on random boards", () => {
+  it("answers every count of links of a chain the facts allow, one range from none unless a sprint was made after the sprint ended, on random boards", () => {
     const random = randomFrom(28)
+    const made = randomFrom(29)
     let cases = 0
     let none = 0
     let long = 0
     let closesInChain = 0
     let cyclic = 0
     let neverStartedCases = 0
+    let gapped = 0
+    let cut = 0
+    let bridged = 0
     for (let board = 0; board < 1000; board += 1) {
       const { facts, told } = randomBoard(random)
+      const later = withMadeAfter(made, facts)
       const boardGone = facts.goneAt !== null
       // A sprint the facts decide was deleted, as one that never started, though no source said so.
       const neverStarted = (sprint: number) => {
@@ -165,7 +209,17 @@ describe("the chain of rollovers a sprint's end may have taken an issue through"
               most === null ? [] : Array.from({ length: most + 1 }, (_, at) => at),
             )
             const asked = JSON.stringify({ board, id, never: [...never], to })
-            expect(chainLinks(facts, id, never, to), asked).toBe(most)
+            expect(chainLinks(facts, id, never, to), asked).toEqual(
+              [...counts].sort((a, b) => a - b),
+            )
+            const madeCounts = [...everyChain(later, id, never, to)].sort((a, b) => a - b)
+            expect(chainLinks(later, id, never, to), asked).toEqual(madeCounts)
+            expect(madeCounts.every((count) => counts.has(count))).toBe(true)
+            if (madeCounts.some((count, at) => at > 0 && count > (madeCounts[at - 1] ?? 0) + 1)) {
+              gapped += 1
+            }
+            if (madeCounts.length !== counts.size) cut += 1
+            if ((madeCounts[0] ?? 0) > 0) bridged += 1
             cases += 1
             if (most === null) none += 1
             if ((most ?? 0) >= 3) long += 1
@@ -186,5 +240,9 @@ describe("the chain of rollovers a sprint's end may have taken an issue through"
     expect(closesInChain).toBeGreaterThan(3000)
     expect(cyclic).toBeGreaterThan(1200)
     expect(neverStartedCases).toBeGreaterThan(1500)
+    // A sprint made after the sprint ended cuts counts, leaves gaps, and can rule out none.
+    expect(cut).toBeGreaterThan(300)
+    expect(gapped).toBeGreaterThan(4)
+    expect(bridged).toBeGreaterThan(25)
   })
 })

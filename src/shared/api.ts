@@ -847,10 +847,12 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
  * A plan as the client may know it: one the server answered, whose count of list changes is
  * known, or one the client moved on from that by an end of its sprint that took one list change or
  * more, through rollovers that ended since, as far as it can tell (`afterEndings` in
- * `projection.ts`): its count is then at least `listChanges` and at most `listChangesUpTo`.
+ * `projection.ts`): its count is then at least `listChanges` and at most `listChangesUpTo`, but
+ * none of `listChangesSkipped`, which no chain of rollovers it may have gone through leaves.
  */
 export type CountedPlan = Pick<CardPlan, "sprint" | "listChanges"> & {
   readonly listChangesUpTo?: number | undefined
+  readonly listChangesSkipped?: ReadonlyArray<number> | undefined
 }
 
 /**
@@ -860,10 +862,9 @@ export type CountedPlan = Pick<CardPlan, "sprint" | "listChanges"> & {
 export const planStays = (plan: CountedPlan | null): ReadonlyArray<InList> => {
   const { sprint, listChanges } = planList(plan)
   const most = Math.max(plan?.listChangesUpTo ?? listChanges, listChanges)
-  return Array.from({ length: most - listChanges + 1 }, (_, more) => ({
-    sprint,
-    listChanges: listChanges + more,
-  }))
+  return Array.from({ length: most - listChanges + 1 }, (_, more) => listChanges + more)
+    .filter((count) => plan?.listChangesSkipped?.includes(count) !== true)
+    .map((count) => ({ sprint, listChanges: count }))
 }
 
 /**

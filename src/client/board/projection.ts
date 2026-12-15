@@ -1041,7 +1041,8 @@ export const newestCards = (reads: OrgReads) => resolveListings(reads).shown
  * (`endingSends`) by its card as its newest listing has it (`cards`), is in that list, at its rank,
  * with its points and epic, as the server's statements left it, and on again should that list's
  * sprint have ended so too, as a rollover deleted since: at each count of list changes the endings
- * may have taken, from one more for each (`Ending.changes`, `CountedPlan.listChangesUpTo`), and
+ * may have taken, from one more for each, but none no chain gives (`Ending.changes`,
+ * `CountedPlan.listChangesUpTo`, `CountedPlan.listChangesSkipped`), and
  * one revision more for each, the fewest it may be at, which is later than every plan the page
  * knows of the issue, since each is this one or older. Every reader of an issue's plan takes it
  * from here, never from a read, so none sees the issue in a sprint whose end the page knows, and
@@ -1067,13 +1068,18 @@ const afterEndings = (
     const { lists, ends } = pastEndings(endings, id, card, planStays(plan))
     const [first, last] = [lists[0], lists.at(-1)]
     if (ends === 0 || first === undefined || last === undefined) continue
-    const { listChangesUpTo: _, ...known }: CardPlan & CountedPlan = plan
+    const { listChangesUpTo: _, listChangesSkipped: __, ...known }: CardPlan & CountedPlan = plan
+    const skipped = Array.from(
+      { length: last.listChanges - first.listChanges },
+      (_, more) => first.listChanges + more,
+    ).filter((count) => !lists.some((list) => list.listChanges === count))
     moved ??= new Map(plans)
     moved.set(id, {
       ...known,
       sprint: first.sprint,
       listChanges: first.listChanges,
       ...(last.listChanges > first.listChanges ? { listChangesUpTo: last.listChanges } : {}),
+      ...(skipped.length > 0 ? { listChangesSkipped: skipped } : {}),
       revision: plan.revision + ends,
     })
   }
@@ -1111,11 +1117,9 @@ const pastEndings = (
     const counts = lists.flatMap((stay) =>
       endedIn(ending, id, stay, only.to).map((each) => each.listChanges),
     )
-    const [fewest, most] = [Math.min(...counts), Math.max(...counts)]
-    lists = Array.from({ length: most - fewest + 1 }, (_, more) => ({
-      sprint: only.to,
-      listChanges: fewest + more,
-    }))
+    lists = [...new Set(counts)]
+      .sort((one, other) => one - other)
+      .map((listChanges) => ({ sprint: only.to, listChanges }))
     sprint = only.to
   }
   return { lists, ends }
@@ -3660,7 +3664,9 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * (`answers`, `KnownSprint.answer`), and those the server answered it has none of (`gone`,
  * `KnownSprint.gone`); when the page first knew the board gone (`goneAt`, `KnownBoard.gone`), null
  * while it does not; every sprint of
- * it the page knows of by any source (`known`); and the board's open sprints, its plan's as those
+ * it the page knows of by any source (`known`); of each that ended, the lowest id of a sprint the
+ * page knows was made after it ended, of any board (`madeAfter`, `CloseOrder.madeAfter`), null
+ * while it knows none; and the board's open sprints, its plan's as those
  * leave them (`openSprints`). A read that replaces one that showed a sprint active or listed it never takes
  * back that it ended.
  * Every reader of a board's sprints takes them from here, never from one read, as the server finds
@@ -3689,6 +3695,7 @@ export type BoardFacts = {
   readonly gone: ReadonlySet<number>
   readonly goneAt: number | null
   readonly known: ReadonlySet<number>
+  readonly madeAfter: (sprint: number) => number | null
 }
 
 /** What a board and its plan show by (`showByFacts`): the clock and active sprint of its facts. */
@@ -3786,6 +3793,7 @@ const boardFacts = (
   board: Read<Board> | undefined,
   plan: Read<CachedPlan> | undefined,
   knownBoard: KnownBoard = UNKNOWN_BOARD,
+  madeAfter: ReadonlyMap<number, number> = MADE_AFTER_NONE,
 ): BoardFacts => {
   const known = knownBoard.sprints
   // Each sprint at the newest version a read or the session has of it, which every reader takes.
@@ -3894,6 +3902,7 @@ const boardFacts = (
     gone,
     goneAt: knownBoard.gone,
     known: new Set([...known.keys(), ...records.keys(), ...read.map((sprint) => sprint.id)]),
+    madeAfter: (sprint) => madeAfter.get(sprint) ?? null,
   }
 }
 
@@ -3902,16 +3911,26 @@ const boardFacts = (
  * of, of its plan, or knows a sprint of by any source (`OrgReads.knownSprints`), as its History or
  * another board's plan.
  */
-export const everyBoardFacts = (reads: Pick<OrgReads, "boards" | "plans" | "knownSprints">) =>
-  new Map(
+export const everyBoardFacts = (
+  reads: Pick<OrgReads, "boards" | "plans" | "knownSprints"> &
+    Partial<Pick<OrgReads, "sprintsSeen">>,
+) => {
+  const madeAfter = madeAfterAmong(reads.sprintsSeen ?? [])
+  return new Map(
     [...new Set([...reads.boards.keys(), ...reads.plans.keys(), ...reads.knownSprints.keys()])].map(
       (id) =>
         [
           id,
-          boardFacts(reads.boards.get(id), reads.plans.get(id), reads.knownSprints.get(id)),
+          boardFacts(
+            reads.boards.get(id),
+            reads.plans.get(id),
+            reads.knownSprints.get(id),
+            madeAfter,
+          ),
         ] as const,
     ),
   )
+}
 
 /**
  * Where a sprint's issues went as it ended, as the page can tell (`endingSends`): to the backlog,
@@ -3934,22 +3953,24 @@ type EndingTo =
  * How a sprint's issues left it as it ended, as the page can tell: where each went (`to`), and how
  * many list changes that took of an issue, by its identity (`identityOf`), null for a new issue on
  * its way, that it left in the list `to` of those, the backlog (null) or a sprint (`changes`): each
- * count from one to the number it answers, none when it answers 0, each change of a sprint counting
- * one (`issue_plans.list_changes`): exactly one for a deletion or a close the page knows, which
- * moved each issue once; and when it cannot tell, as for a sprint the server answered it has none
- * of, one of a gone board, or one whose kind or rollover it cannot tell, one more for each sprint
- * of the longest chain of rollovers that may have taken the issue through and left it in that list
+ * count it answers, in order, none when it answers none, each change of a sprint counting one
+ * (`issue_plans.list_changes`): exactly one for a deletion or a close the page knows, which moved
+ * each issue once; and when it cannot tell, as for a sprint the server answered it has none of,
+ * one of a gone board, or one whose kind or rollover it cannot tell, one more for each sprint of
+ * each chain of rollovers that may have taken the issue through and left it in that list
  * (`chainLinks`), since a close may have rolled it over into another, which may have ended since
- * and sent it on in turn, and every chain with fewer links: the counts are one range. A rollover
+ * and sent it on in turn: counts that may skip some once the page knows a sprint was made after
+ * the sprint ended (`BoardFacts.madeAfter`). A rollover
  * the page never heard of is someone else's change it has not heard of, which the server refuses a
  * placement after as it refuses any (409 `plan_changed`).
  */
 type Ending = {
   readonly to: EndingTo
-  readonly changes: (issue: string | null, to: number | null) => number
+  readonly changes: (issue: string | null, to: number | null) => ReadonlyArray<number>
 }
 
-const ONE_CHANGE = () => 1
+const ONLY_ONE: ReadonlyArray<number> = [1]
+const ONE_CHANGE = () => ONLY_ONE
 const BACKLOG: EndingTo = { _tag: "Backlog" }
 const DELETION: Ending = { to: BACKLOG, changes: ONE_CHANGE }
 
@@ -4006,10 +4027,7 @@ const endedIn = (
   from: InList,
   to: number | null,
 ): ReadonlyArray<InList> =>
-  Array.from({ length: changes(issue, to) }, (_, more) => ({
-    sprint: to,
-    listChanges: from.listChanges + 1 + more,
-  }))
+  changes(issue, to).map((count) => ({ sprint: to, listChanges: from.listChanges + count }))
 
 /**
  * An open issue, to which every ending sends each sprint it sends any issue to (`endingSends`),
@@ -4018,11 +4036,11 @@ const endedIn = (
 const OPEN_ISSUE: Pick<ShownCard, "state" | "repo"> = { state: "open", repo: "" }
 
 /**
- * The most sprints of a board, by its facts, that a chain of rollovers may have taken an issue
- * through as its sprint `id`, whose end the facts cannot tell (`BoardFacts.endOf`), ended, before
- * the last of them left it in `to`, the backlog (null) or
- * an open sprint, or null when no chain leaves it there (`knownEndings`): a close of `id` into one,
- * a close of that one into another, and so on, each one list change more. A chain the facts allow:
+ * Every count of sprints of a board, by its facts, that a chain of rollovers may have taken an
+ * issue through as its sprint `id`, whose end the facts cannot tell (`BoardFacts.endOf`), ended,
+ * before the last of them left it in `to`, the backlog (null) or an open sprint, in order, none
+ * when no chain leaves it there (`knownEndings`): a close of `id` into one, a close of that one
+ * into another, and so on, each one list change more. A chain the facts allow:
  * - goes through sprints that ended: every one of the board the page knows of once it knows the
  *   board gone, or `id` one the server has none of, which its board's deletion may have taken, and
  *   else each it knows ended, since one it holds open is a list `to` may be;
@@ -4038,42 +4056,90 @@ const OPEN_ISSUE: Pick<ShownCard, "state" | "repo"> = { state: "open", repo: "" 
  *   issue of a repository its write did not read, but a chain that reaches one ends there;
  * - leaves the issue in `to`: the backlog from a link whose end may have sent it there, and an
  *   open sprint from one that may have rolled it over into that sprint, which ended before none of
- *   the links.
- * Every count from none to the most is one too: a chain with fewer links goes from `id` straight
- * into any later link of a longer one, since no fact of the page's orders a sprint's start against
- * another's end, so `id` may have closed into it as much as into the first.
+ *   the links;
+ * - goes from no sprint that ended before the page knew one was still to be made
+ *   (`BoardFacts.madeAfter`) straight into one, since a close rolls over only into a sprint made
+ *   already. Of `id`, those are the sprints of an id as high as the lowest it knows was made after
+ *   `id` ended (`late`), which ids grow table-wide, and those it knows ended before one of an id as
+ *   low was made (`early`), `id` among them: so every sprint the page orders before an early one
+ *   ended before every one it orders after a late one did, and an order fact that says an early
+ *   one ended after a late one, as of a sprint that never started, leaves both neither.
  *
  * The links fall into units: a link and each link a known close sends the issue on into, in turn,
- * up to one whose end may leave it in `to` (`unitOf`). A unit of a link whose end the page cannot
+ * up to one whose end may leave it in `to` (`unitIn`). A unit of a link whose end the page cannot
  * tell (`free`) may go before or after any other; one that ends a chain comes last (`ends`); the
  * rest start at a close of the member's (`closes`), which the member's writes put in the order the
  * server saved them (`KnownSprint.savedAt`). A set of units is a chain when no unit must come both
  * before and after another, one before another when its first link ended before the other's last
- * did (`before`). Free links each ordered before the other are one free link (`classOf`), as a
- * chain holds one of them at most and every other sprint is ordered alike against each. A free
- * link that no chosen unit must have between its first and last links (`inside`), and that may
- * come before the last one, joins every such set, since every cycle through free links passes a
- * unit that must come both before and after another, or holds the free link inside it; and of the
- * member's closes' units, each must come before those whose closes were
- * saved after its own, so a run of them in that order is a chain when each lets the next come after
- * it. The most is, of each unit that may end the chain, or none: that unit, every free link that
- * may come before it, and the best such run, less the free links each holds inside.
+ * did (`before`, by an order that holds every pair the facts order). Free links each ordered
+ * before the other are one free link (`classOf`), as a chain holds one of them at most and every
+ * other sprint is ordered alike against each. A free link that no chosen unit must have between
+ * its first and last links (`inside`), and that may come before the last one, joins every such
+ * set, since every cycle through free links passes a unit that must come both before and after
+ * another, or holds the free link inside it; and of the member's closes' units, each must come
+ * before those whose closes were saved after its own, so a run of them in that order is a chain
+ * when each lets the next come after it. The most of a set of links (`mostOver`) is, of each unit
+ * that may end the chain, or none: that unit, every free link that may come before it, and the
+ * best such run, less the free links each holds inside; of those that hold a link (`held`), the
+ * same of the units, free links, and runs that hold it.
+ *
+ * A chain with no late link, into a `to` that is not late, goes through any links but late ones, by
+ * the facts' order, so it has every count from none to the most of them: a chain with fewer links
+ * goes from `id` straight into any later link of a longer one, since no fact of the page's orders a
+ * sprint's start against another's end. Every other chain holds a link neither early nor late (a
+ * `bridge`), `id` when it is not early, that every link it holds ordered before the bridge or an
+ * early one comes before, and every link ordered after it or a late one after: of its first link
+ * that is late or ordered after a late one, the link before it when it is late, else that link, and
+ * with none its last link. Every chain that holds a bridge so is one the facts allow, since no
+ * early link of it then comes straight before a late one, so the count of a bridge's chains is
+ * every count from that of its own unit, which is in every chain that holds it, as a chain sheds
+ * the first link of any other unit or of the bridge's unit before the bridge, one at a time, to the
+ * most of them; and the answer is every count of one of those ranges.
  */
 export const chainLinks = (
-  { known, ended, endedBefore, endOf, gone, goneAt }: BoardFacts,
+  { known, ended, endedBefore: told, endOf, gone, goneAt, madeAfter }: BoardFacts,
   id: number,
   never: ReadonlySet<number>,
   to: number | null,
-): number | null => {
+): ReadonlyArray<number> => {
   const boardGone = goneAt !== null
+  const sprints = [...new Set([...known, id, ...(to === null ? [] : [to])])]
+  // Every sprint of an id as high as `since` was made after `id` ended (`late`); `id`, and every
+  // sprint that ended before one of them was made, ended before all of them were (`early`). An
+  // order fact that says an early one ended after a late one, as of a sprint that never started,
+  // leaves both neither.
+  const since = madeAfter(id)
+  const madeLate = (sprint: number) => since !== null && sprint >= since
+  const endedEarly = (sprint: number) => {
+    const after = madeAfter(sprint)
+    return since !== null && after !== null && after <= since
+  }
+  const late = (sprint: number) =>
+    madeLate(sprint) && !sprints.some((one) => endedEarly(one) && told(one).has(sprint))
+  const early = (sprint: number) => endedEarly(sprint) && ![...told(sprint)].some(madeLate)
+  // So each sprint ordered before an early one ended before each ordered after a late one did.
+  const lowered = new Set(
+    sprints.filter(
+      (each) => early(each) || sprints.some((one) => early(one) && told(one).has(each)),
+    ),
+  )
+  const raised = new Set(sprints.filter((each) => late(each) || [...told(each)].some(late)))
+  const folded = new Map<number, ReadonlySet<number>>()
+  const endedBefore = (sprint: number): ReadonlySet<number> => {
+    if (!raised.has(sprint)) return told(sprint)
+    const kept = folded.get(sprint)
+    if (kept !== undefined) return kept
+    const all = new Set([...told(sprint), ...lowered])
+    all.delete(sprint)
+    folded.set(sprint, all)
+    return all
+  }
   // An open `to` was open as `sprint` ended.
   const reaches = (sprint: number) => to === null || !endedBefore(sprint).has(to)
-  if (!reaches(id)) return to === null ? 0 : null
+  if (!reaches(id)) return []
   const first = endedBefore(id)
-  const links = new Set(
-    [...(boardGone || gone.has(id) ? known : ended.keys())].filter(
-      (each) => each !== id && !first.has(each) && !never.has(each) && reaches(each),
-    ),
+  const linkable = [...(boardGone || gone.has(id) ? known : ended.keys())].filter(
+    (each) => each !== id && !first.has(each) && !never.has(each) && reaches(each),
   )
   // Where the end of `link` sends the issue: into its rollover alone, to the backlog alone, or to
   // either, as the page cannot tell.
@@ -4082,76 +4148,148 @@ export const chainLinks = (
     if (end === null) return "either"
     return end._tag === "closed" ? (end.rollover ?? "backlog") : "backlog"
   }
+  // The sprints each sprint comes after in every chain that holds both.
+  type Order = (sprint: number) => ReadonlySet<number>
   type Unit = { readonly links: ReadonlyArray<number>; readonly ends: boolean }
-  const unitOf = (link: number): Unit | undefined => {
+  const head = (unit: Unit) => unit.links[0] ?? id
+  const tail = (unit: Unit) => unit.links.at(-1) ?? id
+  /**
+   * A link and each link a known close sends the issue on into, in turn, through `links` alone, up
+   * to one whose end may leave it in `to`, or undefined when none does.
+   */
+  const unitIn = (links: ReadonlySet<number>, link: number, order: Order): Unit | undefined => {
     const unit = [link]
     for (let at = link; ; ) {
       const next = sends(at)
       if (next === "either") return { links: unit, ends: false }
       if (next === "backlog") return to === null ? { links: unit, ends: true } : undefined
       if (next === to) return { links: unit, ends: true }
-      if (!links.has(next) || unit.some((each) => each === next || endedBefore(each).has(next))) {
+      if (!links.has(next) || unit.some((each) => each === next || order(each).has(next))) {
         return undefined
       }
       unit.push(next)
       at = next
     }
   }
-  const free: Array<number> = []
-  const closes: Array<Unit> = []
-  const ends: Array<Unit> = []
-  for (const link of links) {
-    const unit = unitOf(link)
-    if (unit === undefined) continue
-    if (unit.ends) ends.push(unit)
-    else if (unit.links.length === 1) free.push(link)
-    else closes.push(unit)
-  }
-  const head = (unit: Unit) => unit.links[0] ?? id
-  const tail = (unit: Unit) => unit.links.at(-1) ?? id
-  // `a` comes before `b` in every chain that holds both.
-  const before = (a: number, b: number) => endedBefore(b).has(a)
-  closes.sort((a, b) => (before(head(a), head(b)) ? -1 : before(head(b), head(a)) ? 1 : 0))
-  const classOf = new Map(
-    free.map((link) => [
-      link,
-      Math.min(link, ...free.filter((each) => before(each, link) && before(link, each))),
-    ]),
-  )
-  const count = (links: ReadonlyArray<number>) =>
-    new Set(links.map((link) => classOf.get(link))).size
-  let most = 0
-  for (const last of [undefined, ...ends]) {
-    const fits = (link: number) => last === undefined || !before(head(last), link)
-    const alone = free.filter(fits)
-    // The tail of a unit of the member's closes is a free link, which stands for its class.
-    const inside = (unit: Unit) =>
-      count(
-        alone.filter(
-          (each) =>
-            classOf.get(each) !== classOf.get(tail(unit)) &&
-            before(head(unit), each) &&
-            before(each, tail(unit)),
-        ),
-      )
-    const runs: Array<number> = []
-    let best = 0
-    for (const unit of closes) {
-      let after = 0
-      for (const [was, run] of runs.entries()) {
-        const earlier = closes[was]
-        if (earlier !== undefined && !before(head(unit), tail(earlier)))
-          after = Math.max(after, run)
-      }
-      const run = fits(tail(unit))
-        ? unit.links.length - 1 - inside(unit) + after
-        : Number.NEGATIVE_INFINITY
-      runs.push(run)
-      best = Math.max(best, run)
+  /**
+   * The most links of a chain through `links` alone that holds `held`, or of any when it is null,
+   * or null when none holds it.
+   */
+  const mostOver = (
+    links: ReadonlySet<number>,
+    held: number | null,
+    order: Order,
+  ): number | null => {
+    const before = (a: number, b: number) => order(b).has(a)
+    const unitOf = (link: number) => unitIn(links, link, order)
+    const free: Array<number> = []
+    const closes: Array<Unit> = []
+    const ends: Array<Unit> = []
+    for (const link of links) {
+      const unit = unitOf(link)
+      if (unit === undefined) continue
+      if (unit.ends) ends.push(unit)
+      else if (unit.links.length === 1) free.push(link)
+      else closes.push(unit)
     }
-    most = Math.max(most, (last?.links.length ?? 0) + count(alone) + best)
+    const own = held === null ? undefined : unitOf(held)
+    if (held !== null && own === undefined) return null
+    const holds = (unit: Unit) => held !== null && unit.links.includes(held)
+    // `held` is a free link, which a chain holds as `alone` does, or a link of a close's unit,
+    // which a run must hold; one of a unit that ends a chain is in the last.
+    const heldFree = own !== undefined && !own.ends && own.links.length === 1 ? held : null
+    const heldClosing = own !== undefined && !own.ends && own.links.length > 1
+    closes.sort((a, b) => (before(head(a), head(b)) ? -1 : before(head(b), head(a)) ? 1 : 0))
+    const classOf = new Map(
+      free.map((link) => [
+        link,
+        Math.min(link, ...free.filter((each) => before(each, link) && before(link, each))),
+      ]),
+    )
+    const count = (links: ReadonlyArray<number>) =>
+      new Set(links.map((link) => classOf.get(link))).size
+    let most: number | null = null
+    for (const last of [undefined, ...ends]) {
+      if (own?.ends === true && (last === undefined || !holds(last))) continue
+      const fits = (link: number) => last === undefined || !before(head(last), link)
+      if (heldFree !== null && !fits(heldFree)) continue
+      const alone = free.filter(fits)
+      // Whether `link`'s class must be between the first and last links of `unit`.
+      const within = (unit: Unit, link: number) =>
+        classOf.get(link) !== classOf.get(tail(unit)) &&
+        before(head(unit), link) &&
+        before(link, tail(unit))
+      // The tail of a unit of the member's closes is a free link, which stands for its class.
+      const inside = (unit: Unit) => count(alone.filter((each) => within(unit, each)))
+      // The best run ending at each unit, without and with a unit that holds `held`.
+      const runs: Array<readonly [number, number]> = []
+      let best: readonly [number, number] = [0, Number.NEGATIVE_INFINITY]
+      for (const unit of closes) {
+        let after: readonly [number, number] = [0, Number.NEGATIVE_INFINITY]
+        for (const [was, run] of runs.entries()) {
+          const earlier = closes[was]
+          if (earlier !== undefined && !before(head(unit), tail(earlier))) {
+            after = [Math.max(after[0], run[0]), Math.max(after[1], run[1])]
+          }
+        }
+        const gain =
+          fits(tail(unit)) && (heldFree === null || !within(unit, heldFree))
+            ? unit.links.length - 1 - inside(unit)
+            : Number.NEGATIVE_INFINITY
+        const run: readonly [number, number] = holds(unit)
+          ? [Number.NEGATIVE_INFINITY, gain + Math.max(after[0], after[1])]
+          : [gain + after[0], gain + after[1]]
+        runs.push(run)
+        best = [Math.max(best[0], run[0]), Math.max(best[1], run[1])]
+      }
+      const run = heldClosing ? best[1] : Math.max(best[0], best[1])
+      if (run === Number.NEGATIVE_INFINITY) continue
+      most = Math.max(most ?? 0, (last?.links.length ?? 0) + count(alone) + run)
+    }
+    return most
   }
-  return most
+  const counts = new Set<number>()
+  const add = (fewest: number, most: number | null) => {
+    for (let links = fewest; most !== null && links <= most; links += 1) counts.add(links)
+  }
+  if (to === null || !late(to)) {
+    add(0, mostOver(new Set(linkable.filter((each) => !late(each))), null, endedBefore))
+  }
+  if ((to !== null && late(to)) || linkable.some(late)) {
+    // A chain that holds a late link, or leaves the issue in a late `to`, holds a link neither
+    // early nor late (`bridge`) that every link ordered before it or an early one comes before
+    // (`pre`), and every link ordered after it or a late one after (`post`); `id` is one unless it
+    // is early, and then no link ordered before an early one comes after it.
+    if (!early(id)) {
+      add(0, mostOver(new Set(linkable.filter((each) => !lowered.has(each))), null, endedBefore))
+    }
+    for (const bridge of linkable) {
+      if (early(bridge) || late(bridge)) continue
+      const pre = new Set([bridge, ...endedBefore(bridge), ...lowered])
+      const post = new Set([
+        bridge,
+        ...sprints.filter((each) => endedBefore(each).has(bridge)),
+        ...raised,
+      ])
+      const orders = new Map<number, ReadonlySet<number>>()
+      const order = (sprint: number): ReadonlySet<number> => {
+        if (!post.has(sprint)) return endedBefore(sprint)
+        const kept = orders.get(sprint)
+        if (kept !== undefined) return kept
+        const all = new Set([...endedBefore(sprint), ...pre])
+        all.delete(sprint)
+        orders.set(sprint, all)
+        return all
+      }
+      const links = new Set(
+        linkable.filter((each) => each === bridge || !(pre.has(each) && post.has(each))),
+      )
+      const own = unitIn(links, bridge, order)
+      const most = own === undefined ? null : mostOver(links, bridge, order)
+      if (own !== undefined) add(own.links.length, most)
+    }
+  }
+  return [...counts].sort((a, b) => a - b)
 }
 
 /**
@@ -4202,14 +4340,13 @@ const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
       }
       // One list change for the end, and one for each sprint a chain of rollovers took the issue
       // through, once for each list it leaves the issue in and set of sprints that never held it.
-      const counted = new Map<string, number>()
+      const counted = new Map<string, ReadonlyArray<number>>()
       const changes = (issue: string | null, to: number | null) => {
         const without = never(issue)
         const key = `${to} ${without.join(",")}`
         const kept = counted.get(key)
         if (kept !== undefined) return kept
-        const links = chainLinks(board, id, new Set(without), to)
-        const count = links === null ? 0 : 1 + links
+        const count = chainLinks(board, id, new Set(without), to).map((links) => 1 + links)
         counted.set(key, count)
         return count
       }
@@ -4218,7 +4355,7 @@ const knownEndings = (facts: ReadonlyMap<string, BoardFacts>) => {
         boardGone || gone.has(id)
           ? { to: BACKLOG, changes }
           : {
-              to: { _tag: "Unknown", sprints: open.filter((to) => changes(null, to) > 0) },
+              to: { _tag: "Unknown", sprints: open.filter((to) => changes(null, to).length > 0) },
               changes,
             },
       )
@@ -4494,6 +4631,13 @@ type CloseOrder = {
    * (`UNMADE` alone), so it was made this session (`OrgReads.madeFrom`).
    */
   readonly madeFrom: number | undefined
+  /**
+   * Of each sprint a moment found ended, closing, closed, or deleted, the lowest id of a sprint the
+   * same moment, or one every order the page knows puts after it, had not made yet (`UNMADE`
+   * alone): every sprint of that id or higher was made after the sprint ended, since ids grow
+   * table-wide (`BoardFacts.madeAfter`).
+   */
+  readonly madeAfter: ReadonlyMap<number, number>
 }
 
 /**
@@ -4526,6 +4670,9 @@ const OPEN = [PLANNED, ACTIVE]
 
 /** A sprint made before one of a higher id that was made. */
 const MADE = [PLANNED, ACTIVE, CLOSED, DELETED]
+
+/** A sprint that had ended by the moment: its close, or after. */
+const ENDED = [CLOSING, CLOSED, DELETED]
 
 /**
  * One moment of the server's, between when the page sent it and when its answer came (`sent`,
@@ -4786,29 +4933,60 @@ const closeOrder = (
       return [batch, [fewest, most] as const]
     }),
   )
-  const unmade = moments.flatMap(({ phases }) =>
+  const unmadeAt = moments.map(({ phases }) =>
     [...phases].flatMap(([sprint, its]) => (its.length === 1 && its[0] === UNMADE ? [sprint] : [])),
   )
+  const unmade = unmadeAt.flat()
+  // A sprint that had ended by a moment had ended by every moment after it, when every sprint of an
+  // id as high as one that moment had not made yet was made after it.
+  const madeAfter = new Map<number, number>()
+  moments.forEach(({ phases }, at) => {
+    const ended = [...phases].flatMap(([sprint, its]) =>
+      its.every((phase) => ENDED.includes(phase)) ? [sprint] : [],
+    )
+    unmadeAt.forEach((ids, then) => {
+      if (ids.length === 0 || (then !== at && after[at]?.has(then) !== true)) return
+      const from = Math.min(...ids)
+      for (const sprint of ended) {
+        madeAfter.set(sprint, Math.min(madeAfter.get(sprint) ?? from, from))
+      }
+    })
+  })
   return {
     closes,
     bounds,
     earlier: (one, other) => after[nodes.get(one) ?? -1]?.has(nodes.get(other) ?? -1) === true,
     madeFrom: unmade.length === 0 ? undefined : Math.min(...unmade),
+    madeAfter,
   }
 }
 
-const madeAmongSeen = new WeakMap<ReadonlyArray<SprintsSeen>, number | undefined>()
+const seenOrders = new WeakMap<ReadonlyArray<SprintsSeen>, CloseOrder>()
+
+/** The order of the moments `seen`, each of this session, alone (`closeOrder`), found once. */
+const seenOrder = (seen: ReadonlyArray<SprintsSeen>): CloseOrder => {
+  const kept = seenOrders.get(seen)
+  if (kept !== undefined) return kept
+  const order = closeOrder([], [], seen)
+  seenOrders.set(seen, order)
+  return order
+}
 
 /**
  * The lowest id of a sprint that one of the moments `seen` found, each of this session, had not
  * made yet, by every order the page knows of them (`closeOrder`): it was made this session.
  */
-export const madeAmong = (seen: ReadonlyArray<SprintsSeen>): number | undefined => {
-  if (madeAmongSeen.has(seen)) return madeAmongSeen.get(seen)
-  const from = seen.length === 0 ? undefined : closeOrder([], [], seen).madeFrom
-  madeAmongSeen.set(seen, from)
-  return from
-}
+export const madeAmong = (seen: ReadonlyArray<SprintsSeen>): number | undefined =>
+  seen.length === 0 ? undefined : seenOrder(seen).madeFrom
+
+const MADE_AFTER_NONE: ReadonlyMap<number, number> = new Map()
+
+/**
+ * Of each sprint the moments `seen` found ended, the lowest id of a sprint made after it ended, by
+ * every order the page knows of them (`CloseOrder.madeAfter`).
+ */
+const madeAfterAmong = (seen: ReadonlyArray<SprintsSeen>): ReadonlyMap<number, number> =>
+  seen.length === 0 ? MADE_AFTER_NONE : seenOrder(seen).madeAfter
 
 /**
  * Each plan's closes' order (`closeOrder`) by its records, with the batches and sprint facts it was

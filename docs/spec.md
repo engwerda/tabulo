@@ -677,8 +677,11 @@ the board.
     it there. Of the end of a gone sprint or board, which may have been a close that rolled the
     issue over into another sprint of the board, and a close of that one into another in turn, each
     ended since, the page cannot tell how many list changes it took: one, or one more for each
-    sprint of the longest such chain the sprints of the board the page knows of allow, and a
-    placement of the issue names each of those. A close rolls over only into a planned sprint of its
+    sprint of any such chain the sprints of the board the page knows of allow, and a placement of
+    the issue names each of those. A close rolls over only into a sprint made already, so no sprint
+    of a chain that ended before a read or answer found a sprint not made yet goes straight into
+    one made after the gone sprint ended, as the read found, since ids grow: then a count may be
+    skipped, which no placement names. A close rolls over only into a planned sprint of its
     board, so each sprint of a chain ended after the one before it, and is none the page can tell
     ended before that one or one before it did, through any number of other sprints of the board:
     one a read or answer showed ended while another was open, or that a close rolled over from,

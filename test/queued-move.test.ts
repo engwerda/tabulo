@@ -10265,6 +10265,264 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   })
 
   /**
+   * Other's active sprint S holds api#1 one list change on. With `away`, another member moves api#1
+   * out of S, through a sprint of the default board, to the backlog three list changes on. With
+   * `before`, someone adds a planned sprint T. Someone closes S into `into`, T or the backlog, and
+   * the page reads History, which lists S closed and every open sprint of Other: T, or none. Without
+   * `before`, the member then adds T, and the page reads History again, which lists T planned. While
+   * the member cannot read api, the member deletes T, whose answer names no issue, and someone
+   * deletes Other.
+   * - The first History, read after S closed, listed every open sprint of Other but not T, which
+   *   the page saw planned since: T was not made yet, so S had ended before T was made, and no close
+   *   of S rolled api#1 over into it. The page names the backlog two list changes on alone.
+   * - History listed T open beside S closed, which says nothing of whether T was made before S
+   *   closed, so S may have closed into T: the page names the backlog at two and three list changes.
+   */
+  const MADE_AFTER = {
+    "made T after History showed S closed and no open sprint, after another member moved api#1 to the backlog":
+      { before: false, into: null, away: true, from: [2], at: 3 },
+    "made T after History showed S closed and no open sprint": {
+      before: false,
+      into: null,
+      away: false,
+      from: [2],
+      at: 2,
+    },
+    "had made T before S closed into it": {
+      before: true,
+      into: "T",
+      away: false,
+      from: [2, 3],
+      at: 3,
+    },
+    "had made T before S closed into the backlog": {
+      before: true,
+      into: null,
+      away: false,
+      from: [2, 3],
+      at: 2,
+    },
+  } as const
+
+  it.each(Object.keys(MADE_AFTER) as ReadonlyArray<keyof typeof MADE_AFTER>)(
+    "places an issue of Other's active sprint, once Other is gone after the member deleted a sprint T and someone %s, from the backlog at the counts only a sprint there when S closed leaves",
+    async (row) => {
+      const { before, into, away, from, at } = MADE_AFTER[row]
+      const { client, ok, forgejo, other, active } = await activeOnOther(0, false)
+      const fields = { name: "T", startsOn: "2026-12-07", endsOn: "2026-12-18" }
+      let made = before ? await addSprint(ok, fields, other) : null
+      if (away) {
+        const elsewhere = await addSprint(
+          ok,
+          { name: "Elsewhere", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+          "default",
+        )
+        const placed = { org: "acme", board: "default", repo: "api", number: 1, repoId: API }
+        await ok("/api/plan/place", {
+          ...placed,
+          from: [{ sprint: active.id, listChanges: 1 }],
+          toSprint: elsewhere.id,
+          place: BOTTOM_END,
+        })
+        await ok("/api/plan/place", {
+          ...placed,
+          from: [{ sprint: elsewhere.id, listChanges: 2 }],
+          toSprint: null,
+          place: BOTTOM_END,
+        })
+      }
+      await ok("/api/sprints/close", {
+        org: "acme",
+        sprint: active.id,
+        version: active.version + 1,
+        rollover: into === "T" ? (made?.id ?? null) : null,
+      })
+      await readLanded(client, { kind: "history", board: other })
+      expect(historyOf(client, other)).toMatchObject({
+        sprints: made === null ? [] : [{ id: made.id, state: "planned" }],
+        closed: [{ id: active.id }],
+      })
+      if (made === null) {
+        client.addSprint(other, fields)
+        const added = await client.step()
+        expect(added).toMatchObject(fulfilled)
+        made = (added as { readonly value: Sprint }).value
+        await readLanded(client, { kind: "history", board: other })
+        expect(historyOf(client, other)?.sprints.map(({ id }) => id)).toEqual([made.id])
+      }
+      const api = forgejo.repo("acme", "api")
+      api.hiddenFrom = ["ada"]
+      await readLanded(client, { kind: "plan", board: other })
+      client.changeSprint(other, made.id, "SprintDelete")
+      expect(await client.step()).toMatchObject({ status: "fulfilled", value: { returned: [] } })
+      api.hiddenFrom = []
+      await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+      await learnOtherGone(client, other)
+      expect(backlogOf(client.views().plans.get("default"))).toContain("api#1")
+
+      client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const placement = await client.step()
+
+      expect(lastFrom(client)).toEqual(from.map((listChanges) => ({ sprint: null, listChanges })))
+      expect(placement).toMatchObject(
+        away ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
+      )
+      expect(await firstAsSaved(client)).toMatchObject({ sprint: null, listChanges: at })
+    },
+  )
+
+  it("places an issue of Other's active sprint, which someone closed into the planned sprint T that the page saw beside it, and T into the backlog, once Other is gone after History showed both closed and no open sprint and the member added a sprint U and deleted it, from the backlog at the counts a chain through T alone leaves", async () => {
+    const { client, ok, forgejo, other, active } = await activeOnOther(0, false)
+    const made = await addSprint(
+      ok,
+      { name: "T", startsOn: "2026-12-07", endsOn: "2026-12-18" },
+      other,
+    )
+    await readLanded(client, { kind: "plan", board: other })
+    // Someone closes S into T, which takes api#1 two list changes on, starts T, and closes it into
+    // the backlog, three.
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version + 1,
+      rollover: made.id,
+    })
+    await ok("/api/sprints/start", { org: "acme", sprint: made.id, version: made.version })
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: made.id,
+      version: made.version + 1,
+      rollover: null,
+    })
+    await readLanded(client, { kind: "history", board: other })
+    expect(historyOf(client, other)).toMatchObject({
+      sprints: [],
+      closed: [{ id: made.id }, { id: active.id }],
+    })
+    client.addSprint(other, { name: "U", startsOn: "2026-12-21", endsOn: "2027-01-01" })
+    const added = await client.step()
+    const later = (added as { readonly value: Sprint }).value
+    const api = forgejo.repo("acme", "api")
+    api.hiddenFrom = ["ada"]
+    client.changeSprint(other, later.id, "SprintDelete")
+    expect(await client.step()).toMatchObject({ status: "fulfilled", value: { returned: [] } })
+    api.hiddenFrom = []
+    await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+    await learnOtherGone(client, other)
+
+    client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+    const placement = await client.step()
+
+    // U was made after History, read once S and T had closed, so neither rolled api#1 over into
+    // it; T, which the plan read listed planned while S was active, was made before S closed.
+    expect(lastFrom(client)).toEqual([2, 3].map((listChanges) => ({ sprint: null, listChanges })))
+    expect(placement).toMatchObject(fulfilled)
+    expect(await firstAsSaved(client)).toMatchObject({ sprint: null, listChanges: 3 })
+  })
+
+  /**
+   * Other's active sprint S holds api#1 one list change on, and its planned sprint U api#2. With
+   * `away`, another member moves api#1 out of S, through a sprint of the default board, to the
+   * backlog three list changes on. Someone closes S into `into`, U or the backlog, and the page reads
+   * History, which lists S closed and U planned. The member adds T, which History did not list, so
+   * T was made after S closed. Someone starts U, and while the member cannot read api, the member
+   * closes U into T, whose answer rolls over issues it does not name, and deletes T, whose answer
+   * names none; someone deletes Other. S may have closed into the backlog, two list changes on, or
+   * into U, which the member's close sent on into T, and T's deletion to the backlog, four on; but
+   * never into T, three on: the page names two and four, and the server refuses a placement made on
+   * the picture before another member's moves left api#1 at three.
+   */
+  const GAP = {
+    "closed S into the backlog": { into: null, away: false, at: 2 },
+    "closed S into U": { into: "U", away: false, at: 4 },
+    "closed S into the backlog after another member moved api#1 there": {
+      into: null,
+      away: true,
+      at: 3,
+    },
+  } as const
+
+  it.each(Object.keys(GAP) as ReadonlyArray<keyof typeof GAP>)(
+    "places an issue of Other's active sprint, once Other is gone after someone %s and the member closed U into a sprint made after that and deleted it, from the backlog at two and four list changes, never three",
+    async (row) => {
+      const { into, away, at } = GAP[row]
+      const { client, ok, forgejo, other, active } = await activeOnOther(0, false)
+      const planned = await addSprint(
+        ok,
+        { name: "U", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+        other,
+      )
+      await ok("/api/plan/place", {
+        org: "acme",
+        board: other,
+        repo: "api",
+        number: 2,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint: planned.id,
+        place: BOTTOM_END,
+      })
+      if (away) {
+        const elsewhere = await addSprint(
+          ok,
+          { name: "Elsewhere", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+          "default",
+        )
+        const placed = { org: "acme", board: "default", repo: "api", number: 1, repoId: API }
+        await ok("/api/plan/place", {
+          ...placed,
+          from: [{ sprint: active.id, listChanges: 1 }],
+          toSprint: elsewhere.id,
+          place: BOTTOM_END,
+        })
+        await ok("/api/plan/place", {
+          ...placed,
+          from: [{ sprint: elsewhere.id, listChanges: 2 }],
+          toSprint: null,
+          place: BOTTOM_END,
+        })
+      }
+      await ok("/api/sprints/close", {
+        org: "acme",
+        sprint: active.id,
+        version: active.version + 1,
+        rollover: into === "U" ? planned.id : null,
+      })
+      await readLanded(client, { kind: "history", board: other })
+      expect(historyOf(client, other)).toMatchObject({
+        sprints: [{ id: planned.id, state: "planned" }],
+        closed: [{ id: active.id }],
+      })
+      client.addSprint(other, { name: "T", startsOn: "2026-12-07", endsOn: "2026-12-18" })
+      const added = await client.step()
+      const made = (added as { readonly value: Sprint }).value
+      await ok("/api/sprints/start", { org: "acme", sprint: planned.id, version: planned.version })
+      const api = forgejo.repo("acme", "api")
+      api.hiddenFrom = ["ada"]
+      await readLanded(client, { kind: "plan", board: other })
+      client.changeSprint(other, planned.id, { rollover: made.id })
+      expect(await client.step()).toMatchObject({
+        status: "fulfilled",
+        value: { rolledOver: into === "U" ? 2 : 1, kept: 0, moved: [] },
+      })
+      client.changeSprint(other, made.id, "SprintDelete")
+      expect(await client.step()).toMatchObject({ status: "fulfilled", value: { returned: [] } })
+      api.hiddenFrom = []
+      await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+      await learnOtherGone(client, other)
+
+      client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const placement = await client.step()
+
+      expect(lastFrom(client)).toEqual([2, 4].map((listChanges) => ({ sprint: null, listChanges })))
+      expect(placement).toMatchObject(
+        away ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
+      )
+      expect(await firstAsSaved(client)).toMatchObject({ sprint: null, listChanges: at })
+    },
+  )
+
+  /**
    * A write on Other (`goneOther`) of the New api#3 whose answer was lost: a move from Todo to the
    * top of Review, or a placement to the top of the backlog, made before the page knew Other gone
    * and sent `sent` it knew, while a drag held the default board's `view` or none did (`held`).
