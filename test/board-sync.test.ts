@@ -3514,6 +3514,80 @@ describe("a confirmed card move or new issue", () => {
     expect(knownFull(lists, 6)).toBe(false)
   })
 
+  it("counts in its rollover none of an issue a board read on its way with the close showed at a later revision than a plan read before the close that found the closed sprint active", async () => {
+    // Round 191: a read of the board is sent, then a read of its plan, answered before the close
+    // was sent, finds Sprint 5 active and api#1 without a plan. The board read, answered on the
+    // close's way, finds no active sprint and api#1 in Sprint 7 at revision 1: it came after the
+    // plan read, since every write of a plan raises its revision, so after Sprint 5 ended, after the
+    // close, which did not move api#1. Sprint 6 holds the 199 the close rolled over and api#1, it is
+    // full, and the server refuses api#2 (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    const inSeven = { ...one, plan: { ...inSprint(1), sprint: 7 } }
+    const inSix = { ...one, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+
+    const boardRead = sendRead(queryClient, { ...boardOf([inSeven, two]), sprint: null })
+    await readPlan(queryClient, {
+      ...planOf([one, two]),
+      sprints: [
+        sprintOf(5, "active"),
+        sprintOf(6, "planned"),
+        sprintOf(7, "planned"),
+        sprintOf(8, "planned"),
+      ],
+      unlisted: { 5: 199, 6: 0, 7: 0, 8: 0 },
+    })
+    await closeWhile(queryClient, async () => {
+      await boardRead()
+    })
+    await readBoard(queryClient, { ...boardOf([inSix, two]), board: { ...SAVED, id: "other" } })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover an issue a board read on its way with the close showed at the revision a plan read before the close found it at", async () => {
+    // Round 191: as above, but the plan read finds api#1 in Sprint 7 at revision 1 too, so the board
+    // read may have come before Sprint 5 started, and the close may have moved api#1 from it: the
+    // page cannot tell Sprint 6 is full, and shows api#2 placed there.
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    const inSeven = { ...one, plan: { ...inSprint(1), sprint: 7 } }
+    const inSix = { ...one, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+
+    const boardRead = sendRead(queryClient, { ...boardOf([inSeven, two]), sprint: null })
+    await readPlan(queryClient, {
+      ...planOf([inSeven, two]),
+      sprints: [
+        sprintOf(5, "active"),
+        sprintOf(6, "planned"),
+        sprintOf(7, "planned"),
+        sprintOf(8, "planned"),
+      ],
+      unlisted: { 5: 199, 6: 0, 7: 0, 8: 0 },
+    })
+    await closeWhile(queryClient, async () => {
+      await boardRead()
+    })
+    await readBoard(queryClient, { ...boardOf([inSix, two]), board: { ...SAVED, id: "other" } })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#2"])
+  })
+
   it("counts in its rollover once an issue a board read on its way with the close showed in the closed sprint", async () => {
     // Round 178: Sprint 5 holds 198 issues the plan leaves out, and the plan lists api#1 without a
     // plan. While a close of Sprint 5 into empty Sprint 6 is on its way, someone places api#1 in

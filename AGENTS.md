@@ -399,7 +399,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   version from), each order narrowing the phases a moment between, before, or after others may
   have had, until neither changes; a read had an issue the close named before or
   at the revision the close gave it, or an issue before the page knew it when the close was sent;
-  or two reads had an issue at two revisions. A read the page cannot place puts
+  or two reads, any read this session among them, had an issue at two revisions. A read the page
+  cannot place puts
   each issue it shows on one side of the close for all of them together, so the closes' counts hold
   the most of them that any one way the reads came among the closes allows (`worldsOf`, at most
   `MAX_WORLDS` ways, past which each issue is weighed apart). Each change adds one list change and one revision,
@@ -438,7 +439,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
   it found active, each of those it found planned, and the version of each sprint it read whole, a
   board read's active one and a plan read's own and `otherSprints` (`ReadBatch`, `keepBatch`). What every read's
-  own answer found of sprints it keeps for the session apart, a plan read's own `sprints` as the
+  own answer found of sprints, with each issue's revision, it keeps for the session apart, a plan
+  read's own `sprints` as the
   moment before its items' (`earlier`): of each set of facts the read whose answer came first and
   the one sent last,
   of the `MAX_SPRINT_FACTS` newest sets (`SprintsSeen`, `keepSprintsSeen`). `orgReads` answers it (`known`,

@@ -161,8 +161,10 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * own board's by its `sprints`, which it read at another moment than its items, and each other
  * board's of `Plan.otherSprints`; the version it found of each sprint it read whole (`versions`), a
  * board read's active sprint, a plan read's own `sprints`, and its `otherSprints`, which every change
- * of the sprint raises; and the board whose every open sprint it found (`openOf`), a plan read's own by its
- * `sprints`, so each other sprint of that board was not made yet or had ended.
+ * of the sprint raises; the revision it found of each issue it lists, by identity, 0 for one without
+ * a plan (`revisions`), which every write of a plan raises, none of a plan read's own `sprints`; and
+ * the board whose every open sprint it found (`openOf`), a plan read's own by its `sprints`, so each
+ * other sprint of that board was not made yet or had ended.
  */
 export type SprintsSeen = {
   readonly sentAt: number
@@ -171,6 +173,7 @@ export type SprintsSeen = {
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
   readonly planned: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
   readonly versions: ReadonlyArray<{ readonly sprint: number; readonly version: number }>
+  readonly revisions: ReadonlyMap<string, number>
   readonly openOf?: string
   /**
    * What the same read found of sprints at an earlier moment of the server's, as a plan read's own
@@ -180,11 +183,10 @@ export type SprintsSeen = {
 }
 
 /**
- * A board or plan read's own answer, which the server read in one batch, at one moment: what it
- * found of sprints with its plans (`SprintsSeen`), and each issue's revision then, by identity, 0
- * for one without a plan (`revisions`).
+ * A board or plan read's own answer, which the server read in one batch, at one moment, on its way
+ * with a close of the member's: what it found of sprints and each issue's revision (`SprintsSeen`).
  */
-export type ReadBatch = SprintsSeen & { readonly revisions: ReadonlyMap<string, number> }
+export type ReadBatch = SprintsSeen
 
 /**
  * What the client holds of an organization, by board id: its cached boards and plans, each listed
@@ -2217,14 +2219,16 @@ const MADE = [PLANNED, ACTIVE, ENDED]
 /**
  * One moment of the server's, between when the page sent it and when its answer came (`sent`,
  * `came`, on the clock that dates reads), with the phases each sprint the page knows of there may
- * have been in, by sprint id (`phases`), and the version it found of each sprint it read whole
- * (`versions`, `SprintsSeen.versions`).
+ * have been in, by sprint id (`phases`), the version it found of each sprint it read whole
+ * (`versions`, `SprintsSeen.versions`), and the revision it found of each issue
+ * (`SprintsSeen.revisions`).
  */
 type Moment = {
   readonly sent: number
   readonly came: number
   readonly phases: Map<number, ReadonlyArray<number>>
   readonly versions: ReadonlyMap<number, number>
+  readonly revisions: ReadonlyMap<string, number>
 }
 
 /**
@@ -2255,7 +2259,8 @@ type Moment = {
  *   later (`RolledUnnamed.moved`);
  * - a batch has an issue at a revision before the one the page knew when the close was sent
  *   (`RolledUnnamed.knew`);
- * - two batches have an issue at two revisions, since every write of a plan raises it.
+ * - two moments, a batch or any read this session (`SprintsSeen.revisions`), have an issue at two
+ *   revisions, since every write of a plan raises it.
  *
  * No batch comes after a read sent once a close's answer came: the page stops the reads on their
  * way before it reads again then (`readBoardsAgain`), and when it stores the answer.
@@ -2288,12 +2293,14 @@ const closeOrder = (
     came: number,
     active: ReadBatch["active"],
     versions: SprintsSeen["versions"] = [],
+    revisions: SprintsSeen["revisions"] = new Map(),
   ): Moment => {
     const moment = {
       sent,
       came,
       phases: new Map<number, ReadonlyArray<number>>(),
       versions: new Map(versions.map(({ sprint, version }) => [sprint, version])),
+      revisions,
     }
     for (const { board, sprint } of active) {
       for (const [each, its] of boardOf) {
@@ -2305,8 +2312,8 @@ const closeOrder = (
   }
   /** A moment that found what `found` found of sprints. */
   const momentFound = (found: SprintsSeen) => {
-    const { sentAt, landedAt, active, planned, open, openOf, versions } = found
-    const moment = momentOf(sentAt, landedAt, active, versions)
+    const { sentAt, landedAt, active, planned, open, openOf, versions, revisions } = found
+    const moment = momentOf(sentAt, landedAt, active, versions, revisions)
     for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
     for (const sprint of open) narrow(moment, sprint, OPEN)
     for (const [each, its] of boardOf) {
@@ -2360,23 +2367,17 @@ const closeOrder = (
       }
     })
   })
-  batches.forEach((one, a) => {
-    batches.forEach((other, b) => {
-      const older = [...one.revisions].some(([id, revision]) => {
-        const theirs = other.revisions.get(id)
-        return theirs !== undefined && revision < theirs
-      })
-      if (older) precedes(first + a, first + b)
+  // Every write of a plan raises its revision, and every change of a sprint its version.
+  const lower = <K>(one: ReadonlyMap<K, number>, other: ReadonlyMap<K, number>) =>
+    [...one].some(([key, value]) => {
+      const theirs = other.get(key)
+      return theirs !== undefined && value < theirs
     })
-  })
-  // Every change of a sprint raises its version.
   moments.forEach((one, a) => {
     moments.forEach((other, b) => {
-      const older = [...one.versions].some(([sprint, version]) => {
-        const theirs = other.versions.get(sprint)
-        return theirs !== undefined && version < theirs
-      })
-      if (older) precedes(a, b)
+      if (lower(one.revisions, other.revisions) || lower(one.versions, other.versions)) {
+        precedes(a, b)
+      }
     })
   })
   /** Every moment a chain from `from` reaches. */

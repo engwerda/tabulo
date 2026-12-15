@@ -486,22 +486,27 @@ const NO_BATCHES: ReadonlyArray<ReadBatch> = []
 
 /**
  * What a read sent at `times` found of sprints (`SprintsSeen`) with `plans`, which name their
- * sprints open, and the rest of `found`: the active sprint of each board it found one of, none null
- * (`active`), the sprints it found planned (`planned`), and each sprint's version it found, of the
- * sprints it read whole (`versions`).
+ * sprints open and their issues' revisions, and the rest of `found`: the active sprint of each board
+ * it found one of, none null (`active`), the sprints it found planned (`planned`), and each sprint's
+ * version it found, of the sprints it read whole (`versions`).
  */
 const sprintsFound = (
   times: ReadTimes,
-  plans: Iterable<{ readonly plan: CardPlan | null }>,
-  found: Pick<SprintsSeen, "active"> & Partial<Omit<SprintsSeen, "sentAt" | "landedAt" | "open">>,
+  plans: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
+  found: Pick<SprintsSeen, "active"> &
+    Partial<Omit<SprintsSeen, "sentAt" | "landedAt" | "open" | "revisions">>,
 ): SprintsSeen => {
   const { active, planned = [], versions = [] } = found
   const open = new Set<number>()
   for (const { sprint } of active) if (sprint !== null) open.add(sprint)
   for (const { sprint } of planned) open.add(sprint)
-  for (const { plan } of plans) if (plan?.sprint != null) open.add(plan.sprint)
+  const revisions = new Map<string, number>()
+  for (const each of plans) {
+    if (each.plan?.sprint != null) open.add(each.plan.sprint)
+    if (each.repoId !== null) revisions.set(identityOf(each), each.plan?.revision ?? 0)
+  }
   const { sentAt, landedAt } = times
-  return { ...found, sentAt, landedAt, open: [...open], active, planned, versions }
+  return { ...found, sentAt, landedAt, open: [...open], active, planned, versions, revisions }
 }
 
 /** The version of each of `sprints`, as one read found them (`SprintsSeen.versions`). */
@@ -509,38 +514,29 @@ const versionsOf = (sprints: ReadonlyArray<Pick<Sprint, "id" | "version">>) =>
   sprints.map(({ id: sprint, version }) => ({ sprint, version }))
 
 /**
- * Keeps the batch a read read `plans` in, with what it found of sprints (`found`), when it was on
- * its way with a close of the member's (`closingUntil`): one sent after the last close's answer
- * came, or that came before the next was sent, tells nothing of the issues the page does not know
- * of when it was sent (`RolledUnnamed.knew`) or of a read sent after its answer came
- * (`PlanSeen.at`); what it found of sprints the page keeps apart (`keepSprintsSeen`).
+ * Keeps the batch a read read its plans in (`found`) when it was on its way with a close of the
+ * member's (`closingUntil`): one sent after the last close's answer came, or that came before the
+ * next was sent, tells nothing of the issues the page does not know of when it was sent
+ * (`RolledUnnamed.knew`) or of a read sent after its answer came (`PlanSeen.at`); what every read
+ * found the page keeps apart (`keepSprintsSeen`).
  */
-const keepBatch = (
-  queryClient: QueryClient,
-  org: string,
-  found: SprintsSeen,
-  plans: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
-) => {
+const keepBatch = (queryClient: QueryClient, org: string, found: SprintsSeen) => {
   const name = orgKey(org)
   const batches = readBatches.get(queryClient)
   const until = closingUntil.get(queryClient)?.get(name)
   if (batches === undefined || until === undefined || until <= found.sentAt) return
-  const revisions = new Map<string, number>()
-  for (const each of plans) {
-    if (each.repoId !== null) revisions.set(identityOf(each), each.plan?.revision ?? 0)
-  }
-  batches.set(name, [...(batches.get(name) ?? NO_BATCHES), { ...found, revisions }])
+  batches.set(name, [...(batches.get(name) ?? NO_BATCHES), found])
 }
 
-/** Of how many sets of facts about sprints the page keeps reads (`keepSprintsSeen`), the newest. */
+/** Of how many sets of facts the page keeps reads (`keepSprintsSeen`), the newest. */
 const MAX_SPRINT_FACTS = 32
 
 /**
  * By query client and organization (`orgKey`), what the board and plan reads' own answers found of
- * sprints (`SprintsSeen`), by the facts they found at each of their moments (`earlier`), the newest
- * last: of each set of facts, the read whose answer came first and the one sent last, which order
- * the most moments before and after them (`closeOrder`), and all of them in a list that is
- * replaced, never changed (`list`).
+ * sprints and issues' revisions (`SprintsSeen`), by the facts they found at each of their moments
+ * (`earlier`), the newest last: of each set of facts, the read whose answer came first and the one
+ * sent last, which order the most moments before and after them (`closeOrder`), and all of them in
+ * a list that is replaced, never changed (`list`).
  */
 const sprintsSeenBy = new WeakMap<
   QueryClient,
@@ -567,6 +563,7 @@ const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSe
       sorted(each.planned),
       sorted(each.open),
       sorted(each.versions),
+      sorted([...each.revisions]),
       each.openOf ?? null,
       factsOf(each.earlier),
     ]
@@ -627,7 +624,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
         versions: versionsOf(sprint === null ? [] : [sprint]),
       })
       keepSprintsSeen(queryClient, org, found)
-      keepBatch(queryClient, org, found, cards)
+      keepBatch(queryClient, org, found)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       const { board, items, otherSprints, sprints } = state.data as Plan
       learnPlans(queryClient, org, items, sentAt)
@@ -653,7 +650,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
         earlier: ownFound,
       })
       keepSprintsSeen(queryClient, org, found)
-      keepBatch(queryClient, org, found, items)
+      keepBatch(queryClient, org, found)
     }
   })
 }
