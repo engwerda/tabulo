@@ -205,8 +205,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `unloadedColumns` of the shown board, by the read its cards came from (`shownThrough`), decides
   empty columns and `sprintBar` (`board-sprint.ts`): Done by whether that read's closed listings
   reached back as far as the shown board's window.
-- `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, and the
-  rebase after a 409, and the column drag's order (`dropColumn`, `placeColumnAsIn`,
+- `src/client/board/board-settings.ts` owns the settings dialog's draft, its requests, the
+  rebase after a 409, and what keeps it from sending, the reload after a 409 among them
+  (`settingsBusy`), and the column drag's order (`dropColumn`, `placeColumnAsIn`,
   `withColumnOrder`) and save (`columnSave`), which starts from the newest settings the member sees.
 - `src/client/board/writes.ts` owns a write from when the member makes it to what it sends: card
   moves, new issues, placements, estimates, and epic choices (`OrgWrite`), and sprint writes. A

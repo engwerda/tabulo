@@ -13,6 +13,7 @@ import {
   rebaseDraft,
   type SettingsBase,
   setColumnHidden,
+  settingsBusy,
   toCreateRequest,
   toUpdateRequest,
   withColumnOrder,
@@ -298,6 +299,23 @@ describe("whether a draft can be saved", () => {
     expect(isDirty(loaded, { ...draftOf(loaded), repos: ["web"] })).toBe(true)
     expect(isDirty(loaded, moveColumn(draftOf(loaded), "done", 0))).toBe(true)
     expect(isDirty(loaded, { ...draftOf(loaded), dropUnreadable: true })).toBe(true)
+  })
+})
+
+describe("what keeps the settings dialog from sending", () => {
+  const idle = { creating: false, saving: false, deleting: false, reloading: false }
+
+  it("sends nothing while the board is loaded again after a refusal, so a save names the version it was rebased onto", () => {
+    expect(settingsBusy(idle)).toBeNull()
+    expect(settingsBusy({ ...idle, reloading: true })).toBe("Wait until the board is loaded again")
+  })
+
+  it("says the write on its way before the reload that follows its refusal", () => {
+    expect(settingsBusy({ ...idle, saving: true, reloading: true })).toBe(
+      "Wait until the board is saved",
+    )
+    expect(settingsBusy({ ...idle, deleting: true })).toBe("Wait until the board is deleted")
+    expect(settingsBusy({ ...idle, creating: true })).toBe("Wait until the board is created")
   })
 })
 

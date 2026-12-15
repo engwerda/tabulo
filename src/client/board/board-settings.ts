@@ -107,6 +107,32 @@ const SAME: Record<DraftField, (a: BoardDraft, b: BoardDraft) => boolean> = {
 const changedFields = (from: BoardDraft, to: BoardDraft): ReadonlyArray<DraftField> =>
   DRAFT_FIELDS.filter((field) => !SAME[field](from, to))
 
+/**
+ * What the settings dialog is doing that keeps Save and Delete from sending meanwhile: a creation,
+ * save, or deletion on its way, or the reload of the board after one was refused as changed
+ * (`rebaseDraft`). A save sent before that reload lands would name the version the draft was
+ * rebased from, and a refusal of it would rebase the draft again from that version, taking the
+ * changes the reload brought in for the member's own.
+ */
+export type SettingsWork = {
+  readonly creating: boolean
+  readonly saving: boolean
+  readonly deleting: boolean
+  readonly reloading: boolean
+}
+
+/** What the dialog says it waits for while it sends nothing, or null when it may send. */
+export const settingsBusy = ({ creating, saving, deleting, reloading }: SettingsWork) =>
+  creating
+    ? "Wait until the board is created"
+    : saving
+      ? "Wait until the board is saved"
+      : deleting
+        ? "Wait until the board is deleted"
+        : reloading
+          ? "Wait until the board is loaded again"
+          : null
+
 export const isDirty = (base: SettingsBase, draft: BoardDraft) =>
   draft.dropUnreadable || changedFields(draftOf(base), draft).length > 0
 

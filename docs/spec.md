@@ -297,7 +297,10 @@ the board.
   board can be renamed but not deleted. A board with a planned or active sprint cannot be
   deleted: the settings dialog says to close or delete the active sprint and delete the planned
   ones on its Plan page first. Deleting a board deletes the board and its closed sprints; the plan
-  stays.
+  stays. When the server refuses a save or deletion because someone changed the board since the
+  dialog loaded it, the dialog loads the board again, says which fields the other member changed,
+  and keeps the member's own changes on top; it sends nothing until that load lands, so the next
+  save names the version the draft now rests on.
 - **Columns.** The status labels are the organization's exclusive, non-archived labels whose
   name starts with `BOARD_STATUS_SCOPE`. The columns are Todo, the status labels, and Done, in
   the board's order. Status labels the order does not list come before Done in name order, so

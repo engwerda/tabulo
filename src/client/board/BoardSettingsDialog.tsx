@@ -26,6 +26,7 @@ import {
   rebaseDraft,
   type SettingsBase,
   setColumnHidden,
+  settingsBusy,
   toCreateRequest,
   toUpdateRequest,
 } from "./board-settings.ts"
@@ -101,6 +102,8 @@ export const BoardSettingsDialog = ({
     else (repoSearch.current ?? reposSection.current)?.focus()
   }, [focusRequest])
   const [confirmingDelete, setConfirmingDelete] = useState(false)
+  // The reload after a refusal as changed is on its way (`settingsBusy`).
+  const [reloading, setReloading] = useState(false)
   const confirmShown = useRef(false)
   useEffect(() => {
     if (confirmingDelete) keepButton.current?.focus()
@@ -111,13 +114,12 @@ export const BoardSettingsDialog = ({
   const unreadable = base?.board.unreadableRepos ?? 0
   const kept = draft.dropUnreadable ? 0 : unreadable
   const problem = draftProblem(draft, unreadable)
-  const busy = writes.create.isPending
-    ? "Wait until the board is created"
-    : writes.update.isPending
-      ? "Wait until the board is saved"
-      : writes.remove.isPending
-        ? "Wait until the board is deleted"
-        : null
+  const busy = settingsBusy({
+    creating: writes.create.isPending,
+    saving: writes.update.isPending,
+    deleting: writes.remove.isPending,
+    reloading,
+  })
   const pending = busy !== null
   const dirty =
     base === null ? draft.name.trim() !== "" || draft.repos.length > 0 : isDirty(base, draft)
@@ -168,6 +170,7 @@ export const BoardSettingsDialog = ({
   const rebase = async (current: SettingsBase, during: "save" | "delete") => {
     const title = `Could not ${during} ${current.board.name}`
     if (!isOpen()) return fail(title, "Someone else changed it meanwhile")
+    setReloading(true)
     try {
       // Not through the board's cache: a card move may still be pending, and the boards are read
       // again once the organization's writes end. Sent while no write's request is on its way
@@ -186,6 +189,8 @@ export const BoardSettingsDialog = ({
           title,
           `Someone else changed this board, and it could not be loaded again: ${error instanceof Error ? error.message : String(error)}`,
         )
+    } finally {
+      setReloading(false)
     }
   }
 
