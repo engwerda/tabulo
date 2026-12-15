@@ -486,23 +486,27 @@ const NO_BATCHES: ReadonlyArray<ReadBatch> = []
 
 /**
  * What a read sent at `times` found of sprints (`SprintsSeen`) with `plans`, which name their
- * sprints open: the active sprint of each board it found one of, none null (`active`), and the
- * sprints it found planned (`planned`).
+ * sprints open, and the rest of `found`: the active sprint of each board it found one of, none null
+ * (`active`), the sprints it found planned (`planned`), and each sprint's version it found, of the
+ * sprints it read whole (`versions`).
  */
 const sprintsFound = (
   times: ReadTimes,
   plans: Iterable<{ readonly plan: CardPlan | null }>,
-  active: SprintsSeen["active"],
-  planned: SprintsSeen["planned"] = [],
-  earlier?: SprintsSeen,
+  found: Pick<SprintsSeen, "active"> & Partial<Omit<SprintsSeen, "sentAt" | "landedAt" | "open">>,
 ): SprintsSeen => {
+  const { active, planned = [], versions = [] } = found
   const open = new Set<number>()
   for (const { sprint } of active) if (sprint !== null) open.add(sprint)
   for (const { sprint } of planned) open.add(sprint)
   for (const { plan } of plans) if (plan?.sprint != null) open.add(plan.sprint)
   const { sentAt, landedAt } = times
-  return { sentAt, landedAt, open: [...open], active, planned, ...(earlier && { earlier }) }
+  return { ...found, sentAt, landedAt, open: [...open], active, planned, versions }
 }
+
+/** The version of each of `sprints`, as one read found them (`SprintsSeen.versions`). */
+const versionsOf = (sprints: ReadonlyArray<Sprint>) =>
+  sprints.map(({ id: sprint, version }) => ({ sprint, version }))
 
 /**
  * Keeps the batch a read read `plans` in, with what it found of sprints (`found`), when it was on
@@ -562,6 +566,7 @@ const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSe
       sorted(each.active),
       sorted(each.planned),
       sorted(each.open),
+      sorted(each.versions),
       each.openOf ?? null,
       factsOf(each.earlier),
     ]
@@ -617,7 +622,10 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       const { board, cards, sprint } = state.data as Board
       learnPlans(queryClient, org, cards, sentAt)
       if (batch === undefined) return
-      const found = sprintsFound(batch, cards, [{ board: board.id, sprint: sprint?.id ?? null }])
+      const found = sprintsFound(batch, cards, {
+        active: [{ board: board.id, sprint: sprint?.id ?? null }],
+        versions: versionsOf(sprint === null ? [] : [sprint]),
+      })
       keepSprintsSeen(queryClient, org, found)
       keepBatch(queryClient, org, found, cards)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
@@ -627,27 +635,22 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       // Its own board's open sprints, every one, which `loadPlan` read before its items' plans.
       const own = (state: Sprint["state"]) =>
         sprints.flatMap((each) => (each.state === state ? [each.id] : []))
-      const ownFound = {
-        ...sprintsFound(
-          batch,
-          [],
-          [{ board: board.id, sprint: own("active")[0] ?? null }],
-          own("planned").map((sprint) => ({ board: board.id, sprint })),
-        ),
+      const ownFound = sprintsFound(batch, [], {
+        active: [{ board: board.id, sprint: own("active")[0] ?? null }],
+        planned: own("planned").map((sprint) => ({ board: board.id, sprint })),
+        versions: versionsOf(sprints),
         openOf: board.id,
-      }
+      })
       // The other boards' sprints its items are in, which it read with their plans.
-      const found = sprintsFound(
-        batch,
-        items,
-        otherSprints.flatMap(({ id: sprint, board, state }) =>
+      const found = sprintsFound(batch, items, {
+        active: otherSprints.flatMap(({ id: sprint, board, state }) =>
           state === "active" ? [{ board, sprint }] : [],
         ),
-        otherSprints.flatMap(({ id: sprint, board, state }) =>
+        planned: otherSprints.flatMap(({ id: sprint, board, state }) =>
           state === "planned" ? [{ board, sprint }] : [],
         ),
-        ownFound,
-      )
+        earlier: ownFound,
+      })
       keepSprintsSeen(queryClient, org, found)
       keepBatch(queryClient, org, found, items)
     }

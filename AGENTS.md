@@ -386,7 +386,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   one, and the plan of each read the server read after it, and a plan learned between may be from
   either side. Each close and each read on its way with it (`OrgReads.batches`) is one moment of
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
-  came before the other was sent; one found a sprint at an earlier phase of its life, not made
+  came before the other was sent; one found a sprint at a lower version, which every change of it
+  raises, than the other (`SprintsSeen.versions`: a board read's active sprint, a plan read's own
+  `sprints`); one found a sprint at an earlier phase of its life, not made
   yet, planned, active, or ended, which only goes forward, and a sprint is made after every sprint
   of a lower id, than the other (`Moment.phases`: a
   plan's sprint is open, a board read's own active sprint and a plan read's `otherSprints` and own
@@ -434,7 +436,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`closingUntil`, set by `sprintWrites`), as the one batch the server read its plans in: each
   issue's revision, the sprints open, as its plans named them or as a board's active one, the
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
-  it found active, and each of those it found planned (`ReadBatch`, `keepBatch`). What every read's
+  it found active, each of those it found planned, and the version of each sprint it read whole, a
+  board read's active one and a plan read's own (`ReadBatch`, `keepBatch`). What every read's
   own answer found of sprints it keeps for the session apart, a plan read's own `sprints` as the
   moment before its items' (`earlier`): of each set of facts the read whose answer came first and
   the one sent last,

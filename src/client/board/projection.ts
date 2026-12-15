@@ -159,8 +159,10 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * `sprints`, and each other board's sprint a plan read's items are in that it found active
  * (`Plan.otherSprints`); and each sprint it found planned, with its board (`planned`): a plan read's
  * own board's by its `sprints`, which it read at another moment than its items, and each other
- * board's of `Plan.otherSprints`; and the board whose every open sprint it found (`openOf`), a plan
- * read's own by its `sprints`, so each other sprint of that board was not made yet or had ended.
+ * board's of `Plan.otherSprints`; the version it found of each sprint it read whole (`versions`), a
+ * board read's active sprint and a plan read's own `sprints`, which every change of the sprint
+ * raises; and the board whose every open sprint it found (`openOf`), a plan read's own by its
+ * `sprints`, so each other sprint of that board was not made yet or had ended.
  */
 export type SprintsSeen = {
   readonly sentAt: number
@@ -168,6 +170,7 @@ export type SprintsSeen = {
   readonly open: ReadonlyArray<number>
   readonly active: ReadonlyArray<{ readonly board: string; readonly sprint: number | null }>
   readonly planned: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
+  readonly versions: ReadonlyArray<{ readonly sprint: number; readonly version: number }>
   readonly openOf?: string
   /**
    * What the same read found of sprints at an earlier moment of the server's, as a plan read's own
@@ -2214,12 +2217,14 @@ const MADE = [PLANNED, ACTIVE, ENDED]
 /**
  * One moment of the server's, between when the page sent it and when its answer came (`sent`,
  * `came`, on the clock that dates reads), with the phases each sprint the page knows of there may
- * have been in, by sprint id (`phases`).
+ * have been in, by sprint id (`phases`), and the version it found of each sprint it read whole
+ * (`versions`, `SprintsSeen.versions`).
  */
 type Moment = {
   readonly sent: number
   readonly came: number
   readonly phases: Map<number, ReadonlyArray<number>>
+  readonly versions: ReadonlyMap<number, number>
 }
 
 /**
@@ -2229,6 +2234,8 @@ type Moment = {
  * - the page had one's answer before it sent the other (`RolledUnnamed.sent` and `at`,
  *   `ReadBatch.sentAt` and `landedAt`), which orders the closes, since the member's writes reach
  *   the server one at a time;
+ * - one found a sprint at a lower version than the other (`Moment.versions`), which every change of
+ *   the sprint raises;
  * - one is a read's earlier moment of the other (`SprintsSeen.earlier`), as a plan read's own
  *   board's open sprints come before its items' plans;
  * - one found a sprint at an earlier phase of its life than the other (`Moment.phases`): a batch,
@@ -2276,8 +2283,18 @@ const closeOrder = (
     if (now.length > 0) moment.phases.set(sprint, now)
   }
   /** A moment that found the active sprint of each board of `active`, or none. */
-  const momentOf = (sent: number, came: number, active: ReadBatch["active"]): Moment => {
-    const moment = { sent, came, phases: new Map<number, ReadonlyArray<number>>() }
+  const momentOf = (
+    sent: number,
+    came: number,
+    active: ReadBatch["active"],
+    versions: SprintsSeen["versions"] = [],
+  ): Moment => {
+    const moment = {
+      sent,
+      came,
+      phases: new Map<number, ReadonlyArray<number>>(),
+      versions: new Map(versions.map(({ sprint, version }) => [sprint, version])),
+    }
     for (const { board, sprint } of active) {
       for (const [each, its] of boardOf) {
         if (its === board && each !== sprint) narrow(moment, each, NOT_ACTIVE)
@@ -2287,8 +2304,9 @@ const closeOrder = (
     return moment
   }
   /** A moment that found what `found` found of sprints. */
-  const momentFound = ({ sentAt, landedAt, active, planned, open, openOf }: SprintsSeen) => {
-    const moment = momentOf(sentAt, landedAt, active)
+  const momentFound = (found: SprintsSeen) => {
+    const { sentAt, landedAt, active, planned, open, openOf, versions } = found
+    const moment = momentOf(sentAt, landedAt, active, versions)
     for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
     for (const sprint of open) narrow(moment, sprint, OPEN)
     for (const [each, its] of boardOf) {
@@ -2349,6 +2367,16 @@ const closeOrder = (
         return theirs !== undefined && revision < theirs
       })
       if (older) precedes(first + a, first + b)
+    })
+  })
+  // Every change of a sprint raises its version.
+  moments.forEach((one, a) => {
+    moments.forEach((other, b) => {
+      const older = [...one.versions].some(([sprint, version]) => {
+        const theirs = other.versions.get(sprint)
+        return theirs !== undefined && version < theirs
+      })
+      if (older) precedes(a, b)
     })
   })
   /** Every moment a chain from `from` reaches. */
