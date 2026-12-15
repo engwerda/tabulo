@@ -97,6 +97,7 @@ import {
   sentFrom,
   type UnsettledPlacement,
   type UnsettledWrite,
+  type WriteOfIssue,
   withSavedKeys,
   writtenIssue,
   writtenKey,
@@ -969,7 +970,7 @@ export const resolveListings = (
     if (plan !== seen.data.plan) byIssue.set(id, { ...seen, data: { ...seen.data, plan } })
   }
   for (const [key, seen] of shown) shown.set(key, byIssue.get(identityOf(seen.data)) ?? seen)
-  return { byIssue, sighted, byKey, shown, plans }
+  return { byIssue, sighted, byKey, shown, plans, ended: new Set(endings.keys()) }
 }
 
 /** Each issue as `resolveListings` shows it, by the one key it shows under. */
@@ -2019,7 +2020,7 @@ type Projecting = {
    * once it ended, and for one still on its way, saved as it shows, or unknown when it does not
    * show: a read may have it saved already, or the server refuses it.
    */
-  readonly endsAs: (earlier: PlaceWrite | SprintEnd, issue: IssueIdentity) => Ended
+  readonly endsAs: (earlier: WriteOfIssue | SprintEnd, issue: IssueIdentity) => Ended
   /** The lists each placement so far names (`placedFrom`). */
   readonly named: Map<PlaceWrite, ReadonlyArray<InList>>
   /** Which repository has each name of the organization, and which name each repository has. */
@@ -2992,9 +2993,9 @@ const written = (record: SprintRecord, write: VersionedWrite): SprintRecord | un
  * the backlog names none, and a board the page knows nothing of says nothing. A rollover only
  * leaves planned, as it starts or ends. One on its way comes after every source the facts have, so
  * not once they have it ended or active. One whose answer was lost (`lost`) may have come before
- * that, while it was planned, but not once a source named its own sprint open after the rollover
- * ended (`BoardFacts.openPast`): the close had not ended that sprint by then, and no close into the
- * rollover is taken after it ended.
+ * that, while it was planned, but not once the page knows the rollover ended before its own sprint
+ * did, should that one have started, as it had to for the close (`BoardFacts.endedBefore`): no close
+ * into the rollover is taken after it ended.
  */
 const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose, lost: boolean) => {
   const { rollover } = close
@@ -3003,7 +3004,7 @@ const rolloverMayBePlanned = (facts: BoardFacts | undefined, close: SprintClose,
   if (!facts.ended.has(rollover) && (record === undefined || record.state === "planned")) {
     return true
   }
-  return lost && facts.openPast.get(close.sprint)?.includes(rollover) !== true
+  return lost && !facts.endedBefore(close.sprint).has(rollover)
 }
 
 /**
@@ -3563,9 +3564,8 @@ const bothListed = (a: ListedIn, b: ListedIn): ListedIn => {
  * deleted, with when the page first knew of it (`ended`): each the session knows ended
  * (`withSprintsSaid`), and of the sprints the reads show active each not taken, since the server
  * has one, and of the first, when the page first knew it did (`endedAt`), so a read sent since
- * reached the server after it ended; of each sprint, those that had ended when a source named it
- * open (`openPast`, `KnownSprint.openPast`), those a source named planned while it named this one
- * active (`plannedBeside`, `KnownSprint.plannedBeside`), the issues a read that itself shows it
+ * reached the server after it ended; of each sprint, those the page knows ended before it did,
+ * should it have started (`endedBefore`, `endedBeforeOf`), the issues a read that itself shows it
  * ended listed (`listedEnded`, `KnownSprint.listedEnded`), how it ended, once a source told
  * (`endedBy`, `KnownSprint.endedBy`), and what the member's saved deletion of it named (`returned`,
  * `KnownSprint.returned`), and those the server answered it has none of (`gone`,
@@ -3592,8 +3592,7 @@ export type BoardFacts = {
   readonly behind: ReadonlySet<number>
   readonly ended: ReadonlyMap<number, number>
   readonly endedAt: ReadonlyMap<number, number>
-  readonly openPast: ReadonlyMap<number, ReadonlyArray<number>>
-  readonly plannedBeside: ReadonlyMap<number, ReadonlyArray<number>>
+  readonly endedBefore: (sprint: number) => ReadonlySet<number>
   readonly listedEnded: ReadonlyMap<number, ReadonlySet<string>>
   readonly endedBy: ReadonlyMap<number, SprintEndedBy>
   readonly returned: ReadonlyMap<number, DeletionNamed>
@@ -3604,6 +3603,52 @@ export type BoardFacts = {
 
 /** What a board and its plan show by (`showByFacts`): the clock and active sprint of its facts. */
 type ShownBy = Pick<BoardFacts, "clock" | "active">
+
+/**
+ * The sprints of a board, by what the session knows of them (`known`), that ended before `sprint`
+ * did, should `sprint` have started, as one that closes did (`BoardFacts.endedBefore`): every
+ * sprint some chain of these facts reaches from it, as one relation, closed once:
+ * - one that ended before a source named another open had ended before that one did
+ *   (`KnownSprint.openPast`), as one a saved close named its rollover had not ended by the close
+ *   (`SprintEndedBy`);
+ * - one a source named active while it named another planned (`KnownSprint.plannedBeside`) was
+ *   active before that one ended.
+ * Each sprint the chain reaches from `sprint` ended, or was active, before `sprint` ended, and a
+ * board has one active sprint, so one active before `sprint` ended, which was active itself as it
+ * closed, ended before `sprint` started: the order holds through any number of others, a sprint
+ * planned that never started among them.
+ */
+const endedBeforeOf = (
+  known: ReadonlyMap<number, KnownSprint>,
+): ((sprint: number) => ReadonlySet<number>) => {
+  // The sprints each one's facts order before it.
+  const earlier = new Map<number, Array<number>>()
+  const order = (later: number, before: number) => {
+    const kept = earlier.get(later)
+    if (kept === undefined) earlier.set(later, [before])
+    else kept.push(before)
+  }
+  for (const [id, sprint] of known) {
+    for (const each of sprint.openPast) order(id, each)
+    for (const each of sprint.plannedBeside) order(each, id)
+    const by = sprint.endedBy
+    if (by?._tag === "closed" && by.rollover !== null) order(by.rollover, id)
+  }
+  const closed = new Map<number, ReadonlySet<number>>()
+  return (sprint) => {
+    const kept = closed.get(sprint)
+    if (kept !== undefined) return kept
+    const before = new Set<number>()
+    const next = [...(earlier.get(sprint) ?? [])]
+    for (let each = next.pop(); each !== undefined; each = next.pop()) {
+      if (before.has(each) || each === sprint) continue
+      before.add(each)
+      next.push(...(earlier.get(each) ?? []))
+    }
+    closed.set(sprint, before)
+    return before
+  }
+}
 
 /**
  * The facts of a board with the read `board`, its plan's read `plan`, and what the session knows of
@@ -3643,8 +3688,6 @@ const boardFacts = (
   const listed = read.some((sprint) => newest(sprint) !== sprint) ? read.map(newest) : read
   const ended = new Map<number, number>()
   const endedAt = new Map<number, number>()
-  const openPast = new Map<number, ReadonlyArray<number>>()
-  const plannedBeside = new Map<number, ReadonlyArray<number>>()
   const listedEnded = new Map<number, ReadonlySet<string>>()
   const endedBy = new Map<number, SprintEndedBy>()
   const returned = new Map<number, DeletionNamed>()
@@ -3655,8 +3698,6 @@ const boardFacts = (
     if (sprint.returned !== null) returned.set(id, sprint.returned)
     if (sprint.gone !== null) gone.add(id)
     if (sprint.endedAt !== null) endedAt.set(id, sprint.endedAt)
-    if (sprint.openPast.length > 0) openPast.set(id, sprint.openPast)
-    if (sprint.plannedBeside.length > 0) plannedBeside.set(id, sprint.plannedBeside)
     if (sprint.listedEnded.size > 0) listedEnded.set(id, sprint.listedEnded)
   }
   const activeNow = (sprint: Sprint) => sprint.state === "active" && !ended.has(sprint.id)
@@ -3703,8 +3744,7 @@ const boardFacts = (
     behind,
     ended,
     endedAt,
-    openPast,
-    plannedBeside,
+    endedBefore: endedBeforeOf(known),
     listedEnded,
     endedBy,
     returned,
@@ -3845,9 +3885,8 @@ const MAX_CHAIN_STEPS = 1000
  * into another, and so on, each one list change more. A close rolls over only into a planned sprint
  * of its own board, and an ended sprint never opens again, so each link was open when the link
  * before it ended, and ended after it: never one the page knows ended before that one or any link
- * before it did, as one that ended while that link was open (`BoardFacts.openPast`), or one a
- * source named active while it named that link planned (`BoardFacts.plannedBeside`), which ended
- * before it started, since a board has one active sprint and only an active sprint closes. A link
+ * before it did, by any chain of what it knows of the board's sprints (`BoardFacts.endedBefore`),
+ * each link having started, as it closed. A link
  * the page knows sent its issues to the backlog, as its deletion or its close into the backlog did
  * (`BoardFacts.endedBy`, `deletedBy`), ends the chain, and one it knows closed into a rollover goes
  * on only into that one. Either may still have held the issue: an answer names no issue of a
@@ -3859,15 +3898,10 @@ const MAX_CHAIN_STEPS = 1000
  * `id`, which no chain passes more of.
  */
 const mostTakenOn = (
-  { known, openPast, plannedBeside, endedBy, goneAt }: BoardFacts,
+  { known, endedBefore, endedBy, goneAt }: BoardFacts,
   id: number,
   never: ReadonlyArray<number>,
 ) => {
-  const endedBefore = new Map<number, ReadonlyArray<number>>()
-  for (const each of known) endedBefore.set(each, openPast.get(each) ?? [])
-  for (const [active, planned] of plannedBeside) {
-    for (const each of planned) endedBefore.set(each, [...(endedBefore.get(each) ?? []), active])
-  }
   // The sprints a close of `link` may have rolled its issues over into, of those still open then.
   const onward = (link: number, open: ReadonlyArray<number>) => {
     const by = endedBy.get(link)
@@ -3885,10 +3919,10 @@ const mostTakenOn = (
     for (const next of onward(link, open)) {
       steps += 1
       if (steps > MAX_CHAIN_STEPS) return
-      follow(next, links + 1, new Set([...past, next, ...(endedBefore.get(next) ?? [])]))
+      follow(next, links + 1, new Set([...past, next, ...endedBefore(next)]))
     }
   }
-  const first = new Set([id, ...(endedBefore.get(id) ?? []), ...never])
+  const first = new Set([id, ...endedBefore(id), ...never])
   follow(id, 0, first)
   return steps > MAX_CHAIN_STEPS ? [...known].filter((each) => !first.has(each)).length : most
 }
@@ -5418,6 +5452,9 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     endsAs: (earlier, issue) => {
       if (!onTheirWay.has(earlier)) return ended(earlier, issue)
       if (earlier._tag === "Place") return showing.get(earlier) ?? { _tag: "unknown" }
+      if (earlier._tag !== "SprintDelete" && earlier._tag !== "SprintClose") {
+        return { _tag: "unknown" }
+      }
       if (endings.has(earlier)) return ended(earlier, issue)
       const list = ending.get(earlier)?.get(identityOf(issue))
       return list === undefined ? { _tag: "unknown" } : { _tag: "saved", list }

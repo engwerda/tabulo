@@ -9075,6 +9075,282 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  /** A sprint of the default board, which the tests below name by these names. */
+  type Named = "T" | "U" | "V"
+
+  /**
+   * Other's active sprint holds api#1 one list change on, beside its planned sprint and a second
+   * planned one the page reads too (`sprintOnOther`), and the default board has three planned
+   * sprints, T, U, and V, which the page reads. Someone deletes the active sprint, which returns
+   * api#1 to the backlog two list changes on, both planned sprints, and Other, so the page names
+   * the backlog at two to four list changes, as a chain of rollovers through both planned sprints
+   * would leave it. The member then makes `first`, a write of api#1 the server answers with its
+   * plan, and places api#1 into U while it waits:
+   * - a placement into T, which the server saves three list changes on; with `lost`, a placement
+   *   into V after it, whose answer a gateway loses, four list changes on;
+   * - an estimate, or a move to Review on the default board, which the server saves in the backlog
+   *   two list changes on, as neither changes lists.
+   * With `movedOn`, another member then moves api#1 on: back to the backlog from T, or into a
+   * sprint and back (`moveOnTwice`), four list changes on either way. The saved answer says where
+   * api#1 was at that write's turn, after the read and every end of a sprint the page knew of then,
+   * so the placement into U names that alone, or with V, where the lost placement may have put it,
+   * and the server refuses it once another member moved api#1 since.
+   */
+  const SAVED_BEFORE = {
+    "its placement into T": {
+      first: "placement",
+      lost: false,
+      movedOn: false,
+      from: [["T", 3]],
+      at: ["U", 4],
+    },
+    "its placement into T, from which another member then returned it to the backlog": {
+      first: "placement",
+      lost: false,
+      movedOn: true,
+      from: [["T", 3]],
+      at: [null, 4],
+    },
+    "its placement into T, and then one into V whose answer a gateway lost": {
+      first: "placement",
+      lost: true,
+      movedOn: false,
+      from: [
+        ["T", 3],
+        ["V", 4],
+      ],
+      at: ["U", 5],
+    },
+    "its estimate": {
+      first: "estimate",
+      lost: false,
+      movedOn: false,
+      from: [[null, 2]],
+      at: ["U", 3],
+    },
+    "its estimate, after which another member moved it on twice": {
+      first: "estimate",
+      lost: false,
+      movedOn: true,
+      from: [[null, 2]],
+      at: [null, 4],
+    },
+    "its move, after which another member moved it on twice": {
+      first: "move",
+      lost: false,
+      movedOn: true,
+      from: [[null, 2]],
+      at: [null, 4],
+    },
+  } as const satisfies Record<
+    string,
+    {
+      readonly first: "placement" | "estimate" | "move"
+      readonly lost: boolean
+      readonly movedOn: boolean
+      readonly from: ReadonlyArray<readonly [Named | null, number]>
+      readonly at: readonly [Named | null, number]
+    }
+  >
+
+  it.each(Object.keys(SAVED_BEFORE) as ReadonlyArray<keyof typeof SAVED_BEFORE>)(
+    "places an issue a gone board's rollovers leave in the backlog at a count the page cannot tell, once the server saved %s made before, from where that answer has it",
+    async (made) => {
+      const { first, lost, movedOn, from, at } = SAVED_BEFORE[made]
+      const { client, ok, other, deleteSprint, deletePlanned, deleteOther } = await sprintOnOther()
+      const second = await addSprint(
+        ok,
+        { name: "Sprint 3", startsOn: "2026-12-07", endsOn: "2026-12-18" },
+        other,
+      )
+      await client.readPlan(other)
+      const sprints: Record<Named, Sprint> = {
+        T: await addSprint(ok, { name: "T", startsOn: "2026-12-07", endsOn: "2026-12-18" }),
+        U: await addSprint(ok, { name: "U", startsOn: "2026-12-21", endsOn: "2027-01-01" }),
+        V: await addSprint(ok, { name: "V", startsOn: "2027-01-04", endsOn: "2027-01-15" }),
+      }
+      const listOf = (name: Named | null) => (name === null ? null : sprints[name].id)
+      await client.readPlan("default")
+      await deleteSprint()
+      await deletePlanned()
+      await ok("/api/sprints/delete", { org: "acme", sprint: second.id, version: second.version })
+      await deleteOther()
+      await learnOtherGone(client, other)
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(["api#1", "api#2"])
+      expect(
+        client
+          .views()
+          .plans.get("default")
+          ?.items.find((item) => item.key === "acme/api#1")?.plan,
+      ).toMatchObject({ sprint: null, listChanges: 2, listChangesUpTo: 4 })
+
+      const onT = { key: "acme/api#1", toSprint: listOf("T"), target: TOP_END }
+      if (first === "placement") client.place("default", onT)
+      else if (first === "estimate") client.estimate("default", "acme/api#1", 3)
+      else client.move("default", toTop("acme/api#1", REVIEW))
+      if (lost) client.place("default", { ...onT, toSprint: listOf("V") })
+      client.place("default", { ...onT, toSprint: listOf("U") })
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await firstAsSaved(client)).toMatchObject(
+        first === "placement"
+          ? { sprint: listOf("T"), listChanges: 3 }
+          : { sprint: null, listChanges: 2 },
+      )
+      if (lost) {
+        expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+      }
+      if (movedOn && first === "placement") {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number: 1,
+          repoId: API,
+          from: [{ sprint: listOf("T"), listChanges: 3 }],
+          toSprint: null,
+          place: BOTTOM_END,
+        })
+      } else if (movedOn) await moveOnTwice(ok, 2)
+      const placed = await client.step()
+
+      expect(placed).toMatchObject(
+        movedOn ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
+      )
+      expect(lastFrom(client)).toEqual(
+        from.map(([list, listChanges]) => ({ sprint: listOf(list), listChanges })),
+      )
+      expect(await firstAsSaved(client)).toMatchObject({
+        sprint: listOf(at[0]),
+        listChanges: at[1],
+      })
+    },
+  )
+
+  /**
+   * History of Other and the default board's plan are read together, History first: it shows two
+   * sprints of Other closed and a third active, which holds api#3. Before the plan's read, someone
+   * adds a planned sprint to Other and places api#1 in it, one list change on; the plan names the
+   * active sprint and the planned one among its other sprints (`Plan.otherSprints`), the only
+   * source that names the planned one, and History's answer comes first, so the page learns that
+   * the closed sprints ended only after the plan's read was sent. The closed sprints ended while
+   * the active one was open, and it ended before the planned one could start, as a board has one
+   * active sprint and only an active sprint closes: no close of the planned one rolled api#1 over
+   * into them. Then someone ends the planned sprint as `ended` says, and Other:
+   * - a deletion, which returns api#1 to the backlog two list changes on, of the active sprint, and
+   *   of Other; with `movedOn`, another member then moves api#1 on twice (`moveOnTwice`), four list
+   *   changes on. The page names the backlog at two list changes alone, and the server refuses a
+   *   placement made on the picture before the other member's moves;
+   * - a close of the active sprint into it, its start, its close into a third planned sprint, which
+   *   the plan names too, as api#2 is in it, the third's deletion, three list changes on, and
+   *   Other's: the page names the backlog at two and three list changes, as one rollover leaves it.
+   */
+  const ENDED_BEFORE_START = {
+    "deleted it": { rolled: false, movedOn: false, from: [2], at: 2 },
+    "deleted it, and another member moved api#1 on twice": {
+      rolled: false,
+      movedOn: true,
+      from: [2],
+      at: 4,
+    },
+    "closed the active sprint into it, and it into a third, which it deleted": {
+      rolled: true,
+      movedOn: false,
+      from: [2, 3],
+      at: 3,
+    },
+  } as const
+
+  it.each(Object.keys(ENDED_BEFORE_START) as ReadonlyArray<keyof typeof ENDED_BEFORE_START>)(
+    "places an issue of Other's planned sprint, which a plan read with History named beside the sprint History showed active after two closed ones, once Other is gone after someone %s, from the backlog at the counts no rollover into the closed sprints leaves",
+    async (ended) => {
+      const { rolled, movedOn, from, at } = ENDED_BEFORE_START[ended]
+      const { client, ok, boardOver } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2, 3].map((n) => issue("api", n)),
+        ),
+      ])
+      const other = await boardOver("Other", ["api"])
+      const placeOn = (number: number, toSprint: number, at = { sprint: null, listChanges: 0 }) =>
+        ok("/api/plan/place", {
+          org: "acme",
+          board: other,
+          repo: "api",
+          number,
+          repoId: API,
+          from: [at],
+          toSprint,
+          place: BOTTOM_END,
+        })
+      await addClosedSprints(ok, other, 2)
+      const active = await addSprint(ok, FIELDS, other)
+      await placeOn(3, active.id)
+      await ok("/api/sprints/start", { org: "acme", sprint: active.id, version: active.version })
+      await client.readBoard("default")
+      const history = { kind: "history", board: other } as const
+      const plan = { kind: "plan", board: "default" } as const
+      await client.open(history)
+      const planned = await addSprint(
+        ok,
+        { name: "Sprint 2", startsOn: "2026-11-23", endsOn: "2026-12-04" },
+        other,
+      )
+      await placeOn(1, planned.id)
+      const third = rolled
+        ? await addSprint(
+            ok,
+            { name: "Sprint 3", startsOn: "2026-12-07", endsOn: "2026-12-18" },
+            other,
+          )
+        : undefined
+      if (third !== undefined) await placeOn(2, third.id)
+      await client.open(plan)
+      await client.land(history)
+      await client.land(plan)
+      expect(client.queryClient.getQueryData(historyQueryKey("acme", other))).toMatchObject({
+        sprints: [{ id: active.id, state: "active" }],
+        closed: [{}, {}],
+      })
+      expect(
+        client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))?.otherSprints,
+      ).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: active.id, state: "active" }),
+          expect.objectContaining({ id: planned.id, state: "planned" }),
+          ...(third === undefined ? [] : [expect.objectContaining({ id: third.id })]),
+        ]),
+      )
+      const version = (sprint: Sprint, more = 0) => ({
+        org: "acme",
+        sprint: sprint.id,
+        version: sprint.version + more,
+      })
+      if (third === undefined) {
+        await ok("/api/sprints/delete", version(planned))
+        await ok("/api/sprints/delete", version(active, 1))
+      } else {
+        await ok("/api/sprints/close", { ...version(active, 1), rollover: planned.id })
+        await ok("/api/sprints/start", version(planned))
+        await ok("/api/sprints/close", { ...version(planned, 1), rollover: third.id })
+        await ok("/api/sprints/delete", version(third))
+      }
+      await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+      await learnOtherGone(client, other)
+      if (movedOn) await moveOnTwice(ok, 2)
+      expect(backlogOf(client.views().plans.get("default"))).toContain("api#1")
+
+      client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const placed = await client.step()
+
+      expect(placed).toMatchObject(
+        movedOn ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
+      )
+      expect(lastFrom(client)).toEqual(from.map((listChanges) => ({ sprint: null, listChanges })))
+      expect(await firstAsSaved(client)).toMatchObject({ sprint: null, listChanges: at })
+    },
+  )
+
   /**
    * A write on Other (`goneOther`) of the New api#3 whose answer was lost: a move from Todo to the
    * top of Review, or a placement to the top of the backlog, made before the page knew Other gone

@@ -267,7 +267,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   its record is behind (`OrgViews.behind`), and are never sent again (`sprintFailedNotice`).
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
-  `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `orgQueue` keeps each ended
+  `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `before` holds each write of
+  the issue the server answers with its plan (`WriteOfIssue`), and the placement keeps the sprints
+  the page knew ended (`sprintsEnded`, `Ahead.ended`), since a saved answer replaces the read's
+  lists unless that end moved the issue on (`afterSave`). `orgQueue` keeps each ended
   deletion or close with its answer (`endings`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
   and Retry.
@@ -401,10 +404,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     says how many list changes an end took (`endedIn`, of `Ending.changes`): one for a deletion or
     a close the page knows, else one more for each link of the longest chain of rollovers the
     sprints of its board the page knows of allow (`mostTakenOn`): a close rolls over only into a
-    planned sprint of its board, so each link ended after the one before it, and is none that ended
-    while that one or an earlier link was open (`BoardFacts.openPast`), nor one a source named
-    active while it named that one planned (`BoardFacts.plannedBeside`), since a board has one
-    active sprint, only an active sprint closes, and an ended sprint never opens again; a link the
+    planned sprint of its board, so each link ended after the one before it, and is none the facts
+    order before that one or an earlier link by any chain of them, closed once per board
+    (`BoardFacts.endedBefore`, `endedBeforeOf`): one that ended while another was open
+    (`KnownSprint.openPast`) or that a close rolled over from ended before that other did, and one a
+    source named active while it named another planned (`KnownSprint.plannedBeside`) was active
+    before that other ended, so ended before a link started, since a board has one active sprint,
+    only an active sprint closes, and an ended sprint never opens again; a link the
     page knows was deleted or closed into the backlog ends the chain, and one it knows closed into a
     rollover goes on only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may
     still have held the issue, since an answer names no issue of a repository its write did not
@@ -437,8 +443,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     active one is saved first, at the turn of the write that finds it (`atTurn`). A rollover only
     leaves planned, as it starts or ends: a close on its way comes after every source the facts
     have, so not once they have the rollover ended or active, and an unsettled one may have come
-    before that, while it was planned, but not once a source named the closing sprint open after
-    the rollover ended (`BoardFacts.openPast`). What each write of a sprint, on its way or
+    before that, while it was planned, but not once the facts order the rollover's end before the
+    closing sprint's (`BoardFacts.endedBefore`). What each write of a sprint, on its way or
     unsettled, needs to have been taken is that of the records it left that `boardChecks` keeps
     (`Projecting.taken`), which the windows, `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
@@ -496,7 +502,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     that active sprint leaves them (`openSprints`); each sprint that ended, with when the page
     first knew of it (`ended`, `KnownSprint`, `keepKnownSprints`), and of the sprints the two reads
     show active, each not taken, since the server has one; and of each sprint, those of its board
-    that had ended when a source named it open (`openPast`), the issues a read that itself
+    the facts order before its end (`endedBefore`), the issues a read that itself
     shows it ended listed (`listedEnded`), and how it ended, once a source told (`endedBy`). The
     board's sprint and windows
     (`boardBy`),

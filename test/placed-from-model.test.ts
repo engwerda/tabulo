@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 import { type Ended, placedFrom } from "../src/client/board/placed-from.ts"
-import type { PlaceWrite, SprintDelete, SprintEnd } from "../src/client/board/writes.ts"
+import type {
+  PlaceWrite,
+  SprintDelete,
+  SprintEnd,
+  WriteOfIssue,
+} from "../src/client/board/writes.ts"
 import { type InList, listMoved, sameList } from "../src/shared/api.ts"
 
 // Every interleaving, up to a bound, of one member's placements of one issue and their deletion of
@@ -94,6 +99,7 @@ const writesOf = (state: State) => {
             placement: { toSprint: each.to },
             from: [each.from],
             before: each.before.map((id) => writes[id]),
+            sprintsEnded: new Set(),
           } as unknown as PlaceWrite),
     )
   }
@@ -101,8 +107,8 @@ const writesOf = (state: State) => {
 }
 
 const endedOf = (state: State, writes: ReadonlyArray<PlaceWrite | SprintEnd>) => {
-  const ids = new Map(writes.map((write, id) => [write, id]))
-  return (earlier: PlaceWrite | SprintEnd): Ended =>
+  const ids = new Map<WriteOfIssue | SprintEnd, number>(writes.map((write, id) => [write, id]))
+  return (earlier: WriteOfIssue | SprintEnd): Ended =>
     state.ended[ids.get(earlier) ?? -1] ?? { _tag: "unknown" }
 }
 

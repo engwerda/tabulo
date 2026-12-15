@@ -15,9 +15,11 @@ import {
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
+  type PointsWrite,
   type SprintDelete,
   type SprintEnd,
   sentPlacement,
+  type WriteOfIssue,
 } from "../src/client/board/writes.ts"
 import {
   placedAsRead,
@@ -231,9 +233,9 @@ describe("placedFrom", () => {
   // The newest read had api#2 in the backlog; the member moved it to Sprint 1, then to Sprint 2.
   const first = placing(null, 1)
   const second = placing(1, 2, [first])
-  const ends = (how: ReadonlyArray<readonly [PlaceWrite | SprintEnd, Ended]>) => {
+  const ends = (how: ReadonlyArray<readonly [WriteOfIssue | SprintEnd, Ended]>) => {
     const ended = new Map(how)
-    return (earlier: PlaceWrite | SprintEnd) => ended.get(earlier) ?? UNKNOWN
+    return (earlier: WriteOfIssue | SprintEnd) => ended.get(earlier) ?? UNKNOWN
   }
 
   it("names the list and count the page showed the issue at when no write of the member's that may move it was on its way", () => {
@@ -345,6 +347,70 @@ describe("placedFrom", () => {
     expect(placedFrom(fromNewerRead(null, 2), ends([[first, savedAt(1, 1)]]))).toEqual([
       stay(null, 2),
     ])
+  })
+
+  it("takes where a saved write of the issue had it over every count the ends the page knew of may have left it at, unless the page knew that write's sprint ended", () => {
+    // The newest read had api#2 in Sprint 5 at one list change. The page knew Sprint 5 ended, and
+    // that it may have rolled the issue over through Sprints 6 and 7, which ended too, to the
+    // backlog at two to four list changes.
+    const counted = {
+      rank: "a0",
+      sprint: null,
+      points: null,
+      epic: null,
+      revision: 2,
+      listChanges: 2,
+      listChangesUpTo: 4,
+    }
+    const estimate: PointsWrite = {
+      _tag: "Points",
+      org: "acme",
+      key: KEY,
+      repo: "api",
+      number: 2,
+      repoId: testRepoId("api"),
+      points: 3,
+      fromNew: false,
+    }
+    const made = (ahead: ReadonlyArray<OrgWrite>) =>
+      madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: shownIn(null, 2),
+          sprints: SPRINTS,
+          from: [stay(null, 2)],
+          placement: second.placement,
+        },
+        {
+          ...NOTHING_AHEAD,
+          writes: ahead,
+          read: new Map([[KEY, { data: { ...shownIn(null, 2), plan: counted }, readAt: 1 }]]),
+          ended: new Set([5, 6, 7]),
+        },
+      )
+    const read = [stay(null, 2), stay(null, 3), stay(null, 4)]
+    const onward = made([first, estimate])
+    expect([onward.from, onward.before]).toEqual([read, [first, estimate]])
+    const from = (one: Ended, two: Ended = UNKNOWN) =>
+      placedFrom(
+        onward,
+        ends([
+          [first, one],
+          [estimate, two],
+        ]),
+      )
+    // The server had the issue in Sprint 1 at the first's turn, past every end the page knew of.
+    expect(from(savedAt(1, 3))).toEqual([stay(1, 3)])
+    // Or in Sprint 6, which the page knew ended: that end moved it on as the read's ends did.
+    expect(from(savedAt(6, 2))).toEqual([stay(null, 3), stay(null, 4)])
+    expect(from(savedAt(6, 4))).toEqual([stay(6, 4)])
+    // An estimate changes no list, and its answer says where the issue is all the same.
+    expect(from(NOT_SAVED, savedAt(null, 4))).toEqual([stay(null, 4)])
+    // The first named the backlog at no list change, where the issue may not be.
+    expect(from(UNKNOWN, UNKNOWN)).toEqual(read)
+    // An answer counting fewer list changes than every list the read names is older.
+    expect(from(NOT_SAVED, savedAt(null, 0))).toEqual(read)
   })
 
   it("follows a chain of placements by how each ended", () => {

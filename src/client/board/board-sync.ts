@@ -2464,11 +2464,12 @@ const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
 /**
  * Each issue as the newest read that lists it has it, with its newest plan, by the key it shows
  * under (`Ahead.read`) and by its identity (`Ahead.byIssue`), which a drop made now on `reads`
- * keeps of its neighbours (`besideAs`).
+ * keeps of its neighbours (`besideAs`), and every sprint whose end moved those plans on
+ * (`Ahead.ended`), which a placement made now keeps (`PlaceWrite.sprintsEnded`).
  */
-export const sightsAhead = (reads: OrgReads): Pick<Ahead, "read" | "byIssue"> => {
-  const { shown, byIssue } = resolveListings(reads)
-  return { read: shown, byIssue }
+export const sightsAhead = (reads: OrgReads): Pick<Ahead, "read" | "byIssue" | "ended"> => {
+  const { shown, byIssue, ended } = resolveListings(reads)
+  return { read: shown, byIssue, ended }
 }
 
 /**

@@ -634,9 +634,12 @@ the board.
     ended since, the page cannot tell how many list changes it took: one, or one more for each
     sprint of the longest such chain the sprints of the board the page knows of allow, and a
     placement of the issue names each of those. A close rolls over only into a planned sprint of its
-    board, so each sprint of a chain ended after the one before it, and is none a read or answer
-    showed ended while that one or one before it was open, nor one a read showed active while that
-    one was planned, since a board has one active sprint, only an active sprint closes, and an ended
+    board, so each sprint of a chain ended after the one before it, and is none the page can tell
+    ended before that one or one before it did, through any number of other sprints of the board:
+    one a read or answer showed ended while another was open, or that a close rolled over from,
+    ended before that other did, and one a read showed active while another was planned was active
+    before that other ended; and a sprint active before one that closed ended had ended before that
+    one started, since a board has one active sprint, only an active sprint closes, and an ended
     sprint never opens again. One the page knows was deleted or closed into the backlog ends the
     chain, and one it knows closed into a rollover goes on only into that one, though either may
     have held the issue, since an answer names no issue of a repository the server did not read
@@ -1670,12 +1673,18 @@ cancels, or a read of the plan shows that add saved. A notice names the sprint a
 when the member made the write, so a deleted sprint keeps its name. A placement names every list,
 with the issue's count of list changes there, that the member's own writes can have left its issue
 in when its turn comes. It starts from the list and count the newest read had the issue in when the
-member made the placement, and follows the member's own placements of the issue and deletions and
-closes of sprints that were on their way then, by how each ended. The writes go one at a time, so
-each of them has ended by then. A saved placement put the issue where its answer says, and so did a
-saved deletion or close for each issue it answers as moved, with its count of list changes, by the
-issue's repository id and number, whatever name the answer or a read names it under. Either
-counts unless the read counts more list changes, which it then made after that save. A saved
+member made the placement, and follows the member's own writes of the issue, its placements, moves,
+estimates, and epic choices, and deletions and closes of sprints that were on their way then, by how
+each ended. The writes go one at a time, so each of them has ended by then. A saved write of the
+issue had it where its answer says, a move, estimate, or epic choice where it was, since none
+changes its list, and so did a saved deletion or close for each issue it answers as moved, with its
+count of list changes, by the issue's repository id and number, whatever name the answer or a read
+names it under. That answer replaces every list the placement named before it, the read's and those
+the writes before it may have left the issue in, unless the read counts more list changes than it,
+the fewest it may have when the page cannot tell, which it then made after that save. When the page
+knew, as the member made the placement, that the answer's sprint ended, that end moved the issue on,
+to the lists the read's ends left it in past the answer's count. A move, estimate, or epic choice
+whose end the page cannot tell changed no list. A saved
 deletion or close names only issues of the repositories it read before it wrote, so it may have
 moved one it does not name: one that joined the sprint meanwhile from a repository it did not read,
 or that the member could not read then. Of an issue in the sprint that the answer does not name, the placement names the sprint, and

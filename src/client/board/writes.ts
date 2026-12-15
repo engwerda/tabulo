@@ -54,6 +54,12 @@ import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 export type OrgWrite = MoveWrite | CreateWrite | PlaceWrite | PointsWrite | EpicWrite
 
 /**
+ * A write of one issue the server answers with the issue's plan as it saved it: every write of an
+ * organization but a new issue, which has no issue until the server answers.
+ */
+export type WriteOfIssue = Exclude<OrgWrite, CreateWrite>
+
+/**
  * A write of one field of an issue's plan, set in its preview: its estimate or its epic. It names
  * no board and no neighbour, and gives an issue without a plan one after every other plan.
  */
@@ -217,6 +223,11 @@ export type Ahead = {
   readonly settings: ReadonlyMap<string, SeenSettings>
   /** The saves of board settings and the writes of sprints on their way (`OrgQueue.changing`). */
   readonly changing: ReadonlyArray<BoardChange>
+  /**
+   * Every sprint the boards' facts show ended, whose end moved each plan of it on (`afterEndings`),
+   * as `read` has it (`resolveListings`).
+   */
+  readonly ended: ReadonlySet<number>
 }
 
 /**
@@ -237,6 +248,7 @@ export const NOTHING_AHEAD: Ahead = {
   byIssue: new Map(),
   settings: new Map(),
   changing: [],
+  ended: new Set(),
 }
 
 /** The settings of `board` as `ahead` saw them, which a move or placement made on it keeps. */
@@ -975,12 +987,18 @@ export type PlaceWrite = {
    */
   readonly from: ReadonlyArray<InList>
   /**
-   * The member's writes on their way when they made it that may move its issue to another list, in
-   * the order made: their placements of the issue, and their deletions and closes of sprints. The
-   * page showed the issue as it took them to end; the placement names the lists they left it in as
-   * they did end (`placedFrom`). None for a Retry, which names the lists the failed placement named.
+   * The member's writes on their way when they made it that may move its issue to another list or
+   * that the server answers with its plan, in the order made: their placements, moves, estimates,
+   * and epic choices of the issue, and their deletions and closes of sprints. The page showed the
+   * issue as it took them to end; the placement names the lists they left it in as they did end
+   * (`placedFrom`). None for a Retry, which names the lists the failed placement named.
    */
-  readonly before: ReadonlyArray<PlaceWrite | SprintEnd>
+  readonly before: ReadonlyArray<WriteOfIssue | SprintEnd>
+  /**
+   * Every sprint the page knew ended when the member made it (`Ahead.ended`), whose end moved the
+   * issue on from where a write of `before` the server answered had it (`placedFrom`).
+   */
+  readonly sprintsEnded: ReadonlySet<number>
   /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
@@ -1076,11 +1094,15 @@ export const pickerEnd = (
 ): BacklogEnd => (pickedAs(plan, picked)?.plan === null ? "bottom" : moveEnd(sprint))
 
 /**
- * The member's writes among `ahead` that may move `issue` to another list, in the order made: their
- * placements of it (`sameIssue`), and their deletions and closes of sprints, each of which the
- * member made after the first `after` writes on their way.
+ * The member's writes among `ahead` that may move `issue` to another list or that the server answers
+ * with its plan, in the order made: their writes of it but a new issue (`WriteOfIssue`, `sameIssue`),
+ * and their deletions and closes of sprints, each of which the member made after the first `after`
+ * writes on their way.
  */
-const listChanges = (ahead: Ahead, issue: IssueIdentity): ReadonlyArray<PlaceWrite | SprintEnd> => {
+const writesBefore = (
+  ahead: Ahead,
+  issue: IssueIdentity,
+): ReadonlyArray<WriteOfIssue | SprintEnd> => {
   const endingsAfter = (count: number) =>
     ahead.changing.flatMap((change) =>
       change._tag === "Sprint" && change.after === count && endsSprint(change.write)
@@ -1088,10 +1110,15 @@ const listChanges = (ahead: Ahead, issue: IssueIdentity): ReadonlyArray<PlaceWri
         : [],
     )
   return [
-    ...ahead.writes.flatMap((write, index) => [
-      ...endingsAfter(index),
-      ...(write._tag === "Place" && sameIssue(write.shown, issue) ? [write] : []),
-    ]),
+    ...ahead.writes.flatMap((write, index) => {
+      const written = writtenIssue(write)
+      return [
+        ...endingsAfter(index),
+        ...(write._tag !== "Create" && written !== undefined && sameIssue(written, issue)
+          ? [write]
+          : []),
+      ]
+    }),
     ...endingsAfter(ahead.writes.length),
   ]
 }
@@ -1118,13 +1145,14 @@ export const madePlacement = (
   // The newest read of the key, when it is the issue the member placed.
   const newest = ahead.read.get(placement.placement.key)
   const read = newest !== undefined && sameIssue(newest.data, shown) ? newest : undefined
-  const before = origin === "retry" || read === undefined ? [] : listChanges(ahead, shown)
+  const before = origin === "retry" || read === undefined ? [] : writesBefore(ahead, shown)
   return {
     _tag: "Place",
     ...placement,
     // With no such write on its way, the page showed the issue where the newest read has it.
     from: read === undefined || before.length === 0 ? placement.from : planStays(read.data.plan),
     before,
+    sprintsEnded: ahead.ended,
     // A Retry sends the request that failed again, which the member made before these writes.
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target),
     atEnd: origin === "retry" ? [] : atEndOf(ahead, placement.placement.target),
@@ -1138,23 +1166,25 @@ const NOT_SAVED: Ended = { _tag: "notSaved" }
 const UNKNOWN: Ended = { _tag: "unknown" }
 
 /**
- * How the member's write `earlier`, a placement or a deletion or close of a sprint, ended for
- * `issue` as `queue` has it. A saved placement answered the issue's plan, and a saved deletion or
- * close each issue it moved that the member can read and the server checked, by its identity
- * (`sameIssue`). So a saved deletion or close may have moved an issue it does not name, as one
- * added to the sprint after the server's reads, one the member could read only since, or one of a
- * repository past the deletion's budget or off the close's board: its end for that issue is
- * unknown, as one's that may have been saved. A deletion or close the server refused because
- * someone else changed the sprint moved nothing. A write the client keeps no end of may have been
- * saved, and so may one that failed and `mayHaveSaved` says may have been.
+ * How the member's write `earlier`, a write of the issue or a deletion or close of a sprint, ended
+ * for `issue` as `queue` has it. A saved placement, move, estimate, or epic choice answered the
+ * issue's plan, a move on its card, and a saved deletion or close each issue it moved that the
+ * member can read and the server checked, by its identity (`sameIssue`). So a saved deletion or
+ * close may have moved an issue it does not name, as one added to the sprint after the server's
+ * reads, one the member could read only since, or one of a repository past the deletion's budget
+ * or off the close's board: its end for that issue is unknown, as one's that may have been saved.
+ * A deletion or close the server refused because someone else changed the sprint moved nothing. A
+ * write the client keeps no end of may have been saved, and so may one that failed and
+ * `mayHaveSaved` says may have been.
  */
 export const endedAs =
   ({ answers, failed, endings }: Pick<OrgQueue, "answers" | "failed" | "endings">) =>
-  (earlier: PlaceWrite | SprintEnd, issue: IssueIdentity): Ended => {
-    if (earlier._tag === "Place") {
+  (earlier: WriteOfIssue | SprintEnd, issue: IssueIdentity): Ended => {
+    if (earlier._tag !== "SprintDelete" && earlier._tag !== "SprintClose") {
       const answer = answers.get(earlier)
       if (answer !== undefined) {
-        return "plan" in answer ? { _tag: "saved", list: planList(answer.plan) } : UNKNOWN
+        const plan = "plan" in answer ? answer.plan : answer.card.plan
+        return { _tag: "saved", list: planList(plan) }
       }
       const error = failed.get(earlier)
       return error !== undefined && !mayHaveSaved(error) ? NOT_SAVED : UNKNOWN
