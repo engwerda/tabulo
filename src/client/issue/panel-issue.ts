@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
+import type { NamedRepo } from "../answer-names.ts"
 import { type AskedRepo, type HeardAsked, readClock, refusedAsk } from "../api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
@@ -97,19 +98,22 @@ export const linkedRepoPage = (
 type KeptRefusal = { readonly message: string; readonly at: number }
 
 /**
- * What the session heard of the server's refusals that another repository has a name (`learnAsked`).
- * Replaced, never changed, so a page can tell it changed.
+ * What the session heard of the server's refusals that another repository has a name (`learnAsked`),
+ * each of which stands until an answer to a request sent after it came says the repository has the
+ * name (`learnHeld`). Replaced, never changed, so a page can tell it changed.
  */
 export type KeptRefusals = {
   /**
    * The server's refusal of each issue a request named, by its repository's id and name and its
-   * number (`refusedIssueKey`), with its words and when it came.
+   * number (`refusedIssueKey`), with its words and when it came: a refusal of the name the issue's
+   * request named, which a panel of the issue shows in the server's words.
    */
   readonly issues: ReadonlyMap<string, KeptRefusal>
   /**
    * Each repository, by its id and the name a request named it by (`takenNameKey`), whose name the
    * server answered another repository has, with when the last such refusal came: whatever the
-   * issue's number, the server refuses the name once the repository by it is another one.
+   * issue's number, the server refuses the name once the repository by it is another one. Every
+   * view, link, and panel goes by it (`nameRefused`).
    */
   readonly names: ReadonlyMap<string, number>
   /**
@@ -150,12 +154,12 @@ const refusedIssueKey = (fullName: string, repoId: number, number: number) =>
   `${takenNameKey(fullName, repoId)}#${number}`
 
 /**
- * When the server last answered that another repository than `repoId` has the name `fullName`, an
- * `owner/name` in any case, by the names a session keeps (`KeptRefusals.names`); undefined when it
- * did not, or a read under that name and id answered since.
+ * Whether the server answered that another repository than `repoId` has the name `fullName`, an
+ * `owner/name` in any case, by the names a session keeps (`KeptRefusals.names`), and no answer to a
+ * request sent after that refusal came said since that the repository has it (`learnHeld`).
  */
-export const replacedAt = (names: ReadonlyMap<string, number>, fullName: string, repoId: number) =>
-  names.get(takenNameKey(fullName, repoId))
+export const nameRefused = (names: ReadonlyMap<string, number>, fullName: string, repoId: number) =>
+  names.has(takenNameKey(fullName, repoId))
 
 /** `map` with `key` set to `value`, or without it for undefined, as a new map. */
 const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undefined) => {
@@ -165,48 +169,76 @@ const withEntry = <V>(map: ReadonlyMap<string, V>, key: string, value: V | undef
   return next
 }
 
+/** Keeps `next` as what the session heard of refusals, and tells `subscribeRefusals`' listeners. */
+const keepRefusals = (queryClient: QueryClient, next: KeptRefusals) => {
+  refusals.set(queryClient, next)
+  for (const listener of refusalListeners.get(queryClient) ?? []) listener()
+}
+
 /**
  * Keeps for the session what `heard`, one request's, says of the name it named its repository by,
  * as the answer comes (`heardRead`, `heardWrite`), whatever the cache does with the answer: a read
  * the cache stopped, replaced, or let go included. The server's refusal that another repository has
- * the name keeps the name and id, and the issue the request named, with its words; a read's answer
- * under that name and id clears the name, and the issue it read, only when the read was sent after
- * the refusal came: one sent before read the server as it was, however late it comes. An answer
- * the cache is given rather than read, as a comment stored on a read (`storeDetailComment`), is
- * none. Each change tells `subscribeRefusals`' listeners.
+ * the name keeps the name and id, and the issue the request named, with its words. Any other answer
+ * says the server took the repository by that name, as every answer that names it under the name
+ * does (`learnHeld`).
  */
 export const learnAsked = (queryClient: QueryClient, { asked, refused, at }: HeardAsked) => {
+  if (refused === null) {
+    learnHeld(queryClient, [asked], at)
+    return
+  }
   const kept = refusalsOf(queryClient)
   const name = takenNameKey(asked.repo, asked.repoId)
   const issue =
     asked.number === null ? undefined : refusedIssueKey(asked.repo, asked.repoId, asked.number)
-  let { issues, names, refusedAt } = kept
-  if (refused !== null) {
-    names = withEntry(names, name, at)
-    refusedAt = withEntry(refusedAt, name, at)
-    if (issue !== undefined) issues = withEntry(issues, issue, { message: refused, at })
-  } else {
-    const sentSince = (came: number | undefined) => came !== undefined && at > came
-    if (sentSince(names.get(name))) names = withEntry(names, name, undefined)
-    if (issue !== undefined && sentSince(issues.get(issue)?.at)) {
-      issues = withEntry(issues, issue, undefined)
+  keepRefusals(queryClient, {
+    issues:
+      issue === undefined ? kept.issues : withEntry(kept.issues, issue, { message: refused, at }),
+    names: withEntry(kept.names, name, at),
+    refusedAt: withEntry(kept.refusedAt, name, at),
+  })
+}
+
+/**
+ * The one rule of a refusal the session keeps (`KeptRefusals`): it stands until the server says
+ * the repository has the name in the answer to a request sent after the refusal came, a read's or a
+ * write's. `held` is what one answer said of it, each repository's `owner/name` and id, whose
+ * request was sent `sentAt`, on the clock that dates reads: a request that named the repository by
+ * the name and id, which the server checks (`learnAsked`), or what the answer names unambiguously
+ * (`keepNameOwners`). It lets go of each refusal under them, of the name and of each issue, that
+ * came before then. The server took the request at some moment between when it was sent and when
+ * its answer came, so an answer to one sent before, however late it comes, says nothing newer than
+ * the refusal. An answer the cache is given rather than heard, as a comment stored on a read
+ * (`storeDetailComment`), is none. Each change tells `subscribeRefusals`' listeners.
+ */
+export const learnHeld = (queryClient: QueryClient, held: Iterable<NamedRepo>, sentAt: number) => {
+  const kept = refusalsOf(queryClient)
+  let { issues, names } = kept
+  for (const { repo, repoId } of held) {
+    const name = takenNameKey(repo, repoId)
+    const came = names.get(name)
+    if (came !== undefined && came < sentAt) names = withEntry(names, name, undefined)
+    for (const [issue, refusal] of issues) {
+      if (issue.startsWith(`${name}#`) && refusal.at < sentAt) {
+        issues = withEntry(issues, issue, undefined)
+      }
     }
   }
   if (issues === kept.issues && names === kept.names) return
-  refusals.set(queryClient, { issues, names, refusedAt })
-  for (const listener of refusalListeners.get(queryClient) ?? []) listener()
+  keepRefusals(queryClient, { ...kept, issues, names })
 }
 
 /** What the session heard of the server's refusals of names now, which a page subscribes to. */
 export const refusalsOf = (queryClient: QueryClient) => refusals.get(queryClient) ?? NOTHING_REFUSED
 
 /**
- * Whether the server refused a request under the name `fullName` as another repository's than
- * `repoId`, and no read under that name and id answered since (`learnAsked`): a Forgejo address by
- * that name, of any issue or page of the repository, opens the other one's.
+ * Whether the session keeps the server's refusal of a request under the name `fullName` as another
+ * repository's than `repoId` (`nameRefused`), of any issue or of none: a Forgejo address by that
+ * name, of any issue or page of the repository, opens the other one's.
  */
 export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId: number) =>
-  refusalsOf(queryClient).names.has(takenNameKey(fullName, repoId))
+  nameRefused(refusalsOf(queryClient).names, fullName, repoId)
 
 /** A read a panel shows: what its request asks the server (`AskedRepo`), and its query's key. */
 export type ShownRead = { readonly asked: AskedRepo; readonly queryKey: QueryKey }
@@ -248,17 +280,6 @@ export const issueRead = (what: IssueRead, issue: QueriedIssue): ShownRead => ({
   queryKey: issueQueryKey(what, issue),
 })
 
-/** An issue by the name and id a request named its repository by, and its number. */
-const issueKeyOf = (issue: QueriedIssue) =>
-  refusedIssueKey(`${issue.owner}/${issue.repo}`, issue.repoId, issue.number)
-
-/**
- * Whether the server refused a request of `issue` as another repository has its name, and no read
- * of it under that name and id answered since, as the session heard them (`learnAsked`).
- */
-export const readAsReplaced = (queryClient: QueryClient, issue: QueriedIssue) =>
-  refusalsOf(queryClient).issues.has(issueKeyOf(issue))
-
 /**
  * A refusal a panel shows in place of a read's answers: the server's words when it refused a
  * request of the issue the read names, else none, as when it refused one of another issue, or of
@@ -269,8 +290,8 @@ export type PanelRefusal = { readonly message: string | null }
 /**
  * The server's refusal, of those `refusals` keeps (`refusalsOf`), that another repository has the
  * name a request that asked `asked` named its repository by: of the issue it named, with its
- * words, else of any request under that name and id; null when none stands. A read under them that
- * answered, sent after the refusal came, took it away (`learnAsked`), so every answer of the read
+ * words, else of any request under that name and id; null when none stands. An answer to a read
+ * under them sent after the refusal came takes it away (`learnHeld`), so every answer of the read
  * the cache holds while one stands is older than it.
  */
 const refusalOf = ({ issues, names }: KeptRefusals, asked: AskedRepo): PanelRefusal | null => {
@@ -433,7 +454,8 @@ export type PanelRetry = ReturnType<typeof panelRetry>
 /**
  * The newest read of a panel read whose answer or failure the cache took, as the session keeps it
  * (`readAfterRefusals`), which nothing but a read changes: an answer the cache is given rather than
- * read, as a comment stored on it (`storeDetailComment`), clears no failure and dates no answer.
+ * read, as a comment stored on it (`storeDetailComment`), clears no failure and dates no answer,
+ * though TanStack Query clears the query's error and dates its answer anew.
  */
 type TakenRead = {
   /** When it was sent, on the clock that dates reads. */
@@ -442,7 +464,10 @@ type TakenRead = {
   readonly landedAt: number
   /** Its failure, or null when it answered. */
   readonly failure: Error | null
-  /** When the newest answer the cache took came, as TanStack Query dated it then; none yet. */
+  /**
+   * When the newest answer the cache took came, as TanStack Query dated it then, which its
+   * freshness is measured from (`panelReadQuery`); none yet.
+   */
   readonly loadedAt: number | undefined
 }
 
@@ -497,11 +522,12 @@ const owesRead = (refusals: KeptRefusals, query: Query) => {
 /**
  * The options of a panel's read `read` with `fetch`, which the session hears as it comes
  * (`heardRead`), and whose record the session keeps (`ReadRecord`): when it sent each request, on
- * the clock that dates reads. Its answer is stale after `freshFor`, and at once while a refusal of
- * what it asks stands (`refusalOf`) or the newest read the cache took of it is older than the last
- * refusal under its name (`readBehind`): a panel that shows it then reads it again. A panel decides
- * by that record (`panelShown`), which changes as each read ends, so every change of the read
- * renders it again.
+ * the clock that dates reads. Its answer is stale `freshFor` after the newest answer a read the
+ * cache took came (`TakenRead.loadedAt`), whatever answer the cache was given since, as a comment
+ * stored on it, which TanStack Query dates anew; and at once while a refusal of what it asks stands
+ * (`refusalOf`) or the newest read the cache took of it is older than the last refusal under its
+ * name (`readBehind`): a panel that shows it then reads it again. A panel decides by that record
+ * (`panelShown`), which changes as each read ends, so every change of the read renders it again.
  */
 const panelReadQuery = <A>(
   queryClient: QueryClient,
@@ -518,11 +544,13 @@ const panelReadQuery = <A>(
     }
     return fetch()
   },
-  staleTime: (query: object) => {
+  staleTime: (query: { readonly state: { readonly dataUpdatedAt: number } }) => {
     const refusals = refusalsOf(queryClient)
-    const stale =
-      refusalOf(refusals, read.asked) !== null || readBehind(refusals, readRecords.get(query))
-    return stale ? 0 : freshFor
+    const record = readRecords.get(query)
+    if (refusalOf(refusals, read.asked) !== null || readBehind(refusals, record)) return 0
+    // TanStack Query measures from its own date of the answer, which a stored comment moves.
+    const { dataUpdatedAt } = query.state
+    return (record?.taken?.loadedAt ?? dataUpdatedAt) + freshFor - dataUpdatedAt
   },
   notifyOnChangeProps: "all" as const,
 })

@@ -169,34 +169,32 @@ describe("a comment saved under the name its repository gave up, on a panel of t
 })
 
 describe("a text's link to an issue whose own read answered that another repository has its name", () => {
-  it("shows as text while that issue's read stands, though the name is the repository's again", async () => {
+  it("shows as text, as every link into the repository by the name, until a read of any of its issues sent after the refusal came answers", async () => {
     const { forgejo, queryClient, panelDetail, kept } = await setUp()
-    // web is renamed frontend, next takes the name web, and a panel of web#9 reads the issue: the
-    // server answers that another repository has the name.
-    forgejo.renameRepo("acme", "web", "frontend")
-    forgejo.renameRepo("acme", "next", "web")
     const nine = webIssue("acme/web", 9)
     const ten = webIssue("acme/web", 10)
-    await expect(panelDetail(nine)).rejects.toMatchObject({ status: 409, code: "issue_replaced" })
-    expect(forgejoUrl(queryClient, nine)).toBeNull()
-    expect(forgejoUrl(queryClient, ten)).toBeNull()
-
-    // next gives the name back, frontend takes it again, and a panel of web#10 reads the issue:
-    // the name is the repository's again, but web#9's own read still answered otherwise.
-    forgejo.renameRepo("acme", "web", "next")
-    forgejo.renameRepo("acme", "frontend", "web")
     const read = await panelDetail(ten)
-    expect(forgejoUrl(queryClient, ten)).toBe(`${FORGEJO}/acme/web/issues/10`)
-    expect(forgejoUrl(queryClient, nine)).toBeNull()
     expect(links(read.bodyHtml)).toEqual([
       `${FORGEJO}/acme/web/issues/9`,
       `${FORGEJO}/acme/web/issues/11`,
     ])
-    // #10's description links #11, as everywhere on the page, and shows its #9 as text.
-    expect(kept(ten, read.bodyHtml, readUnder(ten))).toEqual([`${FORGEJO}/acme/web/issues/11`])
+    // web is renamed frontend, next takes the name web, and a panel of web#9 reads the issue: the
+    // server answers that another repository has the name.
+    forgejo.renameRepo("acme", "web", "frontend")
+    forgejo.renameRepo("acme", "next", "web")
+    await expect(panelDetail(nine)).rejects.toMatchObject({ status: 409, code: "issue_replaced" })
+    expect(forgejoUrl(queryClient, nine)).toBeNull()
+    expect(forgejoUrl(queryClient, ten)).toBeNull()
+    expect(kept(ten, read.bodyHtml, readUnder(ten))).toEqual([])
 
-    // A read of web#9 since answers the issue, and the link is live again.
-    await panelDetail(nine)
+    // next gives the name back, frontend takes it again, and a panel of web#10 reads the issue:
+    // the name is the repository's again, for each of its issues, web#9 whose read was refused
+    // among them, since the server refused it only for its name.
+    forgejo.renameRepo("acme", "web", "next")
+    forgejo.renameRepo("acme", "frontend", "web")
+    await panelDetail(ten)
+
+    expect(forgejoUrl(queryClient, ten)).toBe(`${FORGEJO}/acme/web/issues/10`)
     expect(forgejoUrl(queryClient, nine)).toBe(`${FORGEJO}/acme/web/issues/9`)
     expect(kept(ten, read.bodyHtml, readUnder(ten))).toEqual([
       `${FORGEJO}/acme/web/issues/9`,

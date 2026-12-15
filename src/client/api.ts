@@ -280,20 +280,24 @@ export const answeredAt = (answer: object) => answerTimes.get(answer)
  * What one answer said of which repository has each name: each repository it names, by its
  * `owner/name` and Forgejo id (`namedIn`), said `at`, on the clock that dates reads, and of a write's
  * answer the organization its request named (`writtenIn`), in which an issue it names under another
- * organization's name, as after a transfer, has no name (`keepNameOwners`).
+ * organization's name, as after a transfer, has no name (`keepNameOwners`). `sentAt` is when its
+ * request was sent, a read's `at`: the server read the names at some moment after then, so only a
+ * refusal that came before then no longer holds against them (`learnHeld`).
  */
 export type HeardNames = {
   readonly named: ReadonlyArray<NamedRepo>
   readonly at: number
+  readonly sentAt: number
   readonly writtenIn: string | null
 }
 
 /**
  * What the server said of the name a request named its repository by (`AskedRepo`), `at` on the
  * clock that dates reads: that another repository has it now (`refused`, the server's words), as of
- * when that refusal came; or, by a read's answer (`refused` null), that the server read the
- * repository by it, as of when the read was sent, which a refusal that came before then no longer
- * holds against.
+ * when that refusal came; or, by its answer (`refused` null), that the server took the repository
+ * by it, which it checks of every read and write that names a repository by its name and id, as of
+ * when the request was sent, which a refusal that came before then no longer holds against
+ * (`learnHeld`).
  */
 export type HeardAsked = {
   readonly asked: AskedRepo
@@ -322,10 +326,11 @@ const hear = <A extends object>(
   schema: Schema.Decoder<A>,
   answer: A,
   at: number,
+  sentAt: number,
   writtenIn: string | null,
 ) => {
   const named = namedIn(schema, answer)
-  if (named.length > 0) hearers.get(client)?.names({ named, at, writtenIn })
+  if (named.length > 0) hearers.get(client)?.names({ named, at, sentAt, writtenIn })
   return answer
 }
 
@@ -379,15 +384,16 @@ export const heardRead = async <A extends object>(
   })
   const at = readTimes.get(answer)?.sentAt ?? readClock()
   if (asked !== null) hearers.get(client)?.asked({ asked, refused: null, at })
-  return hear(client, schema, answer, at, null)
+  return hear(client, schema, answer, at, at, null)
 }
 
 /**
  * `write`'s answer, of `schema`, to a request that named the organization `org`, dated as
  * `sentWrite` dates it, whose repositories (`namedIn`) the session of `client` takes as of when it
  * came: the one way the page takes in a write's answer that names repositories (`heardRead`). A
- * write that names a repository by its name and id, `asked`, tells the session of the server's
- * refusal that another repository has the name as it comes (`HeardAsked`).
+ * write that names a repository by its name and id, `asked`, tells the session too, as its answer
+ * comes, that the server took the repository by that name, as of when the write was sent, or its
+ * refusal that another repository has the name (`HeardAsked`).
  */
 export const heardWrite = async <A extends object>(
   client: QueryClient,
@@ -396,10 +402,12 @@ export const heardWrite = async <A extends object>(
   write: () => Promise<A>,
   asked: AskedRepo | null = null,
 ): Promise<A> => {
+  const sentAt = readClock()
   const answer = await sentWrite(write).catch((error: unknown) => {
     throw refusal(client, asked, error)
   })
-  return hear(client, schema, answer, answerTimes.get(answer) ?? readClock(), org)
+  if (asked !== null) hearers.get(client)?.asked({ asked, refused: null, at: sentAt })
+  return hear(client, schema, answer, answerTimes.get(answer) ?? readClock(), sentAt, org)
 }
 
 /**

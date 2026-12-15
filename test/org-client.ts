@@ -149,6 +149,7 @@ import {
   BoardSprintList,
   CardDetail,
   CardPullRequests,
+  CardUpdateResult,
   CloseSprintResult,
   CreateCardResult,
   Dashboard,
@@ -165,6 +166,7 @@ import {
   type SavedBoard,
   SavedBoardResult,
   SearchResults,
+  type SetLabelRequest,
   type Sprint,
   SprintDeleted,
   SprintResult,
@@ -1474,6 +1476,50 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     })
   }
 
+  /**
+   * The member's label `labelId` added to `issue`, or taken off it unless `present`, as the card
+   * panel's picker sends it: a card edit, a board write of the issue's organization whose answer
+   * goes on every board and plan once saved (`storeBoardCard`). `answered` runs as its answer
+   * comes, before the page takes it in, and holds the answer until what it returns settles, as a
+   * slow network does.
+   */
+  const label = (
+    issue: PanelRef,
+    labelId: number,
+    present: boolean,
+    answered: () => void | Promise<void> = () => {},
+  ) => {
+    const send = async (request: SetLabelRequest) => {
+      const response = await postJson(call, cookie, "/api/board/labels", request)
+      await answered()
+      const json = (await response.json()) as { error?: string; code?: string }
+      if (response.status !== 200) {
+        throw new RequestFailed(json.error ?? "label", response.status, json.code)
+      }
+      return Schema.decodeUnknownSync(CardUpdateResult)(json)
+    }
+    const observer = new MutationObserver(queryClient, {
+      mutationKey: [...boardWriteKey(issue.owner), "update"],
+      mutationFn: (request: SetLabelRequest) =>
+        heardWrite(
+          queryClient,
+          request.org,
+          CardUpdateResult,
+          () => send(request),
+          askedIn(request),
+        ),
+      onSuccess: (answer) => storeBoardCard(queryClient, issue.owner, answer),
+    })
+    return observer.mutate({
+      org: issue.owner,
+      repo: issue.repo,
+      repoId: issue.repoId,
+      number: issue.number,
+      labelId,
+      present,
+    })
+  }
+
   return {
     queryClient,
     holdNextRead,
@@ -1507,6 +1553,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     showPanel,
     openPanel,
     comment,
+    label,
     panelReadsHeard,
     /** Takes the browser offline: every read it sends from now on fails, as its fetch does. */
     goOffline: () => {

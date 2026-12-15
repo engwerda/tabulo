@@ -61,7 +61,7 @@ import {
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
-import { learnAsked, refusalsOf, subscribeRefusals } from "../issue/panel-issue.ts"
+import { learnAsked, learnHeld, refusalsOf, subscribeRefusals } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -120,6 +120,7 @@ import {
   resolveListings,
   type Sighting,
   type SprintsSeen,
+  saidAtOnce,
   withNameClaims,
 } from "./projection.ts"
 import {
@@ -1138,9 +1139,11 @@ export const subscribeNameClaims = (queryClient: QueryClient, listener: () => vo
  * issue under another organization, as after a transfer, says its repository has that name there,
  * which it takes from any repository an older read of that organization listed under it, and no
  * name of the request's, which takes every name of that one from it and gives none to another
- * repository (`RepoName`).
+ * repository (`RepoName`). Each name it claims unambiguously (`saidAtOnce`) is the server's word,
+ * as of when its request was sent, that the repository has it, which the session's refusals go by
+ * (`learnHeld`).
  */
-const learnHeard = (queryClient: QueryClient, { named, at, writtenIn }: HeardNames) => {
+const learnHeard = (queryClient: QueryClient, { named, at, sentAt, writtenIn }: HeardNames) => {
   const said = new Map<string, Array<RepoName>>()
   const say = (org: string, name: RepoName) => {
     const names = said.get(org) ?? []
@@ -1156,6 +1159,15 @@ const learnHeard = (queryClient: QueryClient, { named, at, writtenIn }: HeardNam
     }
   }
   learnNames(queryClient, said, at)
+  learnHeld(
+    queryClient,
+    [...said].flatMap(([org, names]) =>
+      saidAtOnce(names, at).claims.flatMap(({ repo, repoId }) =>
+        repo === null ? [] : [{ repo: `${org}/${repo}`, repoId }],
+      ),
+    ),
+    sentAt,
+  )
 }
 
 /**

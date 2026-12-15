@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query"
 import { claimedOwnerIds } from "../board/board-sync.ts"
-import { linkedRepoPage, nameReplaced, type PanelIssue, readAsReplaced } from "./panel-issue.ts"
+import { linkedRepoPage, nameReplaced, type PanelIssue } from "./panel-issue.ts"
 
 /** The address parameter that names the previewed issue as `owner/repo#12`, percent-encoded. */
 export const PREVIEW_PARAM = "item"
@@ -153,20 +153,16 @@ export const forgejoPage = (
 
 /**
  * The address of the Forgejo page `page`, or null once the page knows that another repository took
- * the name it names the repository by, so it would open that repository's page: the server refused
- * a read or write of the repository under that name and id as another's, of any issue
- * (`nameReplaced`) or of this one (`readAsReplaced`), and no read under them sent after the refusal
- * came answered since, as the session heard them as they came (`learnAsked`), or the newest word of
- * the name this session, in the organization the address names, says so (`claimedTaken`),
- * whichever organization the page shows. Every link to an issue or pull request in Forgejo, and
- * every copy or opening of its address, takes it from here, through `useForgejoLinks`.
+ * the name it names the repository by, so it would open that repository's page: the session keeps
+ * the server's refusal of a read or write of the repository under that name and id as another's,
+ * of any issue or of none (`nameReplaced`, `learnHeld`), or the newest word of the name this
+ * session, in the organization the address names, says so (`claimedTaken`), whichever
+ * organization the page shows. Every link to an issue or pull request in Forgejo, and every copy
+ * or opening of its address, takes it from here, through `useForgejoLinks`.
  */
 export const forgejoUrl = (queryClient: QueryClient, page: ForgejoPage) => {
-  const { number } = page
   const fullName = `${page.owner}/${page.repo}`
-  const replaced =
-    nameReplaced(queryClient, fullName, page.repoId) ||
-    (number !== null && readAsReplaced(queryClient, { ...page, number }))
+  const replaced = nameReplaced(queryClient, fullName, page.repoId)
   return replaced || claimedTaken(queryClient)(fullName, page.repoId) ? null : page.url
 }
 
@@ -182,8 +178,7 @@ export type RenderedUnder = { readonly repo: string; readonly repoId: number }
  * Whether an issue panel shows `href`, a link of HTML that Forgejo rendered under `rendered`, as
  * text: a link into a page of the repository by that name (`linkedRepoPage`), whichever name the
  * panel shows `issue` under now, once `linkOf` links nothing to that page (`forgejoUrl`), by that
- * name, that repository's id, and the number of the issue or pull request the link opens, or none
- * for another page of the repository, as for any other link to it. A link elsewhere stays: Tabulo
+ * name and that repository's id, as for any other link to it. A link elsewhere stays: Tabulo
  * cannot tell which repository its author meant. The Forgejo is the one `issue`'s own address is
  * on, by that address's path alone (`linkedRepoPage`).
  */

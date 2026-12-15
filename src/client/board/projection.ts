@@ -18,7 +18,7 @@ import {
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
 import { inBoardWindow, listedSince } from "../../shared/closed-window.ts"
 import { RequestFailed } from "../api.ts"
-import { replacedAt } from "../issue/panel-issue.ts"
+import { nameRefused } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -258,7 +258,7 @@ export type OrgReads = {
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
-   * named, with when, as the session heard them (`learnAsked`, `replacedAt`).
+   * named, with when, as long as the session keeps each refusal (`learnHeld`, `nameRefused`).
    */
   readonly replaced: ReadonlyMap<string, number>
   /**
@@ -393,25 +393,9 @@ export const hasName = (owners: NameOwners, repo: string, repoId: number | null)
 }
 
 /**
- * Whether the server refused a write or read under the name `fullName`, an `owner/name` of the
- * organization, as another repository's than `repoId` (`OrgReads.replaced`), and no claim since
- * (`NameOwners.byName`) gave the name to that repository again.
- */
-export const refusedName = (
-  owners: NameOwners,
-  replaced: ReadonlyMap<string, number>,
-  fullName: string,
-  repoId: number,
-) => {
-  const refused = replacedAt(replaced, fullName, repoId)
-  if (refused === undefined) return false
-  const owner = owners.byName.get(fullName.slice(fullName.indexOf("/") + 1).toLowerCase())
-  return owner === undefined || owner.repoId !== repoId || owner.at <= refused
-}
-
-/**
  * Whether the repository `repoId` has the name `fullName`, an `owner/name` of the organization, by
- * the newest word the page has: the claims (`hasName`) and no refusal since (`refusedName`).
+ * the newest word the page has: the claims (`hasName`) and no refusal the session keeps
+ * (`nameRefused`), which only an answer to a request sent after it came takes away (`learnHeld`).
  */
 export const holdsName = (
   owners: NameOwners,
@@ -420,7 +404,7 @@ export const holdsName = (
   repoId: number,
 ) =>
   hasName(owners, fullName.slice(fullName.indexOf("/") + 1), repoId) &&
-  !refusedName(owners, replaced, fullName, repoId)
+  !nameRefused(replaced, fullName, repoId)
 
 /** The `owner/name` of the repository an issue's key `owner/name#number` names. */
 const fullNameOf = (key: string) => key.slice(0, key.lastIndexOf("#"))
@@ -442,7 +426,7 @@ const replaces = (known: RepoClaim | undefined, claim: RepoClaim) =>
  * them is the newer; each repository it names under a name had the name at some moment of it,
  * which every older claim of the name by another repository no longer outweighs.
  */
-const saidAtOnce = (named: Iterable<RepoName>, at: number) => {
+export const saidAtOnce = (named: Iterable<RepoName>, at: number) => {
   const said = [...named]
   const ids = new Map<string, Set<number>>()
   const names = new Map<number, Set<string | null>>()
@@ -537,8 +521,8 @@ export const withNameClaims = (
  * read it is; a tie keeps the read met first. A read sent later may still reach the server first,
  * so that order decides only Forgejo's facts of the issue, the name it is under among them, and
  * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), and only
- * while its repository has the name the key names (`OrgReads.owners`) and no refusal since says
- * another repository has it (`refusedName`), never the name a read from
+ * while its repository has the name the key names (`OrgReads.owners`) and the session keeps no
+ * refusal that says another repository has it (`nameRefused`), never the name a read from
  * before a rename or transfer of its repository lists it under (`renamedIn`). Its plan is its
  * newest by its identity (`newestPlans`), whatever order the reads reached the server in, but as
  * the newest read that lists it has it (`sighted`), which a drop's kept copy is weighed by
@@ -649,7 +633,7 @@ export const newestListings = <
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
     const { repo, repoId, key } = listing.data
-    const refused = repoId !== null && refusedName(owners, replaced, fullNameOf(key), repoId)
+    const refused = repoId !== null && nameRefused(replaced, fullNameOf(key), repoId)
     if (hasName(owners, repo, repoId) && !refused) shown.set(key, listing)
   }
   return { byIssue, byKey, shown }
@@ -1512,9 +1496,9 @@ const seenAt = (target: MovePlace, key: string) =>
  * there another repository's issue than the one the drop showed, or one of a repository another
  * organization holds now (`readShownIssue`), by the newest word the page has: another repository's
  * issue under the key so far, the newest claims (`owners`) of the key's name or of the issue's
- * repository, or a refusal that said another repository has the name (`replaced`) that no claim
- * since gives back. The server refuses the drop (409 `neighbour_moved`), and every write that rests
- * on it is not sent (`refusal`).
+ * repository, or a refusal the session keeps that said another repository has the name
+ * (`replaced`). The server refuses the drop (409 `neighbour_moved`), and every write that rests on
+ * it is not sent (`refusal`).
  */
 const replacedBeside = ({ cards, owners, replaced }: Projecting, write: OrgWrite) => {
   const target =
@@ -1533,7 +1517,7 @@ const replacedBeside = ({ cards, owners, replaced }: Projecting, write: OrgWrite
       (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) ||
       (owner !== undefined && owner.repoId !== seen) ||
       owners.byRepo.get(seen)?.name === null ||
-      refusedName(owners, replaced, fullNameOf(key), seen)
+      nameRefused(replaced, fullNameOf(key), seen)
     )
   })
 }

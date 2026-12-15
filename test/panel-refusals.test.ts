@@ -11,7 +11,7 @@ import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import type { SavedBoardResult } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
-import { acme, boardIssue, boardRepo } from "./fixtures.ts"
+import { acme, boardIssue, boardRepo, bug } from "./fixtures.ts"
 import { APP_URL, postJson, signIn, tabulo } from "./harness.ts"
 import { deferred, type OrgClient, orgClient, type PanelRef } from "./org-client.ts"
 import { clearPlanTables } from "./plan-session.ts"
@@ -23,6 +23,7 @@ import { clearPlanTables } from "./plan-session.ts"
 beforeEach(clearPlanTables)
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const FORGEJO = "https://forgejo.example"
@@ -210,16 +211,28 @@ describe("a panel's read that the page stopped on its way", () => {
   it("gives the issue its link back once it answers the issue, sent after the refusal came", async () => {
     const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
     await client.readBoard(board)
+    // Forgejo saves the member's comment on #7 while api is repository 11's; its answer is slow.
+    const reached = deferred()
+    const landing = deferred()
+    const commented = client.comment(seven, "On it", async () => {
+      reached.resolve()
+      await landing.promise
+      client.goOffline()
+    })
+    await reached.promise
     replaceApi()
     const panel = await client.openPanel(seven)
     expect(panel.shows()).toEqual({ refused: refusedWords(7) })
     expect(sevenLink(client)).toBeNull()
-    // api has its name back; the panel reads the issue again, which a stored comment stops.
+    // api has its name back; the panel reads the issue again, which the comment, stored as it
+    // lands, stops. The comment, sent before the refusal came, gives nothing back.
     restoreApi()
     const held = holdNext()
     panel.refresh()
     await held.reached
-    await client.comment(seven, "On it", client.goOffline)
+    landing.resolve()
+    await commented
+    expect(sevenLink(client)).toBeNull()
     const heard = toldOf(client)
 
     held.release()
@@ -1345,5 +1358,129 @@ describe("a panel's failed refresh on which a comment lands", () => {
     expect(panel.canRetry()).toBe(true)
     await panel.retry()
     expect(panel.shows()).toEqual(sevenShown)
+  })
+})
+
+/** Whether the board and the plan of `board` show repository 11's #7 under the name api. */
+const sevenOnViews = (client: OrgClient, board: string) => {
+  const views = client.views()
+  const lists = (cards: ReadonlyArray<{ key: string; repoId: number | null }> | undefined) =>
+    (cards ?? []).some((card) => card.key === "acme/api#7" && card.repoId === API)
+  return {
+    board: lists(views.boards.get(board)?.cards),
+    plan: lists(views.plans.get(board)?.items),
+  }
+}
+
+describe("a card edit whose answer comes after the server refused its issue's name", () => {
+  /**
+   * Forgejo saves the member's label on api's #7 while api is repository 11's, and the answer is
+   * slow to come. Service then takes api, and a panel's read of #7 is refused, which the session
+   * keeps; the member closes the panel. The edit's answer then lands, naming 11's #7 under api, as
+   * the server read it before the refusal came.
+   */
+  const editLandsAfterRefusal = async () => {
+    const setup = await setUp()
+    const { client, board, replaceApi } = setup
+    await client.readBoard(board)
+    await client.readPlan(board)
+    expect(sevenOnViews(client, board)).toEqual({ board: true, plan: true })
+    const reached = deferred()
+    const landing = deferred()
+    const edited = client.label(seven, bug.id, true, () => {
+      reached.resolve()
+      return landing.promise
+    })
+    await reached.promise
+    replaceApi()
+    const panel = await client.openPanel(seven)
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    panel.close()
+    expect(sevenOnViews(client, board)).toEqual({ board: false, plan: false })
+    expect(sevenLink(client)).toBeNull()
+    landing.resolve()
+    expect(await edited).toMatchObject({ card: { key: "acme/api#7", repoId: API } })
+    return setup
+  }
+
+  it("shows the issue under the name on no board or plan, and links it nowhere", async () => {
+    const { client, board } = await editLandsAfterRefusal()
+
+    expect(sevenOnViews(client, board)).toEqual({ board: false, plan: false })
+    expect(sevenLink(client)).toBeNull()
+  })
+
+  it("gives the name back to every view and link once a read sent after the refusal names the repository under it", async () => {
+    const { client, board, restoreApi } = await editLandsAfterRefusal()
+    restoreApi()
+
+    await client.readBoard(board)
+
+    expect(sevenOnViews(client, board)).toEqual({ board: true, plan: true })
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+  })
+
+  it("gives the name back to every view and link once a write sent after the refusal answers the issue under it", async () => {
+    const { client, board, restoreApi } = await editLandsAfterRefusal()
+    restoreApi()
+
+    expect(await client.label(seven, bug.id, false)).toMatchObject({
+      card: { key: "acme/api#7", repoId: API },
+    })
+
+    expect(sevenOnViews(client, board)).toEqual({ board: true, plan: true })
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+  })
+})
+
+/**
+ * Moves the clock TanStack Query dates answers and measures their freshness by (`Date.now`) ahead by
+ * hand: it answers what lets `ms` more pass. The clock that dates reads (`readClock`) never goes
+ * back.
+ */
+const wallClock = () => {
+  const realNow = Date.now.bind(Date)
+  let passed = 0
+  vi.spyOn(Date, "now").mockImplementation(() => realNow() + passed)
+  return (ms: number) => {
+    passed += ms
+  }
+}
+
+describe("a panel's description on which the member's comment lands", () => {
+  it("is read again when its panel opens again 30 seconds after its read, however late the comment landed", async () => {
+    const { client } = await setUp()
+    const pass = wallClock()
+    const first = await client.openPanel(seven)
+    expect(first.detailReadsSent()).toBe(1)
+    pass(40_000)
+    await client.comment(seven, "On it")
+    first.close()
+
+    const again = await client.openPanel(seven)
+
+    expect(again.detailReadsSent()).toBe(1)
+    expect(again.shows()).toEqual(sevenShown)
+    expect(again.detail().data?.comments).toEqual([onIt])
+  })
+
+  it("stays fresh for 30 seconds from its read, not from the comment", async () => {
+    const { client } = await setUp()
+    const pass = wallClock()
+    const first = await client.openPanel(seven)
+    pass(10_000)
+    await client.comment(seven, "On it")
+    first.close()
+    pass(10_000)
+
+    const again = await client.openPanel(seven)
+
+    expect(again.detailReadsSent()).toBe(0)
+    expect(again.detail().data?.comments).toEqual([onIt])
+    again.close()
+    // 35 seconds after its read, 25 after the comment.
+    pass(15_000)
+    const late = await client.openPanel(seven)
+    expect(late.detailReadsSent()).toBe(1)
   })
 })
