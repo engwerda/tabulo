@@ -1274,7 +1274,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * (`issueOptionsQuery`): `shows` is what its pickers show (`shownAs`), `readsSent` how many reads
    * it sent, `landed` waits for them, and `refresh` reads them again, as a stale read does once a
    * panel shows it. `canRetry` is whether the pickers offer a Retry the member can press, and
-   * `retry` presses it as `CardPanel` wires it, answering once the reads it sent have their answers.
+   * `retry` presses it as `CardPanel` wires it, answering once each read it sent ended.
    */
   const showOptions = (repo: string, repoId: number) => {
     const reads: Array<Promise<unknown>> = []
@@ -1329,11 +1329,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * and for an issue the pull requests that reference it. `detail` and `pulls` are the reads as the
    * cache has them, `readsSent` how many reads the panel sent, `shows` what it shows of the
    * description and comments as `IssuePanel` decides it, and `showsPulls` of the pull requests
-   * (`shownAs`). `landed` waits for every read it sent, `refresh` reads the detail again, as the
-   * panel's refresh does, and `refreshPulls` the pull requests. `canRetry` is whether the notice in
-   * place of the description and comments offers a Retry the member can press, and `retry` presses
-   * it as `IssuePanel` wires it, answering once the reads it sent have their answers;
-   * `canRetryPulls` and `retryPulls` are the pull requests' notice's. `showAs` gives the panel the
+   * (`shownAs`). `landed` waits for every read it sent, or those from the `from`th up to the `to`th,
+   * in the order it sent them, `refresh` reads the detail again, as the panel's refresh does, and
+   * `refreshPulls` the pull requests. `canRetry` is whether the description and comments' notice
+   * offers a Retry the member can press, and `retry` presses it as `IssuePanel` wires it, answering
+   * once each read it sent ended; `canRetryPulls` and `retryPulls` are the pull requests' notice's,
+   * and `retryRenders` how often the panel's Retry had it render again. `showAs` gives the panel the
    * issue as the page names it now, as a read gives it its repository's new name, keeping its mount,
    * and answers once the reads it sent then have their answers. `mountKey` is what the page mounts
    * the panel and its comment box by, and `commentDraft` the comment box's draft.
@@ -1368,7 +1369,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       )
     const pullsNow = () =>
       panelShown(refusalsOf(queryClient), issueRead("issue-pulls", shown), pulls.getCurrentResult())
-    const retry = panelRetry(queryClient, () => {})
+    let retryRenders = 0
+    const retry = panelRetry(queryClient, () => {
+      retryRenders += 1
+    })
     /** The reads the Retry of the notice `now` shows reads, while the member can press it. */
     const pressable = (now: PanelShown<unknown>) => {
       const offered = retryOffered(now)
@@ -1385,13 +1389,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       readsSent: () => reads.length,
       shows: () => shownAs("detail", body()),
       showsPulls: () => shownAs("pulls", pullsNow()),
-      landed: () => settled(reads),
+      landed: (from = 0, to?: number) => settled(reads.slice(from, to)),
       refresh: () => void detail.refetch(),
       refreshPulls: () => void pulls.refetch(),
       canRetry: () => pressable(body()) !== undefined,
       retry: () => press(body()),
       canRetryPulls: () => pressable(pullsNow()) !== undefined,
       retryPulls: () => press(pullsNow()),
+      retryRenders: () => retryRenders,
       showAs: (named: PanelRef) => {
         const before = reads.length
         shown = named

@@ -704,8 +704,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   Retry is the member's (`panelRetry`, one `usePanelRetry` per panel): it reads each read its
   notice names again, stopping one on its way first, which TanStack Query would join (`readAgain`),
   and a notice's Retry is disabled only while a read a press sent of a key the notice names now is
-  on its way, by the key's hash, whatever other read is, a press's read of a key the panel no
-  longer reads included, as after a rename that kept the panel's mount (`panelMountKey`). A panel
+  on its way, by the key's hash, whatever other read is: another key's of the same press, or a
+  press's read of a key the panel no longer reads, as after a rename that kept the panel's mount
+  (`panelMountKey`). Each key's read ends apart, as TanStack Query has it (`Query.promise`): with
+  its answer, its failure, or once anything stops it, a read that replaces it included, and only
+  the newest press's read of a key ends its mark. A panel
   never waits on a read sent before the refusal came, which
   cannot take it away (`readAfterRefusals`, installed in `main.tsx`, by when `panelQuery` sent
   each request): one opening on such a read on its way stops it in the cache, its request still

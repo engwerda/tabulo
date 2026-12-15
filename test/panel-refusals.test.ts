@@ -57,15 +57,16 @@ const commentsPath = (number: number) => `${API_PATH}/issues/${number}/comments`
 /**
  * A member of acme, whose board Api reads api, with #7, while service has a #7 of its own. Once
  * `holdNext` is called, Forgejo holds its next read of `path`, the repository by the name api
- * unless it names another, until the test lets it go, as a slow network holds a read on its way.
- * Once `failNext` is called, Forgejo fails its next read of `path`, the repository by the name api
- * unless it names another.
+ * unless it names another, until the test lets it go, or fails it as an outage does, as a slow
+ * network holds a read on its way. Once `failNext` is called, Forgejo fails its next read of
+ * `path`, the repository by the name api unless it names another.
  */
 const setUp = async () => {
   let armed: {
     readonly path: string
     readonly reached: () => void
-    readonly released: Promise<void>
+    /** Whether Forgejo fails the read once the test lets it go. */
+    readonly released: Promise<boolean>
   } | null = null
   let failing: string | null = null
   const forgejo = createFakeForgejo({
@@ -95,8 +96,7 @@ const setUp = async () => {
       if (hold === null || method !== "GET" || path !== hold.path) return undefined
       armed = null
       hold.reached()
-      await hold.released
-      return undefined
+      return (await hold.released) ? new Response("Forgejo is down", { status: 500 }) : undefined
     },
   })
   const call = tabulo((request) => forgejo.fetch(request), { clock: createFakeClock().clock })
@@ -109,12 +109,23 @@ const setUp = async () => {
   expect(created.status).toBe(200)
   const board = ((await created.json()) as SavedBoardResult).board.id
   const client = orgClient(call, cookie)
-  /** Holds Forgejo's next read of `path`: `reached` once it came. */
+  /**
+   * Holds Forgejo's next read of `path`: `reached` once it came. `release` lets it go, and `fail`
+   * fails it, as an outage does.
+   */
   const holdNext = (path = API_PATH) => {
     const reached = deferred()
     const released = deferred()
-    armed = { path, reached: reached.resolve, released: released.promise }
-    return { reached: reached.promise, release: released.resolve }
+    let fails = false
+    armed = { path, reached: reached.resolve, released: released.promise.then(() => fails) }
+    return {
+      reached: reached.promise,
+      release: released.resolve,
+      fail: () => {
+        fails = true
+        released.resolve()
+      },
+    }
   }
   /** Fails Forgejo's next read of `path`, as an outage does. */
   const failNext = (path = API_PATH) => {
@@ -955,5 +966,143 @@ describe("a panel's Retry once a read gives the issue its repository's new name"
     expect(panel.mountKey()).toBe(mounted)
     expect(panel.commentDraft()).toBe("On it")
     expect(panel.canRetry()).toBe(true)
+  })
+})
+
+describe("a panel's Retry, each of whose reads ends on its own", () => {
+  it("is the member's to press for a read that ended, while another read the same press sent is on its way", async () => {
+    // A card panel of api's #7. Its options' refresh is refused once service took api, and api
+    // gets its name back. The member presses the description's Retry: Forgejo fails its read of
+    // #7 and holds its read of the pull requests. The options' Retry then answers.
+    const { client, board, holdNext, failNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    const options = await client.openOptions("api", API)
+    const panel = await client.openPanel(seven)
+    replaceApi()
+    options.refresh()
+    await options.landed()
+    expect(panel.shows()).toEqual({ refused: null })
+    restoreApi()
+
+    failNext(commentsPath(7))
+    const pullsHeld = holdNext(`${API_PATH}/issues/7/timeline`)
+    const sentBefore = panel.readsSent()
+    const retried = panel.retry()
+    await pullsHeld.reached
+    // Its read of the description, sent first, failed.
+    await panel.landed(sentBefore, sentBefore + 1)
+    // The refusal's notice names both reads, and one is on its way.
+    expect(panel.shows()).toEqual({ refused: null })
+    expect(panel.canRetry()).toBe(false)
+
+    await options.retry()
+
+    expect(options.shows()).toEqual(apiOptions)
+    expect(panel.shows()).toEqual({ ...sevenShown, refreshFailed: expect.any(String) })
+    expect(panel.canRetry()).toBe(true)
+    await panel.retry()
+    expect(panel.shows()).toEqual(sevenShown)
+    pullsHeld.release()
+    await retried
+    expect(panel.showsPulls()).toEqual(sevenPulls)
+  })
+
+  it("stays disabled while any read it sent of the reads its notice names is on its way, and only then", async () => {
+    const { client, board, holdNext, failNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const panel = await client.openPanel(seven)
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    restoreApi()
+
+    failNext(`${API_PATH}/issues/7/timeline`)
+    const detailHeld = holdNext(commentsPath(7))
+    const sentBefore = panel.readsSent()
+    const retried = panel.retry()
+    await detailHeld.reached
+    // Its read of the pull requests, sent second, failed.
+    await panel.landed(sentBefore + 1, sentBefore + 2)
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    expect(panel.canRetry()).toBe(false)
+
+    detailHeld.fail()
+    await retried
+
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    expect(panel.canRetry()).toBe(true)
+  })
+
+  it("is the member's to press again once a refresh replaced the read it sent, and then waits on its new read alone", async () => {
+    const { client, board, holdNext, failNext } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(eight, "pull")
+    failNext(commentsPath(8))
+    panel.refresh()
+    await panel.landed()
+    const refreshFailed = {
+      detail: expect.objectContaining({ key: "acme/api#8" }),
+      refreshFailed: expect.any(String),
+    }
+    expect(panel.shows()).toEqual(refreshFailed)
+
+    // Forgejo holds the read Retry sent, which a refresh of the panel then replaces.
+    const first = holdNext(commentsPath(8))
+    void panel.retry()
+    await first.reached
+    expect(panel.canRetry()).toBe(false)
+    const refreshed = holdNext(commentsPath(8))
+    const renders = panel.retryRenders()
+    panel.refresh()
+    await refreshed.reached
+
+    expect(panel.retryRenders()).toBeGreaterThan(renders)
+    expect(panel.shows()).toEqual(refreshFailed)
+    expect(panel.canRetry()).toBe(true)
+
+    // Pressed again, Retry stops the refresh and sends a read of its own, which alone it waits on:
+    // the first read and the refresh, which land before it, change nothing.
+    const second = holdNext(commentsPath(8))
+    const sentBefore = panel.readsSent()
+    const retried = panel.retry()
+    await second.reached
+    expect(panel.canRetry()).toBe(false)
+    first.release()
+    refreshed.release()
+    await panel.landed(0, sentBefore)
+    expect(panel.shows()).toEqual(refreshFailed)
+    expect(panel.canRetry()).toBe(false)
+
+    second.fail()
+    await retried
+
+    expect(panel.shows()).toEqual(refreshFailed)
+    expect(panel.canRetry()).toBe(true)
+  })
+
+  it("is the member's to press again once a panel opened on the issue stopped its read, sent before a newer refusal", async () => {
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const panel = await client.openPanel(eight, "pull")
+    expect(panel.shows()).toEqual({ refused: refusedWords(8) })
+    restoreApi()
+    const held = holdNext(commentsPath(8))
+    void panel.retry()
+    await held.reached
+    expect(panel.canRetry()).toBe(false)
+
+    // service takes api again, and the server refuses the options under it. A panel that opens on
+    // #8 then stops the read Retry sent before that refusal, and reads the pull request again.
+    replaceApi()
+    ;(await client.openOptions("api", API)).close()
+    const other = await client.openPanel(eight, "pull")
+
+    expect(panel.shows()).toEqual({ refused: refusedWords(8) })
+    expect(panel.canRetry()).toBe(true)
+    held.release()
+    await client.panelReadsHeard()
+    expect(panel.shows()).toEqual({ refused: refusedWords(8) })
+    expect(panel.canRetry()).toBe(true)
+    other.close()
   })
 })

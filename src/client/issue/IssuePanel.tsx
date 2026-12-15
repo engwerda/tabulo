@@ -104,8 +104,8 @@ const Rendered = ({ html, unlinked }: { html: string; unlinked: (href: string) =
 
 /**
  * The member's Retry of reads on this page (`panelRetry`), which renders the component again as a
- * press starts and ends. It lives as long as the component, whose reads' keys may change meanwhile:
- * each notice asks it of the keys it names now.
+ * press starts and as each read it sent ends. It lives as long as the component, whose reads' keys
+ * may change meanwhile: each notice asks it of the keys it names now.
  */
 export const usePanelRetry = () => {
   const queryClient = useQueryClient()

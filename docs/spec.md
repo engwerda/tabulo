@@ -256,9 +256,10 @@ of their repository's name in place of their choices, with Retry, only while the
 also over choices they read before, and offer none meanwhile. Every other failure of a panel's read
 shows with Retry, also beside what the read gave before, which stays: the description and
 comments, the pull requests, or a picker's choices. Retry is the member's: it reads again each
-read its notice names, stopping first a read of one on its way, and is disabled only until the
-reads it sent have their answers, whatever other read of the panel is on its way, one a Retry sent
-under the name the issue had before a rename included. Another
+read its notice names, stopping first a read of one on its way, and is disabled only while a read
+it sent of one its notice names now is on its way, which ends with its answer, its failure, or
+once it is stopped or replaced, whatever other read of the panel is on its way: another the same
+Retry sent, or one a Retry sent under the name the issue had before a rename. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 

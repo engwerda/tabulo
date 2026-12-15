@@ -363,47 +363,54 @@ export const panelReads = (issue: ReadPanel) => {
 }
 
 /**
- * Reads again each read `reads` names that a page shows, as the member's Retry does
- * (`panelRetry`), and answers once each has its answer. A read of one on its way, which TanStack
- * Query would join, stops first, so Retry waits on no read it did not send. The stopped read's
- * request goes on, and the session hears its answer as it comes (`heardRead`).
+ * Reads `queryKey` again when a page shows it, as the member's Retry does (`panelRetry`), and
+ * answers once that read ends: with its answer, with its failure, or once anything stops it, a
+ * read that replaces it included. A read of it on its way, which TanStack Query would join, stops
+ * first, at once, so the read is one Retry sent. A stopped read's request goes on, and the session
+ * hears its answer as it comes (`heardRead`).
  */
-export const readAgain = async (queryClient: QueryClient, reads: ReadonlyArray<QueryKey>) => {
-  await Promise.all(
-    reads.map(async (queryKey) => {
-      const shown = { queryKey, exact: true, type: "active" } as const
-      await queryClient.cancelQueries(shown)
-      await queryClient.refetchQueries(shown)
-    }),
-  )
+const readAgain = (queryClient: QueryClient, queryKey: QueryKey) => {
+  const shown = { queryKey, exact: true, type: "active" } as const
+  void queryClient.cancelQueries(shown)
+  void queryClient.refetchQueries(shown)
+  // The read just sent, as TanStack Query has it: a read that replaces it, which the promise of
+  // `refetchQueries` would wait on, ends it.
+  const read = queryClient.getQueryCache().find(shown)?.promise
+  return read === undefined ? Promise.resolve() : read.then(noAnswer, noAnswer)
 }
 
+const noAnswer = () => {}
+
 /**
- * The member's Retry of a page's reads. A press reads again the reads its notice names
+ * The member's Retry of a page's reads. A press reads again each read its notice names
  * (`readAgain`). A notice's Retry is on its way, and cannot be pressed, while a read a press sent
- * of a key it names now has no answer, whatever other read is on its way, a press's read of a key
- * the page no longer reads included, as once a read gave the issue its repository's new name and
- * the page new keys. `changed` runs as a press starts and as it ends, so the page renders again. A
- * press answers once its reads have their answers.
+ * of a key it names now has not ended, whatever other read is on its way: another key's that the
+ * same press sent, or a press's read of a key the page no longer reads, as once a read gave the
+ * issue its repository's new name and the page new keys. `changed` runs as a press starts and as
+ * each read it sent ends, so the page renders again. A press answers once each read it sent ended.
  */
 export const panelRetry = (queryClient: QueryClient, changed: () => void) => {
-  // The key of each read a press sent that has no answer yet, by its hash.
-  const sent = new Set<string>()
+  // The read a press sent of each key that has not ended, by the key's hash: only that read's end
+  // lets go of it, never an earlier read's of the key.
+  const sent = new Map<string, object>()
   const onItsWay = (reads: ReadonlyArray<QueryKey>) =>
     reads.some((queryKey) => sent.has(hashKey(queryKey)))
+  const readOne = async (queryKey: QueryKey) => {
+    const hash = hashKey(queryKey)
+    const read = {}
+    sent.set(hash, read)
+    await readAgain(queryClient, queryKey)
+    if (sent.get(hash) !== read) return
+    sent.delete(hash)
+    changed()
+  }
   return {
     onItsWay,
     press: async (reads: ReadonlyArray<QueryKey>) => {
       if (onItsWay(reads)) return
-      const pressed = reads.map(hashKey)
-      for (const hash of pressed) sent.add(hash)
+      const each = reads.map(readOne)
       changed()
-      try {
-        await readAgain(queryClient, reads)
-      } finally {
-        for (const hash of pressed) sent.delete(hash)
-        changed()
-      }
+      await Promise.all(each)
     },
   }
 }
