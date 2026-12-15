@@ -1729,8 +1729,8 @@ sprints." Once the page knows the board is gone, as a read of it or a write on i
 `board_not_found`, the sprint ended, since the server deletes a board only once it has no open
 sprint, and no read tells how any more: the page says only "Sprint 1 is no longer open. Its board
 was deleted, so this page cannot tell whether it was deleted or closed." In both, when what the page
-knows of the board's sprints tells how the sprint ended, as one that never started was deleted, the
-page says so as when History tells. When the reads before the
+knows of the board's sprints tells how the sprint ended, as one that never started was deleted and
+one any read named closed was closed, the page says so as when History tells. When the reads before the
 next write already decide it, the page says so in place of the notice. A later write of the member's to the sprint that the server saves, from an address that
 spells the organization in any case, shows that the deletion or close was not, since the server
 refuses every write to a deleted or closed sprint; the notice then goes, and the page says nothing

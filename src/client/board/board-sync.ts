@@ -1151,14 +1151,22 @@ export const boardKnownGone = (queryClient: QueryClient, org: string, board: str
 
 /**
  * How `org`'s board `board`'s sprint `sprint` ended, as the facts of every read and answer this
- * session decide it (`BoardFacts.endOf`), null while they cannot tell.
+ * session decide it (`BoardFacts.endOf`), or closed once a source named it closed at any version
+ * (`KnownSprint.said`), which the server never undoes, though no source tells its rollover; null
+ * while they cannot tell.
  */
 export const knownSprintEnd = (
   queryClient: QueryClient,
   org: string,
   board: string,
   sprint: number,
-): KnownEnd | null => everyBoardFacts(orgReads(queryClient, org)).get(board)?.endOf(sprint) ?? null
+): KnownEnd["_tag"] | null => {
+  const end = everyBoardFacts(orgReads(queryClient, org)).get(board)?.endOf(sprint)
+  if (end != null) return end._tag
+  const known = knownSprints(queryClient, org).get(board)?.sprints.get(sprint)
+  const named = [...(known?.said.values() ?? []), ...(known?.sprint == null ? [] : [known.sprint])]
+  return named.some(({ state }) => state === "closed") ? "closed" : null
+}
 
 /**
  * Learns what `seen` says of the sprints of `org`'s board `board`, as the page learns it now

@@ -28,7 +28,7 @@ import {
  * with it, so the sprint ended, and no read of the board tells how any more. Where the reads
  * cannot tell a deletion from a close, `undecided` or `boardDeleted`, it ended as the facts of
  * every read and answer this session decide when they do (`knownSprintEnd`), as a sprint that
- * never started was deleted.
+ * never started was deleted, and one a source named closed closed.
  */
 export const sprintEndNow = (
   queryClient: QueryClient,
@@ -39,7 +39,7 @@ export const sprintEndNow = (
   const read = sprintEndRead(queryClient, org, board, sprint)
   const now = decided(read) || !boardKnownGone(queryClient, org, board) ? read : "boardDeleted"
   return now === "undecided" || now === "boardDeleted"
-    ? (knownSprintEnd(queryClient, org, board, sprint)?._tag ?? now)
+    ? (knownSprintEnd(queryClient, org, board, sprint) ?? now)
     : now
 }
 

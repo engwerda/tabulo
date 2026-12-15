@@ -551,6 +551,63 @@ describe("a deletion or close whose answer was lost", () => {
     },
   )
 
+  it("says a deletion of a sprint of another board that failed at a gateway closed it once History listed it closed, though someone deleted the board before a plan read left the sprint out", async () => {
+    const { client, ok } = await setUp()
+    const made = await ok<{ board: { id: string } }>("/api/boards", {
+      org: "acme",
+      name: "Other",
+      repos: ["api"],
+    })
+    const other = made.board.id
+    const add = async (fields: typeof FIELDS) =>
+      (await ok<{ sprint: Sprint }>("/api/sprints", { org: "acme", board: other, ...fields }))
+        .sprint
+    const planned = await add(FIELDS)
+    const next = await add({ ...FIELDS, name: "Sprint 2" })
+    const { sprint: active } = await ok<{ sprint: Sprint }>("/api/sprints/start", {
+      org: "acme",
+      sprint: planned.id,
+      version: planned.version,
+    })
+    await client.readBoard(other)
+    await client.openPlanPage(other)
+    await client.landAll()
+    const write = client.changeSprint(other, active.id, "SprintDelete")
+    await client.failAtGateway()
+    await client.landAll()
+    expect(client.lostEnds()).toEqual([write])
+
+    // Someone closes the sprint into the backlog, and History, read alone, lists it closed, while
+    // the plan, read before, still lists it open, so the reads do not tell yet.
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version,
+      rollover: null,
+    })
+    await client.readHistory(other)
+    expect(
+      client.queryClient
+        .getQueryData<BoardSprintList>(historyQueryKey("acme", other))
+        ?.closed.map(({ id }) => id),
+    ).toEqual([active.id])
+    expect(client.lostEnds()).toEqual([write])
+
+    // Someone deletes the planned sprint and Other, so the plan answers 404.
+    await ok("/api/sprints/delete", { org: "acme", sprint: next.id, version: next.version })
+    await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
+    client.passTime(PLAN_REFRESH_MS)
+    await client.landAll()
+    expect(client.queryClient.getQueryState(planQueryKey("acme", other))?.error).toMatchObject({
+      status: 404,
+      code: "board_not_found",
+    })
+
+    // History named the sprint closed, which the server never undoes, so it closed.
+    expect(client.endsTold()).toEqual([{ write, outcome: "closed" }])
+    expect(client.lostEnds()).toEqual([])
+  })
+
   it("lets a deletion whose answer was lost go, saying nothing, once the member's close of the sprint is saved, which shows it was not", async () => {
     const { client, ok, active, next } = await closing()
     await client.openPlanPage("default")

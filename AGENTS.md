@@ -1071,7 +1071,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   it (`sprintEndAsRead`), or the page knows its board is gone (`boardKnownGone`), which ended it
   in a way no read tells any more (`boardDeleted`); where those cannot tell a deletion from a close
   (`undecided`, `boardDeleted`), the board's facts decide when they can (`sprintEndNow`,
-  `knownSprintEnd`, `BoardFacts.endOf`).
+  `knownSprintEnd`: `BoardFacts.endOf`, or closed once any source named it closed).
 
 - `src/client/issue/IssuePanel.tsx` is the shared issue panel: the frame, the description and
   comments, the comment box, and the pull requests that reference an issue. The board's `CardPanel`
