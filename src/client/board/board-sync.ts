@@ -9,6 +9,7 @@ import {
 import type {
   Board,
   BoardCard,
+  BoardSprintList,
   CardPlan,
   CloseSprintRequest,
   CloseSprintResult,
@@ -581,6 +582,7 @@ const lifeFacts = (found: SprintsSeen | undefined): ReadonlyArray<string> =>
           ? []
           : [`open of ${found.openOf} ${[...found.open].sort((a, b) => a - b).join(",")}`]),
         ...found.versions.map(({ sprint, version }) => `version ${sprint} ${version}`),
+        ...(found.ended ?? []).map(({ sprint }) => `ended ${sprint}`),
         ...lifeFacts(found.earlier).map((fact) => `earlier ${fact}`),
       ]
 
@@ -614,6 +616,7 @@ const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSe
       sorted(each.open),
       sorted(each.versions),
       sorted([...each.revisions]),
+      sorted(each.ended ?? []),
       each.openOf ?? null,
       factsOf(each.earlier),
     ]
@@ -700,6 +703,23 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
       })
       keepSprintsSeen(queryClient, org, found)
       keepBatch(queryClient, org, found)
+    } else if (queryHash === hashKey(historyQueryKey(org, id))) {
+      if (batch === undefined) return
+      // Every open sprint of its board and its newest closed ones, which the server reads at once.
+      const { sprints, closed } = state.data as BoardSprintList
+      const open = (state: Sprint["state"]) =>
+        sprints.flatMap((each) => (each.state === state ? [each.id] : []))
+      keepSprintsSeen(
+        queryClient,
+        org,
+        sprintsFound(batch, [], {
+          active: [{ board: id, sprint: open("active")[0] ?? null }],
+          planned: open("planned").map((sprint) => ({ board: id, sprint })),
+          ended: closed.map(({ id: sprint }) => ({ board: id, sprint })),
+          versions: versionsOf([...sprints, ...closed]),
+          openOf: id,
+        }),
+      )
     }
   })
 }

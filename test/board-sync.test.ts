@@ -56,6 +56,7 @@ import {
   sentPlacement,
 } from "../src/client/board/writes.ts"
 import {
+  historyQueryKey,
   knownFull,
   placeMutationKey,
   placeScope,
@@ -3082,6 +3083,181 @@ describe("a confirmed card move or new issue", () => {
         board: third,
         otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
+      await first()
+    })
+    await readBoard(queryClient, { ...boardOf([inSix, two, rolled]), board: other })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#3"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover none of an issue a read on its way with the close showed beside a sprint a History read before the close found closed", async () => {
+    // Round 197: a read of another board is sent and finds api#1 in Sprint 6 at revision 2 and
+    // api#5 in the third board's Sprint 9, so Sprint 9 open; before it comes, a read of the third
+    // board's History, answered before the close was sent, lists Sprint 9 closed. The board read came
+    // before Sprint 9 closed, so before the close, which did not move api#1: the close moved at most
+    // api#3, which a read of the third board on its way shows in Sprint 7 at revision 1. Sprint 6 is
+    // full, and the server refuses api#2 (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two, three] = [issue(1, null), issue(2, null), issue(3, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two, three]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 199, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const inSix = { ...one, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const inSeven = { ...three, plan: { ...inSprint(1), sprint: 7 } }
+    const rolled = { ...three, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+    const five = { ...issue(5, null), plan: { ...inSprint(1), sprint: 9 } }
+    const other = { ...SAVED, id: "other" }
+    const third = { ...SAVED, id: "third" }
+
+    const first = sendRead(queryClient, { ...boardOf([inSix, two, five]), board: other })
+    await queryClient.fetchQuery({
+      queryKey: historyQueryKey("acme", "third"),
+      queryFn: () =>
+        sentRead(async () => ({
+          sprints: [],
+          closed: [
+            {
+              ...sprintOf(9, "closed"),
+              board: "third",
+              version: 2,
+              done: { issues: 0, points: 0 },
+            },
+          ],
+        })),
+    })
+    await closeWhile(queryClient, async () => {
+      await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
+      await first()
+    })
+    await readBoard(queryClient, { ...boardOf([inSix, two, rolled]), board: other })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#3"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover none of an issue a read on its way with the close showed beside a sprint a History read before the close left out of its board's open sprints", async () => {
+    // Round 197: as above, but a read of the third board's plan found Sprint 9 planned, the other
+    // board's plan read finds it active, and the History read lists it neither open nor closed:
+    // History lists every open sprint of its board, so Sprint 9 had ended, and the other board's
+    // read came before.
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two, three] = [issue(1, null), issue(2, null), issue(3, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two, three]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 199, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const inSix = { ...one, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const inSeven = { ...three, plan: { ...inSprint(1), sprint: 7 } }
+    const rolled = { ...three, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+    const five = { ...issue(5, null), plan: { ...inSprint(1), sprint: 9 } }
+    const other = { ...SAVED, id: "other" }
+    const third = { ...SAVED, id: "third" }
+
+    await readPlan(queryClient, {
+      ...planOf([two]),
+      board: third,
+      sprints: [{ ...sprintOf(9, "planned"), board: "third" }],
+    })
+    const first = sendRead(queryClient, {
+      ...planOf([inSix, two, five]),
+      board: other,
+      otherSprints: [
+        { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+        { id: 9, board: "third", name: "Sprint 9", state: "active", version: 2 },
+      ],
+    })
+    await queryClient.fetchQuery({
+      queryKey: historyQueryKey("acme", "third"),
+      queryFn: () =>
+        sentRead(async () => ({
+          sprints: [],
+          closed: [],
+        })),
+    })
+    await closeWhile(queryClient, async () => {
+      await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
+      await first()
+    })
+    await readBoard(queryClient, { ...boardOf([inSix, two, rolled]), board: other })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#3"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover only one of two issues reads on their way with the close showed, one while a sprint a History read before the close found active was and one after it ended", async () => {
+    // Round 197: as below, but what finds Sprint 9 active before the close is a read of the third
+    // board's History, whose plan read failed: History lists every open sprint of its board, at
+    // one moment, so the page takes Sprint 9 as active then, and the close moved at most one of
+    // api#1 and api#3: Sprint 6 is full, and the server refuses api#2 (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two, three] = [issue(1, null), issue(2, null), issue(3, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two, three]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned"), sprintOf(7, "planned")],
+        unlisted: { 5: 199, 6: 0, 7: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const inSix = { ...one, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const inSeven = { ...three, plan: { ...inSprint(1), sprint: 7 } }
+    const rolled = { ...three, plan: { ...inSprint(3), sprint: 6, listChanges: 3 } }
+    const five = { ...issue(5, null), plan: { ...inSprint(1), sprint: 9 } }
+    const other = { ...SAVED, id: "other" }
+    const third = { ...SAVED, id: "third" }
+
+    await queryClient.fetchQuery({
+      queryKey: historyQueryKey("acme", "third"),
+      queryFn: () =>
+        sentRead(async () => ({
+          sprints: [{ ...sprintOf(9, "active"), board: "third" }],
+          closed: [],
+        })),
+    })
+    await closeWhile(queryClient, async () => {
+      const first = sendRead(queryClient, {
+        ...planOf([inSix, two, five]),
+        board: other,
+        otherSprints: [
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
+        ],
+      })
+      await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
       await first()
     })
     await readBoard(queryClient, { ...boardOf([inSix, two, rolled]), board: other })

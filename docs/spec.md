@@ -1311,7 +1311,7 @@ before another read had it, or that found a sprint at a lower version than anoth
 change of a sprint raises its version, came before it; and a sprint is made planned and goes on to active and
 to ended, never back, after every sprint of a lower id was made, a board has one active sprint, and a close is its sprint's last active moment, after
 the read the page took the close's version from, so a read that found a sprint at an earlier point
-of its life than another moment, any read of a board or plan this session, or answer to the
+of its life than another moment, any read of a board, plan, or History this session, or answer to the
 member's saved add, change, or start of a sprint, among them (a plan read
 finds every open sprint of its own board at a moment before its issues' plans, so a sprint of that
 board it leaves out had not been made yet or had ended), came before it, as one that found the closed sprint still open came before the

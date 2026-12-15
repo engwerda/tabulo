@@ -163,8 +163,9 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * board read's active sprint, a plan read's own `sprints`, and its `otherSprints`, which every change
  * of the sprint raises; the revision it found of each issue it lists, by identity, 0 for one without
  * a plan (`revisions`), which every write of a plan raises, none of a plan read's own `sprints`; and
- * the board whose every open sprint it found (`openOf`), a plan read's own by its `sprints`, so each
- * other sprint of that board was not made yet or had ended.
+ * the board whose every open sprint it found (`openOf`), a plan read's own by its `sprints` and a
+ * History read's, so each other sprint of that board was not made yet or had ended; and the
+ * sprints it found ended, with their board (`ended`), a History read's closed ones.
  */
 export type SprintsSeen = {
   readonly sentAt: number
@@ -175,6 +176,7 @@ export type SprintsSeen = {
   readonly versions: ReadonlyArray<{ readonly sprint: number; readonly version: number }>
   readonly revisions: ReadonlyMap<string, number>
   readonly openOf?: string
+  readonly ended?: ReadonlyArray<{ readonly board: string; readonly sprint: number }>
   /**
    * What the same read found of sprints at an earlier moment of the server's, as a plan read's own
    * board's open sprints, which `loadPlan` reads before its items' plans.
@@ -2276,8 +2278,8 @@ const closeOrder = (
   )
   const boardOf = new Map<number, string>()
   for (const { board, closed } of closes) boardOf.set(closed, board)
-  for (const { active, planned } of [...batches, ...seen, ...earlier]) {
-    for (const { board, sprint } of [...active, ...planned]) {
+  for (const { active, planned, ended = [] } of [...batches, ...seen, ...earlier]) {
+    for (const { board, sprint } of [...active, ...planned, ...ended]) {
       if (sprint !== null) boardOf.set(sprint, board)
     }
   }
@@ -2312,9 +2314,10 @@ const closeOrder = (
   }
   /** A moment that found what `found` found of sprints. */
   const momentFound = (found: SprintsSeen) => {
-    const { sentAt, landedAt, active, planned, open, openOf, versions, revisions } = found
+    const { sentAt, landedAt, active, planned, open, openOf, versions, revisions, ended } = found
     const moment = momentOf(sentAt, landedAt, active, versions, revisions)
     for (const { sprint } of planned) narrow(moment, sprint, [PLANNED])
+    for (const { sprint } of ended ?? []) narrow(moment, sprint, [ENDED])
     for (const sprint of open) narrow(moment, sprint, OPEN)
     for (const [each, its] of boardOf) {
       if (its === openOf && !open.includes(each)) narrow(moment, each, NOT_OPEN)

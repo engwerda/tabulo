@@ -391,8 +391,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `sprints` and its `otherSprints`); one found a sprint at an earlier phase of its life, not made
   yet, planned, active, or ended, which only goes forward, and a sprint is made after every sprint
   of a lower id, than the other (`Moment.phases`: a
-  plan's sprint is open, a board read's own active sprint and a plan read's `otherSprints` and own
-  `sprints` say which is active or planned, the own `sprints` every open sprint of its board, so
+  plan's sprint is open, a board read's own active sprint, a plan read's `otherSprints` and own
+  `sprints`, and a History read's open and closed sprints say which is active, planned, or ended, the own `sprints` every open sprint of its board, so
   one they leave out was not made yet or had ended, `SprintsSeen.openOf`, at a moment before its
   items' plans, `SprintsSeen.earlier`, of every read this session and every answer to the
   member's saved add, change, or start of a sprint, `sprintWritten`, `OrgReads.sprintsSeen`, a board has one
