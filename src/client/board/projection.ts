@@ -2504,69 +2504,46 @@ const closeOrderOf = (
   return order
 }
 
-/** How many ways of the reads among the closes `worldsOf` weighs at most. */
-const MAX_WORLDS = 256
+/** How many ways of the reads among the closes, whole or in part, `mostHeld` weighs at most. */
+const MAX_WORLDS = 1024
 
 /**
- * Every way `shown`, batches of `order`, may have come among its closes together, each batch at its
- * own count of closes before it, beside the bounds of every other batch (`CloseOrder.bounds`): two
- * issues a batch the page cannot place shows may each have been rolled over only on its own side of
- * a close. Batches that are one to the closes' counts (`alike`: the same revision of each of `ids`,
- * the issues that may be one of the closes', the same bounds, and the same order to every other
- * batch) take their counts of closes in one order, the fewest first, since which of them takes
- * which count changes nothing. Past `MAX_WORLDS` ways, or when none fits, the bounds alone, which
- * weigh each issue apart.
+ * The most `held` gives of any way `shown`, batches of `order`, may have come among its closes
+ * together, each batch at its own count of closes before it, beside the bounds of every other batch
+ * (`CloseOrder.bounds`): two issues a batch the page cannot place shows may each have been rolled
+ * over only on its own side of a close. It places the batches one at a time. A way that leaves some
+ * on neither side of any close gives at least what every way it leads to gives, since a batch on a
+ * side only rules more out, so `held` of it bounds them, and a way whose bound is no more than the
+ * most found yet is not followed. Past `MAX_WORLDS` ways weighed, a way not followed gives its
+ * bound; when no way fits, the bounds alone give theirs.
  */
-const worldsOf = (
+const mostHeld = (
   order: CloseOrder,
   shown: ReadonlyArray<ReadBatch>,
-  ids: ReadonlySet<string>,
-): ReadonlyArray<ReadonlyMap<ReadBatch, Slots>> => {
+  held: (world: ReadonlyMap<ReadBatch, Slots>) => number,
+): number => {
   const slotsOf = (batch: ReadBatch): Slots => order.bounds.get(batch) ?? [0, order.closes.length]
   const unplaced = shown.filter((batch) => slotsOf(batch)[0] < slotsOf(batch)[1])
-  if (unplaced.length === 0) return [order.bounds]
-  const facts = (batch: ReadBatch) =>
-    JSON.stringify([[...batch.revisions].filter(([id]) => ids.has(id)).sort(), slotsOf(batch)])
-  const alike = (one: ReadBatch, other: ReadBatch) =>
-    facts(one) === facts(other) &&
-    unplaced.every(
-      (third) =>
-        third === one ||
-        third === other ||
-        (order.earlier(one, third) === order.earlier(other, third) &&
-          order.earlier(third, one) === order.earlier(third, other)),
-    )
-  const groups: Array<Array<ReadBatch>> = []
-  for (const batch of unplaced) {
-    const group = groups.find(([first]) => first !== undefined && alike(first, batch))
-    if (group === undefined) groups.push([batch])
-    else group.push(batch)
-  }
-  // Each batch after those alike to it that came before it, at no fewer closes than the one alike
-  // to it before it (`previous`).
-  const earlierIn = (group: ReadonlyArray<ReadBatch>, batch: ReadBatch) =>
-    group.filter((other) => order.earlier(other, batch)).length
-  const inOrder = groups.flatMap((group) =>
-    [...group]
-      .sort((a, b) => earlierIn(group, a) - earlierIn(group, b))
-      .map((batch, index, sorted) => ({ batch, previous: sorted[index - 1] })),
-  )
-  const worlds: Array<ReadonlyMap<ReadBatch, Slots>> = []
+  const bounded = held(order.bounds)
+  if (unplaced.length === 0) return bounded
   const placed = new Map<ReadBatch, number>()
-  const place = (next: number): boolean => {
-    const { batch, previous } = inOrder[next] ?? {}
-    if (batch === undefined) {
-      worlds.push(
-        new Map([
-          ...order.bounds,
-          ...[...placed].map(([each, slot]) => [each, [slot, slot] as const] as const),
-        ]),
-      )
-      return worlds.length <= MAX_WORLDS
+  const worldNow = (): ReadonlyMap<ReadBatch, Slots> =>
+    new Map([
+      ...order.bounds,
+      ...[...placed].map(([each, slot]) => [each, [slot, slot] as const] as const),
+    ])
+  let weighed = 0
+  let most = Number.NEGATIVE_INFINITY
+  const follow = (next: number, bound: number) => {
+    if (bound <= most) return
+    const batch = unplaced[next]
+    if (batch === undefined || weighed >= MAX_WORLDS) {
+      most = bound
+      return
     }
-    const [fewest, most] = slotsOf(batch)
-    const least = previous === undefined ? fewest : (placed.get(previous) ?? fewest)
-    for (let slot = Math.max(fewest, least); slot <= most; slot += 1) {
+    const [fewest, last] = slotsOf(batch)
+    const ways: Array<readonly [number, number]> = []
+    for (let slot = fewest; slot <= last; slot += 1) {
       const fits = [...placed].every(
         ([other, at]) =>
           (!order.earlier(other, batch) || at <= slot) &&
@@ -2574,13 +2551,18 @@ const worldsOf = (
       )
       if (!fits) continue
       placed.set(batch, slot)
-      const more = place(next + 1)
+      weighed += 1
+      ways.push([slot, held(worldNow())])
       placed.delete(batch)
-      if (!more) return false
     }
-    return true
+    for (const [slot, each] of ways.sort((a, b) => b[1] - a[1])) {
+      placed.set(batch, slot)
+      follow(next + 1, each)
+      placed.delete(batch)
+    }
   }
-  return place(0) && worlds.length > 0 ? worlds : [order.bounds]
+  follow(0, bounded)
+  return Number.isFinite(most) ? most : bounded
 }
 
 /** Of each close of `order`, the batches the server read before it and after it in `world`. */
@@ -2880,7 +2862,7 @@ const withUnnamedMoved = (
       if (plan != null && plan.sprint !== sprint && !leftAlready.has(id)) mayBeOne.add(id)
     }
     // The closes' counts hold as many of them as they can in one way the reads came among the
-    // closes, whichever (`worldsOf`): the most of any way.
+    // closes, whichever (`mostHeld`): the most of any way.
     const counts = closes.map((close) => close.count)
     const shown = batches.filter((batch) =>
       [...batch.revisions.keys()].some((id) => mayBeOne.has(id)),
@@ -2912,10 +2894,8 @@ const withUnnamedMoved = (
     const varies = shown.filter((batch) =>
       [...batch.revisions.keys()].some((id) => varying.has(id)),
     )
-    const off = Math.max(
-      ...worldsOf(order, varies, varying).map((world) =>
-        assigned(counts, new Map([...settled, ...mayBeIn(world, varying)])),
-      ),
+    const off = mostHeld(order, varies, (world) =>
+      assigned(counts, new Map([...settled, ...mayBeIn(world, varying)])),
     )
     if (off === 0) continue
     unlisted ??= { ...view.unlisted }

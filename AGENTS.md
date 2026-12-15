@@ -403,10 +403,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   or two reads, any read this session among them, had an issue at two revisions. A read the page
   cannot place puts
   each issue it shows on one side of the close for all of them together, so the closes' counts hold
-  the most of them that any one way the reads came among the closes allows (`worldsOf`, at most
-  `MAX_WORLDS` ways, of the issues that may be one of the closes' with every unplaced read on
-  neither side and the reads that show them, reads alike to the closes' counts taking their places
-  in one order, past which each issue is weighed apart). Each change adds one list change and one revision,
+  the most of them that any one way the reads came among the closes allows (`mostHeld`, of the
+  issues that may be one of the closes' with every unplaced read on neither side and the reads that
+  show them: it places the reads one at a time, and follows no way whose count with the rest on
+  neither side, which bounds every way it leads to, is no more than the most found yet; past
+  `MAX_WORLDS` ways weighed, a way not followed counts its bound). Each change adds one list change and one revision,
   and each
   rank, points, or epic a close kept that the next plan has otherwise one write more (`rolledBy`,
   `holdsCloses`, `rewrites`). The views count it there one by one or elsewhere, and count the
@@ -447,7 +448,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   read's own `sprints` as the
   moment before its items' (`earlier`): of each set of facts the read whose answer came first and
   the one sent last,
-  of the `MAX_SPRINT_FACTS` newest sets (`SprintsSeen`, `keepSprintsSeen`). `orgReads` answers it (`known`,
+  of the `MAX_SPRINT_FACTS` newest sets, and of each fact of a sprint's life alone the same two
+  for the session (`lifeFacts`) (`SprintsSeen`, `keepSprintsSeen`). `orgReads` answers it (`known`,
   `history`, `batches`, `sprintsSeen`), `newestCards` prefers it only when
   later, and `inEnded` tests it. `keepLastSeen`, installed beside it, keeps, by identity, each listing of an issue that may
   still be its newest: each board or plan read's, dated by when it was sent and its answer came,

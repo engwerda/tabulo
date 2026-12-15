@@ -549,8 +549,9 @@ const MAX_SPRINT_FACTS = 32
  * By query client and organization (`orgKey`), what the board and plan reads' own answers found of
  * sprints and issues' revisions (`SprintsSeen`), by the facts they found at each of their moments
  * (`earlier`), the newest last: of each set of facts, the read whose answer came first and the one
- * sent last, which order the most moments before and after them (`closeOrder`), and all of them in
- * a list that is replaced, never changed (`list`).
+ * sent last, which order the most moments before and after them (`closeOrder`); of each fact of a
+ * sprint's life alone, whichever sets they were found in, the same two, for the session
+ * (`lifeFacts`, `life`); and all of them in a list that is replaced, never changed (`list`).
  */
 const sprintsSeenBy = new WeakMap<
   QueryClient,
@@ -558,10 +559,45 @@ const sprintsSeenBy = new WeakMap<
     string,
     {
       readonly facts: ReadonlyMap<string, readonly [SprintsSeen, SprintsSeen]>
+      readonly life: ReadonlyMap<string, readonly [SprintsSeen, SprintsSeen]>
       readonly list: ReadonlyArray<SprintsSeen>
     }
   >
 >()
+
+/**
+ * Each fact of a sprint's life that `found` holds, at each of its moments (`earlier`): which sprint
+ * was a board's active one, or none; that a sprint was planned or open; every open sprint of a
+ * board (`openOf`); and a sprint's version.
+ */
+const lifeFacts = (found: SprintsSeen | undefined): ReadonlyArray<string> =>
+  found === undefined
+    ? []
+    : [
+        ...found.active.map(({ board, sprint }) => `active ${board} ${sprint}`),
+        ...found.planned.map(({ sprint }) => `planned ${sprint}`),
+        ...found.open.map((sprint) => `open ${sprint}`),
+        ...(found.openOf === undefined
+          ? []
+          : [`open of ${found.openOf} ${[...found.open].sort((a, b) => a - b).join(",")}`]),
+        ...found.versions.map(({ sprint, version }) => `version ${sprint} ${version}`),
+        ...lifeFacts(found.earlier).map((fact) => `earlier ${fact}`),
+      ]
+
+/**
+ * `kept`, the reads whose answer came first and that was sent last of one fact, with `found` in
+ * their place where it came earlier or was sent later.
+ */
+const firstAndLast = (
+  kept: readonly [SprintsSeen, SprintsSeen] | undefined,
+  found: SprintsSeen,
+): readonly [SprintsSeen, SprintsSeen] => {
+  const [first, last] = kept ?? [found, found]
+  return [
+    found.landedAt < first.landedAt ? found : first,
+    found.sentAt > last.sentAt ? found : last,
+  ]
+}
 
 const NO_SPRINTS_SEEN: ReadonlyArray<SprintsSeen> = []
 
@@ -582,19 +618,18 @@ const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSe
       factsOf(each.earlier),
     ]
   const key = JSON.stringify(factsOf(found))
-  const before = orgs.get(name)?.facts ?? new Map<string, readonly [SprintsSeen, SprintsSeen]>()
-  const [first, last] = before.get(key) ?? [found, found]
-  const kept = [
-    found.landedAt < first.landedAt ? found : first,
-    found.sentAt > last.sentAt ? found : last,
-  ] as const
+  const kept = orgs.get(name)
+  const before = kept?.facts ?? new Map<string, readonly [SprintsSeen, SprintsSeen]>()
   const facts = new Map([...before].filter(([each]) => each !== key))
-  facts.set(key, kept)
+  facts.set(key, firstAndLast(before.get(key), found))
   for (const [each] of facts) {
     if (facts.size <= MAX_SPRINT_FACTS) break
     facts.delete(each)
   }
-  orgs.set(name, { facts, list: [...new Set([...facts.values()].flat())] })
+  const life = new Map(kept?.life)
+  for (const fact of lifeFacts(found)) life.set(fact, firstAndLast(life.get(fact), found))
+  const list = [...new Set([...facts.values(), ...life.values()].flat())]
+  orgs.set(name, { facts, life, list })
 }
 
 /**
