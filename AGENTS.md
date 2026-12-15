@@ -268,10 +268,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
 - `placedFrom` in `src/client/board/placed-from.ts` decides the lists a placement names when its
   turn comes, by how the member's writes before it ended (`before`, `endedAs`, `Ended`,
   `namedLists`, `MAX_FROM_LISTS`); its doc comment gives the rules. `before` holds each write of
-  the issue the server answers with its plan (`WriteOfIssue`), and the placement keeps the sprints
-  the page knew ended (`sprintsEnded`, `Ahead.ended`), since a saved answer replaces the read's
-  lists unless that end moved the issue on (`afterSave`). `orgQueue` keeps each ended
-  deletion or close with its answer (`endings`).
+  the issue the server answers with its plan (`WriteOfIssue`), and the placement keeps where the
+  ends of sprints the page knew of when the member made it send an issue on from a place
+  (`PlaceWrite.pastEnds`, `Ahead.pastEnds`, `pastEndings` in `projection.ts`), since a saved
+  answer replaces the read's lists unless the read is newer (`afterSave`). A saved deletion or close
+  whose answer leaves no room for the issue changed nothing of it (`heldNever` in `writes.ts`).
+  `orgQueue` keeps each ended deletion or close with its answer (`endings`).
 - `placementOutcome` in `src/client/board/placement-outcome.ts` decides a failed placement's notice
   and Retry.
   - Retry sends the failed request again, from the lists it named, only after a refusal below 500
@@ -414,8 +416,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     page knows was deleted or closed into the backlog ends the chain, and one it knows closed into a
     rollover goes on only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may
     still have held the issue, since an answer names no issue of a repository its write did not
-    read; a sprint the member's saved deletion of which named another issue of the issue's
-    repository and not this one is no link (`heldNever`, `BoardFacts.returned`), so the count is the
+    read; a sprint whose saved deletion or close by the member answered no room for the issue is no
+    link (`heldNever`, `BoardFacts.answers`), so the count is the
     issue's, by its identity (`Ending.changes`); past `MAX_CHAIN_STEPS` links followed it counts
     every sprint that may have taken the issue on from the first. A rollover the page never heard of is
     someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
@@ -761,8 +763,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   issues a board or plan read listed that itself shows this one ended, sent before the
   page knew it did (`listedEnded`, by `SprintsSaid.listing`): a board read reads its cards' plans
   and its active sprint in one batch, and a plan read its plans after its sprints, so it had them
-  where they were after the end, as a read sent since does; what the answer to the member's saved
-  deletion of it named (`returned`, `DeletionNamed`); and how it ended, the first a source
+  where they were after the end, as a read sent since does; the answer to the member's saved
+  deletion or close of it (`answer`); and how it ended, the first a source
   tells (`endedBy`, `SprintEndedBy`): deleted or closed into its rollover, as the answer to the
   member's saved deletion or close says (`storeSprintEnded`, never for one whose answer was lost,
   which reads decide), or deleted, once History lists fewer than `MAX_SPRINT_HISTORY` closed

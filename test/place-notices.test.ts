@@ -16,8 +16,10 @@ import {
   type OrgWrite,
   type PlaceWrite,
   type PointsWrite,
+  type SprintClose,
   type SprintDelete,
   type SprintEnd,
+  type SprintEnded,
   sentPlacement,
   type WriteOfIssue,
 } from "../src/client/board/writes.ts"
@@ -141,13 +143,14 @@ const placing = (
   )
 
 /**
- * The organization's writes once those of `failed` ended as it says, and `saved` were saved, each
- * answered with its issue at the stay it names.
+ * The organization's writes once those of `failed` ended as it says, `saved` were saved, each
+ * answered with its issue at the stay it names, and the deletions and closes of `ends` ended as
+ * they say.
  */
 const queueWith = (
   failed: ReadonlyArray<readonly [OrgWrite, Error]> = [],
   saved: ReadonlyArray<readonly [PlaceWrite, InList]> = [],
-  deletions: ReadonlyArray<readonly [SprintDelete, Error | SprintDeleted]> = [],
+  ends: ReadonlyArray<readonly [SprintEnd, Error | SprintEnded]> = [],
 ): OrgQueue => ({
   ...NO_WRITES,
   failed: new Map(failed),
@@ -160,7 +163,7 @@ const queueWith = (
       },
     ]),
   ),
-  endings: new Map(deletions),
+  endings: new Map(ends),
 })
 
 const offline = new TypeError("Failed to fetch")
@@ -349,10 +352,22 @@ describe("placedFrom", () => {
     ])
   })
 
-  it("takes where a saved write of the issue had it over every count the ends the page knew of may have left it at, unless the page knew that write's sprint ended", () => {
+  it("takes where a saved write of the issue had it over every count the ends the page knew of may have left it at, past the ends of that write's sprint the page knew of when the member made the placement", () => {
     // The newest read had api#2 in Sprint 5 at one list change. The page knew Sprint 5 ended, and
     // that it may have rolled the issue over through Sprints 6 and 7, which ended too, to the
-    // backlog at two to four list changes.
+    // backlog at two to four list changes: each of those ends sends the issue to the backlog, at one
+    // list change more for each sprint a chain from it may have taken the issue through.
+    const chains = new Map([
+      [5, 3],
+      [6, 2],
+      [7, 1],
+    ])
+    const pastEnds = (_: unknown, list: InList) => {
+      const links = list.sprint === null ? undefined : chains.get(list.sprint)
+      return links === undefined
+        ? [list]
+        : Array.from({ length: links }, (_, more) => stay(null, list.listChanges + 1 + more))
+    }
     const counted = {
       rank: "a0",
       sprint: null,
@@ -386,7 +401,7 @@ describe("placedFrom", () => {
           ...NOTHING_AHEAD,
           writes: ahead,
           read: new Map([[KEY, { data: { ...shownIn(null, 2), plan: counted }, readAt: 1 }]]),
-          ended: new Set([5, 6, 7]),
+          pastEnds,
         },
       )
     const read = [stay(null, 2), stay(null, 3), stay(null, 4)]
@@ -402,9 +417,11 @@ describe("placedFrom", () => {
       )
     // The server had the issue in Sprint 1 at the first's turn, past every end the page knew of.
     expect(from(savedAt(1, 3))).toEqual([stay(1, 3)])
-    // Or in Sprint 6, which the page knew ended: that end moved it on as the read's ends did.
+    // Or in Sprint 6 or 7, which the page knew ended: that end moved it on from there, as far as a
+    // chain from that sprint goes, whatever counts the read's chain from Sprint 5 left.
     expect(from(savedAt(6, 2))).toEqual([stay(null, 3), stay(null, 4)])
-    expect(from(savedAt(6, 4))).toEqual([stay(6, 4)])
+    expect(from(savedAt(7, 2))).toEqual([stay(null, 3)])
+    expect(from(savedAt(6, 4))).toEqual([stay(null, 5), stay(null, 6)])
     // An estimate changes no list, and its answer says where the issue is all the same.
     expect(from(NOT_SAVED, savedAt(null, 4))).toEqual([stay(null, 4)])
     // The first named the backlog at no list change, where the issue may not be.
@@ -596,13 +613,38 @@ describe("placedFrom", () => {
     expect(endedAs(queueWith([], [], [[gone, renamed]]))(gone, ISSUE)).toEqual(deletedAt(2))
     const other = { returned: [{ ...entry, repoId: entry.repoId + 1 }] }
     expect(endedAs(queueWith([], [], [[gone, other]]))(gone, ISSUE)).toEqual(UNKNOWN)
-    // A saved deletion names only the issues the member can read that the server checked, so it
-    // may have moved one it does not name.
+    // A saved deletion names every issue it returned of each repository whose issues the server
+    // read, so it never held api#7, and may have moved an issue of a repository it names none of.
     const saved = endedAs(queueWith([], [], [[gone, returned]]))
-    expect([saved(gone, ISSUE), saved(gone, { ...ISSUE, number: 7 })]).toEqual([
-      deletedAt(2),
-      UNKNOWN,
-    ])
+    expect([
+      saved(gone, ISSUE),
+      saved(gone, { ...ISSUE, number: 7 }),
+      saved(gone, { repoId: testRepoId("web"), number: 2 }),
+    ]).toEqual([deletedAt(2), NOT_SAVED, UNKNOWN])
+    // A saved close counts every issue it moved, so one that names as many as it moved never held
+    // an issue it does not name, and one that names fewer may have moved any.
+    const close: SprintClose = { ...deleting(1), _tag: "SprintClose", rollover: 2 }
+    const closedAs = (moved: SprintDeleted["returned"], rolledOver: number, kept: number) =>
+      endedAs(
+        queueWith(
+          [],
+          [],
+          [
+            [
+              close,
+              { sprint: { ...(SPRINTS[0] as Sprint), state: "closed" }, rolledOver, kept, moved },
+            ],
+          ],
+        ),
+      )
+    const other7 = { ...entry, repoId: testRepoId("web"), number: 7 }
+    expect([
+      closedAs([], 0, 0)(close, ISSUE),
+      closedAs([other7], 1, 0)(close, ISSUE),
+      closedAs([other7], 1, 1)(close, ISSUE),
+      closedAs([], 0, 1)(close, ISSUE),
+      closedAs(returned.returned, 1, 0)(close, ISSUE),
+    ]).toEqual([NOT_SAVED, NOT_SAVED, UNKNOWN, UNKNOWN, deletedAt(2)])
     expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone, ISSUE)).toEqual(NOT_SAVED)
     expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone, ISSUE)).toEqual(UNKNOWN)
     // A placement the server refused, whatever for, changed nothing.

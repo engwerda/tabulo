@@ -585,28 +585,33 @@ const READERS: Record<string, (setting: Setting, ending: Ending) => Promise<void
   // The member ends `s`, then puts api#1, in `s`, at the top of the backlog. Someone takes api#1 out
   // of `s` to the bottom of the backlog, which the plan's read shows. The placement names the list
   // the read had api#1 in, as the ending leaves it (`placedFrom`, `endsAs`): `s` alone once the
-  // ending changes nothing, which the server refuses, and the backlog too once it may have
-  // returned api#1 there, which the server takes.
+  // ending changes nothing, or once a close's answer counts no issue it moved, so `s` never held
+  // api#1 at the close (`heldNever`), which the server refuses; and the backlog too once a deletion
+  // may have returned api#1 there, as its answer names no issue of api, which the server takes.
   "a placement of its issue made before the page knew": async (
     { client, someone },
-    { end, learn, passed },
+    { kind, end, learn, passed },
   ) => {
     end()
     client.place("default", { key: "acme/api#1", toSprint: null, target: TOP })
     await someone.takeOut()
     await learn()
-    const where = passed ? ["acme/api#2", "acme/api#3", "acme/api#4", "acme/api#1"] : undefined
-    expect(listed(client, null)).toEqual(
-      where ?? ["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4"],
-    )
-    expect(await client.step()).toMatchObject(passed ? unsent : fulfilled)
+    const after = ["acme/api#2", "acme/api#3", "acme/api#4", "acme/api#1"]
+    const placed = ["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4"]
+    expect(listed(client, null)).toEqual(passed ? after : placed)
     expect(await client.step()).toMatchObject(
-      passed ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
+      passed
+        ? unsent
+        : kind === "close"
+          ? { status: "fulfilled", value: { rolledOver: 0, kept: 0, moved: [] } }
+          : { status: "fulfilled", value: { returned: [] } },
+    )
+    const refused = passed || kind === "close"
+    expect(await client.step()).toMatchObject(
+      refused ? { status: "rejected", reason: { status: 409, code: "plan_changed" } } : fulfilled,
     )
     await client.readPlan("default")
-    expect(listed(client, null)).toEqual(
-      where ?? ["acme/api#1", "acme/api#2", "acme/api#3", "acme/api#4"],
-    )
+    expect(listed(client, null)).toEqual(refused ? after : placed)
   },
 }
 

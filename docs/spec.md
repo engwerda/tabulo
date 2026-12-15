@@ -643,10 +643,9 @@ the board.
     sprint never opens again. One the page knows was deleted or closed into the backlog ends the
     chain, and one it knows closed into a rollover goes on only into that one, though either may
     have held the issue, since an answer names no issue of a repository the server did not read
-    for it. A sprint the member deleted is no link of the chain when the deletion's answer names
-    another issue of the issue's repository and not this one: the server names every issue the
-    deletion returned of each repository whose issues it read, one that joined the sprint while it
-    read Forgejo among them, so the sprint never held this one. One through a sprint the page
+    for it. A sprint the member deleted or closed is no link of the chain when the answer leaves no
+    room for the issue, as a placement takes it (**Plan**), since the sprint never held it. One
+    through a sprint the page
     never knew of is someone else's change, which the server refuses as it refuses any. Otherwise
     it is in the
     backlog or in any open sprint of that board, since the page can tell neither a deletion from a
@@ -1682,14 +1681,21 @@ count of list changes, by the issue's repository id and number, whatever name th
 names it under. That answer replaces every list the placement named before it, the read's and those
 the writes before it may have left the issue in, unless the read counts more list changes than it,
 the fewest it may have when the page cannot tell, which it then made after that save. When the page
-knew, as the member made the placement, that the answer's sprint ended, that end moved the issue on,
-to the lists the read's ends left it in past the answer's count. A move, estimate, or epic choice
-whose end the page cannot tell changed no list. A saved
-deletion or close names only issues of the repositories it read before it wrote, so it may have
-moved one it does not name: one that joined the sprint meanwhile from a repository it did not read,
-or that the member could not read then. Of an issue in the sprint that the answer does not name, the placement names the sprint, and
-one list change on the backlog, and for a close also the sprint it rolled over to, since Forgejo may
-have had the issue closed. Once such a deletion or close ends, when a cached board or plan has an
+knew, as the member made the placement, that the answer's sprint ended, that end came after the
+answer, since an ended sprint holds no issue, and before the placement, so it moved the issue on:
+the placement names the lists that sprint's own ends send the issue to from the answer's list and
+count, as the page knew them then. An end the page learned of only after the member made the
+placement is a change the member did not see, after which the server refuses the placement as it
+refuses any. A move, estimate, or epic choice whose end the page cannot tell changed no list. A
+saved deletion or close names only issues of the repositories it read before it wrote, so it may
+have moved one it does not name: one that joined the sprint meanwhile from a repository it did not
+read, or that the member could not read then. Of an issue in the sprint that the answer does not
+name, the placement names the sprint, and one list change on the backlog, and for a close also the
+sprint it rolled over to, since Forgejo may have had the issue closed, unless the answer leaves no
+room for it: a deletion's that names another issue of its repository, or a close's that names as
+many issues as it counts moved, names every issue the sprint held of that repository, or every
+one, as their answers below say, so the sprint never held this one, and the write moved it nowhere.
+Once a saved deletion or close ends, when a cached board or plan has an
 issue in the sprint that the answer does not name, the client reads again before the next write
 every board and plan a page shows, a write on its way was made on, or the client keeps a read of
 that has an issue in the sprint, shown or not, so a placement made after it goes from where the
@@ -1983,8 +1989,9 @@ a board repository whose open issues it read, with its plan as stored after the 
 issue of a repository the board does not list or the closer cannot read, nor one whose own read
 could not confirm it. An issue that joined the sprint after the close read its issues moves on with
 the others, and the answer names it only when it is of a repository whose open issues the close
-read. The page puts each named
-issue where `moved` has it at once.
+read. `rolledOver` and `kept` count every issue the close moved, so an answer whose `moved` names
+as many names every issue the sprint held. The page puts each named issue where `moved` has it at
+once.
 
 `GET /api/sprints` answers 404 when Forgejo does not show the organization to the user, and 404 with
 the code `board_not_found` when the organization has no such board. It reads the board's sprints

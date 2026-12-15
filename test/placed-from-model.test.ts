@@ -99,7 +99,7 @@ const writesOf = (state: State) => {
             placement: { toSprint: each.to },
             from: [each.from],
             before: each.before.map((id) => writes[id]),
-            sprintsEnded: new Set(),
+            pastEnds: (list: InList) => [list],
           } as unknown as PlaceWrite),
     )
   }

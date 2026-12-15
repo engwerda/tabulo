@@ -224,10 +224,11 @@ export type Ahead = {
   /** The saves of board settings and the writes of sprints on their way (`OrgQueue.changing`). */
   readonly changing: ReadonlyArray<BoardChange>
   /**
-   * Every sprint the boards' facts show ended, whose end moved each plan of it on (`afterEndings`),
-   * as `read` has it (`resolveListings`).
+   * The lists the ends of sprints the boards' facts tell send an issue on to from a list it was in,
+   * as they moved each plan `read` has on (`resolveListings`, `pastEndings`): the list itself when
+   * its sprint did not end so.
    */
-  readonly ended: ReadonlySet<number>
+  readonly pastEnds: (issue: PlanItem, list: InList) => ReadonlyArray<InList>
 }
 
 /**
@@ -248,7 +249,7 @@ export const NOTHING_AHEAD: Ahead = {
   byIssue: new Map(),
   settings: new Map(),
   changing: [],
-  ended: new Set(),
+  pastEnds: (_, list) => [list],
 }
 
 /** The settings of `board` as `ahead` saw them, which a move or placement made on it keeps. */
@@ -995,10 +996,11 @@ export type PlaceWrite = {
    */
   readonly before: ReadonlyArray<WriteOfIssue | SprintEnd>
   /**
-   * Every sprint the page knew ended when the member made it (`Ahead.ended`), whose end moved the
-   * issue on from where a write of `before` the server answered had it (`placedFrom`).
+   * The lists the ends of sprints the page knew of when the member made it send the issue on to
+   * from a list it was in (`Ahead.pastEnds`): from where a write of `before` the server answered
+   * had it, each end the page knew of then moved it on (`placedFrom`).
    */
-  readonly sprintsEnded: ReadonlySet<number>
+  readonly pastEnds: (list: InList) => ReadonlyArray<InList>
   /**
    * The organization's writes on their way when the member made it that put the issues it was
    * placed beside on the plan, by opening them, and at the rank the page showed them (`PlacedBy`),
@@ -1152,7 +1154,7 @@ export const madePlacement = (
     // With no such write on its way, the page showed the issue where the newest read has it.
     from: read === undefined || before.length === 0 ? placement.from : planStays(read.data.plan),
     before,
-    sprintsEnded: ahead.ended,
+    pastEnds: (list) => ahead.pastEnds(shown, list),
     // A Retry sends the request that failed again, which the member made before these writes.
     rests: origin === "retry" ? [] : restsOn(ahead, placement.placement.target),
     atEnd: origin === "retry" ? [] : atEndOf(ahead, placement.placement.target),
@@ -1172,7 +1174,9 @@ const UNKNOWN: Ended = { _tag: "unknown" }
  * member can read and the server checked, by its identity (`sameIssue`). So a saved deletion or
  * close may have moved an issue it does not name, as one added to the sprint after the server's
  * reads, one the member could read only since, or one of a repository past the deletion's budget
- * or off the close's board: its end for that issue is unknown, as one's that may have been saved.
+ * or off the close's board: its end for that issue is unknown, as one's that may have been saved,
+ * unless the answer leaves no room for the issue (`heldNever`), which it then moved nowhere, as one
+ * not saved.
  * A deletion or close the server refused because someone else changed the sprint moved nothing. A
  * write the client keeps no end of may have been saved, and so may one that failed and
  * `mayHaveSaved` says may have been.
@@ -1193,7 +1197,8 @@ export const endedAs =
     if (ended === undefined) return UNKNOWN
     if (!(ended instanceof Error)) {
       const moved = movedBy(ended).find((each) => sameIssue(each, issue))
-      return moved === undefined ? UNKNOWN : { _tag: "saved", list: planList(moved.plan) }
+      if (moved !== undefined) return { _tag: "saved", list: planList(moved.plan) }
+      return heldNever(ended, issue) ? NOT_SAVED : UNKNOWN
     }
     return mayHaveSaved(ended) ? UNKNOWN : NOT_SAVED
   }
@@ -1331,6 +1336,33 @@ export type SprintEnded = SprintDeleted | CloseSprintResult
 /** The issues a saved deletion or close names among those it moved, each with its plan. */
 export const movedBy = (answer: SprintEnded): ReadonlyArray<MovedIssue> =>
   "returned" in answer ? answer.returned : answer.moved
+
+/**
+ * Whether `answer`, the server's to a saved deletion or close of a sprint, shows that the sprint did
+ * not hold `issue` at its end, which it does not name. The write moved every issue the sprint held
+ * then, and the answer accounts for each, by name or count, so it leaves no room for this one:
+ * - A deletion's one statement returns every issue of the sprint to the backlog and answers each
+ *   (`sprint-delete-1.sql`, `RETURNING`), and the server names each of those of a repository whose
+ *   issues it read before it (`issueReadableRepos`): every one of a repository it names an issue
+ *   of, also one that joined the sprint while the deletion read Forgejo. It says nothing of how
+ *   many it returned of any other repository, which the server may not have read, as none of its
+ *   issues was in the sprint at its read.
+ * - A close's one batch rolls over every issue of the sprint its read did not find finished
+ *   (`sprint-close-1.sql`) and returns every other to the backlog (`sprint-close-3.sql`), and
+ *   answers how many of each (`rolledOver`, `kept`). It names each of a repository the closer read
+ *   but one its own read could not confirm (`confirmIssue`), so of no repository every one, but
+ *   when it names as many as it moved, every one.
+ * An issue leaves a sprint only by its own change or the sprint's end, so the sprint was never a
+ * place of the issue's on the way to where the server has it (`mostTakenOn`), and the write moved
+ * it nowhere (`endedAs`).
+ */
+export const heldNever = (answer: SprintEnded, issue: IssueIdentity) => {
+  const named = movedBy(answer)
+  if (named.some((each) => sameIssue(each, issue))) return false
+  return "returned" in answer
+    ? named.some((each) => each.repoId === issue.repoId)
+    : named.length === answer.rolledOver + answer.kept
+}
 
 /**
  * The lists an issue in the sprint `ended` ends leaves for: the backlog, and for a close with a

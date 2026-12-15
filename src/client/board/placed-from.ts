@@ -13,8 +13,10 @@ import { endingLists, type PlaceWrite, type SprintEnd, type WriteOfIssue } from 
 /**
  * How a write of the member's that may move an issue to another list ended for that issue, as far
  * as the client can tell: saved, with the list and count the server answered the issue in (`list`);
- * not saved, as a refusal below 500 says; or unknown, which may have moved it, as a saved deletion
- * or close of a sprint whose answer does not name the issue (`endedAs`).
+ * not saved, as a refusal below 500 says, or saved without moving the issue, as a deletion or close
+ * whose answer leaves no room for it (`heldNever`); or unknown, which may have moved it, as a saved
+ * deletion or close of a sprint whose answer does not name the issue but may have moved it
+ * (`endedAs`).
  */
 export type Ended =
   | { readonly _tag: "saved"; readonly list: InList }
@@ -33,17 +35,17 @@ const withLists = (lists: ReadonlyArray<InList>, more: ReadonlyArray<InList>) =>
  * when it was in one of `lists` before. The answer says where the issue was at that write's turn,
  * and every change of list counts one, so the read `write` was made on is newer only when it counts
  * more list changes than the answer, however few the ends of sprints the page knew of may have
- * taken (`from`): its lists stand. Otherwise the answer is newer than the read and every one of
- * those ends that moved the issue, so it is where the issue is, unless the page knew its sprint
- * ended (`sprintsEnded`): that end moved the issue on, to the lists the read's ends left it in
- * past that count.
+ * taken (`from`): its lists stand. Otherwise the answer is newer than the read and every end of a
+ * sprint that moved the issue before that turn, so the issue is where the answer has it, past each
+ * end the page knew of when the member made `write` (`PlaceWrite.pastEnds`), as it goes past them
+ * from a read: one of the answer's sprint ended after the answer, since an ended sprint holds no
+ * issue, and before the member made `write`, so it moved the issue on, from that place and as the
+ * page knew it then, along that sprint's own chain of ends, not the read's. An end the page learned
+ * of only since is another member's change the member did not see, after which the server refuses
+ * the placement as it refuses any (409 `plan_changed`).
  */
-const afterSave = (write: PlaceWrite, lists: ReadonlyArray<InList>, saved: InList) => {
-  if (write.from.every((each) => saved.listChanges < each.listChanges)) return lists
-  if (saved.sprint === null || !write.sprintsEnded.has(saved.sprint)) return [saved]
-  const onward = lists.filter((each) => each.listChanges > saved.listChanges)
-  return onward.length > 0 ? onward : [saved]
-}
+const afterSave = (write: PlaceWrite, lists: ReadonlyArray<InList>, saved: InList) =>
+  write.from.every((each) => saved.listChanges < each.listChanges) ? lists : write.pastEnds(saved)
 
 /**
  * The lists a placement names as the ones its issue may be in, when its turn comes, each with the
@@ -57,10 +59,11 @@ const afterSave = (write: PlaceWrite, lists: ReadonlyArray<InList>, saved: InLis
  * - A write that was not saved changed nothing.
  * - A placement that may have been saved moved the issue from each list its request named, which
  *   are at most `MAX_FROM_LISTS` of them (`namedLists`), or left it.
- * - A deletion that may have been saved, or that was saved and does not name the issue, returned it
- *   from that sprint to the backlog, one list change later, or left it: an answer names only the
- *   issues the member can read that the server checked, so it may leave out one it moved. A close
- *   moved it to its rollover or, when Forgejo had it closed, the backlog (`endingLists`). When
+ * - A deletion that may have been saved, or that was saved and does not name the issue while its
+ *   answer leaves room for it, returned it from that sprint to the backlog, one list change later,
+ *   or left it: an answer names only the issues the member can read that the server checked, so it
+ *   may leave out one it moved. A close moved it to its rollover or, when Forgejo had it closed,
+ *   the backlog (`endingLists`). An answer that leaves no room for it changed nothing. When
  *   another member moved the issue to that list at that count first, the server takes the
  *   placement from there, which is the same-count coincidence the spec accepts.
  * - A move, estimate, or epic choice that may have been saved changed no list.

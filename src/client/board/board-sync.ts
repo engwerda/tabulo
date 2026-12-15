@@ -1175,8 +1175,9 @@ const learnSprints = (queryClient: QueryClient, org: string, board: string, seen
  * ended, closed or deleted, which says nothing of a start; or gone, as the server answered it has
  * no such sprint, which `withSprintsSaid` takes as deleted once the page knows the board outlived
  * that answer (`goneEnded`); and how, when the source tells (`by`), with the answer of the member's
- * saved deletion or close of it (`answer`): a close's record of the sprint, closed, and the issues a
- * deletion named (`KnownSprint.returned`).
+ * saved deletion or close of it (`answer`): a close's record of the sprint, closed, and the answer
+ * itself, which shows of an issue it does not name whether the sprint held it (`KnownSprint.answer`,
+ * `heldNever`).
  */
 const learnEnded = (
   queryClient: QueryClient,
@@ -1195,10 +1196,7 @@ const learnEnded = (
     gone: how === "gone" ? [sprint] : [],
     endedBy: by === undefined ? [] : [{ id: sprint, by }],
     whole: answer === undefined || !("sprint" in answer) ? [] : [answer.sprint],
-    returned:
-      answer === undefined || !("returned" in answer)
-        ? []
-        : [{ id: sprint, named: answer.returned }],
+    answers: answer === undefined ? [] : [{ id: sprint, answer }],
   })
 
 /**
@@ -2464,12 +2462,12 @@ const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
 /**
  * Each issue as the newest read that lists it has it, with its newest plan, by the key it shows
  * under (`Ahead.read`) and by its identity (`Ahead.byIssue`), which a drop made now on `reads`
- * keeps of its neighbours (`besideAs`), and every sprint whose end moved those plans on
- * (`Ahead.ended`), which a placement made now keeps (`PlaceWrite.sprintsEnded`).
+ * keeps of its neighbours (`besideAs`), and where the ends of sprints that moved those plans on
+ * send an issue on (`Ahead.pastEnds`), which a placement made now keeps (`PlaceWrite.pastEnds`).
  */
-export const sightsAhead = (reads: OrgReads): Pick<Ahead, "read" | "byIssue" | "ended"> => {
-  const { shown, byIssue, ended } = resolveListings(reads)
-  return { read: shown, byIssue, ended }
+export const sightsAhead = (reads: OrgReads): Pick<Ahead, "read" | "byIssue" | "pastEnds"> => {
+  const { shown, byIssue, pastEnds } = resolveListings(reads)
+  return { read: shown, byIssue, pastEnds }
 }
 
 /**
