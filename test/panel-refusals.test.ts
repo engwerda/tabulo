@@ -1381,8 +1381,9 @@ describe("a card edit whose answer comes after the server refused its issue's na
   /**
    * Forgejo saves the member's label on api's #7 while api is repository 11's, and the answer is
    * slow to come. Service then takes api, and a panel's read of #7 is refused, which the session
-   * keeps; the member closes the panel. The edit's answer then lands, naming 11's #7 under api, as
-   * the server read it before the refusal came.
+   * keeps; the member closes the panel. The views take the refusal only once the edit's answer
+   * came, since the server may have taken the edit after it, and the links at once. The edit's
+   * answer then lands, naming 11's #7 under api, as the server read it before the refusal came.
    */
   const editLandsAfterRefusal = async () => {
     const setup = await setUp()
@@ -1401,7 +1402,7 @@ describe("a card edit whose answer comes after the server refused its issue's na
     const panel = await client.openPanel(seven)
     expect(panel.shows()).toEqual({ refused: refusedWords(7) })
     panel.close()
-    expect(sevenOnViews(client, board)).toEqual({ board: false, plan: false })
+    expect(sevenOnViews(client, board)).toEqual({ board: true, plan: true })
     expect(sevenLink(client)).toBeNull()
     landing.resolve()
     expect(await edited).toMatchObject({ card: { key: "acme/api#7", repoId: API } })

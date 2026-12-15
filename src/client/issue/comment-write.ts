@@ -1,7 +1,9 @@
 import type { MutationFilters, QueryClient } from "@tanstack/react-query"
 import type { AddCommentRequest, AddCommentResult } from "../../shared/api.ts"
+import { onItsWay } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import { clearSentDraft, commentDraftKey } from "../board/drafts.ts"
+import { placeScope } from "../plan/plan-view.ts"
 import { type PanelIssue, storeDetailComment } from "./panel-issue.ts"
 
 /** The issue a comment goes to: its repository's name and Forgejo id, and its number. */
@@ -61,7 +63,10 @@ export const commentToSend = (
 /**
  * The options of the member's comments on `issue`, as the member wrote them for it, which `send`
  * sends: a board write of its organization (`boardWriteKey`), since a comment changes the comment
- * count boards show, keyed by the issue's repository id and number too (`commentsOnTheirWay`). Once
+ * count boards show, keyed by the issue's repository id and number too (`commentsOnTheirWay`). It
+ * goes in the organization's one queue, after the writes the member made before it, and its
+ * request through `onItsWay`, so its answer, which every board and plan counts and whose names the
+ * session claims, never comes while another write's request is on its way. Once
  * one is saved, while it is still on its way, it shows on every cached detail of the issue
  * (`storeDetailComment`), lets go of the draft it was made of, emptying every box of the issue that
  * still shows it (`clearSentDraft`), and runs `onCommented`. A box shows the comment as on its way
@@ -74,7 +79,8 @@ export const commentWrite = <I extends Commented>(
   onCommented: (issue: I) => void,
 ) => ({
   mutationKey: [...boardWriteKey(issue.owner), COMMENT, issue.repoId, issue.number],
-  mutationFn: ({ request }: CommentSend) => send(request),
+  scope: placeScope(issue.owner),
+  mutationFn: ({ request }: CommentSend) => onItsWay(queryClient, issue.owner, () => send(request)),
   onSuccess: async ({ comment }: AddCommentResult, { draft }: CommentSend) => {
     await storeDetailComment(queryClient, issue, comment)
     clearSentDraft(commentDraftKey(issue), draft)

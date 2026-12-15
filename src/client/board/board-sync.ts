@@ -12,6 +12,7 @@ import type {
   BoardCard,
   BoardSprintList,
   CardPlan,
+  CardUpdateResult,
   CloseSprintRequest,
   CloseSprintResult,
   CreateCardRequest,
@@ -174,8 +175,26 @@ const [BOARD_WRITE] = boardWriteKey("")
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
-/** How many requests of an organization's board writes are on their way, and who waits them out. */
-type Requests = { count: number; readonly waiting: Set<() => void> }
+/**
+ * How many requests of an organization's board writes are on their way, who waits them out, and,
+ * while any is, the session's word of names as the first of them was sent (`NamesAsSent`).
+ */
+type Requests = {
+  count: number
+  readonly waiting: Set<() => void>
+  names: NamesAsSent | undefined
+}
+
+/**
+ * The session's claims of an organization's names and its refusals of names (`OrgReads.owners`,
+ * `OrgReads.replaced`) as the first of the requests on their way was sent: what the views take of
+ * names while one is on its way, since any read's or answer's word of names that comes meanwhile,
+ * a panel's, the dashboard's, or the palette's among them, may be of after the server took it.
+ */
+type NamesAsSent = {
+  readonly owners: NameOwners
+  readonly replaced: ReadonlyMap<string, number>
+}
 
 /** By query client and organization (`orgKey`), its board writes' requests on their way. */
 const requestsOnTheirWay = new WeakMap<QueryClient, Map<string, Requests>>()
@@ -183,20 +202,33 @@ const requestsOnTheirWay = new WeakMap<QueryClient, Map<string, Requests>>()
 const requestsOf = (queryClient: QueryClient, org: string) => {
   const byOrg = requestsOnTheirWay.get(queryClient) ?? new Map<string, Requests>()
   requestsOnTheirWay.set(queryClient, byOrg)
-  const requests = byOrg.get(orgKey(org)) ?? { count: 0, waiting: new Set() }
+  const requests = byOrg.get(orgKey(org)) ?? { count: 0, waiting: new Set(), names: undefined }
   byOrg.set(orgKey(org), requests)
   return requests
 }
 
 /**
- * Sends a board write's request with `send` (`sendTo`, `readAgainUnlessNotSaved`): while it is on
- * its way, until its answer comes or is lost, no read of the organization's boards, plans,
- * histories, or epics is sent (`afterRequests`), and it stops those on their way as it goes, whose
- * answers may or may not show it. So the views take each write on its way to come after every
- * read they have.
+ * Sends a board write's request with `send` (`sendTo`, `readAgainUnlessNotSaved`, `cardEdits`,
+ * `commentWrite`): while it is on its way, until its answer comes or is lost, no read of the
+ * organization's boards, plans, histories, or epics is sent (`afterRequests`), it stops those on
+ * their way as it goes, whose answers may or may not show it, and the views take names as the
+ * session had them when the first request on its way was sent (`NamesAsSent`). Every write whose
+ * answer the views show goes in the organization's queue (`placeScope`) and sends through here, so
+ * no answer comes while another request is on its way, and the views take each write on its way
+ * to come after every read and answer they have.
  */
-const onItsWay = async <A>(queryClient: QueryClient, org: string, send: () => Promise<A>) => {
+export const onItsWay = async <A>(
+  queryClient: QueryClient,
+  org: string,
+  send: () => Promise<A>,
+) => {
   const requests = requestsOf(queryClient, org)
+  if (requests.count === 0) {
+    requests.names = {
+      owners: knownOwners(queryClient, org),
+      replaced: refusalsOf(queryClient).names,
+    }
+  }
   requests.count += 1
   void queryClient.cancelQueries({ queryKey: everyBoardQueryKey(org) })
   try {
@@ -204,6 +236,7 @@ const onItsWay = async <A>(queryClient: QueryClient, org: string, send: () => Pr
   } finally {
     requests.count -= 1
     if (requests.count === 0) {
+      requests.names = undefined
       const waiting = [...requests.waiting]
       requests.waiting.clear()
       for (const go of waiting) go()
@@ -2325,6 +2358,8 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     }
   }
   const sightings = seenIssues(queryClient, org)
+  // As the first request on its way was sent, while one is (`NamesAsSent`).
+  const { names } = requestsOf(queryClient, org)
   return {
     boards,
     plans,
@@ -2337,9 +2372,9 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     seen: sightings.cards,
     dead: sightings.dead,
     archived: sightings.archived,
-    owners: knownOwners(queryClient, org),
+    owners: names?.owners ?? knownOwners(queryClient, org),
     knownSprints: knownSprints(queryClient, org),
-    replaced: refusalsOf(queryClient).names,
+    replaced: names?.replaced ?? refusalsOf(queryClient).names,
     // Only a close's issues rolled over unnamed are counted by it (`rolledBy`).
     ...([...plans.values()].some(({ data }) => (data.rolledUnnamed?.length ?? 0) > 0)
       ? madeFromOf(queryClient)
@@ -3209,4 +3244,19 @@ export const createWrites = (
     learnSaid(queryClient, org, sprintsSaidIn.created(write.board, answer, sentAt))
     return answer
   },
+})
+
+/** A card edit (`setAssignee`, `setLabel`, `setMilestone`): what sends it. */
+export type CardEdit = { readonly run: () => Promise<CardUpdateResult> }
+
+/**
+ * What every card edit of the organization shares: it goes in the organization's one queue, after
+ * the writes the member made before it, so Forgejo applies it after them, and its request goes
+ * through `onItsWay`, so its answer, which the page stores on every board and plan
+ * (`storeBoardCard`), never comes while another write's request is on its way.
+ */
+export const cardEdits = <E extends CardEdit>(queryClient: QueryClient, org: string) => ({
+  mutationKey: [...boardWriteKey(org), "update"],
+  scope: placeScope(org),
+  mutationFn: ({ run }: E) => onItsWay(queryClient, org, run),
 })

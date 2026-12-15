@@ -27,6 +27,7 @@ import {
 } from "../src/client/board/board-settings.ts"
 import {
   boardDeletes,
+  cardEdits,
   createWrites,
   dropBoardReads,
   enterOpenEpics,
@@ -64,7 +65,6 @@ import {
 import {
   type BoardFilters,
   boardQueryKey,
-  boardWriteKey,
   type CardDrop,
   type CardMove,
   cardLanding,
@@ -1592,9 +1592,20 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(CardUpdateResult)(json)
     }
+    const request: SetLabelRequest = {
+      org: issue.owner,
+      repo: issue.repo,
+      repoId: issue.repoId,
+      number: issue.number,
+      labelId,
+      present,
+    }
     const observer = new MutationObserver(queryClient, {
-      mutationKey: [...boardWriteKey(issue.owner), "update"],
-      mutationFn: (request: SetLabelRequest) =>
+      ...cardEdits(queryClient, issue.owner),
+      onSuccess: (answer) => storeBoardCard(queryClient, issue.owner, answer),
+    })
+    return observer.mutate({
+      run: () =>
         heardWrite(
           queryClient,
           request.org,
@@ -1602,15 +1613,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
           () => send(request),
           askedIn(request),
         ),
-      onSuccess: (answer) => storeBoardCard(queryClient, issue.owner, answer),
-    })
-    return observer.mutate({
-      org: issue.owner,
-      repo: issue.repo,
-      repoId: issue.repoId,
-      number: issue.number,
-      labelId,
-      present,
     })
   }
 

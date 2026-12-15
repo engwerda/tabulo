@@ -69,7 +69,7 @@ import {
   type FakeIssue,
   type FakeRepo,
 } from "./fake-forgejo.ts"
-import { acme, boardIssue, boardRepo, inProgress, review } from "./fixtures.ts"
+import { acme, boardIssue, boardRepo, bug, inProgress, review } from "./fixtures.ts"
 import {
   defaultBoardRepos,
   historyRaceD1,
@@ -96,6 +96,7 @@ const MOBILE = 12
 const WEB = 13
 const DOCS = 14
 const NEXT = 15
+const SERVICE = 16
 const REVIEW = review.name
 
 const issue = (repo: string, number: number, column = "todo"): FakeIssue =>
@@ -9552,9 +9553,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * planned `u` holds api#2, with api#3, api#4, api#2, and api#1 in that order; a third board,
    * Third, reads api too. The page reads the default board and both plans. `holdAnswer` lets the
    * member's next write go and holds the worker's answer on its way until `land`, and answers how
-   * the write ended.
+   * the write ended. The default board also reads each of `others`.
    */
-  const readGate = async () => {
+  const readGate = async (others: ReadonlyArray<FakeRepo> = []) => {
     const waits = deferred()
     const reached = deferred()
     let holding = false
@@ -9565,6 +9566,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           API,
           [1, 2, 3, 4].map((n) => issue("api", n)),
         ),
+        ...others,
       ],
       () => undefined,
       {
@@ -9768,6 +9770,107 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(saved).toEqual(backlog(1, 2, 4, 3))
     },
   )
+
+  /** api#1, as a panel of it names it. */
+  const apiOne = { owner: "acme", repo: "api", repoId: API, number: 1 } as const
+
+  /**
+   * Lets the page go on until `write`, the mutation keyed `mutationKey`, ended, or waits its turn
+   * in the organization's queue behind a write on its way, whichever comes first.
+   */
+  const endedOrWaiting = async (
+    client: OrgClient,
+    mutationKey: ReadonlyArray<unknown>,
+    write: Promise<unknown>,
+  ) => {
+    let ended = false
+    write.then(
+      () => {
+        ended = true
+      },
+      () => {
+        ended = true
+      },
+    )
+    const waits = () =>
+      client.queryClient.getMutationCache().find({ mutationKey: [...mutationKey] })?.state
+        .isPaused === true
+    while (!ended && !waits()) await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  it.each([
+    {
+      write: "card edit",
+      mutationKey: [...boardWriteKey("acme"), "update"],
+      make: (client: OrgClient, answered: () => void) =>
+        client.label(apiOne, bug.id, true, answered),
+    },
+    {
+      write: "comment",
+      mutationKey: [...boardWriteKey("acme"), "comment", API, 1],
+      make: (client: OrgClient, answered: () => void) => client.comment(apiOne, "On it", answered),
+    },
+  ])(
+    "sends a $write made while a placement's answer is on its way after it and the drops queued before it, and keeps the drops where the server puts them meanwhile",
+    async ({ mutationKey, make }) => {
+      const { client, u, holdAnswer, land } = await readGate()
+      client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+      const { ended } = await holdAnswer()
+      client.place("default", { key: "acme/api#3", toSprint: u.id, target: BOTTOM_END })
+      client.place("default", {
+        key: "acme/api#4",
+        toSprint: u.id,
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
+      })
+      const landed: Array<string> = []
+      const written = make(client, () => {
+        landed.push("write")
+      })
+      await endedOrWaiting(client, mutationKey, written)
+      expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+      expect(landed).toEqual([])
+
+      land()
+      expect(await ended).toMatchObject(fulfilled)
+      landed.push("placement")
+      expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      await written
+      expect(landed).toEqual(["placement", "write"])
+      expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+      expect(sprintItems(await savedPlan(client, "default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+    },
+  )
+
+  it("takes a panel's word of a name that comes while a placement's request is on its way only once its answer came, and keeps the drops beside it where the server puts them", async () => {
+    const { client, forgejo, u, holdAnswer, land } = await readGate([repo("service", SERVICE, [])])
+    client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+    const { ended } = await holdAnswer()
+    client.place("default", { key: "acme/api#3", toSprint: u.id, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: u.id,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
+    })
+    // Service takes api's name meanwhile, a panel's read of api#1 is refused for it, and api gets
+    // its name back.
+    forgejo.renameRepo("acme", "api", "legacy")
+    forgejo.renameRepo("acme", "service", "api")
+    const panel = await client.openPanel(apiOne)
+    expect(panel.shows()).toEqual({ refused: expect.any(String) })
+    forgejo.renameRepo("acme", "api", "service")
+    forgejo.renameRepo("acme", "legacy", "api")
+    panel.close()
+    expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+
+    land()
+    expect(await ended).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+    expect(sprintItems(await savedPlan(client, "default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+  })
 
   /**
    * The default board's planned sprint `t` holds api#1, one list change on, beside its planned

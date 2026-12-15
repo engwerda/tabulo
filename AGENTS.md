@@ -669,12 +669,17 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `boardWriteKey(org)`. `syncBoardsWithWrites` stops the organization's reads in flight when one
   starts, and when the last ends stops those started meanwhile and reads every board and plan again.
   `planQueryKey`, `historyQueryKey`, and `epicsQueryKey` sit under `everyBoardQueryKey(org)`, so
-  plans, histories, and epics are among those reads. No such read is sent while a write's request
-  is on its way (**Writes on their way**): each request goes through `onItsWay` (`sendTo`,
-  `readAgainUnlessNotSaved`, an epic record's), which stops those reads in flight, and each read
-  through the `afterRequests` persister of `keepBoardReads`, which waits until no request is on its
-  way (`requestsSettled`), with `networkMode: "online"`, since a persister would otherwise send it
-  offline. So the projection takes every write on its way to come after every read. While
+  plans, histories, and epics are among those reads. No such read is sent, and no answer that the
+  views show comes, while a write's request is on its way (**Writes on their way**): every write
+  whose answer feeds the views is in the queue (`placeScope`), card edits (`cardEdits`) and comments
+  (`commentWrite`) among them, and each request goes through `onItsWay` (`sendTo`,
+  `readAgainUnlessNotSaved`, an epic record's, a card edit's, a comment's), which stops those reads
+  in flight; each read goes through the `afterRequests` persister of `keepBoardReads`, which waits
+  until no request is on its way (`requestsSettled`), with `networkMode: "online"`, since a
+  persister would otherwise send it offline; and the views take names as the session had them when
+  the first request on its way was sent (`NamesAsSent`), since any other read's word of names, a
+  panel's, the dashboard's, or the palette's, may come meanwhile. So the projection takes every
+  write on its way to come after every read and answer. While
   `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the settings
   dialog's 409 reload reads past the cache once `requestsSettled`. `test/org-client.ts`'s reads
   wait alike.
@@ -966,8 +971,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `useForgejoLinks`. The refusals serve every page's Forgejo links and views (`OrgReads.replaced`),
   by full name and id of any owner, and say only which repository does not have a name.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `epicWrites`, `settingsWrites`,
-  `sprintWrites`, `epicRecordWrites`, and `boardDeletes` in `board-sync.ts` share one mutation scope
-  per organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
+  `sprintWrites`, `epicRecordWrites`, `boardDeletes`, and `cardEdits` in `board-sync.ts`, and
+  `commentWrite` in `src/client/issue/comment-write.ts`, share one mutation scope per organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
   one at a time, in order. `orgQueue` reads from the mutation cache the settings saves and sprint
   writes on their way, and each `OrgWrite`, settings save, and sprint write, kept with how it ended
   until no write of the organization is pending (`KEPT_WRITES`), however long a write waits: a

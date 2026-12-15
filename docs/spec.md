@@ -346,8 +346,11 @@ the board.
     someone moved or closed the card since, the server refuses it and a notice says the card was
     moved or closed since.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
-    their Plan page placements, estimates, and sprint changes, saves of board settings, and
-    deletions of boards, in the order the member made them. Until the server answers, every board
+    their Plan page placements, estimates, and sprint changes, saves of board settings, deletions
+    of boards, changes to a card's assignees, labels, or milestone, and comments on any page, in
+    the order the member made them: a card change or comment made meanwhile waits behind the
+    writes made before it, its controls or comment box showing it as being sent, and Forgejo
+    applies it after them. Until the server answers, every board
     and plan of the organization that the page holds shows them as it will show the answers, in the
     same order on every board and plan: a moved card in its column on a board that shows that column
     and its repository, also one that did not show the card before, and off a board that hides the
@@ -376,9 +379,13 @@ the board.
     refuses the write. The page sends no read of the organization's boards, plans, History, or
     epics while the request of one of these writes, or of an epic's record, is on its way: a read
     waits until its answer came or was lost, and the request stops every such read in flight, so
-    every read the page has was sent before the request went or after its answer came, and the
-    pages take each write on its way to come after every read. A page with no read yet shows that
-    it is loading meanwhile, and the boards and plans read again once the last write ends.
+    every read the page has was sent before the request went or after its answer came. No answer
+    the boards and plans show comes meanwhile either, since every write whose answer they show is
+    one of these, and they take which repository has each name as the page knew it when the first
+    request on its way was sent, whatever another read, as a preview's, says meanwhile, until its
+    answer came. So the pages take each write on its way to come after every read and answer. A
+    page with no read yet shows that it is loading meanwhile, and the boards and plans read again
+    once the last write ends.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, and whether it is open. Reads are ordered
     by when the page sent them, not when their answers landed, which may be in another order. A

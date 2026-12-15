@@ -66,6 +66,7 @@ import {
 } from "./board-settings.ts"
 import { sprintBar } from "./board-sprint.ts"
 import {
+  cardEdits,
   dragHolds,
   holdForDrag,
   moveWrites,
@@ -642,9 +643,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     )
   }
 
+  // Waits in the organization's queue behind the writes made before it.
   const update = useMutation({
-    mutationKey: [...writeKey, "update"],
-    mutationFn: ({ run }: CardUpdate) => run(),
+    ...cardEdits<CardUpdate>(queryClient, org),
     onSuccess: (answer, { done, issue, undo }) => {
       const { card } = answer
       // Every board and plan shows an issue as its newest read has it, so the answer goes on all.
