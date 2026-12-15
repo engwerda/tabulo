@@ -361,3 +361,158 @@ describe("a pull request's panel, which reads no pull requests of its own", () =
     expect(eightLink(client)).toBe(EIGHT_URL)
   })
 })
+
+describe("a panel's read sent before a refusal the panel shows", () => {
+  /**
+   * The panel of api's pull request #8 reads it while api has its name, and the member closes the
+   * panel while Forgejo holds that read. Service then takes api, a read of #7 is refused, and api
+   * gets its name back: the session keeps the refusal of the name, which the held read, sent before
+   * it came, can never take away (`learnAsked`).
+   */
+  const closedOnHeldRead = async () => {
+    const setup = await setUp()
+    const { client, board, holdNext, replaceApi } = setup
+    await client.readBoard(board)
+    const held = holdNext()
+    const first = client.showPanel(eight, "pull")
+    await held.reached
+    first.close()
+    replaceApi()
+    ;(await client.openPanel(seven)).close()
+    expect(eightLink(client)).toBeNull()
+    return { ...setup, held }
+  }
+
+  it("is not what the panel opened again waits on: it reads the issue again and shows it", async () => {
+    const { client, held, restoreApi } = await closedOnHeldRead()
+    restoreApi()
+
+    const again = client.showPanel(eight, "pull")
+    await again.landed()
+
+    // The held read is still on its way.
+    expect(again.readsSent()).toBe(1)
+    expect(again.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
+    expect(eightLink(client)).toBe(EIGHT_URL)
+    held.release()
+    await client.panelReadsHeard()
+  })
+
+  it("still tells the session its answer once it comes, though the cache stopped it", async () => {
+    const { client, held, replaceApi, restoreApi } = await closedOnHeldRead()
+    restoreApi()
+    const again = client.showPanel(eight, "pull")
+    await again.landed()
+    expect(eightLink(client)).toBe(EIGHT_URL)
+
+    // Service takes api again before Forgejo answers the held read, which it then refuses.
+    replaceApi()
+    held.release()
+    await client.panelReadsHeard()
+
+    expect(eightLink(client)).toBeNull()
+    expect(again.shows()).toEqual({ refused: refusedWords(8) })
+    // The cache kept the answer of the panel's own read.
+    expect(again.detail().isError).toBe(false)
+    expect(again.detail().data).toEqual(expect.objectContaining({ key: "acme/api#8" }))
+  })
+
+  it("takes nothing away once it answers the issue, however late", async () => {
+    const { client, held, restoreApi } = await closedOnHeldRead()
+    // The panel opened again reads the issue while service still has api.
+    const again = client.showPanel(eight, "pull")
+    await again.landed()
+    expect(again.readsSent()).toBe(1)
+    expect(again.shows()).toEqual({ refused: refusedWords(8) })
+
+    restoreApi()
+    held.release()
+    await client.panelReadsHeard()
+
+    expect(eightLink(client)).toBeNull()
+    expect(again.shows()).toEqual({ refused: refusedWords(8) })
+    expect(again.detail().data).toBeUndefined()
+  })
+
+  it("is read again once it answers, when the refusal came while the panel waited on it", async () => {
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const held = holdNext()
+    panel.refresh()
+    await held.reached
+    replaceApi()
+    await expect(client.comment(seven, "On it")).rejects.toMatchObject({ status: 409 })
+    expect(panel.shows()).toEqual({ refused: expect.any(String) })
+
+    restoreApi()
+    held.release()
+    await client.panelReadsHeard()
+
+    // The two reads it opened with, the held one, and the one sent after the refusal came.
+    expect(panel.readsSent()).toBe(4)
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+  })
+
+  it("is read no more once its own answer is the refusal, while the name stays taken", async () => {
+    const { client, board, holdNext, replaceApi } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const held = holdNext()
+    panel.refresh()
+    await held.reached
+    replaceApi()
+    await expect(client.comment(seven, "On it")).rejects.toMatchObject({ status: 409 })
+
+    held.release()
+    await client.panelReadsHeard()
+
+    expect(panel.readsSent()).toBe(3)
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    expect(sevenLink(client)).toBeNull()
+  })
+
+  it("is read again once it answers when Retry joined it, as a panel with no answer yet does", async () => {
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    const held = holdNext()
+    const panel = client.showPanel(eight, "pull")
+    await held.reached
+    replaceApi()
+    ;(await client.openPanel(seven)).close()
+    expect(panel.shows()).toEqual({ refused: null })
+    restoreApi()
+
+    panel.retry()
+    held.release()
+    await client.panelReadsHeard()
+
+    expect(panel.readsSent()).toBe(2)
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
+    expect(eightLink(client)).toBe(EIGHT_URL)
+  })
+})
+
+describe("a panel's read sent after the refusal came", () => {
+  it("is what a panel opened on the issue meanwhile waits on, never sent again", async () => {
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    ;(await client.openPanel(eight, "pull")).close()
+    restoreApi()
+    const held = holdNext()
+    const second = client.showPanel(eight, "pull")
+    await held.reached
+    second.close()
+
+    const third = client.showPanel(eight, "pull")
+    held.release()
+    await client.panelReadsHeard()
+
+    expect(second.readsSent()).toBe(1)
+    expect(third.readsSent()).toBe(0)
+    expect(third.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
+    expect(eightLink(client)).toBe(EIGHT_URL)
+  })
+})

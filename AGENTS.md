@@ -688,7 +688,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   description, comments, comment box, and pull requests, its Retry reads again each read the panel
   makes (a pull request's detail alone; its `issue-pulls` read is disabled), each read is stale
   while it stands, so a panel shown reads the issue again (`panelQuery`), and the panel and `O`
-  link nothing to Forgejo. They share the comment draft, kept by the issue's repository id and
+  link nothing to Forgejo. A panel never waits on a read sent before the refusal came, which
+  cannot take it away (`readAfterRefusals`, installed in `main.tsx`, by when `panelQuery` sent
+  each request): one opening on such a read on its way, which TanStack Query would join, stops it
+  in the cache, its request still heard as it comes (`heardRead`), and such a read that answers the
+  issue while a panel shows it, one Retry joined included, is read again. A refusal coming stops
+  no read on its way, since a stopped read's own refusal would stop its replacement in turn. They share the comment draft, kept by the issue's repository id and
   number (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
   rendered it under, the description the name the panel reads the issue by and a comment its own
   (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link by that

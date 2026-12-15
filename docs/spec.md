@@ -242,10 +242,13 @@ requests, a comment, a write, or another panel's read. The panel then shows that
 server's words when it refused the issue itself, in place of the description, the comments, the
 comment box, and the pull requests, whatever it read of them before, which the refusal came after,
 with Retry, which reads again the issue's description and, for an issue, its pull requests. A
-panel that opens, or opens again, on the issue meanwhile reads it again at once. It shows the issue
+panel that opens, or opens again, on the issue meanwhile reads it again at once, also while a read
+of it sent before the refusal came is still on its way; one sent since serves. It shows the issue
 again once the page no longer knows so, by a read sent after the refusal came (**Forgejo links**):
-a read on its way, a failed read, a comment saved meanwhile, and a panel closed and opened on the
-issue again change nothing. Another
+a read sent before, however late it lands, a failed read, a comment saved meanwhile, and a panel
+closed and opened on the issue again change nothing. A read sent before that answers the issue
+while a panel shows the refusal, as one the panel waited on when the refusal came or Retry joined,
+is read again; one answered with a refusal is not. Another
 status that names `issue_replaced`, as a gateway may answer, is a failed read. While a preview is open, `O` opens the issue in Forgejo and
 `Escape` closes the preview.
 

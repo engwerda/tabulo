@@ -111,6 +111,7 @@ import {
   issueOptionsQuery,
   panelQuery,
   panelRefusal,
+  readAfterRefusals,
   refusalsOf,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
@@ -297,6 +298,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   keepNewestPlans(queryClient)
   keepLastSeen(queryClient)
   keepNameOwners(queryClient)
+  readAfterRefusals(queryClient)
   syncBoardsWithWrites(queryClient)
   settleOverlappingReads(queryClient)
   let clock = 1

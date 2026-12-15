@@ -11,6 +11,7 @@ import {
   settleOverlappingReads,
   syncBoardsWithWrites,
 } from "./board/board-sync.ts"
+import { readAfterRefusals } from "./issue/panel-issue.ts"
 import { startTheme } from "./theme.ts"
 import "./styles.css"
 import { keepDataToSessionUser, SESSION_USER } from "./session.ts"
@@ -43,6 +44,7 @@ keepBoardReads(queryClient)
 keepNewestPlans(queryClient)
 keepLastSeen(queryClient)
 keepNameOwners(queryClient)
+readAfterRefusals(queryClient)
 syncBoardsWithWrites(queryClient)
 settleOverlappingReads(queryClient)
 

@@ -1,7 +1,7 @@
 import type { Query, QueryClient } from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
-import type { HeardAsked } from "../api.ts"
+import { type HeardAsked, readClock } from "../api.ts"
 
 /** What the issue panel needs to know about the issue or pull request it shows. */
 export type PanelIssue = {
@@ -226,8 +226,23 @@ export const panelRefusal = (refusals: KeptRefusals, issue: QueriedIssue): Panel
 }
 
 /**
+ * When the newest refusal that a panel of `issue` shows came (`panelRefusal`), on the clock that
+ * dates reads; undefined when none stands.
+ */
+const refusalCame = (refusals: KeptRefusals, issue: QueriedIssue) => {
+  const own = refusals.issues.get(issueKeyOf(issue))?.at
+  const named = refusals.names.get(takenNameKey(`${issue.owner}/${issue.repo}`, issue.repoId))
+  if (own === undefined || named === undefined) return own ?? named
+  return Math.max(own, named)
+}
+
+/** The issue each panel read is of, and when its newest request was sent (`panelQuery`). */
+const panelReads = new WeakMap<Query, { readonly issue: QueriedIssue; readonly sentAt: number }>()
+
+/**
  * The options of a panel's `what` read of `issue` (`issueQueryKey`) with `read`, which the session
- * hears as it comes (`fetchCardDetail`, `fetchCardPullRequests`). Its answer is stale after 30
+ * hears as it comes (`fetchCardDetail`, `fetchCardPullRequests`), and which keeps when it sent each
+ * request, on the clock that dates reads, for `readAfterRefusals`. Its answer is stale after 30
  * seconds, and at once while the session keeps a refusal of the issue (`panelRefusal`), which came
  * after it: a panel that shows the read then reads the issue again.
  */
@@ -236,11 +251,55 @@ export const panelQuery = <A>(
   what: IssueRead,
   issue: QueriedIssue,
   read: () => Promise<A>,
-) => ({
-  queryKey: issueQueryKey(what, issue),
-  queryFn: read,
-  staleTime: () => (panelRefusal(refusalsOf(queryClient), issue) === null ? 30_000 : 0),
-})
+) => {
+  const queryKey = issueQueryKey(what, issue)
+  return {
+    queryKey,
+    queryFn: () => {
+      const query = queryClient.getQueryCache().find({ queryKey, exact: true })
+      if (query !== undefined) panelReads.set(query, { issue, sentAt: readClock() })
+      return read()
+    },
+    staleTime: () => (panelRefusal(refusalsOf(queryClient), issue) === null ? 30_000 : 0),
+  }
+}
+
+/**
+ * Has a panel that shows the server's refusal of its issue or name (`panelRefusal`) wait on no
+ * read sent before that refusal came, whose answer cannot take it away (`learnAsked`). A panel that
+ * opens on such a read on its way, which TanStack Query would join however stale, stops it in the
+ * cache, so the panel sends its own (`panelQuery`'s `staleTime`); one sent after the refusal came
+ * serves. Such a read that answers the issue while a panel shows it is read again, one that Retry
+ * joined included. A stopped read's request goes on, and the session hears its answer as
+ * it comes (`heardRead`). A refusal coming stops no read on its way: the read answers first, and is
+ * read again then. Stopping it would make the stopped read's own refusal stop its replacement in
+ * turn, and so on while the name stays taken. It lives as long as `queryClient`.
+ */
+export const readAfterRefusals = (queryClient: QueryClient) =>
+  queryClient.getQueryCache().subscribe((event) => {
+    const query = event.query
+    const sentBeforeRefusal = () => {
+      const read = panelReads.get(query)
+      if (read === undefined) return false
+      const came = refusalCame(refusalsOf(queryClient), read.issue)
+      return came !== undefined && read.sentAt < came
+    }
+    if (event.type === "observerAdded") {
+      const { enabled } = event.observer.options
+      const shows = (typeof enabled === "function" ? enabled(query) : enabled) !== false
+      if (shows && query.state.fetchStatus === "fetching" && sentBeforeRefusal()) {
+        void query.cancel({ revert: true })
+      }
+    } else if (event.type === "updated" && event.action.type === "success") {
+      // A stored comment is no answer of a read (`storeDetailComment`).
+      if (event.action.manual === true) return
+      // Once every other reader of the cache took the answer in.
+      queueMicrotask(() => {
+        if (!query.isActive() || !sentBeforeRefusal()) return
+        void queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" })
+      })
+    }
+  })
 
 /**
  * Adds the comment the member made on `issue` to every cached detail of the issue, by its
