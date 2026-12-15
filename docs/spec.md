@@ -201,7 +201,11 @@ The preview reads the description, comments, and referencing pull requests throu
 `GET /api/board/issue` and `GET /api/board/issue-pulls`, with `org` set to the repository's
 owner and `repoId` to the id of the repository of the row; both serve any repository the user can
 read. It shows the item's labels, author, and
-update time, and comments through `POST /api/board/comment`. It does not change assignees,
+update time, and comments through `POST /api/board/comment`. A comment on its way keeps every
+comment box of the issue from sending another until it ends, whichever box sent it: a box that
+shows meanwhile, under any name, as once a refusal no longer hides it or the preview opens again,
+shows the comment's text as being sent, and empties once the comment is saved; once it fails, the
+box offers the text again. It does not change assignees,
 labels, or the milestone. A pull request shows its description and conversation comments, but
 not the pull requests that reference it, and links to Forgejo for its files, review comments,
 and checks. Tabulo reads no branch, review state, or checks.

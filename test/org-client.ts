@@ -70,7 +70,7 @@ import {
   type ShownCard,
   shownSprint,
 } from "../src/client/board/board-view.ts"
-import { commentDraftKey, drafts } from "../src/client/board/drafts.ts"
+import { commentDraftKey, drafts, onDraftSent } from "../src/client/board/drafts.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
 import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
@@ -108,6 +108,7 @@ import {
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
+import { commentOnItsWay, commentToSend, commentWrite } from "../src/client/issue/comment-write.ts"
 import {
   issueOptionsQuery,
   issueRead,
@@ -120,7 +121,6 @@ import {
   panelShown,
   readAfterRefusals,
   refusalsOf,
-  storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
@@ -1424,6 +1424,54 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       },
       mountKey: () => panelMountKey(shown),
       commentDraft: () => drafts.read(commentDraftKey(shown)),
+      /**
+       * Mounts the panel's comment box on the issue as the panel names it now, as `IssuePanel`
+       * does while it shows the description and comments, or that they are on their way; it throws
+       * while the panel shows a refusal or failure in their place, which hides the box. The box
+       * decides as `CommentBox` does: `text` is what it shows, the issue's draft as it mounts
+       * (`commentDraftKey`), what the member `type`s, and nothing once a comment saved from the
+       * draft lets go of the text it still shows (`onDraftSent`); `sending` is whether it shows a
+       * comment of the issue on its way, whichever box sent it (`commentOnItsWay`); and `send`
+       * sends what it shows when the box would (`commentToSend`), once the comments have loaded,
+       * answering the write's promise, or null when it sends nothing. `answered` holds the answer,
+       * as `comment`'s does. `close` unmounts it.
+       */
+      commentBox: () => {
+        const now = body()
+        if (now.shows === "refused" || now.shows === "failed") {
+          throw new Error("The panel shows no comment box")
+        }
+        const key = commentDraftKey(shown)
+        let text = drafts.read(key)
+        let mounted = true
+        const stop = onDraftSent(key, (sent) => {
+          if (text === sent) text = ""
+        })
+        const isMounted = () => {
+          if (!mounted) throw new Error("The comment box is closed")
+        }
+        return {
+          text: () => text,
+          sending: () => {
+            isMounted()
+            return commentOnItsWay(queryClient, shown)
+          },
+          type: (typed: string) => {
+            isMounted()
+            text = typed
+            drafts.write(key, typed)
+          },
+          send: (answered: () => void | Promise<void> = () => {}) => {
+            isMounted()
+            const send = commentToSend(queryClient, shown, text, body().shows === "answer")
+            return send === null ? null : commentObserver(shown, answered).mutate(send)
+          },
+          close: () => {
+            mounted = false
+            stop()
+          },
+        }
+      },
       close: () => {
         for (const stop of stops) stop()
       },
@@ -1436,16 +1484,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return panel
   }
   /**
-   * The member's comment `body` on `issue`, as the panel's comment box sends it: a board write of the
-   * issue's organization, stored on every cached detail of the issue once saved
-   * (`storeDetailComment`). `answered` runs as its answer comes, before the page takes it in, and
-   * holds the answer until what it returns settles, as a slow network does.
+   * The write of the member's comments on `issue`, as a panel's comment box makes it
+   * (`commentWrite`): a board write of the issue's organization, keyed by its repository's id and
+   * number, stored on every cached detail of the issue once saved (`storeDetailComment`), whose
+   * draft it then lets go of. It sends over HTTP, heard as the answer comes (`heardWrite`), and
+   * `answered` runs as its answer comes, before the page takes it in, and holds the answer until
+   * what it returns settles, as a slow network does.
    */
-  const comment = (
-    issue: PanelRef,
-    body: string,
-    answered: () => void | Promise<void> = () => {},
-  ) => {
+  const commentObserver = (issue: PanelRef, answered: () => void | Promise<void>) => {
     const send = async (request: AddCommentRequest) => {
       const response = await postJson(call, cookie, "/api/board/comment", request)
       await answered()
@@ -1455,26 +1501,42 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(AddCommentResult)(json)
     }
-    const observer = new MutationObserver(queryClient, {
-      mutationKey: [...boardWriteKey(issue.owner), "comment"],
-      mutationFn: (request: AddCommentRequest) =>
-        heardWrite(
-          queryClient,
-          request.org,
-          AddCommentResult,
-          () => send(request),
-          askedIn(request),
-        ),
-      onSuccess: ({ comment: added }) => storeDetailComment(queryClient, issue, added),
-    })
-    return observer.mutate({
-      org: issue.owner,
-      repo: issue.repo,
-      repoId: issue.repoId,
-      number: issue.number,
-      body,
-    })
+    return new MutationObserver(
+      queryClient,
+      commentWrite(
+        queryClient,
+        issue,
+        (request) =>
+          heardWrite(
+            queryClient,
+            request.org,
+            AddCommentResult,
+            () => send(request),
+            askedIn(request),
+          ),
+        () => {},
+      ),
+    )
   }
+  /**
+   * The member's comment `body` on `issue`, sent as a panel's comment box sends it
+   * (`commentObserver`), whatever box shows.
+   */
+  const comment = (
+    issue: PanelRef,
+    body: string,
+    answered: () => void | Promise<void> = () => {},
+  ) =>
+    commentObserver(issue, answered).mutate({
+      request: {
+        org: issue.owner,
+        repo: issue.repo,
+        repoId: issue.repoId,
+        number: issue.number,
+        body,
+      },
+      draft: body,
+    })
 
   /**
    * The member's label `labelId` added to `issue`, or taken off it unless `present`, as the card

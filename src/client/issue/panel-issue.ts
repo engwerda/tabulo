@@ -50,8 +50,9 @@ export const panelIssue = (
 
 /**
  * The React key of an issue's panel and its comment box: its repository's id and number, which a
- * rename keeps, so a panel keeps a comment on its way and a notice it shows once a read gives the
- * issue its repository's new name, and another repository's issue under the name mounts afresh.
+ * rename keeps, so a panel keeps a notice it shows, and its box the text typed, once a read gives
+ * the issue its repository's new name, and another repository's issue under the name mounts afresh.
+ * A comment on its way is the mutation cache's, whatever mounts (`commentsOnTheirWay`).
  */
 export const panelMountKey = ({ repoId, number }: Pick<PanelIssue, "repoId" | "number">) =>
   `${repoId}#${number}`

@@ -616,7 +616,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   made on a stale layout or of an issue another repository's replaced under its key. Cards mount by
   `cardMountKey`, and every issue panel, the card panel's included, and its comment box by
   `panelMountKey` in `src/client/issue/panel-issue.ts`, the repository's id and number: a
-  replacement closes a menu or picker opened on the first, and a rename keeps a comment on its way.
+  replacement closes a menu or picker opened on the first, and a rename keeps a notice the panel
+  shows and the text its comment box holds.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, which must
   wrap every column, each kind's handling an entry of `Record<DragKind, DragBehaviour>`. While a
   card is held, the columns are not drop targets. Each column's sorting strategy opens the gap at
@@ -738,7 +739,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   page of the repository by that name, on the Forgejo the panel issue's address names its
   repository on (`linkedRepoPage`), by that name and id alone, whichever name the panel shows.
   Once `forgejoUrl` links nothing to that page,
-  as for any other link to it, the link shows as text. A saved comment shows on every detail read
+  as for any other link to it, the link shows as text. A comment is the write `commentWrite` in
+  `src/client/issue/comment-write.ts` makes, for `CommentBox` and `test/org-client.ts` alike, keyed
+  by the issue's repository id and number. The mutation cache alone says whether one is on its way
+  (`commentsOnTheirWay`), never a box's own state: a box a refusal or failure hid, or a panel
+  closed, shows its draft as on its way whenever it shows again, under any name, and sends nothing
+  meanwhile (`commentToSend`). Once saved, before it ends, the comment shows on every detail read
   of the issue, whatever name it was read under, with the name it was rendered under, a read of one
   on its way going again after it (`storeDetailComment`), and empties every box of the issue that
   still shows its text (`clearSentDraft`, `onDraftSent`).

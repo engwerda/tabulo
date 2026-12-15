@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import DOMPurify from "dompurify"
 import {
   type KeyboardEvent,
@@ -9,17 +9,17 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type { AddCommentRequest, CardPullRequest, CardPullRequests } from "../../shared/api.ts"
+import type { CardPullRequest, CardPullRequests } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
-import { boardWriteKey } from "../board/board-view.ts"
-import { clearSentDraft, commentDraftKey, drafts, onDraftSent } from "../board/drafts.ts"
+import { commentDraftKey, drafts, onDraftSent } from "../board/drafts.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon, IssueClosedIcon, LinkIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
+import { commentsOnTheirWay, commentToSend, commentWrite } from "./comment-write.ts"
 import { copyIssueLink } from "./copy-link.ts"
 import {
   issueRead,
@@ -31,7 +31,6 @@ import {
   panelReads,
   panelRetry,
   panelShown,
-  storeDetailComment,
 } from "./panel-issue.ts"
 import { type ForgejoPage, forgejoPage, type RenderedUnder, unlinkedIn } from "./preview.ts"
 import { useForgejoLinks, useRefusals } from "./use-forgejo-links.ts"
@@ -224,7 +223,8 @@ const CommentBox = ({
   /**
    * The issue the comment goes to. The panel keys the box by it, its repository's id included, so
    * a comment still pending when the panel steps to another issue, or another repository takes the
-   * name of its repository's, goes to, and shows on, the one it was written for.
+   * name of its repository's, goes to, and shows on, the one it was written for. Every box of that
+   * issue, whenever it mounts, shows the comment as on its way until it ends (`commentWrite`).
    */
   issue: PanelIssue
   /** False until the comments have loaded, so a new one cannot land before the ones it follows. */
@@ -233,12 +233,10 @@ const CommentBox = ({
 }) => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  // A comment changes the comment count that boards show, so it is a board write. It names the
-  // issue as the member wrote it for, which a comment waiting to be sent keeps whatever the box
-  // shows by then.
+  // It names the issue as the member wrote it for, which a comment waiting to be sent keeps
+  // whatever the box shows by then.
   const comment = useMutation({
-    mutationKey: [...boardWriteKey(issue.owner), "comment"],
-    mutationFn: (request: AddCommentRequest) => addComment(queryClient, request),
+    ...commentWrite(queryClient, issue, (request) => addComment(queryClient, request), onCommented),
     onMutate: () => {
       if (!navigator.onLine) {
         toast({
@@ -247,10 +245,6 @@ const CommentBox = ({
           detail: "The comment is sent once you are back online.",
         })
       }
-    },
-    onSuccess: async ({ comment: added }) => {
-      await storeDetailComment(queryClient, issue, added)
-      onCommented(issue)
     },
     onError: (error) =>
       toast({ tone: "error", title: "Could not add the comment", detail: error.message }),
@@ -276,26 +270,14 @@ const CommentBox = ({
       }),
     [draftKey],
   )
-  const [pending, setPending] = useState(false)
+  // A comment on the issue on its way, from this box or from one a refusal hid or a panel closed
+  // since, under any name: the box shows its draft as on its way, and sends nothing meanwhile.
+  const pending = useIsMutating(commentsOnTheirWay(issue)) > 0
   const input = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const submit = () => {
-    const sent = body
-    const sentKey = draftKey
-    const trimmed = sent.trim()
-    if (trimmed === "" || pending || !ready) return
-    setPending(true)
-    comment
-      .mutateAsync({
-        org: issue.owner,
-        repo: issue.repo,
-        repoId: issue.repoId,
-        number: issue.number,
-        body: trimmed,
-      } satisfies AddCommentRequest)
-      .then(() => clearSentDraft(sentKey, sent))
-      .catch(() => {})
-      .finally(() => setPending(false))
+    const send = commentToSend(queryClient, issue, body, ready)
+    if (send !== null) comment.mutate(send)
   }
   return (
     // The form takes focus from the box on Escape: the reader keeps their place in the thread,

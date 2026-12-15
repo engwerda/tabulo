@@ -34,6 +34,7 @@
     "src/client/insights/people.ts",
     "src/client/epics/epic-writes.ts",
     "src/client/epics/epics-view.ts",
+    "src/client/issue/comment-write.ts",
     "src/client/issue/forgejo-address.ts",
     "src/client/issue/panel-issue.ts",
     "src/client/issue/preview.ts",

@@ -179,6 +179,24 @@ const toldOf = (client: OrgClient) => {
   return { told: () => told, stop }
 }
 
+/** Gives the page a tab's session storage, where comment drafts are kept (`drafts`). */
+const keepDrafts = () => {
+  const memory = new Map<string, string>()
+  vi.stubGlobal("sessionStorage", {
+    get length() {
+      return memory.size
+    },
+    key: (index: number) => [...memory.keys()][index] ?? null,
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      memory.set(key, value)
+    },
+    removeItem: (key: string) => {
+      memory.delete(key)
+    },
+  })
+}
+
 describe("a panel's read that the page stopped on its way", () => {
   it("takes the issue's link once it answers that another repository has the name", async () => {
     // Repository 11's cached api#7: a comment is saved while the panel reads the issue again, which
@@ -965,20 +983,7 @@ describe("a panel's Retry once a read gives the issue its repository's new name"
   })
 
   it("keeps the panel's mount and its comment draft", async () => {
-    const memory = new Map<string, string>()
-    vi.stubGlobal("sessionStorage", {
-      get length() {
-        return memory.size
-      },
-      key: (index: number) => [...memory.keys()][index] ?? null,
-      getItem: (key: string) => memory.get(key) ?? null,
-      setItem: (key: string, value: string) => {
-        memory.set(key, value)
-      },
-      removeItem: (key: string) => {
-        memory.delete(key)
-      },
-    })
+    keepDrafts()
     const { client, board, failNext } = await setUp()
     await client.readBoard(board)
     const panel = await client.openPanel(seven)
@@ -1482,5 +1487,144 @@ describe("a panel's description on which the member's comment lands", () => {
     pass(15_000)
     const late = await client.openPanel(seven)
     expect(late.detailReadsSent()).toBe(1)
+  })
+})
+
+describe("a comment on its way while a refusal of its issue's name hides the comment box", () => {
+  /**
+   * The panel of repository 11's api#7 shows the issue, and the member sends a comment from its
+   * box: Forgejo saves it, and its answer is slow to come. Service then takes api, and a panel's
+   * read of 11's #8 under the name is refused, which hides #7's description, comments, and comment
+   * box in its panel.
+   */
+  const hiddenOnItsWay = async () => {
+    keepDrafts()
+    const setup = await setUp()
+    const { client, board, replaceApi } = setup
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const box = panel.commentBox()
+    box.type("On it")
+    const reached = deferred()
+    const landing = deferred()
+    const commented = box.send(async () => {
+      reached.resolve()
+      await landing.promise
+    })
+    expect(commented).not.toBeNull()
+    await reached.promise
+    expect(box.sending()).toBe(true)
+    replaceApi()
+    const other = await client.openPanel(eight, "pull")
+    expect(other.shows()).toEqual({ refused: refusedWords(8) })
+    expect(panel.shows()).toEqual({ refused: null })
+    box.close()
+    return { ...setup, panel, commented, landing }
+  }
+
+  it("shows its draft as on its way in the box the issue's new name shows, which sends it no more before its answer comes", async () => {
+    const { client, panel, commented, landing } = await hiddenOnItsWay()
+    // A read gives #7 its repository's new name, legacy: the panel shows it, with its comment box.
+    await panel.showAs(legacySeven)
+    expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/legacy#7" }) })
+
+    const again = panel.commentBox()
+
+    expect(again.text()).toBe("On it")
+    expect(again.sending()).toBe(true)
+    expect(again.send()).toBeNull()
+    landing.resolve()
+    await commented
+    expect(again.text()).toBe("")
+    expect(again.sending()).toBe(false)
+    expect(panel.commentDraft()).toBe("")
+    expect(panel.detail().data?.comments).toEqual([onIt])
+    // Forgejo has the comment once.
+    panel.refresh()
+    await client.panelReadsHeard()
+    expect(panel.detail().data?.comments).toEqual([onIt])
+  })
+
+  it("leaves the box empty, and the comment shown once, once its answer came while the box was hidden", async () => {
+    const { client, panel, commented, landing } = await hiddenOnItsWay()
+    landing.resolve()
+    await commented
+    expect(panel.commentDraft()).toBe("")
+    expect(panel.detail().data?.comments).toEqual([onIt])
+
+    await panel.showAs(legacySeven)
+    const again = panel.commentBox()
+
+    expect(again.text()).toBe("")
+    expect(again.sending()).toBe(false)
+    expect(again.send()).toBeNull()
+    expect(panel.detail().data?.comments).toEqual([onIt])
+    await client.panelReadsHeard()
+  })
+
+  it("offers its draft again once the comment failed while the box was hidden", async () => {
+    keepDrafts()
+    const { client, board, holdNext, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const box = panel.commentBox()
+    box.type("On it")
+    // Forgejo holds the comment's read of the repository by the name api, right before its write.
+    const held = holdNext()
+    const commented = box.send()
+    await held.reached
+    expect(box.sending()).toBe(true)
+    replaceApi()
+    await client.openPanel(eight, "pull")
+    expect(panel.shows()).toEqual({ refused: null })
+    box.close()
+    held.release()
+    await expect(commented).rejects.toMatchObject({ status: 409 })
+    // api has its name back, and the panel's Retry answers #7 under it.
+    restoreApi()
+    await panel.retry()
+    expect(panel.shows()).toEqual(sevenShown)
+
+    const again = panel.commentBox()
+
+    expect(again.text()).toBe("On it")
+    expect(again.sending()).toBe(false)
+    expect(await again.send()).toMatchObject({ comment: onIt })
+    expect(again.text()).toBe("")
+    expect(panel.commentDraft()).toBe("")
+    expect(panel.detail().data?.comments).toEqual([onIt])
+  })
+})
+
+describe("a comment on its way when its panel closes and opens again", () => {
+  it("shows its draft as on its way in the box of the panel opened again, which sends it no more", async () => {
+    keepDrafts()
+    const { client, board } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const box = panel.commentBox()
+    box.type("On it")
+    const reached = deferred()
+    const landing = deferred()
+    const commented = box.send(async () => {
+      reached.resolve()
+      await landing.promise
+    })
+    await reached.promise
+    box.close()
+    panel.close()
+
+    const again = await client.openPanel(seven)
+    const reopened = again.commentBox()
+
+    expect(reopened.text()).toBe("On it")
+    expect(reopened.sending()).toBe(true)
+    expect(reopened.send()).toBeNull()
+    landing.resolve()
+    await commented
+    expect(reopened.text()).toBe("")
+    expect(reopened.sending()).toBe(false)
+    expect(again.commentDraft()).toBe("")
+    expect(again.detail().data?.comments).toEqual([onIt])
   })
 })
