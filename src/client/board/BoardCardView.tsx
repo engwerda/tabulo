@@ -32,7 +32,7 @@ import {
 import { LabelList } from "../ui/LabelChip.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import { useRepoColor } from "../ui/repo-palette.tsx"
-import type { ShownCard } from "./board-view.ts"
+import { cardMountKey, type ShownCard, withCardParams } from "./board-view.ts"
 
 /**
  * What a card can do besides being dragged. Cards are memoized, so the board passes one object
@@ -68,6 +68,7 @@ const CardMenu = ({
   columns,
   movable,
   assigned,
+  linked,
   actions,
   open,
   onOpenChange,
@@ -77,6 +78,8 @@ const CardMenu = ({
   columns: ReadonlyArray<BoardColumn>
   movable: boolean
   assigned: boolean
+  /** Whether the card's Forgejo address opens its issue (`SortableCardProps.linked`). */
+  linked: boolean
   actions: CardActions
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -134,29 +137,33 @@ const CardMenu = ({
             {assigned ? "Unassign me" : "Assign to me"}
           </button>
         )}
-        <button
-          type="button"
-          role="menuitem"
-          className={menuItemClass}
-          onClick={() => {
-            close()
-            actions.copyLink(card)
-          }}
-        >
-          <LinkIcon className="size-4 text-zinc-400" />
-          Copy issue link
-        </button>
-        <a
-          role="menuitem"
-          href={card.url}
-          target="_blank"
-          rel="noreferrer"
-          className={menuItemClass}
-          onClick={close}
-        >
-          <ExternalIcon className="size-4 text-zinc-400" />
-          Open in Forgejo
-        </a>
+        {linked && (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              className={menuItemClass}
+              onClick={() => {
+                close()
+                actions.copyLink(card)
+              }}
+            >
+              <LinkIcon className="size-4 text-zinc-400" />
+              Copy issue link
+            </button>
+            <a
+              role="menuitem"
+              href={card.url}
+              target="_blank"
+              rel="noreferrer"
+              className={menuItemClass}
+              onClick={close}
+            >
+              <ExternalIcon className="size-4 text-zinc-400" />
+              Open in Forgejo
+            </a>
+          </>
+        )}
         {movable && (
           <>
             <div className="my-1 border-t border-zinc-100 dark:border-zinc-800" />
@@ -380,6 +387,11 @@ type SortableCardProps = {
   readonly tabbable: boolean
   /** Forgejo has not confirmed this card's move yet. */
   readonly saving: boolean
+  /**
+   * Whether the card's Forgejo address opens its issue: not once the page knows another repository
+   * took the name the card shows, as a held board may show it. A prop, so an open menu follows it.
+   */
+  readonly linked: boolean
 }
 
 type CardContentsProps = {
@@ -393,6 +405,7 @@ type CardContentsProps = {
   readonly dragging: boolean
   readonly tabbable: boolean
   readonly saving: boolean
+  readonly linked: boolean
   /** dnd-kit's keyboard activation, which the card's link carries. */
   readonly keyboard: {
     readonly ref: (element: HTMLElement | null) => void
@@ -419,6 +432,7 @@ const CardContents = memo(function CardContents({
   dragging,
   tabbable,
   saving,
+  linked,
   keyboard,
 }: CardContentsProps) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -503,6 +517,7 @@ const CardContents = memo(function CardContents({
             columns={columns}
             movable={movable}
             assigned={assigned}
+            linked={linked}
             actions={actions}
             open={menuOpen}
             onOpenChange={setMenuOpen}
@@ -528,6 +543,7 @@ export const SortableCard = memo(function SortableCard({
   hrefBase,
   tabbable,
   saving,
+  linked,
 }: SortableCardProps) {
   const movable = viewerCanArrange && card.readOnlyReason === null
   const sortable = useSortable({ id: card.key, disabled: !movable })
@@ -545,7 +561,7 @@ export const SortableCard = memo(function SortableCard({
     ] as const
   }, [listeners, attributes, setActivatorNodeRef])
   const assigned = card.assignees.some((assignee) => assignee.login === viewer)
-  const href = `?${hrefBase}${hrefBase === "" ? "" : "&"}card=${encodeURIComponent(`${card.repo}#${card.number}`)}`
+  const href = `?${withCardParams(new URLSearchParams(hrefBase), card)}`
   const openFromCard = (event: MouseEvent<HTMLLIElement>) => {
     if ((event.target as HTMLElement).closest(OWN_CLICK) !== null) return
     if (event.metaKey || event.ctrlKey) window.open(href, "_blank", "noopener")
@@ -556,6 +572,7 @@ export const SortableCard = memo(function SortableCard({
     <li
       ref={sortable.setNodeRef}
       data-card-key={card.key}
+      data-card-mount={cardMountKey(card)}
       style={{
         transform: CSS.Translate.toString(sortable.transform),
         transition: sortable.transition,
@@ -581,6 +598,7 @@ export const SortableCard = memo(function SortableCard({
         dragging={sortable.isDragging}
         tabbable={tabbable}
         saving={saving}
+        linked={linked}
         keyboard={keyboard}
       />
     </li>
@@ -604,6 +622,7 @@ export const NewIssueCard = memo(function NewIssueCard({
     <li
       ref={sortable.setNodeRef}
       data-card-key={card.key}
+      data-card-mount={cardMountKey(card)}
       aria-busy="true"
       style={{
         transform: CSS.Translate.toString(sortable.transform),

@@ -144,14 +144,18 @@ export const fetchDashboard = async (): Promise<Dashboard> =>
 export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
   decodeOrgs(await requestJson("/api/orgs"))
 
-export const fetchOrgRepos = async (org: string): Promise<ReadonlyArray<OrgRepo>> =>
-  decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`))
+/** The organization's repository listing, dated by when its read was sent (`sentRead`). */
+export const fetchOrgRepos = (org: string): Promise<ReadonlyArray<OrgRepo>> =>
+  sentRead(async () =>
+    decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`)),
+  )
 
 /**
- * When the page sent a read of a board or plan (`sentAt`) and when its answer came (`landedAt`),
- * on one clock that never goes back. The server read what it answered in between, so a read sent
- * after another's answer came says what the server had later, and two reads on their way together
- * may have reached the server in either order (`orgReads`).
+ * When the page sent a read of a board, a plan, or an issue panel's issue (`sentAt`) and when its
+ * answer came (`landedAt`), on one clock that never goes back. The server read what it answered in
+ * between, so a read sent after another's answer came says what the server had later, and two
+ * reads on their way together may have reached the server in either order (`orgReads`,
+ * `keepReplacedReads`).
  */
 export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 
@@ -186,6 +190,30 @@ export const keepReadTimes = (answer: object, copy: object) => {
   if (times !== undefined) readTimes.set(copy, times)
 }
 
+// When each write's answer came, by the answer, on the clock that dates reads (`readClock`).
+const answerTimes = new WeakMap<object, number>()
+
+/**
+ * `write`'s answer, which keeps when it came (`answeredAt`), later than every read sent before:
+ * the server read the names it answers before then, so only a read sent after it says what the
+ * server had later.
+ */
+export const sentWrite = async <A extends object>(write: () => Promise<A>): Promise<A> => {
+  const answer = await write()
+  answerTimes.set(answer, readClock())
+  return answer
+}
+
+/** When the answer `answer` to a write came (`sentWrite`, `keepAnswerTime`); none for no write's. */
+export const answeredAt = (answer: object) => answerTimes.get(answer)
+
+/** `copy`, `answer` with more fields, dated as `answer` came (`answeredAt`). */
+export const keepAnswerTime = <A extends object>(answer: object, copy: A): A => {
+  const at = answerTimes.get(answer)
+  if (at !== undefined) answerTimes.set(copy, at)
+  return copy
+}
+
 export const fetchBoard = (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>
   sentRead(async () =>
     decodeBoard(await requestJson(`/api/board?${new URLSearchParams({ org, board })}`)),
@@ -201,6 +229,13 @@ const postJson = (path: string, body: unknown) =>
     body: JSON.stringify(body),
   })
 
+/** A write's answer as `decode` reads it, dated as it came (`sentWrite`). */
+const postWrite = <A extends object>(
+  path: string,
+  body: unknown,
+  decode: (json: unknown) => Promise<A>,
+) => sentWrite(async () => decode(await postJson(path, body)))
+
 export const createBoard = async (request: CreateBoardRequest): Promise<SavedBoard> =>
   (await decodeSavedBoardResult(await postJson("/api/boards", request))).board
 
@@ -211,20 +246,20 @@ export const deleteBoard = async (request: DeleteBoardRequest): Promise<void> =>
   await postJson("/api/boards/delete", request)
 }
 
-export const moveCard = async (move: MoveCardRequest): Promise<MoveCardResult> =>
-  decodeMoveCardResult(await postJson("/api/board/move", move))
+export const moveCard = (move: MoveCardRequest): Promise<MoveCardResult> =>
+  postWrite("/api/board/move", move, decodeMoveCardResult)
 
-export const createCard = async (request: CreateCardRequest): Promise<CreateCardResult> =>
-  decodeCreateCardResult(await postJson("/api/board/issues", request))
+export const createCard = (request: CreateCardRequest): Promise<CreateCardResult> =>
+  postWrite("/api/board/issues", request, decodeCreateCardResult)
 
-export const setAssignee = async (request: SetAssigneeRequest): Promise<CardUpdateResult> =>
-  decodeCardUpdateResult(await postJson("/api/board/assignees", request))
+export const setAssignee = (request: SetAssigneeRequest): Promise<CardUpdateResult> =>
+  postWrite("/api/board/assignees", request, decodeCardUpdateResult)
 
-export const setLabel = async (request: SetLabelRequest): Promise<CardUpdateResult> =>
-  decodeCardUpdateResult(await postJson("/api/board/labels", request))
+export const setLabel = (request: SetLabelRequest): Promise<CardUpdateResult> =>
+  postWrite("/api/board/labels", request, decodeCardUpdateResult)
 
-export const setMilestone = async (request: SetMilestoneRequest): Promise<CardUpdateResult> =>
-  decodeCardUpdateResult(await postJson("/api/board/milestone", request))
+export const setMilestone = (request: SetMilestoneRequest): Promise<CardUpdateResult> =>
+  postWrite("/api/board/milestone", request, decodeCardUpdateResult)
 
 export const addComment = async (request: AddCommentRequest): Promise<AddCommentResult> =>
   decodeAddCommentResult(await postJson("/api/board/comment", request))
@@ -233,43 +268,54 @@ export const markNotificationRead = async (id: number): Promise<void> => {
   await postJson("/api/notifications/read", { id } satisfies MarkNotificationReadRequest)
 }
 
-export const fetchIssueOptions = async (org: string, repo: string): Promise<IssueOptions> =>
+/** The options of the repository `repo`, which the server refuses unless it has the id `repoId`. */
+export const fetchIssueOptions = async (
+  org: string,
+  repo: string,
+  repoId: number,
+): Promise<IssueOptions> =>
   decodeIssueOptions(
-    await requestJson(`/api/board/issue-options?${new URLSearchParams({ org, repo })}`),
-  )
-
-export const fetchCardDetail = async (
-  org: string,
-  repo: string,
-  number: number,
-): Promise<CardDetail> =>
-  decodeCardDetail(
     await requestJson(
-      `/api/board/issue?${new URLSearchParams({ org, repo, number: String(number) })}`,
+      `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
     ),
   )
 
-export const fetchCardPullRequests = async (
-  org: string,
-  repo: string,
-  number: number,
-): Promise<CardPullRequests> =>
-  decodeCardPullRequests(
-    await requestJson(
-      `/api/board/issue-pulls?${new URLSearchParams({ org, repo, number: String(number) })}`,
-    ),
-  )
+/**
+ * An issue a panel reads: by its repository's name and its number, and the Forgejo id of the
+ * repository the member saw it in, so the server refuses (409 `issue_replaced`) an issue of
+ * another repository that took the name since.
+ */
+export type IssueRef = {
+  readonly owner: string
+  readonly repo: string
+  readonly repoId: number
+  readonly number: number
+}
+
+const issueQuery = (issue: IssueRef) =>
+  new URLSearchParams({
+    org: issue.owner,
+    repo: issue.repo,
+    repoId: String(issue.repoId),
+    number: String(issue.number),
+  })
+
+export const fetchCardDetail = async (issue: IssueRef): Promise<CardDetail> =>
+  decodeCardDetail(await requestJson(`/api/board/issue?${issueQuery(issue)}`))
+
+export const fetchCardPullRequests = async (issue: IssueRef): Promise<CardPullRequests> =>
+  decodeCardPullRequests(await requestJson(`/api/board/issue-pulls?${issueQuery(issue)}`))
 
 export const fetchPlan = (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
   sentRead(async () =>
     decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`)),
   )
 
-export const placeIssue = async (request: PlaceIssueRequest): Promise<PlanResult> =>
-  decodePlanResult(await postJson("/api/plan/place", request))
+export const placeIssue = (request: PlaceIssueRequest): Promise<PlanResult> =>
+  postWrite("/api/plan/place", request, decodePlanResult)
 
-export const setPoints = async (request: SetPointsRequest): Promise<PlanResult> =>
-  decodePlanResult(await postJson("/api/plan/points", request))
+export const setPoints = (request: SetPointsRequest): Promise<PlanResult> =>
+  postWrite("/api/plan/points", request, decodePlanResult)
 
 export const createSprint = async (request: CreateSprintRequest): Promise<Sprint> =>
   (await decodeSprintResult(await postJson("/api/sprints", request))).sprint
@@ -280,11 +326,11 @@ export const updateSprint = async (request: UpdateSprintRequest): Promise<Sprint
 export const startSprint = async (request: SprintVersionRequest): Promise<Sprint> =>
   (await decodeSprintResult(await postJson("/api/sprints/start", request))).sprint
 
-export const deleteSprint = async (request: SprintVersionRequest): Promise<SprintDeleted> =>
-  decodeSprintDeleted(await postJson("/api/sprints/delete", request))
+export const deleteSprint = (request: SprintVersionRequest): Promise<SprintDeleted> =>
+  postWrite("/api/sprints/delete", request, decodeSprintDeleted)
 
-export const closeSprint = async (request: CloseSprintRequest): Promise<CloseSprintResult> =>
-  decodeCloseSprintResult(await postJson("/api/sprints/close", request))
+export const closeSprint = (request: CloseSprintRequest): Promise<CloseSprintResult> =>
+  postWrite("/api/sprints/close", request, decodeCloseSprintResult)
 
 /** A board's open sprints and its latest closed ones with their totals. */
 /** A board's sprints and history, dated as a plan is, which tells a close from a deletion. */
@@ -312,8 +358,8 @@ export const deleteEpic = async (request: DeleteEpicRequest): Promise<void> => {
 }
 
 /** Adds an issue to an epic, or takes it out of its epic with `epic: null`. */
-export const setEpic = async (request: SetEpicRequest): Promise<PlanResult> =>
-  decodePlanResult(await postJson("/api/plan/epic", request))
+export const setEpic = (request: SetEpicRequest): Promise<PlanResult> =>
+  postWrite("/api/plan/epic", request, decodePlanResult)
 
 const decodeSearchResults = Schema.decodeUnknownPromise(SearchResults)
 const decodeInstance = Schema.decodeUnknownPromise(Instance)

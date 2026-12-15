@@ -202,6 +202,12 @@ export type FakeForgejoFixtures = {
   ) => Response | undefined | Promise<Response | undefined>
   /** The signed-in user's contribution heatmap, in 15-minute slots. */
   readonly heatmap: ReadonlyArray<{ readonly timestamp: number; readonly contributions: number }>
+  /**
+   * The path Forgejo is served under, as with a ROOT_URL that has one, which Tabulo's FORGEJO_URL
+   * then names (`url`): its API's address starts with it, and so does each repository's and
+   * issue's address the fake builds. Empty for none.
+   */
+  readonly webPath: string
 }
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -256,8 +262,11 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     omitTotalCount: false,
     now: "2026-11-07T09:00:00Z",
     heatmap: [],
+    webPath: "",
     ...overrides,
   }
+  /** Forgejo's own address, its path included. */
+  const ownUrl = `${FORGEJO_URL}${fixtures.webPath}`
   const users = [fixtures.user, ...fixtures.otherUsers]
   /** The notification threads marked read, which the unread listing leaves out. */
   const readThreads = new Set<number>()
@@ -453,7 +462,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     owner: { id: 1, login: owner },
     private: repo.private,
     archived: repo.archived,
-    html_url: `${FORGEJO_URL}/${owner}/${repo.name}`,
+    html_url: `${ownUrl}/${owner}/${repo.name}`,
     default_branch: repo.default_branch ?? "main",
     updated_at: repo.updated_at ?? fixtures.now,
     // Forgejo derives push from the code unit; issue-unit write is not exposed here.
@@ -581,7 +590,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       id: Math.max(0, ...allIssues.map((candidate) => candidate.id)) + 1,
       number,
       title,
-      html_url: `${FORGEJO_URL}/${owner}/${repo.name}/issues/${number}`,
+      html_url: `${ownUrl}/${owner}/${repo.name}/issues/${number}`,
       state: "open",
       labels: [],
       user: { id: poster.id, login: poster.login, avatar_url: poster.avatar_url },
@@ -696,17 +705,30 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
 
   /**
    * Forgejo's POST /markdown, with a stand-in renderer: each blank-line separated paragraph
-   * becomes a `<p>`, and in comment mode a line break becomes `<br>`. Empty text renders as
-   * an empty body, as in Forgejo.
+   * becomes a `<p>`, and in comment mode a line break becomes `<br>`. An issue reference such as
+   * `#12` links to that issue of the repository at `Context`, by the name `Context` names it by,
+   * as Forgejo links it. Empty text renders as an empty body, as in Forgejo.
    */
   const renderMarkdown = (body: unknown) => {
-    const { Text: text = "", Mode: mode } = body as { Text?: string; Mode?: string }
+    const {
+      Text: text = "",
+      Mode: mode,
+      Context: context,
+    } = body as { Text?: string; Mode?: string; Context?: string }
+    const references = (html: string) =>
+      context === undefined
+        ? html
+        : html.replaceAll(
+            /(?<![\w&/])#(\d+)\b/g,
+            (_, number: string) =>
+              `<a href="${escapeHtml(context)}/issues/${number}" class="ref-issue">#${number}</a>`,
+          )
     const html = text
       .split(/\n{2,}/)
       .filter((paragraph) => paragraph.trim() !== "")
       .map(
         (paragraph) =>
-          `<p>${escapeHtml(paragraph.trim()).replaceAll("\n", mode === "comment" ? "<br>\n" : "\n")}</p>`,
+          `<p>${references(escapeHtml(paragraph.trim())).replaceAll("\n", mode === "comment" ? "<br>\n" : "\n")}</p>`,
       )
       .join("\n")
     return new Response(html, { headers: { "content-type": "text/html; charset=UTF-8" } })
@@ -776,6 +798,8 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     if (repoRead === null) return undefined
     const [, owner = "", name = "", what] = repoRead
     const repo = shownOrg(owner, login) === undefined ? undefined : findRepo(owner, name)
+    // A renamed or transferred repository's old path redirects, as every other path of it does.
+    if (repo === undefined && repoRedirects.has(`${owner}/${name}`.toLowerCase())) return undefined
     if (repo === undefined || repo.hiddenFrom?.includes(login)) return notFound()
     if (what === "languages") return json(repo.languages ?? {})
     if (repo.actionRuns === undefined) return notFound()
@@ -813,7 +837,16 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       )
     }
     if (path === "/api/v1/notifications") {
-      const unread = unreadNotifications().map(withRepoId)
+      // A thread's repository is a whole one, with its address, which Forgejo builds from its own.
+      const unread = unreadNotifications()
+        .map(withRepoId)
+        .map((notification) => {
+          const { repository } = notification as { repository: { full_name: string } }
+          return {
+            ...(notification as object),
+            repository: { ...repository, html_url: `${ownUrl}/${repository.full_name}` },
+          }
+        })
       return json(unread, { headers: { "x-total-count": String(unread.length) } })
     }
     const thread = /^\/api\/v1\/notifications\/threads\/(\d+)$/.exec(path)
@@ -870,7 +903,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       if (member === login) return notFound()
       return new Response(null, {
         status: 303,
-        headers: { location: `${FORGEJO_URL}/api/v1/orgs/${org.name}/public_members/${member}` },
+        headers: { location: `${ownUrl}/api/v1/orgs/${org.name}/public_members/${member}` },
       })
     }
     const publicMemberPath = /^\/api\/v1\/orgs\/([^/]+)\/public_members\/([^/]+)$/.exec(path)
@@ -928,7 +961,7 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
         const search = query.size > 0 ? `?${query}` : ""
         return new Response(null, {
           status: 307,
-          headers: { location: `${FORGEJO_URL}/api/v1/repos/${movedTo}${rest}${search}` },
+          headers: { location: `${ownUrl}/api/v1/repos/${movedTo}${rest}${search}` },
         })
       }
       if (org === undefined || repo === undefined) return notFound()
@@ -997,6 +1030,11 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
   const answer = async (request: Request): Promise<Response> => {
     const url = new URL(request.url)
     if (url.origin !== FORGEJO_URL) throw new Error(`unexpected outbound request to ${url.origin}`)
+    if (!url.pathname.startsWith(`${fixtures.webPath}/`)) {
+      throw new Error(`unexpected outbound request outside ${ownUrl}: ${url.pathname}`)
+    }
+    // The path past Forgejo's own, which routes the request.
+    const path = url.pathname.slice(fixtures.webPath.length)
     const body = request.method === "GET" || request.method === "DELETE" ? "" : await request.text()
     const isJson = request.headers.get("content-type")?.includes("application/json") === true
     const parsed: unknown = isJson ? JSON.parse(body) : undefined
@@ -1008,21 +1046,21 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     const authorization = request.headers.get("authorization")
     requests.push({
       method: request.method,
-      path: url.pathname,
+      path,
       query: url.searchParams,
       authorization,
       form,
       json: parsed,
     })
-    if (url.pathname === "/login/oauth/access_token" && request.method === "POST") {
+    if (path === "/login/oauth/access_token" && request.method === "POST") {
       return tokenEndpoint(form)
     }
     const token = authorization?.replace(/^Bearer /, "") ?? ""
     const login = validAccessTokens.get(token)
     if (login === undefined) return json({ message: "unauthorized" }, { status: 401 })
-    const intercepted = await fixtures.intercept(request.method, url.pathname, url.searchParams)
+    const intercepted = await fixtures.intercept(request.method, path, url.searchParams)
     if (intercepted !== undefined) return intercepted
-    return api(request.method, url.pathname, url.searchParams, login, parsed)
+    return api(request.method, path, url.searchParams, login, parsed)
   }
 
   // The Workers runtime's fetch follows redirects, and Tabulo's requests do not opt out. Forgejo
@@ -1045,6 +1083,8 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
 
   return {
     fetch,
+    /** Forgejo's own address, its path included (`webPath`), which Tabulo's FORGEJO_URL names. */
+    url: ownUrl,
     requests,
     /** Simulates a user, by default `fixtures.user`, approving the app on Forgejo's authorize page. */
     approve: (codeChallenge: string, login: string = fixtures.user.login) => {
@@ -1055,6 +1095,14 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
     /** The current state of an issue, after any writes. */
     issue: (owner: string, repo: string, number: number) =>
       findRepo(owner, repo)?.issues.find((issue) => issue.number === number),
+    /**
+     * The Forgejo id of the repository that has the name now, or that the fake gave a repository
+     * only the dashboard's fixtures name; undefined when none has it.
+     */
+    repoId: (owner: string, name: string) => {
+      const repo = findRepo(owner, name)
+      return repo === undefined ? namedRepoIds.get(`${owner}/${name}`.toLowerCase()) : repoId(repo)
+    },
     /** The repository as the fake holds it now, which a test changes as an admin would. */
     repo: (owner: string, name: string) => {
       const repo = findRepo(owner, name)
@@ -1071,6 +1119,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
       for (const issue of repo.issues) {
         issue.repository = { ...issue.repository, name: to, full_name: `${owner}/${to}` }
         issue.html_url = issue.html_url.replace(issuePath, `/${owner}/${to}/`)
+      }
+      if (repo.actionRuns !== undefined) {
+        repo.actionRuns = repo.actionRuns.map((run) => ({
+          ...run,
+          html_url: run.html_url.replace(issuePath, `/${owner}/${to}/`),
+        }))
       }
     },
     /** Moves `owner/name` to the organization `to`, keeping its id, as an admin's transfer does. */
@@ -1097,6 +1151,12 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
           full_name: `${target.name}/${repo.name}`,
         }
         issue.html_url = issue.html_url.replace(issuePath, `/${target.name}/${repo.name}/`)
+      }
+      if (repo.actionRuns !== undefined) {
+        repo.actionRuns = repo.actionRuns.map((run) => ({
+          ...run,
+          html_url: run.html_url.replace(issuePath, `/${target.name}/${repo.name}/`),
+        }))
       }
     },
     renameUser: (from: string, to: string) => {

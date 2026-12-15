@@ -11,7 +11,7 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { failedRequestAs, RequestFailed, sentRead } from "../src/client/api.ts"
+import { failedRequestAs, RequestFailed, sentRead, sentWrite } from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -26,6 +26,8 @@ import {
   epicRecordWrites,
   epicWrites,
   keepBoardReads,
+  keepLastSeen,
+  keepNameOwners,
   keepNewestPlans,
   moveWrites,
   orgQueue,
@@ -60,8 +62,9 @@ import {
   type ShownCard,
   shownSprint,
 } from "../src/client/board/board-view.ts"
+import { keepListingReads } from "../src/client/board/composer.ts"
 import { placementOutcome, retryWithheld } from "../src/client/board/placement-outcome.ts"
-import { identityOf } from "../src/client/board/projection.ts"
+import { identityOf, ownerIds } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type ChosenEpic,
@@ -92,10 +95,12 @@ import {
   type SprintEnded,
   type SprintFields,
   type SprintWrite,
+  seenFrom,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
+import { issueOptionsQuery, keepReplacedReads } from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
@@ -124,8 +129,10 @@ import {
   type DeleteBoardRequest,
   EpicResult,
   Epics,
+  IssueOptions,
   MoveCardResult,
   OpenEpics,
+  OrgRepo,
   Plan,
   PlanResult,
   type SavedBoard,
@@ -250,7 +257,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     },
   })
   keepBoardReads(queryClient)
+  keepListingReads(queryClient)
+  keepReplacedReads(queryClient)
   keepNewestPlans(queryClient)
+  keepLastSeen(queryClient)
+  keepNameOwners(queryClient)
   syncBoardsWithWrites(queryClient)
   settleOverlappingReads(queryClient)
   let clock = 1
@@ -290,6 +301,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     queryClient.setQueryData(epicsQueryKey(org), read, { updatedAt: clock++ })
     return read
   }
+  /** The organization's repository listing, which the board's composer offers repositories by. */
+  const readRepos = () => get(`/api/orgs/${encodeURIComponent(org)}/repos`, Schema.Array(OrgRepo))
   const readHistory = async (board: string) => {
     const read = await fetchHistory(org, board)
     queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
@@ -514,7 +527,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     endTurnHook = null
     end?.()
   }
-  const sending =
+  /** What a write's request to `path` answers, ending as `ending` says. */
+  const answerTo =
     <A>(path: string, schema: Schema.Decoder<A>) =>
     async (body: unknown): Promise<A> => {
       runEndTurnHook()
@@ -552,6 +566,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(schema)(json)
     }
+  // A write's answer, dated by when it came, as the page's are (`sentWrite`).
+  const sending =
+    <A extends object>(path: string, schema: Schema.Decoder<A>) =>
+    (body: unknown): Promise<A> =>
+      sentWrite(() => answerTo(path, schema)(body))
   const enqueue = <W extends QueuedWrite, R>(
     options: { readonly mutationFn: (write: W) => Promise<R> } & object,
     write: W,
@@ -598,7 +617,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const reads = { board: fetchBoard, plan: fetchPlan }
   const moves = {
     ...moveWrites(queryClient, org, sending("/api/board/move", MoveCardResult), reads),
-    onSuccess: ({ card }: MoveCardResult) => storeBoardCard(queryClient, org, card),
+    onSuccess: (answer: MoveCardResult) => storeBoardCard(queryClient, org, answer),
     onError: (error: Error, write: MoveWrite) =>
       moveRetries.set(write, retryMove(write, error, orgQueue(queryClient, org).created)),
   }
@@ -615,7 +634,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       const read = queryClient.getQueryData<Plan>(planQueryKey(org, write.board))
       const outcome = placementOutcome({ write, error }, queue)
       const notice = placementFailedNotice(outcome, sprints, now, read)
-      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, { write, error })
+      if (notice !== undefined) placeNotices.shown(placedIssue(write), notice, outcome)
     },
   }
   const estimates = {
@@ -650,7 +669,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       {
         create: async (request) => (await sending("/api/epics", EpicResult)(request)).epic,
         update: async (request) => (await sending("/api/epics/update", EpicResult)(request)).epic,
-        delete: sending("/api/epics/delete", Schema.Unknown),
+        delete: answerTo("/api/epics/delete", Schema.Unknown),
       },
       reads,
     ),
@@ -659,7 +678,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   const creates = {
     ...createWrites(queryClient, org, sending("/api/board/issues", CreateCardResult)),
-    onSuccess: ({ card }: CreateCardResult) => storeBoardCard(queryClient, org, card),
+    onSuccess: (answer: CreateCardResult) => storeBoardCard(queryClient, org, answer),
   }
   const saveRequest = sending("/api/boards/update", SavedBoardResult)
   const settings = {
@@ -721,7 +740,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /** The ids of the sprints of `board` the member's adds were saved as (`settles`). */
   const addedSprints = (board: string): ReadonlySet<number> => savedAdds.get(board) ?? new Set()
-  const deleteRequest = sending("/api/boards/delete", Schema.Unknown)
+  const deleteRequest = answerTo("/api/boards/delete", Schema.Unknown)
   const deletes = {
     ...boardDeletes(queryClient, org, async (request: DeleteBoardRequest) => {
       await deleteRequest(request)
@@ -752,9 +771,10 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * the board shows the card in. No hold keeps an older layout here.
    */
   const move = (board: string, cardMove: CardMove): MoveWrite => {
-    const issueMove = boardMove(shownBoard(board), cardMove)
+    const shown = shownBoard(board)
+    const issueMove = boardMove(shown, cardMove)
     if (issueMove === undefined) throw new Error(`board ${board} does not show ${cardMove.key}`)
-    return send(issueMove, "board")
+    return send(seenFrom(issueMove, shown), "board")
   }
 
   /**
@@ -960,15 +980,31 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   /**
    * A new issue made with the composer of a column on `board` as it shows now, which joins the
-   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`).
+   * sprint the board shows (`shownSprint`) unless the address shows all issues (`sprint`). It names
+   * the repository the member chose by `repoId`, which the page takes from the organization's
+   * listing (`creatableRepos`), or else by the one id of the cards of `repo` the board shows.
    */
   const create = (
     board: string,
-    issue: { readonly repo: string; readonly title: string; readonly column: string },
+    issue: {
+      readonly repo: string
+      readonly repoId?: number | undefined
+      readonly title: string
+      readonly column: string
+    },
     sprint: BoardFilters["sprint"] = null,
   ): CreateWrite => {
-    const joins = shownSprint(shownBoard(board), sprint)?.id ?? null
-    return enqueue(creates, madeCreate({ org, board }, { ...issue, sprint: joins }, MADE_AT))
+    const shown = shownBoard(board)
+    const joins = shownSprint(shown, sprint)?.id ?? null
+    const shownIds = ownerIds(org, views().owners, `${org}/${issue.repo}`)
+    const repoId = issue.repoId ?? (shownIds.length === 1 ? shownIds[0] : undefined)
+    if (repoId === undefined) {
+      throw new Error(`board ${board} shows no one repository ${issue.repo}: name its repoId`)
+    }
+    return enqueue(
+      creates,
+      madeCreate({ org, board }, { ...issue, repoId, sprint: joins }, MADE_AT),
+    )
   }
 
   const turn = () => {
@@ -1048,6 +1084,18 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readPlan,
     readHistory,
     readEpics,
+    readRepos,
+    /** A card panel's read of its repository's options, by its name and id, as the page makes it. */
+    readIssueOptions: (repo: string, repoId: number) =>
+      queryClient.fetchQuery({
+        ...issueOptionsQuery(queryClient, { org, repo, repoId }, () =>
+          get(
+            `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
+            IssueOptions,
+          ),
+        ),
+        retry: false,
+      }),
     fetchBoard: (board: string) => fetchBoard(org, board),
     fetchPlan: (board: string) => fetchPlan(org, board),
     open,

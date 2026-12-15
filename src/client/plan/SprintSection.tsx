@@ -241,21 +241,18 @@ const SprintMenu = ({
 
 /** A sprint without listed issues, which is also where its first issue drops. */
 export const EmptySprint = ({
-  sprint,
-  unlisted,
+  sprintList,
   arrangeable,
   over,
 }: {
-  sprint: Sprint
-  /**
-   * How many issues the sprint holds that the page does not list; null when it cannot count them.
-   */
-  unlisted: number | null
+  /** The sprint, and how many issues it holds that the page does not list. */
+  sprintList: Pick<SprintList, "sprint" | "unlisted" | "leastUnlisted">
   /** Whether issues drop into it here. */
   arrangeable: boolean
   over: boolean
 }) => {
-  const full = sprintFullNote({ sprint, items: [], unlisted })
+  const { sprint, unlisted } = sprintList
+  const full = sprintFullNote({ ...sprintList, items: [] })
   return (
     <li
       className={`m-3 rounded-lg border-2 border-dashed px-6 py-6 text-center text-sm text-pretty transition-colors ${
@@ -396,7 +393,7 @@ export const BoardSprints = ({
   sprints.length > 0 && (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
       {sprints.map((sprintList) => {
-        const { sprint, unlisted } = sprintList
+        const { sprint } = sprintList
         return (
           <SprintSection
             key={sprint.id}
@@ -409,7 +406,7 @@ export const BoardSprints = ({
             actions={actions}
           >
             <ul aria-labelledby={sectionHeadingId(sprintListId(sprint.id))}>
-              <EmptySprint sprint={sprint} unlisted={unlisted} arrangeable={false} over={false} />
+              <EmptySprint sprintList={sprintList} arrangeable={false} over={false} />
             </ul>
           </SprintSection>
         )

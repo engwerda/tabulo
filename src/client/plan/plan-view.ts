@@ -1,9 +1,12 @@
 import {
   type BacklogPlace,
+  type BoardCard,
   type CardPlan,
   type CloseSprintResult,
   type IdentityKey,
+  type IssueIdentity,
   identityKey,
+  laterPlan,
   listMoved,
   MAX_POINTS,
   MAX_SPRINT_HISTORY,
@@ -126,7 +129,63 @@ export const sprintMutationKey = (org: string) => [...boardWriteKey(org), "sprin
 export const placeScope = (org: string) => ({ id: placeMutationKey(org).join(":") })
 
 /** A plan as a page shows it, with the new issues on their way among its items. */
-export type ShownPlan = Omit<Plan, "items"> & { readonly items: ReadonlyArray<ShownCard> }
+export type ShownPlan = Omit<Plan, "items"> & {
+  readonly items: ReadonlyArray<ShownCard>
+  /**
+   * The sprints whose count in `unlisted` is only how many of their issues the plan leaves out at
+   * least, which the page cannot count until the plan reads itself again: as `project` counts them,
+   * once a close on its way may roll more into one, or a save on its way or an answer stored makes
+   * the read's count of one unsure.
+   */
+  readonly undercounted?: ReadonlyArray<number>
+}
+
+/**
+ * An issue a plan's read counted without naming it, or did not count since it had no plan then,
+ * which an answer stored since moved: by its identity, with the sprint the read counted it in, or
+ * none.
+ */
+export type UnnamedIssue = {
+  readonly repoId: number
+  readonly number: number
+  readonly sprint: number | null
+}
+
+/**
+ * The issues a saved close of `closed` rolled into `sprint` without naming them, which a plan read
+ * before it counts among those it leaves out (`unlisted`): how many (`count`); the board of the
+ * plan (`board`); when the close was sent and when its answer came, on the clock that dates reads
+ * (`sent`, `at`); the issues none of them, by identity (`noneOf`, `identityOf`): those the close
+ * named, and the new issues the member made since (`storeBoardCard`); the revision the close gave
+ * each issue it named (`moved`, by identity); what the page knew of each issue when the close
+ * was sent (`knew`, by identity): its newest plan, or null for one it saw only without a plan.
+ */
+export type RolledUnnamed = {
+  readonly sprint: number
+  readonly closed: number
+  readonly board: string
+  readonly sent: number
+  readonly at: number
+  readonly count: number
+  readonly noneOf: ReadonlyArray<string>
+  readonly moved: Readonly<Record<string, number>>
+  readonly knew: Readonly<Record<string, CardPlan | null>>
+}
+
+/**
+ * A plan as the cache holds it: the server's answer, with its counts (`unlisted`), the issues that
+ * answers stored since took off its items under every name (`takenOff`), each with its own plan
+ * then, at most once each, which the views count in their sprints (`withLeftCounted`), and the
+ * issues answers moved since that its read counted without naming them, or did not count (`unnamed`,
+ * `withUnnamed`, `storeSprintEnded`), which the views count where their plans have them now. A read of the plan has neither, and its
+ * counts count them.
+ */
+export type CachedPlan = Plan & {
+  readonly takenOff?: ReadonlyArray<BoardCard>
+  readonly unnamed?: ReadonlyArray<UnnamedIssue>
+  /** Each saved close's issues it rolled over without naming them, of each close apart. */
+  readonly rolledUnnamed?: ReadonlyArray<RolledUnnamed>
+}
 
 /** An issue with a plan, which has a place in the organization's one order. */
 type PlannedItem = ShownCard & { readonly plan: CardPlan }
@@ -141,6 +200,11 @@ export type SprintList = {
    * the sprint out of `unlisted`.
    */
   readonly unlisted: number | null
+  /**
+   * How many of its issues the plan leaves out at least: `unlisted` when the page counts them, else
+   * those the page knows of (`ShownPlan.undercounted`).
+   */
+  readonly leastUnlisted: number
 }
 
 /** The Plan page's lists. */
@@ -195,12 +259,15 @@ const listOf = (items: ReadonlyArray<ShownCard>, sprint: number | null) =>
  * board in that sprint's list, and one in a sprint of another board in none, which `elsewhere`
  * counts.
  */
-export const planLists = (plan: Pick<ShownPlan, "items" | "sprints" | "unlisted">): PlanLists => {
+export const planLists = (
+  plan: Pick<ShownPlan, "items" | "sprints" | "unlisted" | "undercounted">,
+): PlanLists => {
   const sprints = [...plan.sprints].sort(compareSprints).map(
     (sprint): SprintList => ({
       sprint,
       items: listOf(plan.items, sprint.id),
-      unlisted: plan.unlisted[sprint.id] ?? null,
+      unlisted: plan.undercounted?.includes(sprint.id) ? null : (plan.unlisted[sprint.id] ?? null),
+      leastUnlisted: plan.unlisted[sprint.id] ?? 0,
     }),
   )
   const shown = new Set(plan.sprints.map((sprint) => sprint.id))
@@ -231,13 +298,29 @@ export const sprintIssues = (lists: PlanLists | undefined, id: number) => {
 }
 
 /**
- * What a sprint the page knows is full says in its drop area: the issues it lists and those it
- * leaves out reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an issue must leave before
- * another can join. Its own issues still move within it. Undefined for any other sprint, and for
- * one whose issues the page cannot count.
+ * How many issues a sprint holds at least, as the page shows it: those it lists, and those it knows
+ * the plan leaves out (`SprintList.leastUnlisted`).
  */
-export const sprintFullNote = ({ sprint, items, unlisted }: SprintList) =>
-  unlisted !== null && items.length + unlisted >= MAX_SPRINT_ISSUES
+const holdsAtLeast = ({ items, leastUnlisted }: Pick<SprintList, "items" | "leastUnlisted">) =>
+  items.length + leastUnlisted
+
+/** Whether the page knows the sprint `id` is full (`holdsAtLeast`); false when it lists none. */
+export const knownFull = (lists: PlanLists, id: number) => {
+  const list = sprintLists(lists).find((each) => each.sprint.id === id)
+  return list !== undefined && holdsAtLeast(list) >= MAX_SPRINT_ISSUES
+}
+
+/**
+ * What a sprint the page knows is full says in its drop area: the issues it lists, and those it
+ * knows it leaves out, reach the most a sprint holds (`MAX_SPRINT_ISSUES`), so an issue must leave
+ * before another can join. Its own issues still move within it. Undefined for any other sprint.
+ */
+export const sprintFullNote = ({
+  sprint,
+  items,
+  leastUnlisted,
+}: Pick<SprintList, "sprint" | "items" | "leastUnlisted">) =>
+  holdsAtLeast({ items, leastUnlisted }) >= MAX_SPRINT_ISSUES
     ? `${sprint.name} is full: a sprint holds at most ${MAX_SPRINT_ISSUES} issues, so an issue must leave it before another can join.`
     : undefined
 
@@ -427,6 +510,20 @@ export type BacklogEnd = "top" | "bottom"
 export type PickedIssue = Pick<PlanItem, "key" | "repo" | "repoId" | "number">
 
 /**
+ * The pick once the member presses `key`, or a drag of it starts, while the plan lists `listed`
+ * under that key: the one already made of that key, or else the issue as listed now, which the drag
+ * shows and names, and none for a new issue on its way. A read before the drag starts or during it
+ * may list another repository's issue under the key. A press that never starts a drag, and a drag
+ * that ends, let the pick go.
+ */
+export const pickIssue = (
+  picked: BoardCard | null,
+  key: string,
+  listed: ShownCard | undefined,
+): BoardCard | null =>
+  picked?.key === key ? picked : listed !== undefined && isAnswered(listed) ? listed : null
+
+/**
  * A member's placement of the issue `key` in a list, `toSprint`'s or the backlog for null, with its
  * place as the request carries it: between the issues shown directly around a drop, or at an end
  * of the list, which the server finds on the board's plan when the placement comes.
@@ -485,8 +582,8 @@ const placedItemPlan = (
   place: PlannedPlace,
   toSprint: number | null,
   find: FindIssue,
+  moved: ShownCard | undefined = plan.items.find((item) => item.key === place.key),
 ): CardPlan | undefined => {
-  const moved = plan.items.find((item) => item.key === place.key)
   if (moved === undefined) return undefined
   const neighbour = (key: string | null) => {
     if (key === null) return null
@@ -541,6 +638,7 @@ export const resolvePlace = (
   plan: ShownPlan,
   { key, toSprint, target }: Placement,
   find: FindIssue = (named) => plan.items.find((item) => item.key === named),
+  moved?: ShownCard,
 ): PlannedPlace | undefined => {
   if (!takesPlacement(plan, toSprint)) return undefined
   const others = () => listOf(plan.items, toSprint).filter((item) => item.key !== key)
@@ -550,7 +648,7 @@ export const resolvePlace = (
       : target.end === "top"
         ? { key, afterKey: null, beforeKey: others()[0]?.key ?? null }
         : { key, afterKey: others().at(-1)?.key ?? null, beforeKey: null }
-  return placedItemPlan(plan, place, toSprint, find) === undefined ? undefined : place
+  return placedItemPlan(plan, place, toSprint, find, moved) === undefined ? undefined : place
 }
 
 /** The plan with the server's answer to a placement, or a placement's plan, by key. */
@@ -565,11 +663,17 @@ export const placedPlan = <P extends ShownPlan>(
  * and active sprints closed within the window of its read (`listedSince`).
  */
 export const listsCard = (plan: ShownPlan, card: ShownCard) =>
-  readsRepo(plan, card.repo) &&
-  (card.state !== "closed" ||
-    (card.plan?.sprint != null &&
-      plan.sprints.some((sprint) => sprint.id === card.plan?.sprint) &&
-      listedSince(card, plan.closedSince)))
+  readsRepo(plan, card.repo) && listsInWindow(plan, card)
+
+/**
+ * Whether the plan lists `card` of a repository it reads: open, or closed in one of its planned
+ * and active sprints within the window of its read (`listedSince`).
+ */
+export const listsInWindow = (plan: ShownPlan, card: ShownCard) =>
+  card.state !== "closed" ||
+  (card.plan?.sprint != null &&
+    plan.sprints.some((sprint) => sprint.id === card.plan?.sprint) &&
+    listedSince(card, plan.closedSince))
 
 /**
  * The plan with each of `cards`, by key, as a board move or new issue answered it, or for a move
@@ -589,6 +693,88 @@ export const withBoardCards = <P extends ShownPlan>(
 export const withBoardCard = <P extends ShownPlan>(plan: P, card: P["items"][number]): P =>
   withBoardCards(plan, new Map([[card.key, card]]))
 
+/**
+ * `plan` with each issue of `left` that it lists under no name (`sameIssue`) counted among the
+ * issues its sprint holds that the plan leaves out (`unlisted`), while the issue's own plan
+ * (`planOf`) has it in a sprint the plan counts: the server counts every issue of a sprint that is
+ * no item. An issue leaves a plan's items under its key once its repository took another name, once
+ * another repository's issue took its key, and once the plan no longer lists it, so `planOf`
+ * answers by the issue's identity, never by its key. `plan` itself when none counts.
+ */
+export const withLeftCounted = <P extends ShownPlan>(
+  plan: P,
+  left: Iterable<BoardCard>,
+  planOf: (issue: BoardCard) => CardPlan | null | undefined,
+): P => {
+  let unlisted: Record<string, number> | undefined
+  const listed = new Set(
+    plan.items.flatMap(({ repoId, number }) => (repoId === null ? [] : [`${repoId}#${number}`])),
+  )
+  for (const issue of left) {
+    const sprint = planOf(issue)?.sprint
+    if (sprint == null || !Object.hasOwn(plan.unlisted, sprint)) continue
+    if (issue.repoId !== null && listed.has(`${issue.repoId}#${issue.number}`)) continue
+    unlisted ??= { ...plan.unlisted }
+    unlisted[sprint] = (unlisted[sprint] ?? 0) + 1
+  }
+  return unlisted === undefined ? plan : { ...plan, unlisted }
+}
+
+/**
+ * `plan`, a cached plan with an answer stored, with the issues of `before`, its items before, that
+ * it lists under no name now (`sameIssue`) kept among those taken off it (`CachedPlan.takenOff`),
+ * each with the later of the plan it had and its own plan now (`planOf`, `laterPlan`), in place of
+ * what it kept of them before, so an answer older than one stored before lowers none; and without
+ * one it lists again. So an issue an answer takes off counts once in its sprint, however often it
+ * leaves and comes back, by its plan now (`withUnlistedOff`). `plan` itself when it keeps none.
+ */
+export const withTakenOff = (
+  plan: CachedPlan,
+  before: ReadonlyArray<BoardCard>,
+  planOf: (issue: BoardCard) => CardPlan | null,
+): CachedPlan => {
+  const listed = (issue: BoardCard) => plan.items.some((each) => sameIssue(each, issue))
+  const left = before.filter((issue) => !listed(issue))
+  const earlier = (plan.takenOff ?? []).filter(
+    (issue) => !listed(issue) && !left.some((each) => sameIssue(each, issue)),
+  )
+  if (left.length === 0 && earlier.length === 0) {
+    if (plan.takenOff === undefined) return plan
+    const { takenOff: _, ...listing } = plan
+    return listing
+  }
+  const takenOff = [...earlier, ...left].map((issue) => {
+    const now = planOf(issue)
+    return laterPlan(issue.plan, now) ? issue : { ...issue, plan: now }
+  })
+  return { ...plan, takenOff }
+}
+
+/**
+ * `plan`, a cached plan, with `issue`, which an answer stored since moves from the plan `before`
+ * had, kept among the issues its read counted without naming them (`CachedPlan.unnamed`), with the
+ * sprint `before` had it in, or none when it had no plan: the read listed none of its repository's
+ * issues (`Plan.readRepos`), and the plan names it nowhere, its items and `takenOff` among them. The
+ * read counted it there then, so an issue kept before keeps the sprint it was kept with. `plan`
+ * itself for any other issue, and for one that moves to or from none of the plan's sprints.
+ */
+export const withUnnamed = (
+  plan: CachedPlan,
+  issue: { readonly repoId: number; readonly number: number },
+  before: CardPlan | null,
+  after: CardPlan | null,
+): CachedPlan => {
+  const counts = (on: CardPlan | null) =>
+    on?.sprint != null && Object.hasOwn(plan.unlisted, on.sprint)
+  if (!counts(before) && !counts(after)) return plan
+  if (plan.readRepos.some(({ repoId }) => repoId === issue.repoId)) return plan
+  const names = (each: IssueIdentity) => sameIssue(each, issue)
+  if (plan.items.some(names) || plan.takenOff?.some(names) === true) return plan
+  if (plan.unnamed?.some(names) === true) return plan
+  const kept = { repoId: issue.repoId, number: issue.number, sprint: before?.sprint ?? null }
+  return { ...plan, unnamed: [...(plan.unnamed ?? []), kept] }
+}
+
 /** The issue a preview shows, and where the page lists it. */
 export type PlanPreview = {
   readonly issue: PanelIssue
@@ -605,40 +791,59 @@ export type PlanPreview = {
 export const planItemRef = (org: string, item: Pick<ShownCard, "repo" | "number">) =>
   `${org}/${item.repo}#${item.number}`
 
-/** The preview of `ref` among the lists of `org`'s plan, matching without regard to case. */
+/** The lists a preview finds its issue in. */
+const previewLists = (lists: PlanLists): ReadonlyArray<PlanListId> => [
+  ...sprintLists(lists).map((each) => sprintListId(each.sprint.id)),
+  "backlog",
+  "fresh",
+]
+
+/**
+ * The preview of `ref` among the lists of `org`'s plan, matching without regard to case. A preview
+ * a row opened is of that row's repository, `repoId`: a read after another repository took the
+ * name lists another issue under `ref`, and a read after its repository was renamed lists it under
+ * the new name only, where the preview finds it by that id and `ref`'s number.
+ */
 export const findPlanPreview = (
   org: string,
   lists: PlanLists,
   ref: string,
+  repoId?: number,
 ): PlanPreview | undefined => {
   const wanted = ref.toLowerCase()
-  const shown: ReadonlyArray<PlanListId> = [
-    ...sprintLists(lists).map((each) => sprintListId(each.sprint.id)),
-    "backlog",
-    "fresh",
-  ]
-  for (const list of shown) {
-    const items = listItems(lists, list)
-    const index = items.findIndex(
-      (item) => isAnswered(item) && planItemRef(org, item).toLowerCase() === wanted,
-    )
-    const item = items[index]
-    if (item !== undefined && isAnswered(item)) {
-      return {
-        issue: panelIssue(`${org}/${item.repo}`, item.number, {
-          kind: "issue",
-          title: item.title,
-          url: item.url,
-          closed: item.state === "closed",
-        }),
-        item,
-        list,
-        index,
-        count: items.length,
+  const number = Number(wanted.slice(wanted.lastIndexOf("#") + 1))
+  const found = (matches: (item: PlanItem) => boolean) => {
+    for (const list of previewLists(lists)) {
+      const items = listItems(lists, list)
+      const index = items.findIndex((item) => isAnswered(item) && matches(item))
+      const item = items[index]
+      if (item !== undefined && isAnswered(item)) {
+        return {
+          issue: panelIssue(`${org}/${item.repo}`, item.repoId, item.number, {
+            kind: "issue",
+            title: item.title,
+            url: item.url,
+            closed: item.state === "closed",
+          }),
+          item,
+          list,
+          index,
+          count: items.length,
+        }
       }
     }
+    return undefined
   }
-  return undefined
+  return (
+    found(
+      (item) =>
+        planItemRef(org, item).toLowerCase() === wanted &&
+        (repoId === undefined || item.repoId === repoId),
+    ) ??
+    (repoId === undefined
+      ? undefined
+      : found((item) => item.repoId === repoId && item.number === number))
+  )
 }
 
 /**
@@ -1332,15 +1537,13 @@ export const rolloverFallbackNote = (gone: string, into: string) =>
 
 /**
  * Whether the planned sprint `into` may lack room for the issues a close of `closing` rolls over:
- * the issues it holds and those that roll over as the page counts them, the ones the plan leaves
- * out of the closing sprint among them, pass the most a sprint holds. The server decides, and
- * refuses a close that would pass it (400 `sprint_full`); the page only warns, since an issue the
- * plan leaves out may be finished.
+ * the issues it holds at least (`holdsAtLeast`) and those that roll over as the page counts them,
+ * the ones it knows the plan leaves out of the closing sprint among them, pass the most a sprint
+ * holds. The server decides, and refuses a close that would pass it (400 `sprint_full`); the page
+ * only warns, since an issue the plan leaves out may be finished.
  */
 export const rolloverMayOverflow = (into: SprintList, closing: SprintList) =>
-  into.unlisted !== null &&
-  into.items.length + into.unlisted + closePreview(closing).unfinished + (closing.unlisted ?? 0) >
-    MAX_SPRINT_ISSUES
+  holdsAtLeast(into) + closePreview(closing).unfinished + closing.leastUnlisted > MAX_SPRINT_ISSUES
 
 /** What History shows of the board's sprint history as the page read it. */
 export type HistoryView =

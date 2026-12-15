@@ -85,7 +85,7 @@ describe("GET /api/plan", () => {
   it("names a repository whose listing fails and lists the others' issues", async () => {
     const org = planOrg()
     org.repos.push(boardRepo("broken", { failIssueListing: true }))
-    const { get } = await session({ orgs: [org] })
+    const { forgejo, get } = await session({ orgs: [org] })
 
     const answer = await plan(await get("/api/plan?org=acme"))
 
@@ -94,6 +94,10 @@ describe("GET /api/plan", () => {
     ])
     // The unchanged default board lists the organization's repositories by name.
     expect(answer.board.repos).toEqual(["api", "broken", "secret", "web"])
+    // It names only the repositories whose issues it listed, by name and id.
+    expect(answer.readRepos).toEqual(
+      ["api", "secret", "web"].map((repo) => ({ repo, repoId: forgejo.repoId("acme", repo) })),
+    )
     expect(answer.items.map((item) => item.key)).toEqual([
       "acme/api#1",
       "acme/api#2",
@@ -175,13 +179,23 @@ describe("GET /api/plan", () => {
 
     const answer = await plan(await get("/api/plan?org=acme"))
     expect(answer.otherSprints).toEqual([
-      { id: theirs.id, board: apiBoard, name: "Theirs", state: "planned" },
-      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned" },
+      { id: theirs.id, board: apiBoard, name: "Theirs", state: "planned", version: 1 },
+      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned", version: 1 },
     ])
     // Grace cannot read secret, so no item of hers is in Hidden, which her answer does not name.
     const hers = await plan(await get("/api/plan?org=acme", cookies.grace))
     expect(hers.otherSprints).toEqual([
-      { id: theirs.id, board: apiBoard, name: "Theirs", state: "planned" },
+      { id: theirs.id, board: apiBoard, name: "Theirs", state: "planned", version: 1 },
+    ])
+    // It names each at the version its plans' read found it, which every change raises.
+    const started = await post("/api/sprints/start", {
+      org: "acme",
+      sprint: theirs.id,
+      version: theirs.version,
+    })
+    expect(started.status).toBe(200)
+    expect((await plan(await get("/api/plan?org=acme", cookies.grace))).otherSprints).toEqual([
+      { id: theirs.id, board: apiBoard, name: "Theirs", state: "active", version: 2 },
     ])
     // A board's own plan names its sprints in `sprints`, never in `otherSprints`.
     const apiPlan = await plan(await get(`/api/plan?org=acme&board=${apiBoard}`))
@@ -199,7 +213,7 @@ describe("GET /api/plan", () => {
     const after = await plan(await get("/api/plan?org=acme"))
     expect(after.items.map((item) => item.key)).not.toContain("acme/api#1")
     expect(after.otherSprints).toEqual([
-      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned" },
+      { id: hidden.id, board: secretBoard, name: "Hidden", state: "planned", version: 1 },
     ])
   })
 

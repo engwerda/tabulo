@@ -24,9 +24,13 @@ beforeEach(async () => {
   ])
 })
 
+/** The Forgejo id of api, which every move of these tests names. */
+const API_ID = 1
+
 const boardsOrg = (): FakeOrg =>
   acme([
     boardRepo("api", {
+      id: API_ID,
       issues: [boardIssue("api", 1), boardIssue("api", 2, { labels: [inProgress] })],
     }),
     boardRepo("Web", { issues: [boardIssue("Web", 3, { labels: [backlog] })] }),
@@ -597,7 +601,7 @@ const planRows = async () =>
   ).results
 
 const moveBody = (
-  repo: string,
+  repo: "api",
   number: number,
   fromColumn: string,
   toColumn: string,
@@ -607,13 +611,14 @@ const moveBody = (
   org: "acme",
   board,
   repo,
+  repoId: API_ID,
   number,
   fromColumn,
   toColumn,
   place:
     afterKey === null
       ? { _tag: "End", end: "bottom" }
-      : { _tag: "Between", afterKey, beforeKey: null },
+      : { _tag: "Between", afterKey, afterRepoId: API_ID, beforeKey: null },
 })
 
 describe("GET /api/board", () => {
@@ -1056,7 +1061,7 @@ describe("across boards", () => {
 
     const reordered = await post("/api/board/move", {
       ...moveBody("api", 1, inProgress, inProgress, null, apiOnly.id),
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2" },
+      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2", beforeRepoId: API_ID },
     })
 
     expect(reordered.status).toBe(200)

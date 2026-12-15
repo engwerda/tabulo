@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import DOMPurify from "dompurify"
 import {
   type KeyboardEvent,
@@ -8,11 +8,11 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import type { CardDetail, CardPullRequest } from "../../shared/api.ts"
+import type { AddCommentRequest, CardPullRequest, CardPullRequests } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
 import { boardWriteKey } from "../board/board-view.ts"
-import { commentDraftKey, drafts } from "../board/drafts.ts"
+import { clearSentDraft, commentDraftKey, drafts, onDraftSent } from "../board/drafts.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
@@ -20,17 +20,36 @@ import { ExternalIcon, IssueClosedIcon, LinkIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
 import { copyIssueLink } from "./copy-link.ts"
-import type { PanelIssue } from "./panel-issue.ts"
+import {
+  isReplaced,
+  type PanelIssue,
+  panelMountKey,
+  panelQuery,
+  type Replaced,
+  sentAbout,
+  storeDetailComment,
+} from "./panel-issue.ts"
+import {
+  type ForgejoPage,
+  forgejoPage,
+  type NameTaken,
+  type RenderedUnder,
+  unlinkedIn,
+} from "./preview.ts"
+import { useForgejoLinks } from "./use-forgejo-links.ts"
 
-/** The board and the dashboard read the same issue under the same key; Forgejo ignores case. */
-const issueQueryKey = (what: "issue-detail" | "issue-pulls", issue: PanelIssue) =>
-  [what, issue.owner.toLowerCase(), issue.repo.toLowerCase(), issue.number] as const
-
+/**
+ * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
+ * repository's id keeps an issue of another repository that took the name apart.
+ */
 const FORM_TAGS = ["button", "dialog", "form", "option", "select", "textarea"]
 const FORM_ATTRIBUTES = ["action", "formaction", "popover", "popovertarget"]
 
-/** Forgejo already sanitizes rendered Markdown; this keeps Tabulo safe if it ever does not. */
-const sanitize = (html: string) => {
+/**
+ * Forgejo already sanitizes rendered Markdown; this keeps Tabulo safe if it ever does not. A link
+ * `unlinked` names keeps its text and links nothing.
+ */
+const sanitize = (html: string, unlinked: (href: string) => boolean) => {
   const content = DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
     FORBID_TAGS: [...FORM_TAGS, "style"],
@@ -38,7 +57,14 @@ const sanitize = (html: string) => {
     RETURN_DOM_FRAGMENT: true,
   })
   for (const link of content.querySelectorAll("a[href]")) {
-    if (link.getAttribute("href")?.startsWith("#")) continue
+    const href = link.getAttribute("href") ?? ""
+    if (href.startsWith("#")) continue
+    if (unlinked(href)) {
+      const text = document.createElement("span")
+      text.append(...link.childNodes)
+      link.replaceWith(text)
+      continue
+    }
     link.setAttribute("target", "_blank")
     link.setAttribute("rel", "noreferrer")
     const hint = document.createElement("span")
@@ -69,11 +95,12 @@ const sanitize = (html: string) => {
   return container.innerHTML
 }
 
-const Rendered = ({ html }: { html: string }) => (
+/** Forgejo-rendered Markdown; a link `unlinked` names shows as text (`sanitize`). */
+const Rendered = ({ html, unlinked }: { html: string; unlinked: (href: string) => boolean }) => (
   <div
     className="prose-forgejo"
     // biome-ignore lint/security/noDangerouslySetInnerHtml: Forgejo-rendered Markdown, sanitized again with DOMPurify
-    dangerouslySetInnerHTML={{ __html: sanitize(html) }}
+    dangerouslySetInnerHTML={{ __html: sanitize(html, unlinked) }}
   />
 )
 
@@ -185,21 +212,24 @@ const CommentBox = ({
   onCommented,
 }: {
   /**
-   * The issue the comment goes to. The panel keys the box by it, so a comment still pending when
-   * the panel steps to another issue goes to, and shows on, the one it was written for.
+   * The issue the comment goes to. The panel keys the box by it, its repository's id included, so
+   * a comment still pending when the panel steps to another issue, or another repository takes the
+   * name of its repository's, goes to, and shows on, the one it was written for.
    */
   issue: PanelIssue
   /** False until the comments have loaded, so a new one cannot land before the ones it follows. */
   ready: boolean
-  onCommented: () => void
+  onCommented: (issue: PanelIssue) => void
 }) => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  // A comment changes the comment count that boards show, so it is a board write.
+  // A comment changes the comment count that boards show, so it is a board write. It names the
+  // issue as the member wrote it for, which a comment waiting to be sent keeps whatever the box
+  // shows by then.
   const comment = useMutation({
     mutationKey: [...boardWriteKey(issue.owner), "comment"],
-    mutationFn: (body: string) =>
-      addComment({ org: issue.owner, repo: issue.repo, number: issue.number, body }),
+    mutationFn: (request: AddCommentRequest) =>
+      sentAbout(queryClient, request, () => addComment(request)),
     onMutate: () => {
       if (!navigator.onLine) {
         toast({
@@ -209,38 +239,52 @@ const CommentBox = ({
         })
       }
     },
-    onSuccess: ({ comment: added }) => {
-      queryClient.setQueryData<CardDetail>(issueQueryKey("issue-detail", issue), (current) =>
-        current === undefined
-          ? current
-          : {
-              ...current,
-              comments: [...current.comments, added],
-              commentCount: current.commentCount + 1,
-            },
-      )
-      onCommented()
+    onSuccess: async ({ comment: added }) => {
+      await storeDetailComment(queryClient, issue, added)
+      onCommented(issue)
     },
     onError: (error) =>
       toast({ tone: "error", title: "Could not add the comment", detail: error.message }),
   })
   // Where the unsent text is kept, so closing the panel or stepping to another card keeps it.
-  const draftKey = commentDraftKey(issue.key)
+  const draftKey = commentDraftKey(issue)
   const [body, setBodyState] = useState(() => drafts.read(draftKey))
+  // The text in the box now, which a comment's answer compares with the text it sent.
+  const bodyNow = useRef(body)
   const setBody = (next: string) => {
+    bodyNow.current = next
     setBodyState(next)
     drafts.write(draftKey, next)
   }
+  // A comment saved from this issue's draft, here or in a box since closed, empties this box while
+  // it still shows the text sent.
+  useEffect(
+    () =>
+      onDraftSent(draftKey, (sent) => {
+        if (bodyNow.current !== sent) return
+        bodyNow.current = ""
+        setBodyState("")
+      }),
+    [draftKey],
+  )
   const [pending, setPending] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const submit = () => {
-    const trimmed = body.trim()
+    const sent = body
+    const sentKey = draftKey
+    const trimmed = sent.trim()
     if (trimmed === "" || pending || !ready) return
     setPending(true)
     comment
-      .mutateAsync(trimmed)
-      .then(() => setBody(""))
+      .mutateAsync({
+        org: issue.owner,
+        repo: issue.repo,
+        repoId: issue.repoId,
+        number: issue.number,
+        body: trimmed,
+      } satisfies AddCommentRequest)
+      .then(() => clearSentDraft(sentKey, sent))
       .catch(() => {})
       .finally(() => setPending(false))
   }
@@ -332,26 +376,40 @@ const PULL_STATES: Record<
   },
 }
 
-/** `#12` in the issue's repository, `repo#12` elsewhere under its owner, or `owner/repo#12`. */
-const pullRepo = (issue: PanelIssue, repo: string) => {
-  const name = repo.toLowerCase()
-  if (name === `${issue.owner}/${issue.repo}`.toLowerCase()) return ""
-  return name.startsWith(`${issue.owner.toLowerCase()}/`)
+/**
+ * `#12` in the issue's repository, by its id, whatever its name now; `repo#12` elsewhere under its
+ * owner; or `owner/repo#12`.
+ */
+const pullRepo = (
+  issue: PanelIssue,
+  { repo, repoId }: Pick<CardPullRequest, "repo" | "repoId">,
+) => {
+  if (repoId === issue.repoId) return ""
+  return repo.toLowerCase().startsWith(`${issue.owner.toLowerCase()}/`)
     ? repo.slice(issue.owner.length + 1)
     : repo
 }
 
 /**
- * The pull requests that reference the issue: only when there is one, when the read failed, or
- * when Forgejo may list more. Nothing shows while loading, so an issue without pull requests
- * never flashes an empty section.
+ * The pull requests that reference the issue, as `pulls` read them: only when there is one, when
+ * the read failed, or when Forgejo may list more. Nothing shows while loading, so an issue without
+ * pull requests never flashes an empty section. `url` is the issue's Forgejo address, null when
+ * another repository took its name, and then no pull request links to Forgejo either; nor does one
+ * without its own address (`linkOf`).
  */
-const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
-  const pulls = useQuery({
-    queryKey: issueQueryKey("issue-pulls", issue),
-    queryFn: () => fetchCardPullRequests(issue.owner, issue.repo, issue.number),
-    staleTime: 30_000,
-  })
+const PullRequestList = ({
+  issue,
+  pulls,
+  url,
+  linkOf,
+}: {
+  issue: PanelIssue
+  pulls: UseQueryResult<CardPullRequests | Replaced>
+  url: string | null
+  linkOf: (page: ForgejoPage) => string | null
+}) => {
+  // A `Replaced` answer lists nothing; the panel says why it links nothing to Forgejo.
+  if (isReplaced(pulls.data)) return null
   const data = pulls.data
   if (data === undefined && !pulls.isError) return null
   if (data !== undefined && data.pullRequests.length === 0 && data.complete) return null
@@ -377,21 +435,16 @@ const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
       ) : (
         <>
           <ul className="mt-2 space-y-0.5">
-            {data.pullRequests.map((pull) => (
-              <li key={pull.key}>
-                <a
-                  href={pull.url}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="group -mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-zinc-100 pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
-                >
+            {data.pullRequests.map((pull) => {
+              const row = (
+                <>
                   <span
                     className={`inline-flex h-5 w-14 shrink-0 items-center justify-center rounded-md text-2xs font-medium ring-1 ring-inset ${PULL_STATES[pull.state].tint}`}
                   >
                     {PULL_STATES[pull.state].word}
                   </span>
                   <IssueRef
-                    repo={pullRepo(issue, pull.repo)}
+                    repo={pullRepo(issue, pull)}
                     number={pull.number}
                     className="max-w-1/2 text-xs text-zinc-500 dark:text-zinc-400"
                   />
@@ -409,23 +462,48 @@ const PullRequestList = ({ issue }: { issue: PanelIssue }) => {
                       Closes<span className="sr-only"> this issue</span>
                     </span>
                   )}
-                  <span className="sr-only"> (opens in Forgejo)</span>
-                </a>
-              </li>
-            ))}
+                </>
+              )
+              // Its address is by its repository's name, which another may have taken.
+              const pullUrl = url === null ? null : linkOf(forgejoPage(pull.repo, pull))
+              return (
+                <li key={`${pull.repoId}:${pull.key}`}>
+                  {pullUrl === null ? (
+                    <div className="-mx-1.5 flex items-center gap-2 px-1.5 py-1 pointer-coarse:min-h-11">
+                      {row}
+                    </div>
+                  ) : (
+                    <a
+                      href={pullUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="group -mx-1.5 flex items-center gap-2 rounded-lg px-1.5 py-1 transition hover:bg-zinc-100 pointer-coarse:min-h-11 dark:hover:bg-zinc-800/70"
+                    >
+                      {row}
+                      <span className="sr-only"> (opens in Forgejo)</span>
+                    </a>
+                  )}
+                </li>
+              )
+            })}
           </ul>
           {!data.complete && (
             <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
-              This issue's history is too long to read in full.{" "}
-              <a
-                href={issue.url}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
-              >
-                Forgejo may list more
-                <ExternalIcon className="size-3.5" />
-              </a>
+              Tabulo could not read every pull request that references this issue.
+              {url !== null && (
+                <>
+                  {" "}
+                  <a
+                    href={url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-indigo-700 hover:underline dark:text-indigo-300"
+                  >
+                    Forgejo may list more
+                    <ExternalIcon className="size-3.5" />
+                  </a>
+                </>
+              )}
             </p>
           )}
         </>
@@ -452,13 +530,24 @@ type IssuePanelProps = {
   /** The rows of the property list, built from `Property`. */
   readonly properties: ReactNode
   /**
-   * Runs after a comment is added, which can be after the panel stepped to another issue or
-   * closed, so it acts on the issue it was given then, not on what the panel shows now.
+   * Runs after a comment is added to `issue`, which can be after the panel stepped to another issue
+   * or closed, or another repository's issue took its key: it acts on that issue, by its identity,
+   * not on what the panel shows now.
    */
-  readonly onCommented: () => void
+  readonly onCommented: (issue: PanelIssue) => void
   /** Where focus goes when the panel closes while focus is inside it. */
   readonly restoreFocus: () => void
   readonly onClose: () => void
+  /**
+   * Whether another repository now has a repository's name, by what the page lists. One that has
+   * the name `issue` was read under makes its Forgejo address open that repository's issue: the
+   * panel links nothing to Forgejo and says why, as it does once its own read answers so
+   * (`readAsReplaced`). One that has a referencing pull request's repository's name leaves that
+   * pull request unlinked, and one that has the name a description or comment was rendered under
+   * leaves its links into that name unlinked (`unlinkedIn`). The session's claims of each name, of
+   * the organization the address names, do the same whatever the page lists (`forgejoUrl`).
+   */
+  readonly nameTaken?: NameTaken
 }
 
 /**
@@ -476,13 +565,32 @@ export const IssuePanel = ({
   onCommented,
   restoreFocus,
   onClose,
+  nameTaken,
 }: IssuePanelProps) => {
   const toast = useToast()
-  const detail = useQuery({
-    queryKey: issueQueryKey("issue-detail", issue),
-    queryFn: () => fetchCardDetail(issue.owner, issue.repo, issue.number),
-    staleTime: 30_000,
+  const queryClient = useQueryClient()
+  // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
+  const pulls = useQuery({
+    ...panelQuery(queryClient, "issue-pulls", issue, () => fetchCardPullRequests(issue)),
+    enabled: issue.kind === "issue",
   })
+  const detail = useQuery(
+    panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(issue)),
+  )
+  // The read that answered that another repository's issue has the name, which Retry reads again.
+  const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
+  const replaced = replacedBy?.data
+  // Null once either read answered `Replaced` or the page lists another repository under the name.
+  const linkOf = useForgejoLinks(nameTaken)
+  const url = linkOf(issue)
+  // Each text's links into the repository carry the name Forgejo rendered it under: the
+  // description the name the panel reads the issue by, and a comment its own, which a comment
+  // saved under another name keeps (`storeDetailComment`). Each link is decided by that name and
+  // id and the issue or pull request it opens, as any other link to that page.
+  const unlinked = (rendered: RenderedUnder) => unlinkedIn(linkOf, issue, rendered)
+  const readUnder = { repo: `${issue.owner}/${issue.repo}`, repoId: issue.repoId }
+  // The description and comments as the last read answered them, while it answered the issue.
+  const answer = isReplaced(detail.data) ? undefined : detail.data
   const heading = useRef<HTMLHeadingElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const wide = useSyncExternalStore(subscribeWide, () => wideQuery.matches)
@@ -490,11 +598,13 @@ export const IssuePanel = ({
   const modal = !beside || !wide
   useInertOutside(modal, layer, restoreFocus)
 
-  // Focus the heading when the panel opens or shows another issue, so screen readers announce it.
+  // Focus the heading when the panel opens or shows another issue, so screen readers announce it;
+  // not when a read gives the same issue its repository's new name, which would take focus from
+  // the comment box.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs again for each issue shown
   useEffect(() => {
     heading.current?.focus({ preventScroll: true })
-  }, [issue.key])
+  }, [issue.repoId, issue.number])
 
   return (
     <div ref={layer} data-card-panel="">
@@ -536,25 +646,29 @@ export const IssuePanel = ({
           </span>
           <span className="ml-auto flex items-center gap-0.5">
             {headerControls}
-            <button
-              type="button"
-              onClick={() => copyIssueLink(toast, issue.url, issue.kind)}
-              aria-label={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
-              title={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
-              className={buttonClass.icon}
-            >
-              <LinkIcon />
-            </button>
-            <a
-              href={issue.url}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Open in Forgejo"
-              title="Open in Forgejo (O)"
-              className={buttonClass.icon}
-            >
-              <ExternalIcon />
-            </a>
+            {url !== null && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => copyIssueLink(toast, url, issue.kind)}
+                  aria-label={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
+                  title={issue.kind === "pull" ? "Copy pull request link" : "Copy issue link"}
+                  className={buttonClass.icon}
+                >
+                  <LinkIcon />
+                </button>
+                <a
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label="Open in Forgejo"
+                  title="Open in Forgejo (O)"
+                  className={buttonClass.icon}
+                >
+                  <ExternalIcon />
+                </a>
+              </>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -575,27 +689,40 @@ export const IssuePanel = ({
             >
               {issue.title}
             </h2>
+            {url === null && (
+              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+                Another repository now has the name {issue.owner}/{issue.repo}, so Tabulo cannot
+                link to this {issue.kind === "pull" ? "pull request" : "issue"} in Forgejo.
+              </p>
+            )}
 
             <dl className="mt-6 grid grid-cols-[6.5rem_1fr] items-start gap-x-3 gap-y-2.5 pointer-coarse:gap-y-1">
               {properties}
             </dl>
 
             {issue.kind === "pull" ? (
-              <a
-                href={issue.url}
-                target="_blank"
-                rel="noreferrer"
-                className={`mt-6 ${forgejoLink}`}
-              >
-                Files, review comments, and checks
-                <ExternalIcon className="size-3.5" />
-                <span className="sr-only"> (opens in Forgejo)</span>
-              </a>
+              url !== null && (
+                <a href={url} target="_blank" rel="noreferrer" className={`mt-6 ${forgejoLink}`}>
+                  Files, review comments, and checks
+                  <ExternalIcon className="size-3.5" />
+                  <span className="sr-only"> (opens in Forgejo)</span>
+                </a>
+              )
             ) : (
-              <PullRequestList issue={issue} />
+              <PullRequestList issue={issue} pulls={pulls} url={url} linkOf={linkOf} />
             )}
 
-            {detail.data === undefined && detail.isError ? (
+            {replacedBy !== undefined && isReplaced(replaced) ? (
+              <ErrorNotice
+                bare
+                title="Could not load the description and comments"
+                onRetry={() => void replacedBy.refetch()}
+                retrying={replacedBy.isFetching}
+                className="mt-8"
+              >
+                {replaced.message}
+              </ErrorNotice>
+            ) : answer === undefined && detail.isError ? (
               <ErrorNotice
                 bare
                 title="Could not load the description and comments"
@@ -624,13 +751,13 @@ export const IssuePanel = ({
                     Description
                   </h3>
                   <div className="mt-3">
-                    {detail.data !== undefined ? (
-                      detail.data.bodyHtml.trim() === "" ? (
+                    {answer !== undefined ? (
+                      answer.bodyHtml.trim() === "" ? (
                         <p className="text-sm text-zinc-500 italic dark:text-zinc-400">
                           No description provided.
                         </p>
                       ) : (
-                        <Rendered html={detail.data.bodyHtml} />
+                        <Rendered html={answer.bodyHtml} unlinked={unlinked(readUnder)} />
                       )
                     ) : (
                       <div role="status" className="space-y-2">
@@ -652,27 +779,27 @@ export const IssuePanel = ({
                     className={`${sectionTitle} flex w-fit items-center gap-2`}
                   >
                     Comments
-                    {detail.data !== undefined && (
+                    {answer !== undefined && (
                       <span className="font-medium text-zinc-500 tabular-nums dark:text-zinc-400">
-                        {detail.data.commentCount}
+                        {answer.commentCount}
                       </span>
                     )}
                   </h3>
-                  {detail.data !== undefined &&
-                    detail.data.commentCount > detail.data.comments.length && (
+                  {url !== null &&
+                    answer !== undefined &&
+                    answer.commentCount > answer.comments.length && (
                       <a
-                        href={issue.url}
+                        href={url}
                         target="_blank"
                         rel="noreferrer"
                         className="mt-3 flex items-center gap-1.5 text-xs font-medium text-indigo-700 hover:underline dark:text-indigo-300"
                       >
-                        {detail.data.commentCount - detail.data.comments.length} earlier comments in
-                        Forgejo
+                        {answer.commentCount - answer.comments.length} earlier comments in Forgejo
                         <ExternalIcon className="size-3.5" />
                       </a>
                     )}
                   <ol className="mt-3 space-y-4">
-                    {(detail.data?.comments ?? []).map((item) => (
+                    {(answer?.comments ?? []).map((item) => (
                       <li key={item.id} className="flex gap-3">
                         <Avatar url={item.author.avatarUrl} name={item.author.login} size="sm" />
                         <div className="min-w-0 flex-1">
@@ -694,14 +821,14 @@ export const IssuePanel = ({
                                 No text.
                               </p>
                             ) : (
-                              <Rendered html={item.bodyHtml} />
+                              <Rendered html={item.bodyHtml} unlinked={unlinked(item)} />
                             )}
                           </div>
                         </div>
                       </li>
                     ))}
                   </ol>
-                  {detail.data !== undefined && detail.data.comments.length === 0 && (
+                  {answer !== undefined && answer.comments.length === 0 && (
                     <p className="mt-3 text-sm text-zinc-500 dark:text-zinc-400">
                       No comments yet.
                     </p>
@@ -709,9 +836,9 @@ export const IssuePanel = ({
                   {canComment && (
                     <div className="mt-4">
                       <CommentBox
-                        key={issue.key}
+                        key={panelMountKey(issue)}
                         issue={issue}
-                        ready={detail.data !== undefined}
+                        ready={answer !== undefined}
                         onCommented={onCommented}
                       />
                     </div>

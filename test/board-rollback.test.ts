@@ -6,12 +6,13 @@ import {
   cardLanding,
   columnCards,
   isAnswered,
+  pickCard,
   replaceCard,
   type ShownBoard,
   type ShownCard,
   withCard,
 } from "../src/client/board/board-view.ts"
-import { project } from "../src/client/board/projection.ts"
+import { NO_NAME_CLAIMS, project } from "../src/client/board/projection.ts"
 import {
   boardMove,
   type MoveOrigin,
@@ -19,17 +20,21 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
+  mayHaveSaved,
   movedAgain,
+  NeighbourUnknown,
   NOTHING_AHEAD,
   type OrgWrite,
   refusal,
+  retryMove,
+  seenFrom,
   sentCreate,
   sentMove,
   undoMove,
 } from "../src/client/board/writes.ts"
 import { withBoardCard } from "../src/client/plan/plan-view.ts"
 import type { Board, BoardCard, BoardColumn, Plan } from "../src/shared/api.ts"
-import { testRepoId } from "./fixtures.ts"
+import { testReadRepos, testRepoId } from "./fixtures.ts"
 import { NO_WRITES } from "./org-queue.ts"
 
 const TODO: BoardColumn = { _tag: "Todo", key: "todo", title: "Todo" }
@@ -93,6 +98,7 @@ const loaded: Board = {
     card(4, "done", "a3"),
   ],
   failedRepos: [],
+  readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
   sprint: null,
   sprintSince: null,
@@ -122,6 +128,14 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       plans: new Map(),
       saved: new Map(),
       known: new Map(),
+      history: new Map(),
+      batches: [],
+      sprintsSeen: [],
+      seen: new Map(),
+      dead: new Map(),
+      archived: new Map(),
+      owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     },
     { ...NO_WRITES, pending: writes },
   )
@@ -246,9 +260,55 @@ const toTop = (number: number, toColumn: string): CardMove => ({
   target: { _tag: "End", end: "top" },
 })
 
-const newIssue = { repo: "api", title: "New", column: "todo" }
+const newIssue = { repo: "api", repoId: testRepoId("api"), title: "New", column: "todo" }
 
 describe("what a queued move or new issue sends", () => {
+  it("names the issue the board as the member sees it shows, once another took its name", () => {
+    // A hold keeps api#3 as the member saw it; meanwhile another repository took api's name.
+    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({
+      ...each,
+      repoId: testRepoId("api") + 1,
+    }))
+    const move = boardMove(replaced, toTop(3, "todo"))
+    if (move === undefined) throw new Error("the board does not show api#3")
+
+    expect(seenFrom(move, loaded)).toMatchObject({
+      repoId: testRepoId("api"),
+      fromColumn: "Status/Review",
+    })
+  })
+
+  it("names the issue a drag picked up at the press, and its column, once a read put another under its key", () => {
+    const other = testRepoId("api") + 1
+    // The issue the read put under the key is in Todo; the one the member pressed was in Review.
+    const replaced = replaceCard(loaded, "acme/api#3", (each) => ({
+      ...each,
+      repoId: other,
+      column: "todo",
+    }))
+    const move = boardMove(replaced, toTop(3, "todo"))
+    if (move === undefined) throw new Error("the board does not show api#3")
+    // The member presses api#3; a read replaces it before the pointer moves far enough to start
+    // the drag, and again during it; then the member drops it.
+    const pressed = pickCard(null, "acme/api#3", loaded.cards)
+    const started = pickCard(pressed, "acme/api#3", replaced.cards)
+    const dropped = pickCard(started, "acme/api#3", replaced.cards)
+
+    expect(seenFrom(move, replaced, dropped.card)).toMatchObject({
+      repoId: testRepoId("api"),
+      fromColumn: "Status/Review",
+    })
+    // The drag shows and names the card as the board showed it at the press.
+    expect(dropped.card).toBe(loaded.cards.find((each) => each.key === "acme/api#3"))
+    // A press that started no drag let its pick go, so the next press picks up the card shown now,
+    // as does a press of another card.
+    expect(pickCard(null, "acme/api#3", replaced.cards).card?.repoId).toBe(other)
+    expect(pickCard(pressed, "acme/api#2", replaced.cards)).toMatchObject({
+      key: "acme/api#2",
+      card: { repoId: testRepoId("api") },
+    })
+  })
+
   it("is what the member made, with an end of a column as an end, and no cache to read", () => {
     // Made offline: #3 to the top of Todo, and a new issue at the top of Todo.
     const write = writeOn(loaded, toTop(3, "todo"))
@@ -258,6 +318,7 @@ describe("what a queued move or new issue sends", () => {
       org: "acme",
       board: "k3x9q2m7",
       repo: "api",
+      repoId: testRepoId("api"),
       number: 3,
       fromColumn: "Status/Review",
       toColumn: "todo",
@@ -267,6 +328,7 @@ describe("what a queued move or new issue sends", () => {
       org: "acme",
       board: "k3x9q2m7",
       repo: "api",
+      repoId: testRepoId("api"),
       title: "New",
       column: "todo",
     })
@@ -277,13 +339,99 @@ describe("what a queued move or new issue sends", () => {
     const write = writeOn(loaded, {
       key: "acme/api#3",
       toColumn: "todo",
-      target: { _tag: "Between", afterKey: created.key, beforeKey: "acme/api#1" },
+      target: {
+        _tag: "Between",
+        afterKey: created.key,
+        beforeKey: "acme/api#1",
+        beforeRepoId: testRepoId("api"),
+      },
     })
 
-    expect(sentMove(write, new Map([[created.key, "acme/api#7"]])).place).toEqual({
+    const saved = { key: "acme/api#7", repoId: testRepoId("api") }
+
+    expect(sentMove(write, new Map([[created.key, saved]])).place).toEqual({
       _tag: "Between",
       afterKey: "acme/api#7",
+      afterRepoId: testRepoId("api"),
       beforeKey: "acme/api#1",
+      beforeRepoId: testRepoId("api"),
+    })
+  })
+
+  it("makes a Retry beside a new issue whose creation failed, which fails unsent since it knows no repository of it", () => {
+    // Made on top of an earlier move of #3 the server refused, beside a new issue whose creation
+    // failed too: the earlier move's failure decides first, and its notice offers Retry.
+    const created = madeCreate({ org: "acme", board: loaded.board.id }, newIssue, NOW)
+    const write = writeOn(loaded, {
+      key: "acme/api#3",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: created.key, beforeKey: null },
+    })
+    const retry = madeMove(
+      retryMove(write, new RequestFailed("The board changed", 409, "board_changed"), new Map()),
+      { ahead: NOTHING_AHEAD, origin: "retry", madeAt: NOW },
+    )
+
+    expect(retry.fromColumn).toBe("Status/Review")
+    expect(() => sentMove(retry, new Map())).toThrow(NeighbourUnknown)
+    expect(mayHaveSaved(new NeighbourUnknown(created.key))).toBe(false)
+    // Once the server answered the new issue, the Retry goes beside it.
+    const saved = { key: "acme/api#7", repoId: testRepoId("api") }
+    expect(sentMove(retry, new Map([[created.key, saved]])).place).toEqual({
+      _tag: "Between",
+      afterKey: "acme/api#7",
+      afterRepoId: testRepoId("api"),
+      beforeKey: null,
+    })
+  })
+
+  it("names the repository each issue it was dropped beside showed with on the board the member saw, as Retry does", () => {
+    // The member's held board shows api#1 of the repository renamed away; the newest read, which
+    // the board shows once the hold ends, has another repository's api#1 under the key.
+    const renamedAway = { ...card(1, "todo", "a0"), repoId: testRepoId("api") + 1 }
+    const held = replaceCard(loaded, "acme/api#1", () => renamedAway)
+    const cardMove: CardMove = {
+      key: "acme/api#4",
+      toColumn: "todo",
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2" },
+    }
+    const move = boardMove(loaded, cardMove)
+    if (move === undefined) throw new Error("the board does not show api#4")
+    const read = new Map(loaded.cards.map((data) => [data.key, { data, readAt: 1 }]))
+    const write = madeMove(seenFrom(move, held), {
+      ahead: { ...NOTHING_AHEAD, read },
+      origin: "board",
+      madeAt: NOW,
+    })
+    const named = {
+      _tag: "Between",
+      afterKey: "acme/api#1",
+      afterRepoId: testRepoId("api") + 1,
+      beforeKey: "acme/api#2",
+      beforeRepoId: testRepoId("api"),
+    }
+
+    expect(sentMove(write, new Map()).place).toEqual(named)
+    const refused = new RequestFailed("The board changed", 409, "board_changed")
+    const retry = madeMove(retryMove(write, refused, new Map()), {
+      ahead: NOTHING_AHEAD,
+      origin: "retry",
+      madeAt: NOW,
+    })
+    expect(sentMove(retry, new Map()).place).toEqual(named)
+  })
+
+  it("shows a drop nowhere beside an issue of another repository than the one the member saw", () => {
+    const beside = (afterRepoId: number) =>
+      writeOn(loaded, {
+        key: "acme/api#4",
+        toColumn: "todo",
+        target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#2", afterRepoId },
+      })
+
+    expect(find(shownWith(loaded, [beside(testRepoId("api") + 1)]), 4)).toEqual(find(loaded, 4))
+    expect(find(shownWith(loaded, [beside(testRepoId("api"))]), 4)).toMatchObject({
+      column: "todo",
     })
   })
 })
@@ -382,6 +530,56 @@ describe("a move made on top of the member's earlier moves of the card", () => {
     expect(movedAgain(toDone, [toDone, back])).toBe(true)
     expect(movedAgain(toDone, [toDone, other])).toBe(false)
     expect(movedAgain(back, [toReview, toDone, back])).toBe(false)
+  })
+})
+
+describe("a move of an issue that another repository's issue replaced under its key", () => {
+  // The member moved api#1 to Review; then a read showed, under api#1 in Todo, the issue of another
+  // repository that took api's name.
+  const toReview = writeOn(loaded, toTop(1, "Status/Review"))
+  const other = testRepoId("api") + 1
+  const replaced = replaceCard(loaded, "acme/api#1", (each) => ({ ...each, repoId: other }))
+
+  it("does not show an earlier move of the first issue on it", () => {
+    const shown = shownWith(replaced, [toReview])?.cards.find((each) => each.key === "acme/api#1")
+
+    expect(shown).toMatchObject({ repoId: other, column: "todo" })
+  })
+
+  it("rests on no move of the first issue", () => {
+    const toDone = writeOn(replaced, toTop(1, "done"), { ahead: [toReview] })
+    const failed = new Map([[toReview as OrgWrite, new Error("Forgejo answered 500")]])
+
+    expect(toDone.repoId).toBe(other)
+    expect(sentMove(toDone, new Map()).fromColumn).toBe("todo")
+    expect(refusal(toDone, { ...NO_WRITES, failed })).toBeUndefined()
+    expect(movedAgain(toReview, [toReview, toDone])).toBe(false)
+  })
+})
+
+describe("a move of an issue whose repository was renamed since the member's earlier move of it", () => {
+  // The member moved api#1 to Review; then api was renamed core, and a read showed the issue as
+  // core#1, still in Todo, where the member moved it to Done.
+  const toReview = writeOn(loaded, toTop(1, "Status/Review"))
+  const renamed = replaceCard(loaded, "acme/api#1", (each) => ({
+    ...each,
+    key: "acme/core#1",
+    repo: "core",
+  }))
+  const toDone = writeOn(
+    renamed,
+    { key: "acme/core#1", toColumn: "done", target: { _tag: "End", end: "top" } },
+    { ahead: [toReview] },
+  )
+
+  it("rests on that move, by the issue's repository id and number", () => {
+    const failed = new Map([[toReview as OrgWrite, new Error("Forgejo answered 500")]])
+
+    expect(sentMove(toDone, new Map()).fromColumn).toBe("Status/Review")
+    expect((refusal(toDone, { ...NO_WRITES, failed }) as MoveSkipped | undefined)?.after).toBe(
+      toReview,
+    )
+    expect(movedAgain(toReview, [toReview, toDone])).toBe(true)
   })
 })
 
@@ -507,6 +705,7 @@ describe("a card the server answers, or a move on its way places", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: failed.failedRepos,
+      readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
@@ -531,6 +730,7 @@ describe("two reads that disagree on a card's plan", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: [],
+      readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = (board: Board, boardReadAt: number) => ({
@@ -538,6 +738,14 @@ describe("two reads that disagree on a card's plan", () => {
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
       known: new Map(),
+      history: new Map(),
+      batches: [],
+      sprintsSeen: [],
+      seen: new Map(),
+      dead: new Map(),
+      archived: new Map(),
+      owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     })
     const todo = (views: ReturnType<typeof project>) =>
       columnCards(views.boards.get(loaded.board.id)?.cards ?? [], "todo").map((each) => each.number)
@@ -574,6 +782,7 @@ describe("two reads that disagree on a card's plan", () => {
       unlisted: {},
       otherSprints: [],
       failedRepos: [],
+      readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
     }
     const reads = {
@@ -581,6 +790,14 @@ describe("two reads that disagree on a card's plan", () => {
       plans: new Map([["default", { data: plan, readAt: 2 }]]),
       saved: new Map(),
       known: new Map(),
+      history: new Map(),
+      batches: [],
+      sprintsSeen: [],
+      seen: new Map(),
+      dead: new Map(),
+      archived: new Map(),
+      owners: NO_NAME_CLAIMS,
+      replaced: new Map(),
     }
     const write = writeOn(loaded, {
       key: "acme/api#1",

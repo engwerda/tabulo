@@ -5,6 +5,8 @@ export const Label = Schema.Struct({ id: Schema.Number, name: Schema.String, col
 export const DashboardItem = Schema.Struct({
   kind: Schema.Literals(["issue", "pull"]),
   repo: Schema.String,
+  /** The repository's Forgejo id, which a comment on the item names (`IssueRef`). */
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -16,12 +18,27 @@ export const DashboardItem = Schema.Struct({
 })
 export type DashboardItem = typeof DashboardItem.Type
 
+/**
+ * The page of an issue or pull request that a Forgejo address opens, by its number: its own
+ * (`/issues/12`, `/pulls/12`), or one under it (`/pulls/12/files`, `/pulls/12.diff`), which `own`
+ * tells apart.
+ */
+export const IssuePage = Schema.Struct({ number: Schema.Number, own: Schema.Boolean })
+export type IssuePage = typeof IssuePage.Type
+
 export const NotificationItem = Schema.Struct({
   id: Schema.Number,
   title: Schema.String,
   subjectType: Schema.String,
   repo: Schema.String,
+  /** The repository's Forgejo id, which a comment on the notification's issue names. */
+  repoId: Schema.Number,
   url: Schema.String,
+  /**
+   * The page of an issue or pull request `url` opens, past Forgejo's own address, which the
+   * repository's address tells (`forgejoAddress`); null for another page, as a commit's.
+   */
+  issue: Schema.NullOr(IssuePage),
   updatedAt: Schema.String,
 })
 export type NotificationItem = typeof NotificationItem.Type
@@ -65,6 +82,11 @@ export type Org = typeof Org.Type
 export const OrgRepo = Schema.Struct({
   name: Schema.String,
   fullName: Schema.String,
+  /**
+   * The repository's Forgejo id, which a rename keeps, by which a page tells it from another
+   * repository that took its name since the listing was read (`forgejoUrl`).
+   */
+  repoId: Schema.Number,
   private: Schema.Boolean,
   archived: Schema.Boolean,
 })
@@ -268,6 +290,14 @@ export const Sprint = Schema.Struct({
 })
 export type Sprint = typeof Sprint.Type
 
+/**
+ * A repository whose issues a read listed: the name the read read it under, as its cards' `repo`
+ * has it, and its Forgejo id. A page tells by them which repository had each name when it read it,
+ * whatever issues the read shows of it.
+ */
+export const ReadRepo = Schema.Struct({ repo: Schema.String, repoId: Schema.Number })
+export type ReadRepo = typeof ReadRepo.Type
+
 export const Board = Schema.Struct({
   org: Schema.String,
   board: SavedBoard,
@@ -283,6 +313,11 @@ export const Board = Schema.Struct({
   /** The cards of the shown columns. */
   cards: Schema.Array(BoardCard),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /**
+   * The repositories whose issues the read listed: each of `board.repos` it read under its name,
+   * never one of `failedRepos`, whatever columns `cards` shows.
+   */
+  readRepos: Schema.Array(ReadRepo),
   /** When the Done window of the read starts, as an ISO time: Done lists issues closed since. */
   closedSince: Schema.String,
   /** The board's active sprint, read with the cards' plans; null when it has none. */
@@ -302,23 +337,51 @@ export const Board = Schema.Struct({
 })
 export type Board = typeof Board.Type
 
-/** Between the planned cards shown directly above and below a drop: card keys, at least one. */
+/** A repository's Forgejo id in a request. */
+const RepoId = Schema.Int.check(Schema.isGreaterThan(0))
+
+/**
+ * Between the planned cards shown directly above and below a drop, as the page makes it: card keys,
+ * at least one, and the repository id each showed with once the page adds it (`seenBeside`). The
+ * page's own drops name keys only; a request names every neighbour's id (`NamedBetween`).
+ */
 const Between = Schema.TaggedStruct("Between", {
   afterKey: Schema.NullOr(Schema.String),
   beforeKey: Schema.NullOr(Schema.String),
+  afterRepoId: Schema.optionalKey(RepoId),
+  beforeRepoId: Schema.optionalKey(RepoId),
 })
+
+const After = { afterKey: Schema.String, afterRepoId: RepoId }
+const Before = { beforeKey: Schema.String, beforeRepoId: RepoId }
+
+/**
+ * Between the planned cards shown directly above and below a drop, as a request names them: card
+ * keys, at least one, each with the repository id the page showed it with, so the server takes no
+ * issue of another repository that took the key since for a neighbour. A neighbour without its id
+ * is no request.
+ */
+const NamedBetween = Schema.Union([
+  Schema.TaggedStruct("Between", { ...After, ...Before }),
+  Schema.TaggedStruct("Between", { ...After, beforeKey: Schema.Null }),
+  Schema.TaggedStruct("Between", { afterKey: Schema.Null, ...Before }),
+])
+export type NamedBetween = typeof NamedBetween.Type
 
 /**
  * The top or the bottom of a list of planned cards, which the server finds when the write comes.
  */
 const End = Schema.TaggedStruct("End", { end: Schema.Literals(["top", "bottom"]) })
 
+const RankPlace = Schema.TaggedStruct("Rank", { rank: Rank })
+
 /**
- * Where a move puts a card in its column on the board it names: between two planned cards, at an
- * end of the column's planned cards as the server reads the board, or, for Undo, where a rank the
- * card had sorts among the other plans.
+ * Where a move puts a card in its column on the board it names, as the page makes it: between two
+ * planned cards, at an end of the column's planned cards as the server reads the board, or, for
+ * Undo, where a rank the card had sorts among the other plans. Its request names the neighbours'
+ * ids (`MoveCardRequest.place`).
  */
-export const MovePlace = Schema.Union([Between, End, Schema.TaggedStruct("Rank", { rank: Rank })])
+export const MovePlace = Schema.Union([Between, End, RankPlace])
 export type MovePlace = typeof MovePlace.Type
 
 export const MoveCardRequest = Schema.Struct({
@@ -326,11 +389,13 @@ export const MoveCardRequest = Schema.Struct({
   /** The board the move was made on, which must read the card's repository and show the column. */
   board: Schema.String,
   repo: Schema.String,
+  /** The repository's Forgejo id the member acted on (`BoardCard.repoId`), as in `IssueRef`. */
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
   number: Schema.Int.check(Schema.isGreaterThan(0)),
   /** The column the client showed the card in; a mismatch with Forgejo answers 409. */
   fromColumn: Schema.String,
   toColumn: Schema.String,
-  place: MovePlace,
+  place: Schema.Union([NamedBetween, End, RankPlace]),
 })
 export type MoveCardRequest = typeof MoveCardRequest.Type
 
@@ -349,6 +414,11 @@ export const CreateCardRequest = Schema.Struct({
   /** The board, which must read the repository and show the column. */
   board: Schema.String,
   repo: Schema.String,
+  /**
+   * The Forgejo id of the repository the member chose (`OrgRepo.repoId`). The server creates
+   * nothing once `repo` names another repository (409 `repo_replaced`).
+   */
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
   title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(255)),
   /** A Todo or Status column key; Done is refused. */
   column: Schema.String,
@@ -390,6 +460,13 @@ export const CardComment = Schema.Struct({
   author: Schema.Struct({ login: Schema.String, avatarUrl: Schema.String }),
   createdAt: Schema.String,
   bodyHtml: Schema.String,
+  /**
+   * The `owner/name` Forgejo rendered `bodyHtml` under: the name the request read the issue by,
+   * which the HTML's links into the issue's repository carry, such as a `#12` reference's.
+   */
+  repo: Schema.String,
+  /** The Forgejo id of the repository that had the name `repo` then. */
+  repoId: Schema.Number,
 })
 export type CardComment = typeof CardComment.Type
 
@@ -411,6 +488,8 @@ export const CardPullRequest = Schema.Struct({
   key: Schema.String,
   /** The pull request's repository as `owner/repo`. */
   repo: Schema.String,
+  /** The Forgejo id of the pull request's repository, which another may take the name of. */
+  repoId: Schema.Number,
   number: Schema.Number,
   title: Schema.String,
   url: Schema.String,
@@ -443,9 +522,16 @@ export const IssueOptions = Schema.Struct({
 })
 export type IssueOptions = typeof IssueOptions.Type
 
+/**
+ * The issue a write names: by the repository's name, which the server reads it by, and by the
+ * repository's Forgejo id the member acted on (`BoardCard.repoId`). The server writes nothing when
+ * the name now names another repository's issue (409 `issue_replaced`), as once a repository took
+ * the name of one renamed away.
+ */
 const IssueRef = {
   org: Schema.String,
   repo: Schema.String,
+  repoId: Schema.Int.check(Schema.isGreaterThan(0)),
   number: Schema.Int.check(Schema.isGreaterThan(0)),
 }
 
@@ -691,7 +777,7 @@ export const Plan = Schema.Struct({
   items: Schema.Array(PlanItem),
   /**
    * The open sprints of other boards that `items` are in, as the read of their plans found them, so
-   * a refresh of the plan renews their names.
+   * a refresh of the plan renews their names, with the version each had then.
    */
   otherSprints: Schema.Array(
     Schema.Struct({
@@ -700,6 +786,7 @@ export const Plan = Schema.Struct({
       board: Schema.String,
       name: Schema.String,
       state: Schema.Literals(["planned", "active"]),
+      version: Schema.Number,
     }),
   ),
   /**
@@ -708,6 +795,13 @@ export const Plan = Schema.Struct({
    */
   unlisted: Schema.Record(Schema.String, Schema.Number),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),
+  /**
+   * The repositories whose issues the read listed: each of `board.repos` it read under its name,
+   * never one of `failedRepos`, whose issues it listed none of. `unlisted` counts every sprint issue
+   * of any other repository, and of these repositories only those closed before `closedSince`, so a
+   * page tells by their ids which issues the read counted, whatever name a repository has since.
+   */
+  readRepos: Schema.Array(ReadRepo),
   /**
    * When the read's window of closed sprint issues starts, as an ISO time: the earlier of the Done
    * window's start and the active sprint's first day, and at most 90 days back.
@@ -790,20 +884,15 @@ export const listMoved = (from: InList, toSprint: number | null): InList =>
  */
 export const MAX_FROM_LISTS = 128
 
-/** Where a placement puts an issue in its target list: the backlog or a sprint. */
+/**
+ * Where a placement puts an issue in its target list, the backlog or a sprint, as the page makes
+ * it. Its request names the neighbours' ids (`PlaceIssueRequest.place`).
+ */
 export const BacklogPlace = Schema.Union([Between, End])
 export type BacklogPlace = typeof BacklogPlace.Type
 
-/**
- * The issue a plan write names: by the repository's name, which the server reads it by, and by the
- * repository's Forgejo id the member acted on (`BoardCard.repoId`). The server writes nothing when
- * the name now names another repository's issue (409 `issue_replaced`), as once a repository took
- * the name of one renamed away.
- */
-const PlannedIssueRef = { ...IssueRef, repoId: Schema.Int.check(Schema.isGreaterThan(0)) }
-
 export const PlaceIssueRequest = Schema.Struct({
-  ...PlannedIssueRef,
+  ...IssueRef,
   /** The board whose plan the placement was made on, which must read the issue's repository. */
   board: Schema.String,
   /**
@@ -815,7 +904,7 @@ export const PlaceIssueRequest = Schema.Struct({
   from: Schema.Array(InList).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_FROM_LISTS)),
   /** The planned or active sprint to put it in, or null for the backlog. */
   toSprint: Schema.NullOr(PlanId),
-  place: BacklogPlace,
+  place: Schema.Union([NamedBetween, End]),
 })
 export type PlaceIssueRequest = typeof PlaceIssueRequest.Type
 
@@ -830,7 +919,7 @@ export const Points = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: M
  * after every other plan of the organization.
  */
 export const SetPointsRequest = Schema.Struct({
-  ...PlannedIssueRef,
+  ...IssueRef,
   points: Schema.NullOr(Points),
 })
 export type SetPointsRequest = typeof SetPointsRequest.Type
@@ -841,7 +930,7 @@ export type SetPointsRequest = typeof SetPointsRequest.Type
  * organization; taking it out changes only a plan it has.
  */
 export const SetEpicRequest = Schema.Struct({
-  ...PlannedIssueRef,
+  ...IssueRef,
   epic: Schema.NullOr(PlanId),
 })
 export type SetEpicRequest = typeof SetEpicRequest.Type
@@ -925,6 +1014,8 @@ export const CiSummary = Schema.Struct({
     Schema.Struct({
       name: Schema.String,
       repo: Schema.String,
+      /** The repository's Forgejo id, which tells apart two that answered under one name. */
+      repoId: Schema.Number,
       medianDurationMinutes: Schema.Number,
       runs: Schema.Number,
     }),
@@ -943,6 +1034,15 @@ export type AttentionKind = typeof AttentionKind.Type
 export const AttentionItem = Schema.Struct({
   kind: AttentionKind,
   repo: Schema.String,
+  /**
+   * The repository's `owner/name` as the read that built `url` answered it, which names the
+   * repository in that address: a transfer to another organization changes its owner.
+   */
+  fullName: Schema.String,
+  /** The repository's Forgejo id, which a link to the issue's card keeps (`panelEntry`). */
+  repoId: Schema.Number,
+  /** The idle issue's or pull request's number; null for a milestone or a workflow. */
+  number: Schema.NullOr(Schema.Number),
   title: Schema.String,
   url: Schema.String,
   detail: Schema.String,
@@ -958,6 +1058,13 @@ export type UnscoredRule = typeof UnscoredRule.Type
 
 export const RepoInsight = Schema.Struct({
   name: Schema.String,
+  /**
+   * The repository's `owner/name` as the read that built `url` answered it, which names the
+   * repository in that address: a transfer to another organization changes its owner.
+   */
+  fullName: Schema.String,
+  /** The repository's Forgejo id, which tells apart two that answered under one name. */
+  repoId: Schema.Number,
   url: Schema.String,
   archived: Schema.Boolean,
   openIssues: Schema.Number,
@@ -981,6 +1088,23 @@ export const RepoInsight = Schema.Struct({
   }),
 })
 export type RepoInsight = typeof RepoInsight.Type
+
+export const MilestoneInsight = Schema.Struct({
+  repo: Schema.String,
+  /**
+   * The repository's `owner/name` as the read that built `url` answered it, which names the
+   * repository in that address: a transfer to another organization changes its owner.
+   */
+  fullName: Schema.String,
+  /** The repository's Forgejo id, which tells apart two that answered under one name. */
+  repoId: Schema.Number,
+  title: Schema.String,
+  url: Schema.String,
+  openIssues: Schema.Number,
+  closedIssues: Schema.Number,
+  dueOn: Schema.NullOr(Schema.String),
+})
+export type MilestoneInsight = typeof MilestoneInsight.Type
 
 export const Person = Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })
 export type Person = typeof Person.Type
@@ -1049,16 +1173,7 @@ export const Insights = Schema.Struct({
   punchcard: Schema.Array(Schema.Array(Schema.Number)),
   languages: Schema.Array(Language),
   ci: Schema.NullOr(CiSummary),
-  milestones: Schema.Array(
-    Schema.Struct({
-      repo: Schema.String,
-      title: Schema.String,
-      url: Schema.String,
-      openIssues: Schema.Number,
-      closedIssues: Schema.Number,
-      dueOn: Schema.NullOr(Schema.String),
-    }),
-  ),
+  milestones: Schema.Array(MilestoneInsight),
   attention: Schema.Array(AttentionItem),
   repoStats: Schema.Array(RepoInsight),
   failedRepos: Schema.Array(Schema.Struct({ repo: Schema.String, message: Schema.String })),

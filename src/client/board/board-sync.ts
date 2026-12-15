@@ -9,6 +9,7 @@ import {
 import type {
   Board,
   BoardCard,
+  BoardSprintList,
   CardPlan,
   CloseSprintRequest,
   CloseSprintResult,
@@ -41,40 +42,48 @@ import {
   type IssueIdentity,
   identityKey,
   laterPlan,
+  MAX_SPRINT_HISTORY,
   sameIssue,
 } from "../../shared/api.ts"
 import {
+  answeredAt,
   failedRequestAs,
   isNotFound,
+  keepAnswerTime,
   keepReadTimes,
+  type ReadTimes,
   RequestFailed,
   readClock,
   readTimesOf,
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
+import { replacedReadsOf, sentAbout } from "../issue/panel-issue.ts"
 import {
+  type CachedPlan,
   compareSprints,
   everyPlanQueryKey,
   historyQueryKey,
+  listsCard,
   openEpicsRead,
   placedPlan,
   placeMutationKey,
   placeScope,
   planQueryKey,
-  replaceItem,
   sprintMutationKey,
   withBoardCard,
   withBoardCards,
+  withTakenOff,
+  withUnnamed,
 } from "../plan/plan-view.ts"
 import {
   boardQueryKey,
   boardWriteKey,
+  cardOfOrg,
   everyBoardOnly,
   everyBoardQueryKey,
   moveMutationKey,
   orgKey,
-  replaceCard,
   savedBoardQueryKey,
   settingsMutationKey,
   showsCard,
@@ -85,15 +94,30 @@ import {
 } from "./board-view.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
+  type ArchivedAsSeen,
   identityOf,
+  type LeftOut,
+  type ListedAt,
+  madeAmong,
+  type NameOwners,
+  NO_NAME_CLAIMS,
   newestBoardSettings,
-  newestCards,
+  noNewerThan,
   type OrgReads,
   type OrgViews,
   overlappingReads,
+  ownerIds,
+  type PlanSeen,
   project,
   type Read,
+  type ReadBatch,
   type ReadRef,
+  type RepoName,
+  refutedBy,
+  resolveListings,
+  type Sighting,
+  type SprintsSeen,
+  withNameClaims,
 } from "./projection.ts"
 import {
   type Ahead,
@@ -345,29 +369,98 @@ export const keepBoardReads = (queryClient: QueryClient) =>
 const newestPlans = new WeakMap<QueryClient, Map<string, ReadonlyMap<string, CardPlan>>>()
 
 /**
- * Keeps each plan of `answered` that is later than the one kept of its issue (`laterPlan`,
- * `keepNewestPlans`).
+ * By query client and organization (`orgKey`), every plan the server answered of each issue this
+ * session, by its identity, one of each revision, and none for one it answered without a plan, each
+ * with when it last said so (`PlanSeen`, `keepNewestPlans`). Each organization's map is replaced,
+ * never changed, as the newest plans are.
+ */
+const plansSeen = new WeakMap<
+  QueryClient,
+  Map<string, ReadonlyMap<string, ReadonlyArray<PlanSeen>>>
+>()
+
+const NO_PLANS_SEEN: ReadonlyMap<string, ReadonlyArray<PlanSeen>> = new Map()
+
+const plansSeenOf = (queryClient: QueryClient, org: string) =>
+  plansSeen.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS_SEEN
+
+/** The lesser or greater (`pick`) of two times, either of them missing. */
+const either = (
+  one: number | undefined,
+  other: number | undefined,
+  pick: (one: number, other: number) => number,
+) => (one === undefined ? other : other === undefined ? one : pick(one, other))
+
+/** When a source said a plan: its answer came (`came`), and a read's own answer was sent (`sent`). */
+type Said = { readonly came?: number | undefined; readonly sent?: number | undefined }
+
+/**
+ * `seen` with `plan` said at `at` (`said`): one of each revision, none at 0, each when it was last
+ * said, when the first source that had it came, and when the last read that had it was sent.
+ */
+const withPlanSeen = (
+  seen: ReadonlyArray<PlanSeen>,
+  plan: CardPlan | null,
+  at: number,
+  said: Said,
+): ReadonlyArray<PlanSeen> => {
+  const revision = plan?.revision ?? 0
+  const kept = seen.find((each) => (each.plan?.revision ?? 0) === revision)
+  const last = Math.max(kept?.at ?? at, at)
+  const came = either(kept?.came, said.came, Math.min)
+  const sent = either(kept?.sent, said.sent, Math.max)
+  if (kept !== undefined && kept.at === last && kept.came === came && kept.sent === sent) {
+    return seen
+  }
+  return [
+    ...seen.filter((each) => each !== kept),
+    {
+      plan: kept?.plan ?? plan,
+      at: last,
+      ...(came === undefined ? {} : { came }),
+      ...(sent === undefined ? {} : { sent }),
+    },
+  ]
+}
+
+/**
+ * Keeps each plan of `answered`, which the server said at `at`, that is later than the one kept of
+ * its issue (`laterPlan`, `keepNewestPlans`), and every plan and none it said (`withPlanSeen`): a
+ * write's answer, which came at `at`, by default, and a read's by when it was sent and came.
  */
 const learnPlans = (
   queryClient: QueryClient,
   org: string,
   answered: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
+  at: number,
+  times: Said = { came: at },
 ) => {
   const orgs = newestPlans.get(queryClient)
-  if (orgs === undefined) return
+  const seenBy = plansSeen.get(queryClient)
+  if (orgs === undefined || seenBy === undefined) return
   const name = orgKey(org)
   const kept = orgs.get(name) ?? new Map<string, CardPlan>()
+  const seen = seenBy.get(name) ?? NO_PLANS_SEEN
   let learnt: Map<string, CardPlan> | undefined
+  let said: Map<string, ReadonlyArray<PlanSeen>> | undefined
   for (const answer of answered) {
     const { plan } = answer
-    if (plan === null || answer.repoId === null) continue
+    if (answer.repoId === null) continue
     const id = identityOf(answer)
+    const had = (said ?? seen).get(id) ?? []
+    const now = withPlanSeen(had, plan, at, times)
+    if (now !== had) {
+      said ??= new Map(seen)
+      said.set(id, now)
+    }
+    if (plan === null) continue
     const known = (learnt ?? kept).get(id)
     if (known !== undefined && !laterPlan(plan, known)) continue
     learnt ??= new Map(kept)
     learnt.set(id, plan)
   }
   if (learnt !== undefined) orgs.set(name, learnt)
+  if (said !== undefined) seenBy.set(name, said)
 }
 
 const NO_PLANS: ReadonlyMap<string, CardPlan> = new Map()
@@ -377,6 +470,223 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
   newestPlans.get(queryClient)?.get(orgKey(org)) ?? NO_PLANS
 
 /**
+ * What the page knew of each issue of an organization at a moment (`at`, on the clock that dates
+ * reads): its newest plan and every plan it learned of it (`keepNewestPlans`), whose maps are
+ * replaced, never changed.
+ */
+type KnownPlans = {
+  readonly plans: ReadonlyMap<string, CardPlan>
+  readonly seen: ReadonlyMap<string, ReadonlyArray<PlanSeen>>
+  readonly at: number
+}
+
+/**
+ * By a deletion's or close's answer, what the page knew of each issue when it was sent
+ * (`sprintWrites`), which `storeSprintEnded` takes as what it knew before the close.
+ */
+const knownWhenSent = new WeakMap<object, KnownPlans>()
+
+const knownNow = (queryClient: QueryClient, org: string): KnownPlans => ({
+  plans: knownPlans(queryClient, org),
+  seen: plansSeenOf(queryClient, org),
+  at: readClock(),
+})
+
+/**
+ * By query client and organization (`orgKey`), until when a read was on its way with a close of the
+ * member's, on the clock that dates reads: for ever while one is on its way, and then until its
+ * answer or failure came (`closing`).
+ */
+const closingUntil = new WeakMap<QueryClient, Map<string, number>>()
+
+/** Takes a close of `org`'s on its way until `until`, for ever while it is (`closingUntil`). */
+const closing = (queryClient: QueryClient, org: string, until: number) => {
+  const orgs = closingUntil.get(queryClient) ?? new Map<string, number>()
+  closingUntil.set(queryClient, orgs.set(orgKey(org), until))
+}
+
+/**
+ * By query client and organization (`orgKey`), each board and plan read's own answer that was on
+ * its way with a close of the member's (`ReadBatch`, `keepNewestPlans`), in the order they came. An
+ * organization's list is replaced, never changed.
+ */
+const readBatches = new WeakMap<QueryClient, Map<string, ReadonlyArray<ReadBatch>>>()
+
+const NO_BATCHES: ReadonlyArray<ReadBatch> = []
+
+/**
+ * What a read sent at `times` found of sprints (`SprintsSeen`) with `plans`, which name their
+ * sprints open and their issues' revisions, and the rest of `found`: the active sprint of each board
+ * it found one of, none null (`active`), the sprints it found planned (`planned`), and each sprint's
+ * version it found, of the sprints it read whole (`versions`).
+ */
+const sprintsFound = (
+  times: ReadTimes,
+  plans: Iterable<IssueIdentity & { readonly plan: CardPlan | null }>,
+  found: Pick<SprintsSeen, "active"> &
+    Partial<Omit<SprintsSeen, "sentAt" | "landedAt" | "open" | "revisions">>,
+): SprintsSeen => {
+  const { active, planned = [], versions = [] } = found
+  const open = new Set<number>()
+  for (const { sprint } of active) if (sprint !== null) open.add(sprint)
+  for (const { sprint } of planned) open.add(sprint)
+  const revisions = new Map<string, number>()
+  for (const each of plans) {
+    if (each.plan?.sprint != null) open.add(each.plan.sprint)
+    if (each.repoId !== null) revisions.set(identityOf(each), each.plan?.revision ?? 0)
+  }
+  const { sentAt, landedAt } = times
+  return { ...found, sentAt, landedAt, open: [...open], active, planned, versions, revisions }
+}
+
+/**
+ * What the answer to a saved add, change, or start of a sprint, sent at `sentAt` and come at
+ * `landedAt`, says of it at the moment the server wrote it (`SprintsSeen`): open, its board's
+ * active sprint when active, since a board has one, planned when planned, and at its version.
+ */
+const sprintWritten = (sprint: Sprint, sentAt: number, landedAt: number): SprintsSeen => {
+  const { id, board, state } = sprint
+  return sprintsFound({ sentAt, landedAt }, [], {
+    active: state === "active" ? [{ board, sprint: id }] : [],
+    planned: state === "planned" ? [{ board, sprint: id }] : [],
+    versions: versionsOf([sprint]),
+  })
+}
+
+/** The version of each of `sprints`, as one read found them (`SprintsSeen.versions`). */
+const versionsOf = (sprints: ReadonlyArray<Pick<Sprint, "id" | "version">>) =>
+  sprints.map(({ id: sprint, version }) => ({ sprint, version }))
+
+/**
+ * Keeps the batch a read read its plans in (`found`) when it was on its way with a close of the
+ * member's (`closingUntil`): one sent after the last close's answer came, or that came before the
+ * next was sent, tells nothing of the issues the page does not know of when it was sent
+ * (`RolledUnnamed.knew`) or of a read sent after its answer came (`PlanSeen.at`); what every read
+ * found the page keeps apart (`keepSprintsSeen`).
+ */
+const keepBatch = (queryClient: QueryClient, org: string, found: SprintsSeen) => {
+  const name = orgKey(org)
+  const batches = readBatches.get(queryClient)
+  const until = closingUntil.get(queryClient)?.get(name)
+  if (batches === undefined || until === undefined || until <= found.sentAt) return
+  batches.set(name, [...(batches.get(name) ?? NO_BATCHES), found])
+}
+
+/**
+ * By query client, the lowest id of a sprint the member's saved add made this session, of any
+ * organization, since sprints' ids grow table-wide as they are made (`AUTOINCREMENT`).
+ */
+const addedFrom = new WeakMap<QueryClient, number>()
+
+/** Keeps that the member's saved add made Sprint `made` this session (`addedFrom`). */
+const keepMadeFrom = (queryClient: QueryClient, made: number) => {
+  addedFrom.set(queryClient, Math.min(addedFrom.get(queryClient) ?? made, made))
+}
+
+/** Of how many sets of facts the page keeps reads (`keepSprintsSeen`), the newest. */
+const MAX_SPRINT_FACTS = 32
+
+/**
+ * By query client and organization (`orgKey`), what the board and plan reads' own answers found of
+ * sprints and issues' revisions (`SprintsSeen`), by the facts they found at each of their moments
+ * (`earlier`), the newest last: of each set of facts, the read whose answer came first and the one
+ * sent last, which order the most moments before and after them (`closeOrder`); of each fact of a
+ * sprint's life alone, whichever sets they were found in, the same two, for the session
+ * (`lifeFacts`, `life`); and all of them in a list that is replaced, never changed (`list`).
+ */
+const sprintsSeenBy = new WeakMap<
+  QueryClient,
+  Map<
+    string,
+    {
+      readonly facts: ReadonlyMap<string, readonly [SprintsSeen, SprintsSeen]>
+      readonly life: ReadonlyMap<string, readonly [SprintsSeen, SprintsSeen]>
+      readonly list: ReadonlyArray<SprintsSeen>
+    }
+  >
+>()
+
+/**
+ * Each fact of a sprint's life that `found` holds, at each of its moments (`earlier`): which sprint
+ * was a board's active one, or none; that a sprint was planned or open; every open sprint of a
+ * board (`openOf`); and a sprint's version.
+ */
+const lifeFacts = (found: SprintsSeen | undefined): ReadonlyArray<string> =>
+  found === undefined
+    ? []
+    : [
+        ...found.active.map(({ board, sprint }) => `active ${board} ${sprint}`),
+        ...found.planned.map(({ sprint }) => `planned ${sprint}`),
+        ...found.open.map((sprint) => `open ${sprint}`),
+        ...(found.openOf === undefined
+          ? []
+          : [`open of ${found.openOf} ${[...found.open].sort((a, b) => a - b).join(",")}`]),
+        ...found.versions.map(({ sprint, version }) => `version ${sprint} ${version}`),
+        ...(found.ended ?? []).map(({ sprint }) => `ended ${sprint}`),
+        ...(found.closedOf === undefined
+          ? []
+          : [
+              `closed of ${found.closedOf} ${(found.ended ?? [])
+                .map(({ sprint }) => sprint)
+                .sort((a, b) => a - b)
+                .join(",")}`,
+            ]),
+        ...(found.boards ?? []).map(({ board, sprint }) => `board ${board} ${sprint}`),
+        ...lifeFacts(found.earlier).map((fact) => `earlier ${fact}`),
+      ]
+
+/**
+ * `kept`, the reads whose answer came first and that was sent last of one fact, with `found` in
+ * their place where it came earlier or was sent later.
+ */
+const firstAndLast = (
+  kept: readonly [SprintsSeen, SprintsSeen] | undefined,
+  found: SprintsSeen,
+): readonly [SprintsSeen, SprintsSeen] => {
+  const [first, last] = kept ?? [found, found]
+  return [
+    found.landedAt < first.landedAt ? found : first,
+    found.sentAt > last.sentAt ? found : last,
+  ]
+}
+
+const NO_SPRINTS_SEEN: ReadonlyArray<SprintsSeen> = []
+
+/** Keeps what a read found of sprints (`found`) for the session (`sprintsSeenBy`). */
+const keepSprintsSeen = (queryClient: QueryClient, org: string, found: SprintsSeen) => {
+  const orgs = sprintsSeenBy.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const sorted = <A>(each: ReadonlyArray<A>) => each.map((one) => JSON.stringify(one)).sort()
+  const factsOf = (each: SprintsSeen | undefined): unknown =>
+    each && [
+      sorted(each.active),
+      sorted(each.planned),
+      sorted(each.open),
+      sorted(each.versions),
+      sorted([...each.revisions]),
+      sorted(each.ended ?? []),
+      sorted(each.boards ?? []),
+      each.openOf ?? null,
+      each.closedOf ?? null,
+      factsOf(each.earlier),
+    ]
+  const key = JSON.stringify(factsOf(found))
+  const kept = orgs.get(name)
+  const before = kept?.facts ?? new Map<string, readonly [SprintsSeen, SprintsSeen]>()
+  const facts = new Map([...before].filter(([each]) => each !== key))
+  facts.set(key, firstAndLast(before.get(key), found))
+  for (const [each] of facts) {
+    if (facts.size <= MAX_SPRINT_FACTS) break
+    facts.delete(each)
+  }
+  const life = new Map(kept?.life)
+  for (const fact of lifeFacts(found)) life.set(fact, firstAndLast(life.get(fact), found))
+  const list = [...new Set([...facts.values(), ...life.values()].flat())]
+  orgs.set(name, { facts, life, list })
+}
+
+/**
  * Keeps, for the session, the newest plan the server answered of each issue of every organization,
  * by its identity: the plan of the highest revision, as every view orders plans (`laterPlan`); of
  * one revision it keeps the one it has, since every write of a plan raises it. It only grows:
@@ -384,22 +694,509 @@ const knownPlans = (queryClient: QueryClient, org: string): ReadonlyMap<string, 
  * function also keeps when no cache lists its issue under its key, and one that a later read of its
  * view replaced still does. Every view shows an issue with that plan unless a read that lists it
  * has one as late (`OrgReads.known`, `newestCards`), so a read that no longer lists an issue does
- * not take its newest plan away. It lives as long as `queryClient`, whose cache nothing clears;
- * answers what stops it.
+ * not take its newest plan away. It also keeps every plan it learned of each issue, one of each
+ * revision, and none for one it saw without a plan, each with when it was last said
+ * (`withPlanSeen`), and the plan a deletion's or close's answer shows an issue had right before among
+ * them (`OrgReads.history`, `storeSprintEnded`); and each read's own answer, never a store's edit
+ * (`manual`), that was on its way with a close of the member's, as the one batch it read its plans
+ * in (`keepBatch`, `OrgReads.batches`), by which a close's issues rolled over unnamed are told, and
+ * what every read's own answer found of sprints (`keepSprintsSeen`, `OrgReads.sprintsSeen`). It
+ * lives as long as `queryClient`, whose cache nothing clears; answers what stops it.
  */
 export const keepNewestPlans = (queryClient: QueryClient) => {
   if (!newestPlans.has(queryClient)) newestPlans.set(queryClient, new Map())
+  if (!plansSeen.has(queryClient)) plansSeen.set(queryClient, new Map())
+  if (!readBatches.has(queryClient)) readBatches.set(queryClient, new Map())
+  if (!sprintsSeenBy.has(queryClient)) sprintsSeenBy.set(queryClient, new Map())
   return queryClient.getQueryCache().subscribe((event) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const { queryKey, queryHash, state } = event.query
     const [scope, org] = queryKey
     if (scope !== BOARD_READ || typeof org !== "string" || state.data === undefined) return
     const id = String(queryKey.at(-1))
+    const times = readTimesOf(state.data)
+    const sentAt = times?.sentAt ?? state.dataUpdatedAt
+    // Only a read's own answer is one batch; a store's edit (`manual`) keeps the read's times.
+    const batch = event.action.manual === true ? undefined : times
+    const said = { came: batch?.landedAt, sent: batch?.sentAt }
     if (queryHash === hashKey(boardQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Board).cards)
+      const { board, cards, sprint } = state.data as Board
+      learnPlans(queryClient, org, cards, sentAt, said)
+      if (batch === undefined) return
+      const found = sprintsFound(batch, cards, {
+        active: [{ board: board.id, sprint: sprint?.id ?? null }],
+        versions: versionsOf(sprint === null ? [] : [sprint]),
+      })
+      keepSprintsSeen(queryClient, org, found)
+      keepBatch(queryClient, org, found)
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      learnPlans(queryClient, org, (state.data as Plan).items)
+      const { board, items, otherSprints, sprints } = state.data as Plan
+      learnPlans(queryClient, org, items, sentAt, said)
+      if (batch === undefined) return
+      // Its own board's open sprints, every one, which `loadPlan` read before its items' plans.
+      const own = (state: Sprint["state"]) =>
+        sprints.flatMap((each) => (each.state === state ? [each.id] : []))
+      const ownFound = sprintsFound(batch, [], {
+        active: [{ board: board.id, sprint: own("active")[0] ?? null }],
+        planned: own("planned").map((sprint) => ({ board: board.id, sprint })),
+        versions: versionsOf(sprints),
+        openOf: board.id,
+      })
+      // The other boards' sprints its items are in, which it read with their plans; every other
+      // sprint an item is in is its own board's.
+      const others = new Set(otherSprints.map(({ id: sprint }) => sprint))
+      const ownSprints = new Set(
+        items.flatMap(({ plan }) =>
+          plan?.sprint != null && !others.has(plan.sprint) ? [plan.sprint] : [],
+        ),
+      )
+      const found = sprintsFound(batch, items, {
+        active: otherSprints.flatMap(({ id: sprint, board, state }) =>
+          state === "active" ? [{ board, sprint }] : [],
+        ),
+        planned: otherSprints.flatMap(({ id: sprint, board, state }) =>
+          state === "planned" ? [{ board, sprint }] : [],
+        ),
+        versions: versionsOf(otherSprints),
+        boards: [...ownSprints].map((sprint) => ({ board: board.id, sprint })),
+        earlier: ownFound,
+      })
+      keepSprintsSeen(queryClient, org, found)
+      keepBatch(queryClient, org, found)
+    } else if (queryHash === hashKey(historyQueryKey(org, id))) {
+      if (batch === undefined) return
+      // Every open sprint of its board and its newest closed ones, which the server reads at once.
+      const { sprints, closed } = state.data as BoardSprintList
+      const open = (state: Sprint["state"]) =>
+        sprints.flatMap((each) => (each.state === state ? [each.id] : []))
+      keepSprintsSeen(
+        queryClient,
+        org,
+        sprintsFound(batch, [], {
+          active: [{ board: id, sprint: open("active")[0] ?? null }],
+          planned: open("planned").map((sprint) => ({ board: id, sprint })),
+          ended: closed.map(({ id: sprint }) => ({ board: id, sprint })),
+          versions: versionsOf([...sprints, ...closed]),
+          openOf: id,
+          // Fewer than the latest it lists are every closed sprint of the board.
+          ...(closed.length < MAX_SPRINT_HISTORY ? { closedOf: id } : {}),
+        }),
+      )
     }
+  })
+}
+
+/**
+ * What the reads and answers of an organization said this session of each issue, by its identity
+ * (`identityOf`): each listing of it that may still be its newest, a read's or an answer's that no
+ * other was both sent and answered after (`cards`); of each card a listing had, the listing sent
+ * last that had it, also once a read let go of it, so every read that leaves the issue out where it
+ * would show that card says so again (`places`); for each listing a read sent after its answer came
+ * left out where it would show it, when that listing's read and the one that left it out were
+ * sent, so that every listing sent no later and answered before says no more of where it is
+ * (`dead`); and whether each repository is archived, by its id, as the newest read or answer that
+ * had any issue of it had it (`archived`), which no omission takes away (`keepLastSeen`).
+ */
+type Sightings = {
+  readonly cards: ReadonlyMap<string, ReadonlyArray<Sighting>>
+  readonly places: ReadonlyMap<string, ReadonlyArray<Placed>>
+  readonly dead: ReadonlyMap<string, ReadonlyArray<LeftOut>>
+  readonly archived: ReadonlyMap<number, ArchivedAsSeen>
+}
+
+/**
+ * A card a listing of an issue had (`place`, the card as JSON), and the listing sent last that had
+ * it, by which a read that leaves the issue out where it would show the card refutes it
+ * (`refutedBy`). An earlier listing of the card adds nothing: a listing it would refute and the
+ * last does not is no newer than the last, sent and answered, so the last's own death refutes it.
+ */
+type Placed = { readonly place: string; readonly listing: Sighting }
+
+/**
+ * By query client and organization (`orgKey`), what the session's reads and answers said of each
+ * issue (`keepLastSeen`). Each organization's maps are replaced, never changed, as the newest plans
+ * are.
+ */
+const lastSeen = new WeakMap<QueryClient, Map<string, Sightings>>()
+
+const NOTHING_SEEN: Sightings = {
+  cards: new Map(),
+  places: new Map(),
+  dead: new Map(),
+  archived: new Map(),
+}
+
+const listedAt = ({ readAt, landedAt = readAt }: Sighting): ListedAt => ({ readAt, landedAt })
+
+/** Whether `a` and `b` are one read's listing, or one answer's, which an edit may have changed. */
+const sameListing = (a: Sighting, b: Sighting) =>
+  a.readAt === b.readAt &&
+  listedAt(a).landedAt === listedAt(b).landedAt &&
+  a.from?.kind === b.from?.kind &&
+  a.from?.board === b.from?.board
+
+/**
+ * Whether every listing `a` says no more of, with whatever plan, `b` says no more of too
+ * (`refutedBy`, `leftOutWith`).
+ */
+const coveredBy = (a: LeftOut, b: LeftOut) =>
+  a.readAt <= b.readAt && a.leftAt <= b.leftAt && within(a.ifIn, b.ifIn)
+
+/** Whether every sprint of `a` is one of `b`, null being every list (`LeftOut.ifIn`). */
+const within = (a: ReadonlyArray<number> | null, b: ReadonlyArray<number> | null) =>
+  b === null || (a?.every((sprint) => b.includes(sprint)) ?? false)
+
+/** Whether `death` says no more of a listing it refutes, whatever the issue's plan. */
+const whateverPlan = (death: LeftOut) => death.ifIn === null
+
+/** A plan's stand-in in a card a read is asked about by its sprint alone (`inSprint`). */
+const UNPLANNED: CardPlan = {
+  rank: "",
+  sprint: null,
+  points: null,
+  epic: null,
+  listChanges: 0,
+  revision: 0,
+}
+
+/** `data` as a read would list it with a plan that has it in `sprint`, the backlog when null. */
+const inSprint = (data: BoardCard, sprint: number | null): BoardCard => ({
+  ...data,
+  plan: { ...(data.plan ?? UNPLANNED), sprint },
+})
+
+/**
+ * What a read that would show a card as `view` says, and lists a closed issue by its sprint, says
+ * of a card it leaves out (`LeftOut.ifIn`): null when it would show it in any list, the sprints it
+ * would show it in otherwise, and undefined when in none. A read shows an issue in a sprint it does
+ * not name only as in the backlog, and in every list once in the backlog.
+ */
+const leftOutIf = (view: ShownAs, data: BoardCard) => {
+  if (view.shows(inSprint(data, null))) return null
+  const sprints = view.sprints.filter((sprint) => view.shows(inSprint(data, sprint)))
+  return sprints.length === 0 ? undefined : sprints
+}
+
+/** How a read shows a card (`showsCard`, `listsCard`), and the sprints it names. */
+type ShownAs = {
+  readonly shows: (card: BoardCard) => boolean
+  readonly sprints: ReadonlyArray<number>
+}
+
+/** Of `deaths`, each that no other covers or, once, equals (`coveredBy`). */
+const latestDeaths = (deaths: ReadonlyArray<LeftOut>) =>
+  deaths.filter(
+    (each, index) =>
+      !deaths.some(
+        (other, at) =>
+          at !== index && coveredBy(each, other) && (at < index || !coveredBy(other, each)),
+      ),
+  )
+
+/**
+ * Keeps each of `cards`, and whether its repository is archived, as a read of the view `at.from`
+ * sent `at.readAt` and answered `at.landedAt`, or an answer that came then, had it, beside every
+ * listing of its issue kept that it is not newer than, sent and answered, and in place of those it
+ * is newer than; an edit of a read kept, of the same times, replaces its card. None that a read
+ * that left out a listing since says no more of (`dead`, `refutedBy`). Each card is also kept as
+ * one its issue had, unless a listing sent later had it (`places`). And, for a read, which would
+ * show a card as `view` says, each card an issue had that it leaves the issue out where it would
+ * show with some plan, or under whose name it lists another repository's issue, if it was sent
+ * after the answer of the listing sent last that had it came, as `keptGone` decides: the session
+ * keeps when that listing's read and this one were sent, and the sprints the issue's plan must have
+ * it in for this read to show it (`leftOutIf`), which the views take by its newest plan
+ * (`leftOutWith`); and lets go of every listing kept of the issue sent no later than that listing
+ * and answered before this read was sent, whatever its plan (`keepLastSeen`).
+ */
+const learnSeen = (
+  queryClient: QueryClient,
+  org: string,
+  cards: ReadonlyArray<BoardCard>,
+  at: ListedAt & { readonly from?: ReadRef },
+  view?: ShownAs,
+) => {
+  const orgs = lastSeen.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const kept = orgs.get(name) ?? NOTHING_SEEN
+  let seen: Map<string, ReadonlyArray<Sighting>> | undefined
+  let places: Map<string, ReadonlyArray<Placed>> | undefined
+  let dead: Map<string, ReadonlyArray<LeftOut>> | undefined
+  let archived: Map<number, ArchivedAsSeen> | undefined
+  for (const data of cards) {
+    const repo = (archived ?? kept.archived).get(data.repoId)
+    if (repo === undefined || repo.readAt < at.readAt) {
+      archived ??= new Map(kept.archived)
+      archived.set(data.repoId, { archived: data.readOnlyReason !== null, readAt: at.readAt })
+    }
+    const id = identityOf(data)
+    const listing: Sighting = { data, ...at }
+    const place = JSON.stringify(data)
+    const placed = (places ?? kept.places).get(id) ?? []
+    const there = placed.find((each) => each.place === place)
+    if (there === undefined || there.listing.readAt < at.readAt) {
+      places ??= new Map(kept.places)
+      places.set(id, [...placed.filter((each) => each !== there), { place, listing }])
+    }
+    const deaths = (dead ?? kept.dead).get(id) ?? []
+    if (deaths.some((death) => whateverPlan(death) && refutedBy(at, death))) continue
+    const known = (seen ?? kept.cards).get(id) ?? []
+    const same = known.find((each) => sameListing(each, listing))
+    if (same?.data === data) continue
+    if (same === undefined && known.some((each) => noNewerThan(at, listedAt(each)))) continue
+    seen ??= new Map(kept.cards)
+    seen.set(id, [...known.filter((each) => !noNewerThan(listedAt(each), at)), listing])
+  }
+  if (view !== undefined) {
+    const listed = new Set(cards.map(identityOf))
+    const keys = new Set(cards.map((card) => card.key))
+    for (const [id, placed] of places ?? kept.places) {
+      if (listed.has(id)) continue
+      const refuted = placed.flatMap(({ listing: { data, readAt, landedAt = readAt } }) => {
+        if (at.readAt <= landedAt) return []
+        const ifIn = keys.has(data.key) ? null : leftOutIf(view, data)
+        return ifIn === undefined ? [] : [{ readAt, leftAt: at.readAt, ifIn }]
+      })
+      if (refuted.length === 0) continue
+      const before = (dead ?? kept.dead).get(id) ?? []
+      const deaths = latestDeaths([...before, ...refuted])
+      if (
+        deaths.length === before.length &&
+        deaths.every((death, index) => death === before[index])
+      ) {
+        continue
+      }
+      dead ??= new Map(kept.dead)
+      dead.set(id, deaths)
+      // Those it left out whatever the plan go, and with them every listing sent no later and
+      // answered before it was sent, which is older; the views judge the rest by the newest plan.
+      const sightings = (seen ?? kept.cards).get(id) ?? []
+      const alive = sightings.filter((each) =>
+        deaths.every((death) => !whateverPlan(death) || !refutedBy(listedAt(each), death)),
+      )
+      if (alive.length === sightings.length) continue
+      seen ??= new Map(kept.cards)
+      if (alive.length === 0) seen.delete(id)
+      else seen.set(id, alive)
+    }
+  }
+  if (seen !== undefined || places !== undefined || dead !== undefined || archived !== undefined) {
+    orgs.set(name, {
+      cards: seen ?? kept.cards,
+      places: places ?? kept.places,
+      dead: dead ?? kept.dead,
+      archived: archived ?? kept.archived,
+    })
+  }
+}
+
+/**
+ * Counts a comment the member added to `issue` on each listing the session keeps of it
+ * (`keepLastSeen`), which keeps its dates and the view it was read from, so a read the cache
+ * replaced still shows it as the newest read of the issue. A cached read of the same time that
+ * counts it too replaces that listing as it has it, once.
+ */
+const countSeenComment = (queryClient: QueryClient, org: string, issue: IssueIdentity) => {
+  const orgs = lastSeen.get(queryClient)
+  const name = orgKey(org)
+  const kept = orgs?.get(name)
+  const id = identityOf(issue)
+  const sightings = kept?.cards.get(id)
+  if (orgs === undefined || kept === undefined || sightings === undefined) return
+  const counted = sightings.map((each) => ({
+    ...each,
+    data: { ...each.data, comments: each.data.comments + 1 },
+  }))
+  orgs.set(name, { ...kept, cards: new Map(kept.cards).set(id, counted) })
+}
+
+/** What the session's reads and answers said of each issue of `org` (`keepLastSeen`). */
+const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
+  lastSeen.get(queryClient)?.get(orgKey(org)) ?? NOTHING_SEEN
+
+/**
+ * Keeps, for the session, each listing of every organization's issues that may still be the
+ * issue's newest, by its identity: a board's or plan's read, dated by when it was sent and its
+ * answer came, and the answer to a move, new issue, or card edit (`storeBoardCard`), dated by when
+ * it came, that no other was both sent and answered after. A read that no longer lists the issue,
+ * as once its repository's listing failed, does not take it away, so the page still knows where
+ * the server has it (`OrgReads.seen`); only a read sent after a listing's answer came that leaves
+ * the issue out where it would show it does, and with it every listing of the issue sent no later
+ * and answered before that read was sent, which the session keeps too (`dead`), so a read that
+ * replaces that one, as once its repository's listing failed, does not bring it back. It lives as
+ * long as `queryClient`.
+ */
+export const keepLastSeen = (queryClient: QueryClient) => {
+  if (!lastSeen.has(queryClient)) lastSeen.set(queryClient, new Map())
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const { queryKey, queryHash, state } = event.query
+    const [scope, org] = queryKey
+    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    const times = readTimesOf(state.data)
+    const at = {
+      readAt: times?.sentAt ?? state.dataUpdatedAt,
+      landedAt: times?.landedAt ?? state.dataUpdatedAt,
+    }
+    const id = String(queryKey.at(-1))
+    if (queryHash === hashKey(boardQueryKey(org, id))) {
+      const board = state.data as Board
+      const from = { kind: "board", board: id } as const
+      learnSeen(
+        queryClient,
+        org,
+        board.cards,
+        { ...at, from },
+        {
+          shows: (card) => showsCard(board, card),
+          sprints: board.sprint === null ? [] : [board.sprint.id],
+        },
+      )
+    } else if (queryHash === hashKey(planQueryKey(org, id))) {
+      const plan = state.data as CachedPlan
+      const from = { kind: "plan", board: id } as const
+      learnSeen(
+        queryClient,
+        org,
+        plan.items,
+        { ...at, from },
+        {
+          shows: (card) => listsCard(plan, card),
+          sprints: plan.sprints.map(({ id }) => id),
+        },
+      )
+    }
+  })
+}
+
+/**
+ * By query client and organization (`orgKey`), which repository has each name and which name each
+ * repository has, by the newest claims the server answered this session (`keepNameOwners`). Each
+ * organization's claims, and the map of them, are replaced, never changed, so a view can tell
+ * whether they are the ones it projected from, and a page that names repositories of any
+ * organization whether any changed (`sessionNameOwners`).
+ */
+const nameOwners = new WeakMap<QueryClient, ReadonlyMap<string, NameOwners>>()
+
+/**
+ * Keeps each of `said`'s names, by organization (`orgKey`), said `at`, newer than the claim kept of
+ * its name or of its repository in that organization (`withNameClaims`), which takes only what
+ * each organization's names say unambiguously.
+ */
+const learnNames = (
+  queryClient: QueryClient,
+  said: ReadonlyMap<string, ReadonlyArray<RepoName>>,
+  at: number,
+) => {
+  const orgs = nameOwners.get(queryClient)
+  if (orgs === undefined) return
+  let learnt: Map<string, NameOwners> | undefined
+  for (const [org, named] of said) {
+    const kept = orgs.get(org) ?? NO_NAME_CLAIMS
+    const owners = withNameClaims(kept, named, at)
+    if (owners === kept) continue
+    learnt ??= new Map(orgs)
+    learnt.set(org, owners)
+  }
+  if (learnt !== undefined) nameOwners.set(queryClient, learnt)
+}
+
+/**
+ * Keeps the name of the repository of each issue `answer`, a write's answer to a request of `org`,
+ * names (`answered`, each by its `owner/name#number` and its repository's id), said when the answer
+ * came (`answeredAt`), whatever was read since (`keepNameOwners`), in the organization its key
+ * names: the server read it there. A repository it names under another organization, as after a
+ * transfer, has that name there, which it takes from any repository an older read listed under
+ * it, and no name of `org` since, which takes every name of `org` from it and gives none to another
+ * repository (`RepoName`). An answer no request dated, as one a test stores itself, came as it is
+ * stored.
+ */
+const learnAnsweredNames = (
+  queryClient: QueryClient,
+  org: string,
+  answer: object,
+  answered: Iterable<{ readonly key: string; readonly repoId: number }>,
+) => {
+  const said = new Map<string, Array<RepoName>>()
+  const say = (owner: string, named: RepoName) =>
+    said.set(owner, [...(said.get(owner) ?? []), named])
+  for (const { key, repoId } of answered) {
+    const owner = orgKey(key.slice(0, key.indexOf("/")))
+    say(owner, { repo: key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")), repoId })
+    if (owner !== orgKey(org)) say(orgKey(org), { repo: null, repoId })
+  }
+  if (said.size > 0) learnNames(queryClient, said, answeredAt(answer) ?? readClock())
+}
+
+/**
+ * Which repository has each name of `org`, and which name each repository has, by the newest
+ * claims this session (`keepNameOwners`).
+ */
+const knownOwners = (queryClient: QueryClient, org: string): NameOwners =>
+  sessionNameOwners(queryClient).get(orgKey(org)) ?? NO_NAME_CLAIMS
+
+const NO_ORGANIZATIONS: ReadonlyMap<string, NameOwners> = new Map()
+
+/**
+ * Which repository has each name of every organization, and which name each repository has, by the
+ * newest claims this session (`keepNameOwners`), by organization (`orgKey`): a new map whenever an
+ * organization's claims change, so every Forgejo link, which may name a repository of any
+ * organization, follows them (`useForgejoLinks`).
+ */
+export const sessionNameOwners = (queryClient: QueryClient) =>
+  nameOwners.get(queryClient) ?? NO_ORGANIZATIONS
+
+/**
+ * The id of the repository that has the name `repo`, an `owner/name` in any case, by the newest
+ * claim of the name this session in the organization its owner names, whatever the spelling
+ * (`keepNameOwners`, `ownerIds`); none for a name the server said nothing of.
+ */
+export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
+  const org = repo.slice(0, repo.indexOf("/"))
+  return ownerIds(org, knownOwners(queryClient, org), repo)
+}
+
+/**
+ * Keeps, for the session, which repository has each name of every organization and which name each
+ * repository has: the newest claim of the name, and of the repository, the server answered
+ * (`withNameClaims`), by which every view shows issues and links them to Forgejo (`OrgReads.owners`,
+ * `hasName`). A board or plan read claims each repository whose issues it
+ * listed by the name it read it under (`readRepos`), whatever columns it shows, said when the read
+ * was sent (`readTimesOf`). A write's answer claims the name of the repository of each issue it
+ * names, a card's (`storeBoardCard`), a plan's (`storePlan`), or a sprint's issue's
+ * (`storeSprintEnded`), said when the answer came (`sentWrite`), not when it is stored, whichever
+ * read the answer goes on: the server read the name while it answered, so a board read sent before
+ * the answer came, which the write stops if it is still on its way (`syncBoardsWithWrites`), says
+ * nothing newer, and only one sent after it does, as the reads a write makes once its answer came
+ * and before it is stored (`readBoardsAgain`). Each name an answer says is a claim of the
+ * organization its key names (`learnAnsweredNames`): one that names an issue under another
+ * organization, as after a transfer, claims the repository has that name there, whichever
+ * repository an older read of that organization listed under it, and no name of this one, which
+ * gives no name of this one to any repository; a board or plan read never names one so, as the
+ * server takes a transferred repository's old name as unreadable. A claim keeps its name and its
+ * repository until a newer one: neither a read that replaces the one that claimed it, nor one that
+ * no longer reads the name, nor a board that is gone, gives the name back to a repository an older
+ * read listed under it, or a repository back a name an older read listed it under, nor does a read
+ * sent before the claim, however late it lands. Only the server's answers feed it. It lives as
+ * long as `queryClient`, whose cache nothing clears; answers what stops it.
+ */
+export const keepNameOwners = (queryClient: QueryClient) => {
+  if (!nameOwners.has(queryClient)) nameOwners.set(queryClient, new Map())
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== "updated" || event.action.type !== "success") return
+    const { queryKey, queryHash, state } = event.query
+    const [scope, org] = queryKey
+    if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
+    const id = String(queryKey.at(-1))
+    if (
+      queryHash !== hashKey(boardQueryKey(org, id)) &&
+      queryHash !== hashKey(planQueryKey(org, id))
+    ) {
+      return
+    }
+    const read = state.data as Board | Plan
+    const at = readTimesOf(read)?.sentAt ?? state.dataUpdatedAt
+    learnNames(queryClient, new Map([[orgKey(org), read.readRepos]]), at)
   })
 }
 
@@ -572,49 +1369,127 @@ const editEveryCached = <A>(
 }
 
 /**
- * Shows a board move or new issue as the server answered it on every cached plan and board of the
- * organization: in its column and at its rank on every board read that shows that column and its
- * repository, by the settings it was listed under or by the board's newest settings, and off every
- * other. A read so keeps every card its own settings show, or the views would take the card for one
- * someone moved since (`project`), and a board whose newest settings read a repository that its
- * read did not still holds the card, as a closed one that no plan lists. A read that has a later
- * plan of the issue than the answer (`laterPlan`) was made after it, and keeps its plan. A move on
- * its way shows on them by the same rules (`project`).
+ * Shows a board move, new issue, or card edit as the server answered it (`answer`'s card) on every
+ * cached plan and board of the organization, and learns its repository's name as of when the
+ * answer came (`learnAnsweredNames`): in its column and at its rank on every board read that shows that
+ * column and its repository, by the settings it was listed under or by the board's newest
+ * settings, and off every other. A read so keeps every card its own settings show, or the views
+ * would take the card for one someone moved since (`project`), and a board whose newest settings
+ * read a repository that its read did not still holds the card, as a closed one that no plan
+ * lists. A read that has a later plan of the issue than the answer (`laterPlan`) was made after
+ * it, and keeps its plan. A move on its way shows on them by the same rules (`project`). A card
+ * answered under another organization (`cardOfOrg`), whose repository was transferred there, goes
+ * on none of them, as a board read leaves a transferred repository out, but its plan is still
+ * `org`'s, which the server read there, so the session keeps it (`learnPlans`). Either way the issue
+ * leaves every read that lists it under another name (`withoutOtherNames`), which a rename or
+ * transfer that the answer follows took from it, so no read shows it twice, and one that reads only
+ * that name shows it no longer, as its next read would. A plan that then lists it nowhere keeps it
+ * among the issues answers took off it, and so another repository's issue that it listed under
+ * the answer's key, which the answer takes, each with its own plan (`withTakenOff`, `newestOf`),
+ * never one older than it kept, and lets go of one it lists again; the views count each once in its
+ * sprint (`project`). A plan whose read counted the issue without naming it keeps the sprint it
+ * counted it in (`withUnnamed`), which the views count it out of, and a new issue is none of the
+ * issues a close stored before it rolled over unnamed (`RolledUnnamed.noneOf`). The plan's counts
+ * stay the server's, which its next read replaces with the record.
  */
-export const storeBoardCard = (queryClient: QueryClient, org: string, card: BoardCard) => {
-  learnPlans(queryClient, org, [card])
-  /** The answer as a read that lists `cards` takes it. */
+export const storeBoardCard = (
+  queryClient: QueryClient,
+  org: string,
+  answer: { readonly card: BoardCard },
+) => {
+  const { card } = answer
+  const ours = cardOfOrg(org, card)
+  const before = knownPlans(queryClient, org).get(identityOf(card)) ?? null
+  const came = answeredAt(answer) ?? readClock()
+  // The server read the plan in `org`, whatever organization has the issue now.
+  learnPlans(queryClient, org, [card], came)
+  learnAnsweredNames(queryClient, org, answer, [card])
+  // The issue is where the answer says, whatever read lists it, also when none can take it.
+  if (ours) learnSeen(queryClient, org, [card], { readAt: came, landedAt: came })
+  /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
   const keepingLaterPlan = (cards: ReadonlyArray<BoardCard>) => {
-    const cached = cards.find((each) => each.key === card.key)
-    return cached !== undefined && sameIssue(cached, card) && laterPlan(cached.plan, card.plan)
+    const cached = cards.find((each) => sameIssue(each, card))
+    return cached !== undefined && laterPlan(cached.plan, card.plan)
       ? { ...card, plan: cached.plan }
       : card
   }
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    withBoardCard(plan, keepingLaterPlan(plan.items)),
-  )
+  const known = knownPlans(queryClient, org)
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const items = withoutOtherNames(plan.items, card)
+    const listed = items === plan.items ? plan : { ...plan, items }
+    const kept = keepingLaterPlan(plan.items)
+    const stored = ours ? withBoardCard(listed, kept) : listed
+    const taken = withTakenOff(stored, plan.items, newestOf(kept, known))
+    const counted = withUnnamed(taken, card, before, card.plan)
+    // Forgejo made a new issue the member made after every close stored so far, which then rolled
+    // over none of its issues, whatever plan someone gave it meanwhile.
+    return "planSaved" in answer && counted.rolledUnnamed !== undefined
+      ? {
+          ...counted,
+          rolledUnnamed: counted.rolledUnnamed.map((rolled) => ({
+            ...rolled,
+            noneOf: [...rolled.noneOf, identityOf(card)],
+          })),
+        }
+      : counted
+  })
   const newest = newestBoardSettings(orgReads(queryClient, org))
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (read) => {
-    const kept = keepingLaterPlan(read.cards)
-    const shown = showsCard(read, kept) || showsCard(newest(read), kept)
-    const cards = withAnswers(read.cards, new Map([[kept.key, kept]]), () => shown)
+    let cards = withoutOtherNames(read.cards, card)
+    if (ours) {
+      const kept = keepingLaterPlan(read.cards)
+      const shown = showsCard(read, kept) || showsCard(newest(read), kept)
+      cards = withAnswers(cards, new Map([[kept.key, kept]]), () => shown)
+    }
     return cards === read.cards ? read : { ...read, cards }
   })
   readAgainInFlight(queryClient, org)
 }
 
 /**
- * Counts a comment the member added to the issue `key` on every cached plan and board of the
- * organization, which all show the issue as its newest read has it.
+ * `cards` without the issue `card` (`sameIssue`) under any other key than `card`'s, the name its
+ * repository had before a rename or transfer; `cards` itself when they have none.
  */
-export const storeComment = (queryClient: QueryClient, org: string, key: string) => {
-  const counted = (card: BoardCard) => ({ ...card, comments: card.comments + 1 })
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    replaceItem(plan, key, counted),
-  )
-  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
-    replaceCard(board, key, counted),
-  )
+const withoutOtherNames = (cards: ReadonlyArray<BoardCard>, card: BoardCard) =>
+  cards.some((each) => each.key !== card.key && sameIssue(each, card))
+    ? cards.filter((each) => each.key === card.key || !sameIssue(each, card))
+    : cards
+
+/**
+ * The plan of an issue a cached plan lists, by its identity: of the answer's issue, the answer's as
+ * the read keeps it (`answer`); of another, the later of the read's and the newest the server
+ * answered this session (`known`, `keepNewestPlans`). Never the plan of another issue under its key.
+ */
+const newestOf =
+  (answer: BoardCard, known: ReadonlyMap<string, CardPlan>) =>
+  (issue: BoardCard): CardPlan | null => {
+    if (sameIssue(issue, answer)) return answer.plan
+    const newest = known.get(identityOf(issue)) ?? null
+    return laterPlan(newest, issue.plan) ? newest : issue.plan
+  }
+
+/**
+ * Counts a comment the member added to `issue` on every cached plan and board of the
+ * organization, which all show the issue as its newest read has it: on each card of the issue
+ * (`sameIssue`), whatever name a read lists it under, and on no other repository's issue under its
+ * name.
+ */
+export const storeComment = (queryClient: QueryClient, org: string, issue: IssueIdentity) => {
+  countSeenComment(queryClient, org, issue)
+  const counted = (cards: ReadonlyArray<BoardCard>) =>
+    cards.some((card) => sameIssue(card, issue))
+      ? cards.map((card) =>
+          sameIssue(card, issue) ? { ...card, comments: card.comments + 1 } : card,
+        )
+      : cards
+  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+    const items = counted(plan.items)
+    return items === plan.items ? plan : { ...plan, items }
+  })
+  editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
+    const cards = counted(board.cards)
+    return cards === board.cards ? board : { ...board, cards }
+  })
 }
 
 /**
@@ -627,10 +1502,13 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
 
 /**
  * Shows the plan the server stored for a placement or an estimate on every cached plan and board of
- * the organization whose card of the key is the same issue (`sameIssue`).
+ * the organization whose card of the key is the same issue (`sameIssue`). A plan whose read counted
+ * the issue without naming it keeps the sprint it counted it in (`withUnnamed`).
  */
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
-  learnPlans(queryClient, org, [result])
+  const before = knownPlans(queryClient, org).get(identityOf(result)) ?? null
+  learnPlans(queryClient, org, [result], answeredAt(result) ?? readClock())
+  learnAnsweredNames(queryClient, org, result, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
   // whose card of the key is another issue, of a repository renamed away since, lists none of it.
   const keeps = (cards: ReadonlyArray<BoardCard>) =>
@@ -638,8 +1516,8 @@ export const storePlan = (queryClient: QueryClient, org: string, result: PlanRes
       (card) =>
         card.key === result.key && (!sameIssue(card, result) || laterPlan(card.plan, result.plan)),
     )
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
-    keeps(plan.items) ? plan : placedPlan(plan, result),
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) =>
+    withUnnamed(keeps(plan.items) ? plan : placedPlan(plan, result), result, before, result.plan),
   )
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) =>
     keeps(board.cards) ? board : withCardPlan(board, result.key, result.plan),
@@ -725,14 +1603,23 @@ export const sprintTakenOffAt = (queryClient: QueryClient, sprint: number) =>
 /**
  * Takes a sprint the server deleted or closed (`ended`) off every cached plan of the organization,
  * and puts the issues the answer names (`movedBy`) where it moved them on every cached plan and
- * board with the plan it answered, as the server did, one a cache has as New among them, but not
- * on a cached card of the key that is another issue (`sameIssue`); a plan lists the closed ones in
- * the backlog no more. An issue it does not name stays as cached until a read shows where it is
+ * board with the plan it answered, as the server did, one a cache has as New among them: on each
+ * cached card of the issue by its identity (`identityOf`), whatever name a read lists it under,
+ * and on no other repository's issue under its key, which the answer may name another issue under
+ * too; a plan lists the closed ones in the backlog no more. An issue it does not name stays as cached until a read shows where it is
  * (`sprintWrites` reads again when a cache has one in the sprint), and so does one a cache has no
  * earlier plan of (`laterPlan`), as a read made after the write has. A close's rollover counts the
  * issues it rolled over without naming them among those its plan leaves out (`unlisted`), on a plan
  * that lists the sprint at the version the close named, so read before it; one read since counts
- * them already. An
+ * them already. The views may name one of them since, which they count where its newest plan has
+ * it, so such a plan keeps, of each close apart, how many there were, the issues the answer named,
+ * none of them, when its answer came, and what the page knew of each issue before
+ * (`CachedPlan.rolledUnnamed`: its newest plan, or none for one the session saw only without one),
+ * by which the views count the rollover at least once one may be such an issue
+ * (`withUnnamedMoved`). Such a plan keeps each issue the answer names in the rollover that it names
+ * nowhere (`CachedPlan.unnamed`): one of a repository its read failed to list, which it counted in
+ * the closed sprint, and one that came since, which it counted in none, so the views count it in
+ * the rollover. An
  * answer that was lost (undefined), once a read shows the write saved, names no issue. The board's
  * cached reads show no active sprint then, nor its issues closed before the Done window
  * (`withSprintEnded`). A saved deletion or close changes the board's sprint history, which reads
@@ -745,35 +1632,86 @@ export const storeSprintEnded = (
   answer: SprintEnded | undefined,
 ) => {
   const { sprint } = ended
+  // What the page knew of each issue when the close was sent, before the reads it made since
+  // (`readBoardsAgain`) and its answer taught it more; an answer no close sent is stored as it came.
+  const known =
+    (answer === undefined ? undefined : knownWhenSent.get(answer)) ?? knownNow(queryClient, org)
+  let knew: Record<string, CardPlan | null> | undefined
+  const knewBefore = () => {
+    knew ??= Object.fromEntries([
+      ...[...known.seen].flatMap(([id, seen]) =>
+        seen.some((each) => each.plan === null) ? [[id, null] as const] : [],
+      ),
+      ...known.plans,
+    ])
+    return knew
+  }
+  const came = (answer === undefined ? undefined : answeredAt(answer)) ?? readClock()
   const takenOff = sprintsTakenOff.get(queryClient) ?? new Map<number, number>()
   sprintsTakenOff.set(queryClient, takenOff.set(sprint, readClock()))
   const answered = answer === undefined ? [] : movedBy(answer)
-  learnPlans(queryClient, org, answered)
+  // Each issue the answer names was in the sprint right before, one list change and one revision
+  // earlier, as the statement that moved it keeps its rank, points, and epic: a plan the server had
+  // after every close stored before, which the writes reach one at a time.
+  const was = answered.map((each) => ({
+    ...each,
+    plan: {
+      ...each.plan,
+      sprint,
+      listChanges: each.plan.listChanges - 1,
+      revision: each.plan.revision - 1,
+    },
+  }))
+  learnPlans(queryClient, org, [...answered, ...was], came)
+  if (answer !== undefined) learnAnsweredNames(queryClient, org, answer, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null
   const unnamed =
     answer !== undefined && "rolledOver" in answer
       ? answer.rolledOver - answered.filter((each) => each.plan.sprint === rollover).length
       : 0
-  const answers = new Map(answered.map((each) => [each.key, each]))
+  // By identity: the answer may name two repositories' issues under one key, and an issue under
+  // another name than a cached read lists it under.
+  const answers = new Map(answered.map((each) => [identityOf(each), each]))
   const returned = (card: BoardCard): BoardCard => {
-    const answer = answers.get(card.key)
-    return answer === undefined || !sameIssue(card, answer) || !laterPlan(answer.plan, card.plan)
+    const answer = answers.get(identityOf(card))
+    return answer === undefined || !laterPlan(answer.plan, card.plan)
       ? card
       : { ...card, plan: answer.plan }
   }
-  editEveryCached<Plan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
+  editEveryCached<CachedPlan>(queryClient, { queryKey: everyPlanQueryKey(org) }, (plan) => {
     const { [sprint]: _, ...rest } = plan.unlisted
     // Only a plan read before the close, which lists the sprint as the close found it, counts the
     // issues it rolled over in the sprint still; one read since counts them in the rollover.
     const before = plan.sprints.some(
       (known) => known.id === sprint && known.version === ended.version,
     )
+    const counts = before && rollover !== null && rest[rollover] !== undefined
     const unlisted =
-      before && rollover !== null && rest[rollover] !== undefined
-        ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed }
-        : rest
+      counts && rollover !== null ? { ...rest, [rollover]: (rest[rollover] ?? 0) + unnamed } : rest
+    const kept = (plan.rolledUnnamed ?? []).filter((each) => each.sprint !== sprint)
+    const rolledUnnamed =
+      counts && rollover !== null && unnamed > 0
+        ? [
+            ...kept,
+            {
+              sprint: rollover,
+              closed: sprint,
+              board: plan.board.id,
+              sent: known.at,
+              at: came,
+              count: unnamed,
+              noneOf: answered.map((each) => identityOf(each)),
+              moved: Object.fromEntries(
+                answered.map((each) => [identityOf(each), each.plan.revision]),
+              ),
+              knew: knewBefore(),
+            },
+          ]
+        : kept
+    const { rolledUnnamed: _rolled, ...counted } = plan
     const without = {
-      ...plan,
+      ...counted,
+      ...(rolledUnnamed.length === 0 ? {} : { rolledUnnamed }),
       sprints: plan.sprints.filter((known) => known.id !== sprint),
       unlisted,
     }
@@ -783,7 +1721,25 @@ export const storeSprintEnded = (
         return card === item ? [] : [[item.key, card]]
       }),
     )
-    return withBoardCards(without, cards)
+    const stored = withBoardCards(without, cards)
+    if (!before || rollover === null || !Object.hasOwn(stored.unlisted, rollover)) return stored
+    // Such a plan counted each issue it rolled over that the plan names nowhere in the sprint, as
+    // one of a repository its read failed to list, or in none, as one that came since; the views
+    // count it in the rollover (`CachedPlan.unnamed`, `withUnnamedMoved`).
+    const named = [...stored.items, ...(stored.takenOff ?? []), ...(stored.unnamed ?? [])]
+    const readIds = new Set(stored.readRepos.map((repo) => repo.repoId))
+    const rolled = answered
+      .filter(
+        (issue) => issue.plan.sprint === rollover && !named.some((each) => sameIssue(each, issue)),
+      )
+      .map(({ repoId, number }) => ({
+        repoId,
+        number,
+        sprint: readIds.has(repoId) ? null : sprint,
+      }))
+    return rolled.length === 0
+      ? stored
+      : { ...stored, unnamed: [...(stored.unnamed ?? []), ...rolled] }
   })
   editEveryCached<Board>(queryClient, everyBoardOnly(org), (board) => {
     const cards = board.cards.map(returned)
@@ -821,7 +1777,7 @@ const readAgainInFlight = (queryClient: QueryClient, org: string) => {
  */
 export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
   const boards = new Map<string, Read<Board>>()
-  const plans = new Map<string, Read<Plan>>()
+  const plans = new Map<string, Read<CachedPlan>>()
   const saved = new Map<string, Read<SavedBoard>>()
   for (const { queryKey, queryHash, state } of queryClient
     .getQueryCache()
@@ -836,12 +1792,42 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       boards.set(id, { data: state.data as Board, ...read })
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
-      plans.set(id, { data: state.data as Plan, ...read })
+      plans.set(id, { data: state.data as CachedPlan, ...read })
     } else if (queryHash === hashKey(savedBoardQueryKey(org, id))) {
       saved.set(id, { data: state.data as SavedBoard, ...read })
     }
   }
-  return { boards, plans, saved, known: knownPlans(queryClient, org) }
+  const sightings = seenIssues(queryClient, org)
+  return {
+    boards,
+    plans,
+    saved,
+    known: knownPlans(queryClient, org),
+    history: plansSeenOf(queryClient, org),
+    batches: readBatches.get(queryClient)?.get(orgKey(org)) ?? NO_BATCHES,
+    sprintsSeen: sprintsSeenBy.get(queryClient)?.get(orgKey(org))?.list ?? NO_SPRINTS_SEEN,
+    seen: sightings.cards,
+    dead: sightings.dead,
+    archived: sightings.archived,
+    owners: knownOwners(queryClient, org),
+    replaced: replacedReadsOf(queryClient).names,
+    // Only a close's issues rolled over unnamed are counted by it (`rolledBy`).
+    ...([...plans.values()].some(({ data }) => (data.rolledUnnamed?.length ?? 0) > 0)
+      ? madeFromOf(queryClient)
+      : {}),
+  }
+}
+
+/**
+ * The lowest id of a sprint the session knows was made this session (`OrgReads.madeFrom`): one the
+ * member's saved add made, or one a read of any organization found not made yet (`madeAmong`).
+ */
+const madeFromOf = (queryClient: QueryClient) => {
+  const found = [...(sprintsSeenBy.get(queryClient)?.values() ?? [])].map(({ list }) =>
+    madeAmong(list),
+  )
+  const from = [addedFrom.get(queryClient), ...found].filter((each) => each !== undefined)
+  return from.length === 0 ? {} : { madeFrom: Math.min(...from) }
 }
 
 /**
@@ -886,7 +1872,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
   const changing: Array<BoardChange> = []
   const failed = new Map<OrgWrite, Error>()
   const unplaced: Array<OrgWrite> = []
-  const created = new Map<string, string>()
+  const created = new Map<string, BoardCard>()
   const answers = new Map<OrgWrite, SavedAnswer>()
   const endings = new Map<SprintEnd, Error | SprintEnded>()
   const settings = hashKey(settingsMutationKey(org))
@@ -919,7 +1905,7 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
     const answer = state.data as SavedAnswer & { readonly orderSaved?: boolean }
     answers.set(write, answer)
     if (answer.orderSaved === false) unplaced.push(write)
-    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card.key)
+    if (write._tag === "Create" && "card" in answer) created.set(write.key, answer.card)
   }
   return { pending, changing, failed, unplaced, created, answers, endings }
 }
@@ -974,6 +1960,19 @@ const sendTo = async <A>(
   }
 }
 
+/**
+ * Sends `request`, a write of an issue it names by its repository's organization, name, and id,
+ * keeping a refusal that another repository has the name now (`sentAbout`).
+ */
+const sendNamed = <
+  R extends { readonly org: string; readonly repo: string; readonly repoId: number },
+  A,
+>(
+  queryClient: QueryClient,
+  request: R,
+  send: (request: R) => Promise<A>,
+) => sentAbout(queryClient, request, () => send(request))
+
 /** The organization's cached boards and plans as they show now, with every write on its way. */
 export const orgViews = (queryClient: QueryClient, org: string): OrgViews =>
   project(orgReads(queryClient, org), orgQueue(queryClient, org))
@@ -1008,6 +2007,16 @@ const unconfirmedWrites = (queryClient: QueryClient, org: string) => {
 }
 
 /**
+ * Each issue as the newest read that lists it has it, with its newest plan, by the key it shows
+ * under (`Ahead.read`) and by its identity (`Ahead.byIssue`), which a drop made now on `reads`
+ * keeps of its neighbours (`besideAs`).
+ */
+export const sightsAhead = (reads: OrgReads): Pick<Ahead, "read" | "byIssue"> => {
+  const { shown, byIssue } = resolveListings(reads)
+  return { read: shown, byIssue }
+}
+
+/**
  * The organization's writes on their way as the member makes a write now, and those that ended and
  * may have been saved while a view a drag held may not show them, which of them put each issue
  * where the pages show it, which a drop made now rests on, and each issue as the newest read that
@@ -1028,7 +2037,7 @@ export const writesAhead = (queryClient: QueryClient, org: string): Ahead => {
     writes: [...ended.writes, ...queue.pending],
     unconfirmed: ended.writes.length,
     placedBy: views.placedBy,
-    read: newestCards(reads),
+    ...sightsAhead(reads),
     settings: new Map(
       [...views.boards, ...views.plans].map(([id, view]) => [id, view.board] as const),
     ),
@@ -1212,11 +2221,18 @@ export const moveWrites = (
     if (refused !== undefined) throw refused
     const request = sentMove(write, queue.created)
     try {
-      return { ...(await sendTo(queryClient, write, () => send(request))), request }
+      const answer = await sendTo(queryClient, write, () => sendNamed(queryClient, request, send))
+      return keepAnswerTime(answer, { ...answer, request })
     } catch (error) {
-      // Forgejo changed the issue under the name the move sent, or may have.
+      // Forgejo changed the issue under the name the move sent, or may have, which a read since may
+      // list under its repository's new name, or another repository's issue may hold.
       if (failedRequestAs(error) === "unknown") {
-        await readBoardsAgain(queryClient, org, reads, (card) => card.key === write.cardMove.key)
+        await readBoardsAgain(
+          queryClient,
+          org,
+          reads,
+          (card) => card.key === write.cardMove.key || sameIssue(card, write),
+        )
       }
       throw error
     }
@@ -1257,7 +2273,8 @@ export const placeWrites = (
       org,
       reads,
       (card) => sameIssue(card, write.shown),
-      () => sendTo(queryClient, write, () => send(sentPlacement(write, queue))),
+      () =>
+        sendTo(queryClient, write, () => sendNamed(queryClient, sentPlacement(write, queue), send)),
     )
   },
 })
@@ -1289,7 +2306,7 @@ export const pointsWrites = (
       org,
       reads,
       (card) => sameIssue(card, write),
-      () => send(sentEstimate(write)),
+      () => sendNamed(queryClient, sentEstimate(write), send),
     )
   },
 })
@@ -1319,7 +2336,7 @@ export const epicWrites = (
       org,
       reads,
       (card) => sameIssue(card, write),
-      () => send(sentEpic(write)),
+      () => sendNamed(queryClient, sentEpic(write), send),
     )
   },
 })
@@ -1467,9 +2484,20 @@ export const sprintWrites = (
   mutationFn: async (write: SprintWrite) => {
     // A deletion or close may have moved its sprint's issues; no other sprint write moves an issue.
     const changed = endsSprint(write) ? inEnded(queryClient, org, write) : () => false
+    const closes = write._tag === "SprintClose"
+    if (closes) closing(queryClient, org, Number.POSITIVE_INFINITY)
+    const known = knownNow(queryClient, org)
+    const sentAt = readClock()
     const answer = await readAgainUnlessNotSaved(queryClient, org, reads, changed, () =>
       sendTo(queryClient, write, () => sendSprint(write, sends)),
-    )
+    ).finally(() => {
+      if (closes) closing(queryClient, org, readClock())
+    })
+    if (!endsSprint(write)) {
+      keepSprintsSeen(queryClient, org, sprintWritten(answer as Sprint, sentAt, readClock()))
+    }
+    if (write._tag === "SprintCreate") keepMadeFrom(queryClient, (answer as Sprint).id)
+    if (endsSprint(write)) knownWhenSent.set(answer, known)
     if (endsSprint(write) && leftOut(queryClient, org, write, answer as SprintEnded)) {
       await readBoardsAgain(queryClient, org, reads, changed)
     }
@@ -1505,5 +2533,6 @@ export const createWrites = (
   mutationKey: [...boardWriteKey(org), "create"],
   scope: placeScope(org),
   ...KEPT_WRITES,
-  mutationFn: (write: CreateWrite) => sendTo(queryClient, write, () => send(sentCreate(write))),
+  mutationFn: (write: CreateWrite) =>
+    sendTo(queryClient, write, () => sendNamed(queryClient, sentCreate(write), send)),
 })

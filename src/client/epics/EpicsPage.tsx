@@ -6,6 +6,7 @@ import { fetchEpics, fetchOrgs } from "../api.ts"
 import { writingBoards } from "../board/board-sync.ts"
 import { boardWriteKey } from "../board/board-view.ts"
 import { useLastBoard } from "../board/use-last-board.ts"
+import { panelMountKey } from "../issue/panel-issue.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { Glyph } from "../palette/icons.tsx"
 import { ORGS } from "../scope/OrgPicker.tsx"
@@ -30,6 +31,7 @@ import {
   type EpicSort,
   epicPreviewHome,
   epicPreviewMiss,
+  epicRepoIds,
   epicSummary,
   epicsQueryKey,
   findEpicPreview,
@@ -203,12 +205,15 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const shown = visibleEpics(all, params)
   const twins = sharedTitles(all)
   const preview = useIssuePreview({
-    find: (ref) => (epics.data === undefined ? undefined : findEpicPreview(epics.data, ref)),
+    find: (ref, repoId) =>
+      epics.data === undefined ? undefined : findEpicPreview(epics.data, ref, repoId),
+    listed: (repo) => (epics.data === undefined ? [] : epicRepoIds(epics.data, repo)),
     fresh: epics.isFetchedAfterMount && epics.isSuccess,
     missing: (ref) => (epics.data === undefined ? null : epicPreviewMiss(epics.data, ref)),
     homeSection: (previewed) => epicPreviewHome(previewed, shown),
     render: (previewed, controls) => (
       <EpicPanel
+        key={panelMountKey(previewed.issue)}
         org={org}
         preview={previewed}
         columns={epics.data?.columns ?? []}
@@ -418,6 +423,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
                     expanded={openEpics.has(String(epic.id))}
                     onExpandedChange={(open) => setEpicOpen(epic.id, open)}
                     onPreview={preview.open}
+                    forgejoLink={preview.forgejoLink}
                     actions={actions}
                     saving={writes.saving(epic)}
                   />

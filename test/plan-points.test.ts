@@ -231,7 +231,7 @@ describe("POST /api/plan/points", () => {
 
 describe("an estimate and the board", () => {
   it("keeps its points when the card moves on the board", async () => {
-    const { estimate, answered, placed, post, get } = await estimating()
+    const { estimate, answered, placed, post, get, forgejo } = await estimating()
     await placed("api", 2)
     await answered(await estimate("api", 1, 3))
 
@@ -239,10 +239,16 @@ describe("an estimate and the board", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: forgejo.repoId("acme", "api"),
       number: 1,
       fromColumn: "todo",
       toColumn: "Status/In Progress",
-      place: { _tag: "Between", afterKey: null, beforeKey: "acme/api#2" },
+      place: {
+        _tag: "Between",
+        afterKey: null,
+        beforeKey: "acme/api#2",
+        beforeRepoId: forgejo.repoId("acme", "api"),
+      },
     })
 
     expect(moved.status).toBe(200)
@@ -312,6 +318,27 @@ describe("an estimate of a renamed repository's issue", () => {
     expect((await post("/api/plan/place", backlogPlacement("web", 9), cookies.grace)).status).toBe(
       200,
     )
+    forgejo.renameRepo("acme", "web", "legacy")
+    forgejo.renameRepo("acme", "next", "web")
+    const before = await storedRows()
+
+    const response = await post("/api/plan/points", {
+      org: "acme",
+      repo: "web",
+      number: 9,
+      repoId: PLAN_REPO_IDS.web,
+      points: 3,
+    })
+
+    expect(response.status).toBe(409)
+    expect(((await response.json()) as { code: string }).code).toBe("issue_replaced")
+    expect(await storedRows()).toEqual(before)
+  })
+
+  it("answers 409 issue_replaced, not 404, when the repository that took the name has no such issue", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next"))
+    const { post, forgejo } = await session({ orgs: [org] })
     forgejo.renameRepo("acme", "web", "legacy")
     forgejo.renameRepo("acme", "next", "web")
     const before = await storedRows()

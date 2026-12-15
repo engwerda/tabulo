@@ -7,15 +7,27 @@ import {
   type MoveWrite,
   mayHaveSaved,
   NeighbourNotSaved,
+  NeighbourUnknown,
   notSavedBeside,
 } from "./writes.ts"
 
 // What the board says about a move once the server answers it, or once it is not sent: whether it
 // was saved, where the card went, and the Undo or Retry it offers.
 
-/** The toast key of a card: a newer toast about the card replaces an older one and its Undo. */
-export const aboutCard = ({ repo, number }: { readonly repo: string; readonly number: number }) =>
-  `card:${repo}#${number}`
+/**
+ * The toast key of a card, by its repository's Forgejo id: a newer toast about the issue replaces an
+ * older one and its Undo, never one about another repository's issue under its name. A new issue on
+ * its way has no id yet, so its repository's name stands in.
+ */
+export const aboutCard = ({
+  repo,
+  repoId,
+  number,
+}: {
+  readonly repo: string
+  readonly repoId: number | null
+  readonly number: number
+}) => `card:${repoId ?? repo}#${number}`
 
 type Action = { readonly label: string; readonly run: () => void }
 
@@ -102,7 +114,7 @@ export const moveFailedNotice = (
   retry: Action,
 ): MoveNotice => {
   const issue = { repo: write.repo, number: write.number }
-  const key = aboutCard(issue)
+  const key = aboutCard(write)
   const couldNotMove = { before: "Could not move ", issue, after: "" }
   const didNotMove = { before: "", issue, after: " did not move" }
   // A move made on top of an earlier move of the card that was not saved. Retry goes from where
@@ -144,6 +156,10 @@ export const moveFailedNotice = (
   if (error instanceof NeighbourNotSaved) {
     return { tone: "warning", title: didNotMove, detail: notSavedBeside(error), key }
   }
+  // A Retry dropped beside a new issue that was never created: no Retry lands it there.
+  if (error instanceof NeighbourUnknown) {
+    return { tone: "warning", title: didNotMove, detail: error.message, key }
+  }
   // Offline, or an answer of 500 and above, whatever its code, Tabulo's own among them, as when a
   // gateway lost the answer or Forgejo applied the move in part (`move_partly_applied`): the move
   // may have been saved. A gateway can send any code and text, so the notice quotes none. The
@@ -157,8 +173,12 @@ export const moveFailedNotice = (
     }
   }
   // A settings save took the card's repository or the column it goes to off the board after the
-  // member made the move.
-  if (refusedWith(error, "off_board") || refusedWith(error, "column_hidden")) {
+  // member made the move, or another repository took the name of the card's.
+  if (
+    refusedWith(error, "off_board") ||
+    refusedWith(error, "column_hidden") ||
+    refusedWith(error, "issue_replaced")
+  ) {
     return { tone: "warning", title: didNotMove, detail: sentence(error.message), key }
   }
   // Someone deleted the board after the member made the move.

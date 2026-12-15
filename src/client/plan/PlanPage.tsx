@@ -11,7 +11,7 @@ import {
 import { fetchOrgs, fetchPlan, fetchSprints, RequestFailed } from "../api.ts"
 import { BoardSwitcher, useBoardList } from "../board/BoardSwitcher.tsx"
 import { holdForDrag, refreshPlanPage, storeComment } from "../board/board-sync.ts"
-import { boardWriteKey, isAnswered, type ShownCard } from "../board/board-view.ts"
+import { boardWriteKey, cardMountKey, isAnswered, type ShownCard } from "../board/board-view.ts"
 import {
   BoardNotFound,
   EmptyBoard,
@@ -23,11 +23,12 @@ import {
   useOnline,
 } from "../board/page-parts.tsx"
 import { useOrgViews } from "../board/use-org-views.ts"
-import { pickerEnd, writtenKey } from "../board/writes.ts"
+import { pickerEnd, writtenCard } from "../board/writes.ts"
 import { EpicTwinsProvider } from "../epics/EpicChip.tsx"
 import { absoluteTime, relativeTime, sentence } from "../format.ts"
 import { copyIssueLink } from "../issue/copy-link.ts"
-import { PREVIEW_PARAM } from "../issue/preview.ts"
+import { panelMountKey } from "../issue/panel-issue.ts"
+import { issueRef } from "../issue/preview.ts"
 import { useIssuePreview } from "../issue/use-issue-preview.tsx"
 import { ShortcutsDialog } from "../palette/ShortcutsDialog.tsx"
 import { ORGS, OrgSwitcher } from "../scope/OrgPicker.tsx"
@@ -129,7 +130,6 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const now = useNow()
   const online = useOnline()
   const [, navigate] = useLocation()
-  const [params] = useSearchParams()
   const [dragging, setDragging] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const [dismissedFailures, setDismissedFailures] = useState<string | null>(null)
@@ -225,8 +225,9 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     }
   }, [online])
 
-  // Issues whose placement or move the server has not confirmed yet, for example while offline.
-  const saving = new Set(queued.map(writtenKey))
+  // Issues whose placement or move the server has not confirmed yet, for example while offline, by
+  // `cardMountKey`.
+  const saving = new Set(queued.map(writtenCard))
 
   const { news, shownPlan, startPlace, estimateItem, chooseEpic } = usePlanWrites(org, boardId, {
     offlineNotice,
@@ -261,22 +262,22 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
     const shown = shownPlan()
     if (shown === undefined || !isAnswered(item)) return
     const { fresh } = planLists(shown)
-    const hadFocus = rowOf(item.key)?.contains(document.activeElement) === true
+    const hadFocus = rowOf(item)?.contains(document.activeElement) === true
     const freshIndex = fresh.findIndex((other) => other.key === item.key)
     if (!startPlace({ key: item.key, toSprint, target: { _tag: "End", end } }, item)) return
-    setLanded(item.key)
+    setLanded(cardMountKey(item))
     if (freshIndex !== -1) {
       // Before the row leaves New, so focus never drops to the page.
       if (!hadFocus) return
       const nextNew = fresh.filter((other) => other.key !== item.key)
       const nextFocus = nextNew[Math.min(freshIndex, nextNew.length - 1)]
-      if (nextFocus !== undefined) focusRow(nextFocus.key)
+      if (nextFocus !== undefined) focusRow(nextFocus)
       else document.getElementById(`plan-${planSectionId("fresh")}-heading`)?.focus()
       return
     }
     requestAnimationFrame(() => {
-      rowOf(item.key)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
-      if (hadFocus) focusRow(item.key)
+      rowOf(item)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+      if (hadFocus) focusRow(item)
     })
   }
 
@@ -290,8 +291,10 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   }
 
   const preview = useIssuePreview({
-    find: (ref) =>
-      data === undefined || lists === undefined ? undefined : findPlanPreview(data.org, lists, ref),
+    find: (ref, repoId) =>
+      data === undefined || lists === undefined
+        ? undefined
+        : findPlanPreview(data.org, lists, ref, repoId),
     fresh: plan.isFetchedAfterMount && plan.isSuccess,
     missing: (ref) => (data === undefined ? null : planPreviewMiss(data, ref)),
     homeSection: (previewed) => planSectionId(previewed.list),
@@ -299,9 +302,15 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
       data !== undefined &&
       lists !== undefined && (
         <PlanPanel
+          key={panelMountKey(previewed.issue)}
           preview={previewed}
           listed={
-            findPlanPreview(data.org, lists, planItemRef(data.org, previewed.item)) !== undefined
+            findPlanPreview(
+              data.org,
+              lists,
+              planItemRef(data.org, previewed.item),
+              previewed.item.repoId,
+            ) !== undefined
           }
           failure={data.failedRepos.find(
             (failed) => failed.repo.toLowerCase() === previewed.item.repo.toLowerCase(),
@@ -325,30 +334,31 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
           choosingEpic={queued.some(
             (write) => write._tag === "Epic" && sameIssue(write, previewed.item),
           )}
-          onCommented={(key) => storeComment(queryClient, org, key)}
+          onCommented={(issue) => storeComment(queryClient, org, issue)}
           {...controls}
         />
       ),
     shortcuts: PLAN_SHORTCUTS,
   })
-  const previewRef = params.get(PREVIEW_PARAM)
-  const selectedKey =
-    previewRef === null || data === undefined || lists === undefined
-      ? null
-      : (findPlanPreview(data.org, lists, previewRef)?.item.key ?? null)
+  // The row of the issue the preview shows, while the plan lists that issue.
+  const selected =
+    preview.shown === undefined || data === undefined || lists === undefined
+      ? undefined
+      : findPlanPreview(data.org, lists, issueRef(preview.shown.issue), preview.shown.issue.repoId)
+  const selectedKey = selected?.item.key ?? null
 
   // Rows are memoized, so they get one actions object for good that calls the latest handlers.
   const latestActions = useRef<RowActions | null>(null)
   latestActions.current = {
     preview: preview.open,
     placeIn,
-    copyLink: (item) => copyIssueLink(toast, item.url, "issue"),
+    copyLink: (url) => copyIssueLink(toast, url, "issue"),
   }
   const actions = useMemo<RowActions>(
     () => ({
       preview: (ref, link) => latestActions.current?.preview(ref, link),
       placeIn: (item, toSprint, end) => latestActions.current?.placeIn(item, toSprint, end),
-      copyLink: (item) => latestActions.current?.copyLink(item),
+      copyLink: (url) => latestActions.current?.copyLink(url),
     }),
     [],
   )
@@ -567,6 +577,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
                 landed={landed}
                 selectedKey={selectedKey}
                 actions={actions}
+                forgejoLink={preview.forgejoLink}
                 sprintActions={sprintPage.actions}
                 onPlace={startPlace}
                 onDragChange={(isDragging) => {

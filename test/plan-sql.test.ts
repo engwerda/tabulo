@@ -28,7 +28,6 @@ import readRankAbove from "../sql/plans/statements/read-rank-above.sql?raw"
 import readRankBelow from "../sql/plans/statements/read-rank-below.sql?raw"
 import readSprint from "../sql/plans/statements/read-sprint.sql?raw"
 import readSprintIssues from "../sql/plans/statements/read-sprint-issues.sql?raw"
-import readSprintStates from "../sql/plans/statements/read-sprint-states.sql?raw"
 import sprintClose1 from "../sql/plans/statements/sprint-close-1.sql?raw"
 import sprintClose2 from "../sql/plans/statements/sprint-close-2.sql?raw"
 import sprintClose3 from "../sql/plans/statements/sprint-close-3.sql?raw"
@@ -73,7 +72,6 @@ const FILES: Record<keyof typeof PLAN_SQL, string> = {
   "read-rank-below": readRankBelow,
   "read-sprint": readSprint,
   "read-sprint-issues": readSprintIssues,
-  "read-sprint-states": readSprintStates,
   "sprint-close-1": sprintClose1,
   "sprint-close-2": sprintClose2,
   "sprint-close-3": sprintClose3,

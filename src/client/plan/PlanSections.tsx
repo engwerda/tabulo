@@ -23,9 +23,10 @@ import {
   verticalListSortingStrategy,
 } from "@dnd-kit/sortable"
 import { type FocusEvent, type ReactNode, useMemo, useRef, useState } from "react"
-import type { BoardColumn } from "../../shared/api.ts"
-import { isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
+import { type BoardCard, type BoardColumn, sameIssue } from "../../shared/api.ts"
+import { cardMountKey, isAnswered, isNewIssue, type ShownCard } from "../board/board-view.ts"
 import { useDragReport } from "../board/use-drag-report.ts"
+import type { ForgejoPage } from "../issue/preview.ts"
 import { Glyph } from "../palette/icons.tsx"
 import { CheckIcon, InboxIcon } from "../ui/icons.tsx"
 import { buttonClass } from "../ui/primitives.tsx"
@@ -54,6 +55,7 @@ import {
   type Placement,
   type PlanListId,
   type PlanLists,
+  pickIssue,
   type ShownPlan,
   sprintHints,
   sprintListId,
@@ -90,11 +92,13 @@ type PlanSectionsProps = {
   readonly saving: ReadonlySet<string>
   /** The sprints with a write on its way, which take no other until it ends. */
   readonly sprintsSaving: ReadonlySet<number>
-  /** The issue a menu just moved, which shows where it went. */
+  /** The issue a menu just moved, by `cardMountKey`, which shows where it went. */
   readonly landed: string | null
   /** The issue whose preview is open. */
   readonly selectedKey: string | null
   readonly actions: RowActions
+  /** The Forgejo address of an issue the page lists (`forgejoUrl`). */
+  readonly forgejoLink: (page: ForgejoPage) => string | null
   readonly sprintActions: SprintActions
   /** A drop of `picked`, the issue the member picked up, as the plan showed it then. */
   readonly onPlace: (placement: Placement, picked: PickedIssue) => void
@@ -176,6 +180,7 @@ export const PlanSections = ({
   landed,
   selectedKey,
   actions,
+  forgejoLink,
   sprintActions,
   onPlace,
   onDragChange,
@@ -183,8 +188,14 @@ export const PlanSections = ({
   useFocusFollows(lists, PLAN_ROWS)
   const [activeKey, setActiveKey] = useState<string | null>(null)
   // The issue picked up, as the plan showed it then: a refresh during the drag may give its key to
-  // another issue, which the drop then does not place (`planPlacement`).
-  const picked = useRef<PickedIssue | null>(null)
+  // another issue, which the drop then does not place (`planPlacement`), and the drag still shows
+  // and names the one picked up (`activeItem`).
+  const picked = useRef<BoardCard | null>(null)
+  // It stays after the drop, for the drop's animation and focus.
+  const [activePick, setActivePick] = useState<BoardCard | null>(null)
+  const pickUp = (key: string) => {
+    picked.current = pickIssue(picked.current, key, itemsByKey.get(key))
+  }
   const [overList, setOverList] = useState<PlanListId | null>(null)
   // An issue dragged over another list shows there, so that list opens a gap where it lands.
   const [arriving, setArriving] = useState<Arriving | null>(null)
@@ -297,8 +308,18 @@ export const PlanSections = ({
       setLastFocused((last) => ({ ...last, [list]: key }))
     }
   }
+  // The pick at the press, which a drag's first announcement reads before the drag shows.
+  const shownAs = (key: string) =>
+    (picked.current?.key === key ? picked.current : undefined) ??
+    (activeKey === key ? activePick : undefined) ??
+    itemsByKey.get(key)
+  // A read put another repository's issue under the picked issue's key: dnd-kit would animate the
+  // drop onto that issue's row and focus it, so neither happens.
+  const underPick = activePick === null ? undefined : itemsByKey.get(activePick.key)
+  const pickReplaced =
+    activePick !== null && underPick !== undefined && !sameIssue(underPick, activePick)
   const describe = (id: UniqueIdentifier) => {
-    const item = itemsByKey.get(String(id))
+    const item = shownAs(String(id))
     return item === undefined ? "the issue" : `${item.repo}#${item.number} ${item.title}`
   }
   const nameOf = (list: PlanListId) => listName(plan.sprints, listSprint(list))
@@ -422,7 +443,10 @@ export const PlanSections = ({
     if (land === undefined || issue === null) return
     const items = listItems(lists, land.list)
     const neighbours = dropNeighbours(items, key, land.index)
-    if (ownList(key) === land.list) {
+    // Another repository's issue under the key goes on to `onPlace`, which says the drop did not
+    // move the issue picked up.
+    const listed = itemsByKey.get(key)
+    if (ownList(key) === land.list && listed !== undefined && sameIssue(listed, issue)) {
       const unchanged = dropNeighbours(
         items,
         key,
@@ -438,7 +462,7 @@ export const PlanSections = ({
     onPlace({ key, toSprint: listSprint(land.list), target: dropPlace(neighbours) }, issue)
     // A row dropped into a long list stays in sight.
     requestAnimationFrame(() =>
-      rowOf(key)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
+      rowOf(issue)?.scrollIntoView({ block: "nearest", behavior: "smooth" }),
     )
   }
 
@@ -458,9 +482,10 @@ export const PlanSections = ({
       />
     ) : (
       <SortableRow
-        key={item.key}
+        key={cardMountKey(item)}
         org={plan.org}
         item={item}
+        url={isAnswered(item) ? forgejoLink({ ...item, owner: plan.org }) : null}
         list={list}
         column={columns.get(item.column)}
         showRepo={showRepo}
@@ -469,8 +494,8 @@ export const PlanSections = ({
         last={index === count - 1}
         sprints={rowSprints}
         selected={selectedKey === item.key}
-        saving={saving.has(item.key)}
-        landed={landed === item.key}
+        saving={saving.has(cardMountKey(item))}
+        landed={landed === cardMountKey(item)}
         tabbable={stop === item.key}
         actions={actions}
       />
@@ -506,7 +531,7 @@ export const PlanSections = ({
   }
 
   const over = (list: PlanListId) => activeKey !== null && overList === list
-  const activeItem = activeKey === null ? undefined : itemsByKey.get(activeKey)
+  const activeItem = activeKey === null ? undefined : shownAs(activeKey)
   const openSprints = plan.sprints.length
   const freshShown = shownKeys("fresh")
 
@@ -514,12 +539,25 @@ export const PlanSections = ({
     <DndContext
       sensors={sensors}
       collisionDetection={collision}
-      accessibility={{ announcements, screenReaderInstructions }}
+      accessibility={{ announcements, screenReaderInstructions, restoreFocus: !pickReplaced }}
       autoScroll={{ acceleration: 2, interval: 16, threshold: { x: 0.1, y: 0.15 } }}
-      onDragStart={({ active }) => {
-        const item = itemsByKey.get(String(active.id))
-        picked.current = item !== undefined && isAnswered(item) ? item : null
+      // A pointer drag waits to move a few pixels or for a long press; the issue is picked up at
+      // the press, and a press that never starts a drag lets it go.
+      onDragPending={({ id, offset }) => {
+        // A press starts a pick of its own: one whose release went unseen, as when its issue
+        // unmounted, never carries into it.
+        if (offset === undefined) picked.current = null
+        pickUp(String(id))
+      }}
+      onDragAbort={() => {
+        picked.current = null
+      }}
+      onDragStart={({ active, activatorEvent }) => {
+        // A keyboard pick-up has no press before it.
+        if (activatorEvent instanceof KeyboardEvent) picked.current = null
+        pickUp(String(active.id))
         setActiveKey(String(active.id))
+        setActivePick(picked.current)
         reportDrag(true)
       }}
       onDragOver={draggedOver}
@@ -546,8 +584,7 @@ export const PlanSections = ({
                 {listRows(
                   list,
                   <EmptySprint
-                    sprint={sprintList.sprint}
-                    unlisted={sprintList.unlisted}
+                    sprintList={sprintList}
                     arrangeable={arrangeable}
                     over={over(list)}
                   />,
@@ -609,7 +646,9 @@ export const PlanSections = ({
       </div>
       <DragOverlay
         modifiers={[intoList]}
-        dropAnimation={{ duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }}
+        dropAnimation={
+          pickReplaced ? null : { duration: 180, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" }
+        }
       >
         {activeItem === undefined ? null : (
           <OverlayRow

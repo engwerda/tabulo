@@ -22,6 +22,7 @@ import type { Board, BoardCard, BoardSummary, CreateCardResult, Sprint } from ".
 import { coversSprint } from "../src/shared/closed-window.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import type { createFakeForgejo, FakeForgejoFixtures } from "./fake-forgejo.ts"
+import { boardIssue, boardRepo } from "./fixtures.ts"
 import { postJson, tabulo } from "./harness.ts"
 import { type OrgClient, orgClient } from "./org-client.ts"
 import {
@@ -30,6 +31,7 @@ import {
   clearPlanTables,
   PLAN_REPO_IDS,
   plan,
+  planOrg,
   saveDefault,
   session,
   sprintPlacement,
@@ -85,6 +87,7 @@ const createRequest = (fields: Record<string, unknown> = {}) => ({
   org: "acme",
   board: "default",
   repo: "api",
+  repoId: PLAN_REPO_IDS.api,
   title: "Write the changelog",
   column: "todo",
   ...fields,
@@ -306,6 +309,7 @@ describe("the top of Done", () => {
       org: "acme",
       board: "default",
       repo: "api",
+      repoId: forgejo.repoId("acme", "api"),
       number: 2,
       fromColumn: "Status/In Progress",
       toColumn: "done",
@@ -1171,6 +1175,27 @@ describe("the card panel's sprint and estimate", () => {
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     const fresh = (await client.fetchPlan("default")).items.find((i) => i.key === "acme/api#1")
     expect(fresh?.plan).toMatchObject({ sprint: null, listChanges: 3 })
+  })
+
+  it("shows and writes from the plan's issue under its repository's new name, never another's under the card's", async () => {
+    const org = planOrg()
+    org.repos.push(boardRepo("next", { issues: [boardIssue("next", 1, { title: "Replacement" })] }))
+    const { post, call, cookies, forgejo } = await session({ orgs: [org] })
+    const client = orgClient(call, cookies.ada)
+    await client.readBoard("default")
+    // The held board keeps api#1, which had no plan then.
+    const card = cardOn(client, "default", "acme/api#1")
+    expect(card.plan).toBeNull()
+    const estimate = { org: "acme", repo: "api", number: 1, repoId: PLAN_REPO_IDS.api, points: 5 }
+    expect((await post("/api/plan/points", estimate)).status).toBe(200)
+    // api becomes core, and another repository takes its name, with an issue #1 of its own.
+    forgejo.renameRepo("acme", "api", "core")
+    forgejo.renameRepo("acme", "next", "api")
+    await client.readPlan("default")
+
+    const panel = panelOf(client, "default", card)
+    expect(panel).toMatchObject({ listed: true, points: 5, fresh: false })
+    expect(panel.issue).toMatchObject({ key: "acme/core#1", repoId: PLAN_REPO_IDS.api, number: 1 })
   })
 
   it("shows an issue in another board's sprint as that sprint, never none, and offers no picker", async () => {

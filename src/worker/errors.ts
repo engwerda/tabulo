@@ -130,6 +130,14 @@ export class IssueReplaced extends Schema.TaggedError<IssueReplaced>()("IssueRep
   issue: Schema.String,
 }) {}
 
+/**
+ * A read names a repository, `repo` as `owner/name`, that now has another Forgejo id than the one
+ * the member saw: renamed away, and another repository took its name.
+ */
+export class RepoReplaced extends Schema.TaggedError<RepoReplaced>()("RepoReplaced", {
+  repo: Schema.String,
+}) {}
+
 /** The board a write names no longer takes it: it does not read the issue's repository, `repo`. */
 export class OffBoard extends Schema.TaggedError<OffBoard>()("OffBoard", {
   repo: Schema.String,

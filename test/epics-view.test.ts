@@ -20,6 +20,7 @@ import {
   epicChoices,
   epicPreviewHome,
   epicPreviewMiss,
+  epicRepoIds,
   epicSection,
   epicSummary,
   findEpicPreview,
@@ -189,6 +190,7 @@ describe("epic preview", () => {
         key: "acme/web#9",
         owner: "acme",
         repo: "Web",
+        repoId: "acme/Web".length,
         number: 9,
         kind: "issue",
         title: "Checkout form",
@@ -200,6 +202,71 @@ describe("epic preview", () => {
       points: null,
       describes: undefined,
     })
+  })
+
+  it("finds the issue of the repository of the row that opened the preview", () => {
+    // A read after another repository took web's name lists its #9 under the same key.
+    const replacement = issue("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const data = answer([epic(1, 1, 0, { issues: [replacement] })])
+
+    expect(findEpicPreview(data, "acme/web#9", 99)?.read).toBe(replacement)
+    expect(findEpicPreview(data, "acme/web#9", "acme/web".length)).toBeUndefined()
+    expect(findEpicPreview(data, "acme/web#9")?.read).toBe(replacement)
+  })
+
+  it("finds the row's issue under its repository's new name once another took the old one", () => {
+    // A read after web was renamed site, and another repository took web's name, lists the row's
+    // issue as site#9, in an epic and describing another, and the other's #9 as web#9.
+    const id = "acme/web".length
+    const member = issue("acme/site", 9, { repoId: id, title: "Checkout form" })
+    const describing = read("acme/site", 9, { repoId: id, title: "Checkout form" })
+    const replacement = issue("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const checkout = epic(1, 1, 0, { title: "Checkout", issues: [member] })
+    const payments = epic(2, 0, 0, { title: "Payments", issue: describing })
+    const other = epic(3, 1, 0, { title: "Other", issues: [replacement] })
+    const data = answer([other, checkout, payments])
+
+    expect(findEpicPreview(data, "acme/web#9", id)).toMatchObject({
+      issue: { key: "acme/site#9", repoId: id },
+      read: member,
+      epic: { id: 1 },
+      describes: payments,
+    })
+    // A link, which names no row, finds the issue under the name.
+    expect(findEpicPreview(data, "acme/web#9")?.read).toBe(replacement)
+  })
+
+  it("joins an issue only to the epic an issue of its own repository describes", () => {
+    // The epic's issue was read before another repository took web's name, its describing issue
+    // after.
+    const member = issue("acme/web", 9, { title: "Checkout form" })
+    const replacement = read("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const checkout = epic(1, 1, 0, { title: "Checkout", issues: [member] })
+    const other = epic(2, 0, 0, { title: "Other", issue: replacement })
+    const data = answer([checkout, other])
+
+    expect(findEpicPreview(data, "acme/web#9")).toMatchObject({
+      read: member,
+      epic: { id: 1 },
+      describes: undefined,
+    })
+    expect(findEpicPreview(data, "acme/web#9", 99)).toMatchObject({
+      read: replacement,
+      epic: null,
+      describes: other,
+    })
+  })
+
+  it("names the repository id of each issue of a repository, in an epic or describing one", () => {
+    const member = issue("acme/web", 9, { title: "Checkout form" })
+    const replacement = read("acme/web", 9, { repoId: 99, title: "Replacement" })
+    const data = answer([
+      epic(1, 1, 0, { issues: [member] }),
+      epic(2, 0, 0, { issue: replacement }),
+    ])
+
+    expect(epicRepoIds(data, "ACME/web")).toEqual(["acme/web".length, 99])
+    expect(epicRepoIds(data, "acme/we")).toEqual([])
   })
 
   it("finds the issue that describes an epic, and the epic the same issue is in", () => {
@@ -341,17 +408,31 @@ describe("boardCardHref", () => {
   const design = { id: "k3x9q2m7", repos: ["Web", "docs"] }
   const everything = { id: "default", repos: ["api", "web", "docs"] }
 
-  it("opens an open issue in the panel of a board that shows its repository", () => {
+  it("opens an open issue in the panel of a board that shows its repository, on that repository's issue", () => {
     expect(
-      card(boardCardHref("Acme", design, { repo: "acme/Web", number: 12, state: "open" })),
-    ).toEqual({ path: "/board/Acme/k3x9q2m7", query: [["card", "Web#12"]] })
+      card(
+        boardCardHref("Acme", design, { repo: "acme/Web", repoId: 7, number: 12, state: "open" }),
+      ),
+    ).toEqual({
+      path: "/board/Acme/k3x9q2m7",
+      query: [
+        ["card", "Web#12"],
+        ["cardRepo", "7"],
+      ],
+    })
     expect(
-      card(boardCardHref("acme", everything, { repo: "API", number: 3, state: "open" })),
-    ).toEqual({ path: "/board/acme", query: [["card", "API#3"]] })
+      card(boardCardHref("acme", everything, { repo: "API", repoId: 3, number: 3, state: "open" })),
+    ).toEqual({
+      path: "/board/acme",
+      query: [
+        ["card", "API#3"],
+        ["cardRepo", "3"],
+      ],
+    })
   })
 
   it("has no board address for what no board shows", () => {
-    const open = { repo: "acme/web", number: 12, state: "open" } as const
+    const open = { repo: "acme/web", repoId: 7, number: 12, state: "open" } as const
     expect(boardCardHref("acme", design, { ...open, repo: "acme/api" })).toBeNull()
     expect(boardCardHref("acme", undefined, open)).toBeNull()
     expect(boardCardHref("acme", everything, { ...open, repo: "globex/web" })).toBeNull()

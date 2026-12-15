@@ -5,10 +5,14 @@ import { App } from "./App.tsx"
 import { RequestFailed, Unauthenticated } from "./api.ts"
 import {
   keepBoardReads,
+  keepLastSeen,
+  keepNameOwners,
   keepNewestPlans,
   settleOverlappingReads,
   syncBoardsWithWrites,
 } from "./board/board-sync.ts"
+import { keepListingReads } from "./board/composer.ts"
+import { keepReplacedReads } from "./issue/panel-issue.ts"
 import { startTheme } from "./theme.ts"
 import "./styles.css"
 import { keepDataToSessionUser, SESSION_USER } from "./session.ts"
@@ -36,8 +40,13 @@ const queryClient = new QueryClient({
 })
 keepDataToSessionUser(queryClient)
 keepBoardReads(queryClient)
-// Before every other reader of the cache, which may read the newest plans as a read lands.
+keepListingReads(queryClient)
+keepReplacedReads(queryClient)
+// Before every other reader of the cache, which may read the newest plans and the names'
+// owners as a read lands.
 keepNewestPlans(queryClient)
+keepLastSeen(queryClient)
+keepNameOwners(queryClient)
 syncBoardsWithWrites(queryClient)
 settleOverlappingReads(queryClient)
 

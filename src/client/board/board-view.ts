@@ -1,4 +1,12 @@
-import type { Board, BoardCard, CardPlan, MovePlace, Sprint } from "../../shared/api.ts"
+import {
+  type Board,
+  type BoardCard,
+  type CardPlan,
+  type MovePlace,
+  type OrgRepo,
+  type Sprint,
+  sameIssue,
+} from "../../shared/api.ts"
 import {
   compareCardOrder,
   optimisticRank,
@@ -6,12 +14,22 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import { onceListed } from "../issue/repo-ids.ts"
+import type { NameOwners } from "./projection.ts"
 
 /**
  * An organization as the client keys and compares it. Organization names compare without regard to
  * case, and the board's own `org` is lowercased while the address keeps the case it was typed in.
  */
 export const orgKey = (org: string) => org.toLowerCase()
+
+/**
+ * Whether the server answered `card` as an issue of the organization `org`, by its key's owner: a
+ * card edit or new issue that Forgejo followed to a repository transferred since answers the card
+ * under the other organization.
+ */
+export const cardOfOrg = (org: string, card: Pick<BoardCard, "key">) =>
+  card.key.startsWith(`${orgKey(org)}/`)
 
 export const everyBoardQueryKey = (org: string) => ["board", orgKey(org)] as const
 
@@ -217,24 +235,169 @@ export type ShownBoard = Omit<Board, "cards"> & { readonly cards: ReadonlyArray<
 /** Whether `card` is one the server answered, not a new issue on its way. */
 export const isAnswered = (card: ShownCard): card is BoardCard => card.repoId !== null
 
+/**
+ * The React key of a card: its repository's id with its key, so another repository's
+ * issue that a read puts under the same key mounts afresh, closing a menu or picker opened on the
+ * first, whose choices would otherwise act on the second.
+ */
+export const cardMountKey = (card: Pick<ShownCard, "key" | "repoId">) =>
+  card.repoId === null ? card.key : `${card.repoId}:${card.key}`
+
+/**
+ * The card a drag picked up: its key, and the card as the board showed it then, which the drag
+ * shows and names, and whose repository and column its move names (`seenFrom`), since a read
+ * before the drag starts or during it may put another repository's issue under the same key; none
+ * for a new issue on its way.
+ */
+export type DragPick = { readonly key: string; readonly card: BoardCard | undefined }
+
+/**
+ * The pick once the member presses `key`, or a drag of it starts, on a board that shows `cards`:
+ * the one already made of that key, or else the card the board shows under it now. A press that
+ * never starts a drag, and a drag that ends, let the pick go.
+ */
+export const pickCard = (
+  picked: DragPick | null,
+  key: string,
+  cards: ReadonlyArray<ShownCard>,
+): DragPick => {
+  if (picked?.key === key) return picked
+  const card = cards.find((each) => each.key === key)
+  return { key, card: card !== undefined && isAnswered(card) ? card : undefined }
+}
+
 /** How screen readers and notices name a card: by number, or a new issue on its way by title. */
 export const cardName = (card: Pick<ShownCard, "key" | "repo" | "number" | "title">) =>
   isNewIssue(card.key) ? `the new issue “${card.title}”` : `${card.repo}#${card.number}`
 
+/** `repo#number`, which names a card in the board's address (`?card=`). */
+export const cardRef = (card: Pick<ShownCard, "repo" | "number">) => `${card.repo}#${card.number}`
+
+/** The board's address parameter that opens a card's details, by `cardRef`. */
+export const CARD_PARAM = "card"
 /**
- * The cards the issue panel's previous and next step through for the open card `key`: its
+ * The address parameter that names the Forgejo id of the open card's repository, which keeps the
+ * details on that issue whichever issue the board lists under its name.
+ */
+export const CARD_REPO_PARAM = "cardRepo"
+
+/**
+ * `params` opening the details of `card`, on its repository's issue; a new issue on its way, which
+ * has no repository id yet, by its name alone.
+ */
+export const withCardParams = (
+  params: URLSearchParams | undefined,
+  card: Pick<ShownCard, "repo" | "repoId" | "number">,
+) => {
+  const next = new URLSearchParams(params)
+  next.set(CARD_PARAM, cardRef(card))
+  if (card.repoId === null) next.delete(CARD_REPO_PARAM)
+  else next.set(CARD_REPO_PARAM, String(card.repoId))
+  return next
+}
+
+/** `params` with no card's details open. */
+export const withoutCardParams = (params: URLSearchParams) => {
+  const next = new URLSearchParams(params)
+  next.delete(CARD_PARAM)
+  next.delete(CARD_REPO_PARAM)
+  return next
+}
+
+/** The repository id the address names for the open card (`CARD_REPO_PARAM`), if it names one. */
+export const cardRepoId = (params: URLSearchParams): number | undefined => {
+  const id = Number(params.get(CARD_REPO_PARAM) ?? "")
+  return Number.isSafeInteger(id) && id > 0 ? id : undefined
+}
+
+/**
+ * The card the panel of `ref` (`cardRef`) shows: the board's card of the repository `repoId` when
+ * the panel knows it, under the reference or, once its repository was renamed, under any name by
+ * that id and the reference's number; else the first under the reference. `replaced` when the
+ * board has the reference only as another repository's issue, as after a rename, so the panel
+ * closes rather than show and write that issue.
+ */
+export const panelCard = (
+  cards: ReadonlyArray<ShownCard>,
+  ref: string,
+  repoId: number | undefined,
+) => {
+  const answered = cards.filter(isAnswered)
+  const named = answered.filter((card) => cardRef(card).toLowerCase() === ref.toLowerCase())
+  const number = Number(ref.slice(ref.lastIndexOf("#") + 1))
+  const card =
+    named.find((each) => repoId === undefined || each.repoId === repoId) ??
+    (repoId === undefined
+      ? undefined
+      : answered.find((each) => each.repoId === repoId && each.number === number))
+  return { card, replaced: card === undefined && named.length > 0 }
+}
+
+/**
+ * Whether the board's read failed to load the repository of the panel's card `ref` (`failedRepos`),
+ * which keeps the panel open until a read loads it: the repository `repoId` that the address names,
+ * under the name the newest claim gives it (`NameOwners.byRepo`), as the panel follows the issue
+ * through a rename; or under the reference's name when no claim names that repository. One the
+ * claims put in another organization failed on no board of this one.
+ */
+export const panelRepoFailed = (
+  failedRepos: Board["failedRepos"],
+  owners: NameOwners,
+  ref: string,
+  repoId: number | undefined,
+) => {
+  const claim = repoId === undefined ? undefined : owners.byRepo.get(repoId)
+  const repo = claim === undefined ? ref.slice(0, ref.lastIndexOf("#")).toLowerCase() : claim.name
+  return repo !== null && failedRepos.some((failure) => failure.repo.toLowerCase() === repo)
+}
+
+/**
+ * The card the panel of `ref` shows on `board` (`panelCard`). A read that failed to load the card's
+ * repository (`panelRepoFailed`) lists none of its cards, so the panel keeps `kept`, the card it
+ * last showed, when that is the issue `ref` and `repoId` name: it stays open, focus and all, until
+ * a read loads the repository again.
+ */
+export const panelCardNow = (
+  board: ShownBoard,
+  owners: NameOwners,
+  ref: string,
+  repoId: number | undefined,
+  kept: BoardCard | undefined,
+) => {
+  const found = panelCard(board.cards, ref, repoId)
+  const keeps =
+    found.card === undefined &&
+    !found.replaced &&
+    kept !== undefined &&
+    panelCard([kept], ref, repoId).card !== undefined &&
+    panelRepoFailed(board.failedRepos, owners, ref, repoId)
+  return keeps ? { card: kept, replaced: false } : found
+}
+
+/**
+ * Whether the board as it is now, `live`, has the panel's issue `card`, by its identity. While it
+ * does not, as while a read fails to load its repository, the panel offers no move, previous, or
+ * next, and the columns mark no card as open, whatever a held layout still shows.
+ */
+export const panelOnBoard = (live: ShownBoard | undefined, card: BoardCard) =>
+  live?.cards.some((each) => sameIssue(each, card)) === true
+
+/**
+ * The cards the issue panel's previous and next step through for the open card `shown`: its
  * column's cards that the filters show, in order, with the open card among them even when the
- * filters hide it, and no new issue on its way, which nothing opens.
+ * filters hide it, and no new issue on its way, which nothing opens. None when `cards` does not
+ * have that issue, by its repository's id, as when the panel keeps a card a read failed to load
+ * (`panelCardNow`), whatever card `cards` has under its key.
  */
 export const panelCards = (
   cards: ReadonlyArray<ShownCard>,
-  key: string,
+  shown: Pick<BoardCard, "key" | "repoId">,
   visible: (card: ShownCard) => boolean,
 ) => {
-  const open = cards.find((card) => card.key === key)
+  const open = cards.find((card) => card.key === shown.key && card.repoId === shown.repoId)
   if (open === undefined) return []
   return columnCards(cards, open.column).filter(
-    (card) => !isNewIssue(card.key) && (visible(card) || card.key === key),
+    (card) => !isNewIssue(card.key) && (visible(card) || card === open),
   )
 }
 
@@ -642,9 +805,18 @@ export const readsRepo = (
 ) => {
   const name = repo.toLowerCase()
   return (
-    view.board.repos.some((each) => each.toLowerCase() === name) &&
+    namesRepo(view.board, repo) &&
     !view.failedRepos.some((failure) => failure.repo.toLowerCase() === name)
   )
+}
+
+/**
+ * Whether `board`'s settings name `repo`, whatever the case, whether or not its read of the
+ * repository failed: the server refuses a write of a repository they do not name (409 off_board).
+ */
+export const namesRepo = (board: { readonly repos: ReadonlyArray<string> }, repo: string) => {
+  const name = repo.toLowerCase()
+  return board.repos.some((each) => each.toLowerCase() === name)
 }
 
 /**
@@ -689,18 +861,58 @@ export const unloadedColumns = (
 }
 
 /**
- * The repository a new issue goes to, among `creatable`: the one the member chose on the page,
- * with the composer's select or by sending a new issue there, while the board takes it; with no
- * choice made, the one remembered from before, or else the first. Undefined once the chosen one
- * left the board, so the composer asks for one rather than pick another.
+ * A repository a new issue can go to: its name on the board, and the Forgejo id the organization's
+ * repository listing names it by, which the new issue sends (`CreateWrite.repoId`).
+ */
+export type CreatableRepo = Pick<OrgRepo, "name" | "repoId">
+
+/**
+ * The repositories of `board` a new issue can go to, each with its id as `listed`, the
+ * organization's repository listing, has it, so the server creates nothing once another
+ * repository took the name: none that is archived, whose read failed, or that `listed` does not
+ * name once (`onceListed`), as while it loads, since the page cannot say which repository the
+ * member chose. Names match whatever the case, as Forgejo's do.
+ */
+export const creatableRepos = (
+  board: Pick<ShownBoard, "board" | "failedRepos">,
+  listed: ReadonlyArray<OrgRepo> | undefined,
+): ReadonlyArray<CreatableRepo> => {
+  const byName = new Map(onceListed(listed ?? []).map((repo) => [repo.name.toLowerCase(), repo]))
+  const failed = new Set(board.failedRepos.map((failure) => failure.repo.toLowerCase()))
+  return board.board.repos.flatMap((name) => {
+    const repo = byName.get(name.toLowerCase())
+    return repo === undefined || repo.archived || failed.has(name.toLowerCase())
+      ? []
+      : [{ name, repoId: repo.repoId }]
+  })
+}
+
+/**
+ * The repository a new issue goes to, among `creatable`, by its name and id together: `held`, the
+ * one the member chose on the page or the composer showed them, while the board takes it; with
+ * none held, the one remembered from before, or else the first. Undefined once the held one left
+ * the board, or so that the composer asks for one rather than pick another, once `creatable` or
+ * `listed`, the organization's listing, names the held or remembered one under another id or its
+ * id under another name: after a rename and another repository took the name, or after a rename
+ * while the board still names the old name. A repository so named is never the first either. Names
+ * compare whatever the case, as Forgejo's do.
  */
 export const composerRepo = (
-  creatable: ReadonlyArray<string>,
-  chosen: string | null,
-  remembered: string | null,
-): string | undefined => {
-  if (chosen !== null) return creatable.includes(chosen) ? chosen : undefined
-  return remembered !== null && creatable.includes(remembered) ? remembered : creatable[0]
+  creatable: ReadonlyArray<CreatableRepo>,
+  held: CreatableRepo | null,
+  remembered: CreatableRepo | null,
+  listed: ReadonlyArray<CreatableRepo> = creatable,
+): CreatableRepo | undefined => {
+  const named = (each: CreatableRepo, repo: CreatableRepo) =>
+    each.name.toLowerCase() === repo.name.toLowerCase()
+  const conflicted = (repo: CreatableRepo) =>
+    [...creatable, ...listed].some((each) => named(each, repo) !== (each.repoId === repo.repoId))
+  const offered = (repo: CreatableRepo) =>
+    creatable.find((each) => named(each, repo) && each.repoId === repo.repoId)
+  const first = creatable.find((each) => !conflicted(each))
+  if (held !== null) return conflicted(held) ? undefined : offered(held)
+  if (remembered === null) return first
+  return conflicted(remembered) ? undefined : (offered(remembered) ?? first)
 }
 
 /**
@@ -844,7 +1056,14 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
   const seen = visibleOn(held)
   const shows = visibleOn(live)
   const liveCards = new Map(live.cards.map((card) => [card.key, card] as const))
-  const heldKeys = new Set(held.cards.map((card) => card.key))
+  // `live`'s card of the issue `card` is: none when another repository's issue took its key, as
+  // after a rename, so the held card stays as it was and the board changed.
+  const liveOf = (card: ShownCard) => {
+    const now = liveCards.get(card.key)
+    return now?.repoId === card.repoId ? now : undefined
+  }
+  // By repository too, so another repository's issue under a held key waits as a new card does.
+  const heldKeys = new Set(held.cards.map(cardMountKey))
   const sameSprint = held.sprint?.id === live.sprint?.id
   // Cards the filters hide in both boards cannot move anything on screen, so they never wait.
   const sameLayout =
@@ -852,18 +1071,18 @@ export const heldBoard = (held: ShownBoard, live: ShownBoard, visibleOn: Visible
     sameKeys(held.columns, live.columns) &&
     sameKeys(held.allColumns, live.allColumns) &&
     held.cards.every((card) => {
-      const now = liveCards.get(card.key)
+      const now = liveOf(card)
       if (now === undefined) return !seen(card)
       return seen(card) === shows(now) && (!seen(card) || samePlacement(card, now))
     }) &&
-    live.cards.every((card) => heldKeys.has(card.key) || !shows(card))
+    live.cards.every((card) => heldKeys.has(cardMountKey(card)) || !shows(card))
   if (sameLayout) return live
   // The failures of the read the held cards came from, of the repositories the board still reads.
   const repos = new Set(live.board.repos.map((repo) => repo.toLowerCase()))
   const failedRepos = held.failedRepos.filter((failure) => repos.has(failure.repo.toLowerCase()))
   // The result keeps `held`'s sprint, so its filters judge a card as they judge one of `held`.
   const cards = held.cards.map((card) => {
-    const now = liveCards.get(card.key)
+    const now = liveOf(card)
     if (now === undefined || seen(card) !== seen(now)) return card
     if (samePlacement(card, now)) return now
     const { column, state, closedAt } = card
@@ -894,7 +1113,8 @@ type LayoutChanges = {
 
 /**
  * What changed among the cards that the board's filters (`visibleOn`) show in each board, each
- * judged by its own active sprint.
+ * judged by its own active sprint. Another repository's issue under a card's key removes the card
+ * and adds itself.
  */
 export const layoutChanges = (
   before: ShownBoard,
@@ -902,7 +1122,11 @@ export const layoutChanges = (
   visibleOn: VisibleOn,
 ): LayoutChanges => {
   const columns = (board: ShownBoard) =>
-    new Map(board.cards.filter(visibleOn(board)).map((card) => [card.key, card.column] as const))
+    new Map(
+      board.cards
+        .filter(visibleOn(board))
+        .map((card) => [cardMountKey(card), card.column] as const),
+    )
   const columnBefore = columns(before)
   const columnAfter = columns(after)
   const keysOnly = (a: Map<string, string>, b: Map<string, string>) =>

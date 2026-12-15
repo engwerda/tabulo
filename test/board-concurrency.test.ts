@@ -38,7 +38,7 @@ it("answers 409 without writing when the card left the column the client saw", a
   const clock = createFakeClock()
   const plain = tabulo(forgejo.fetch, { clock: clock.clock })
   const ada = await signIn(plain, forgejo)
-  const move = (body: object) =>
+  const move = (body: { readonly repo: string; readonly [field: string]: unknown }) =>
     plain("/api/board/move", {
       method: "POST",
       headers: {
@@ -50,6 +50,7 @@ it("answers 409 without writing when the card left the column the client saw", a
         org: "acme",
         board: "default",
         place: { _tag: "End", end: "bottom" },
+        repoId: forgejo.repoId("acme", body.repo),
         ...body,
       }),
     })
