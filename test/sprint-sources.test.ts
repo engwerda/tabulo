@@ -21,9 +21,10 @@ import { clearPlanTables, stay } from "./plan-session.ts"
 // every reader of a board's sprints takes (`everyBoardFacts`).
 
 /**
- * What a source can say of a sprint it names: that it is open on its board (`open`); that it
- * started (`started`), as one that closed did, since only an active sprint closes; that it is
- * planned, so it was answered before the sprint started, and once the page knows by any source that
+ * What a source can say of a sprint it names: that it is open on its board (`open`), so after every
+ * sprint of its board the page knew ended before the source was sent, which then took none of its
+ * issues over (`outlives`); that it started (`started`), as one that closed did, since only an
+ * active sprint closes; that it is planned, so it was answered before the sprint started, and once the page knows by any source that
  * it started, the source's record of it is behind the server's and every sprint the source names
  * active beside it ended (`planned`); that it is its board's active sprint, so every other the page
  * knew started before the source was sent ended (`active`); that its board has none active, so
@@ -36,6 +37,7 @@ import { clearPlanTables, stay } from "./plan-session.ts"
  */
 type Fact =
   | "open"
+  | "outlives"
   | "started"
   | "planned"
   | "active"
@@ -53,20 +55,29 @@ const PART = "a part of the answers"
 /** Each field of an answer that names a sprint, by path, and what it says of the sprints it names. */
 const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> = {
   // The board's active sprint, or that it has none; never a planned one.
-  "Board.sprint": ["open", "started", "active", "none", "record"],
+  "Board.sprint": ["open", "outlives", "started", "active", "none", "record"],
   "Board.cards[].plan.sprint": NO_BOARD,
   // Every open sprint of the board, of one statement, and its active one or that it has none.
-  "Plan.sprints": ["open", "started", "planned", "active", "none", "every", "record"],
+  "Plan.sprints": ["open", "outlives", "started", "planned", "active", "none", "every", "record"],
   "Plan.items[].plan.sprint": NO_BOARD,
   // Other boards' open sprints that its issues are in, each on its own board, of one statement:
   // never every one of a board, nor that one has none active, but its active one when it names one
   // so. No days or version, so no record.
-  "Plan.otherSprints": ["open", "started", "planned", "active"],
-  "BoardSprintList.sprints": ["open", "started", "planned", "active", "none", "every", "record"],
+  "Plan.otherSprints": ["open", "outlives", "started", "planned", "active"],
+  "BoardSprintList.sprints": [
+    "open",
+    "outlives",
+    "started",
+    "planned",
+    "active",
+    "none",
+    "every",
+    "record",
+  ],
   // A sprint closes only while active (`sprint-close-2.sql`), so a closed one started.
   "BoardSprintList.closed[]": ["started", "ended", "record"],
   // A sprint write's answer: the sprint as saved, its board's active sprint once it is active.
-  "SprintResult.sprint": ["open", "started", "planned", "active", "record"],
+  "SprintResult.sprint": ["open", "outlives", "started", "planned", "active", "record"],
   "SprintDeleted.returned[].plan.sprint": NO_BOARD,
   // A saved close, of a sprint that was active. No reader takes an ended sprint's record.
   "CloseSprintResult.sprint": ["started", "ended"],
@@ -75,9 +86,9 @@ const SAYS: Record<string, ReadonlyArray<Fact> | typeof NO_BOARD | typeof PART> 
   // active sprint then, of one batch (`PlanStore.create`); null says the board had none once the
   // plan was saved (`orderSaved`), and nothing otherwise, since no write of the plan may have
   // answered.
-  "CreateCardResult.card.plan.sprint": ["open", "started", "planned", "active"],
-  "CreateCardResult.sprintState": ["open", "started", "planned", "active"],
-  "CreateCardResult.activeSprint": ["open", "started", "active", "none"],
+  "CreateCardResult.card.plan.sprint": ["open", "outlives", "started", "planned", "active"],
+  "CreateCardResult.sprintState": ["open", "outlives", "started", "planned", "active"],
+  "CreateCardResult.activeSprint": ["open", "outlives", "started", "active", "none"],
   "MoveCardResult.card.plan.sprint": NO_BOARD,
   "CardUpdateResult.card.plan.sprint": NO_BOARD,
   "PlanResult.plan.sprint": NO_BOARD,
@@ -501,12 +512,80 @@ const closeRefusedChanged = async ({ client, s, start, moveOn }: Setting) => {
 }
 
 /**
+ * The page reads the plan of the board `board` names, which lists its sprint `t`, planned, beside
+ * the one `names` names; the member deletes `t`, which the server saves, so the page knows it
+ * ended. Then `names` sends a source, the first since, that names one of the board's sprints open,
+ * and answers its id: that sprint was open after `t` ended, so no close of it rolled its issues over
+ * into `t` (`KnownSprint.openPast`).
+ */
+const outlivesBy =
+  (board: (setting: Setting) => string, names: (setting: Setting) => Promise<number>) =>
+  async (setting: Setting) => {
+    const { client, sprint } = setting
+    const id = board(setting)
+    const t = await sprint(id)
+    await client.readPlan(id)
+    client.changeSprint(id, t.id, "SprintDelete")
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(known(client, id, t.id)).toMatchObject(ENDED)
+    const open = await names(setting)
+    expect(known(client, id, open)?.openPast).toContain(t.id)
+  }
+
+const onDefault = () => "default"
+
+/** `read` lists `s`, planned. */
+const readsPlanned =
+  (read: Read) =>
+  async ({ client, s }: Setting) => {
+    await read(client)
+    return s.id
+  }
+
+/**
+ * The page reads the default board and its plan, which list its sprints `t` and `s` planned. The
+ * member deletes `t`, starts `s`, and adds an issue on the board, which joins `s`, as the board
+ * shows it active. Someone adds another sprint and starts it, so the server saves the deletion,
+ * refuses the start, and puts the new issue in `s` planned, and its answer names the other sprint
+ * active. That answer is the first source since the deletion that names either open, so each was
+ * open after `t` ended (`KnownSprint.openPast`).
+ */
+const createdOutlives = async ({ client, s, sprint, start }: Setting) => {
+  const t = await sprint("default")
+  await client.readBoard("default")
+  await client.readPlan("default")
+  client.changeSprint("default", t.id, "SprintDelete")
+  client.changeSprint("default", s.id, "SprintStart")
+  client.create("default", { repo: "api", repoId: API, title: "New", column: "todo" })
+  const other = await start(await sprint("default"))
+  expect(await client.step()).toMatchObject(fulfilled)
+  expect(known(client, "default", t.id)).toMatchObject(ENDED)
+  expect(await client.step()).toMatchObject({ status: "rejected", reason: { status: 409 } })
+  expect(await client.step()).toMatchObject({
+    status: "fulfilled",
+    value: {
+      card: { plan: { sprint: s.id } },
+      sprintState: "planned",
+      activeSprint: { id: other.id },
+    },
+  })
+  expect(known(client, "default", s.id)?.openPast).toContain(t.id)
+  expect(known(client, "default", other.id)?.openPast).toContain(t.id)
+}
+
+/**
  * Each fact each field says, by path, and a scenario that shows the store takes it; a record, as
  * the newest version the session knows, also in the facts every reader takes.
  */
 const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promise<void>>>> = {
   "Board.sprint": {
     open: startsBy(boardRead),
+    // Someone starts `s`, which the board's read shows active.
+    outlives: outlivesBy(onDefault, async ({ client, s, start }) => {
+      await start(s)
+      await client.readBoard("default")
+      return s.id
+    }),
     started: startsBy(boardRead),
     active: replacesBy(boardRead),
     none: noneBy(boardRead),
@@ -523,6 +602,7 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
   },
   "Plan.sprints": {
     open: opensBy(planRead),
+    outlives: outlivesBy(onDefault, readsPlanned(planRead)),
     started: startsBy(planRead),
     planned: outlivedBy(planRead),
     active: replacesBy(planRead),
@@ -544,6 +624,16 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
       await client.readPlan("default")
       expect(known(client, other, elsewhere.id)).toMatchObject(OPEN)
     },
+    // The default board's plan names Other's `elsewhere` planned.
+    outlives: outlivesBy(
+      ({ other }) => other,
+      async ({ client, elsewhere }) => {
+        expect((await client.readPlan("default")).otherSprints).toMatchObject([
+          { id: elsewhere.id, state: "planned" },
+        ])
+        return elsewhere.id
+      },
+    ),
     started: async ({ client, other, elsewhere, start }) => {
       await start(elsewhere)
       await client.readPlan("default")
@@ -598,6 +688,7 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
   },
   "BoardSprintList.sprints": {
     open: opensBy(historyRead),
+    outlives: outlivesBy(onDefault, readsPlanned(historyRead)),
     started: startsBy(historyRead),
     planned: outlivedBy(historyRead),
     active: replacesBy(historyRead),
@@ -655,6 +746,19 @@ const SCENARIOS: Record<string, Partial<Record<Fact, (setting: Setting) => Promi
       const [added] = client.addedSprints("default")
       expect(added === undefined ? undefined : known(client, "default", added)).toMatchObject(OPEN)
     },
+    // The member moves the days of `s`, which the answer has planned.
+    outlives: outlivesBy(onDefault, async ({ client, s }) => {
+      client.changeSprint("default", s.id, {
+        name: s.name,
+        startsOn: "2026-11-16",
+        endsOn: "2026-11-27",
+      })
+      expect(await client.step()).toMatchObject({
+        status: "fulfilled",
+        value: { state: "planned" },
+      })
+      return s.id
+    }),
     started: async ({ client, s }) => {
       await client.readPlan("default")
       client.changeSprint("default", s.id, "SprintStart")
@@ -805,6 +909,7 @@ for (const path of [
 ]) {
   SCENARIOS[path] = {
     open: createdWith(false),
+    outlives: createdOutlives,
     started: createdWith(false),
     active: createdWith(true),
     ...(path === "CreateCardResult.activeSprint"
@@ -822,6 +927,14 @@ describe("the session's store of each board's sprints", () => {
     const scenario = SCENARIOS[path]?.[fact]
     expect(scenario, `a scenario of what ${path} says: ${fact}`).toBeDefined()
     await scenario?.(await session())
+  })
+
+  it("has every field that names a sprint open say that it outlived the sprints that ended before", () => {
+    const open = Object.entries(SAYS).flatMap(([path, says]) =>
+      typeof says !== "string" && says.includes("open") ? [[path, says] as const] : [],
+    )
+    expect(open.length).toBeGreaterThan(0)
+    expect(open.filter(([, says]) => !says.includes("outlives")).map(([path]) => path)).toEqual([])
   })
 
   it("has a scenario only of what a field says", () => {

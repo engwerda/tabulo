@@ -499,17 +499,12 @@ export const boardKnownGone = (queryClient: QueryClient, org: string, board: str
  * page shows, for its record as the server has it, which the member's writes of it name
  * (`versionPassed`).
  */
-const learnSprints = (
-  queryClient: QueryClient,
-  org: string,
-  board: string,
-  seen: Omit<SprintsSeen, "at">,
-) => {
+const learnSprints = (queryClient: QueryClient, org: string, board: string, seen: SprintsSeen) => {
   const orgs = sessionSprints.get(queryClient)
   if (orgs === undefined) return
   const kept = knownSprints(queryClient, org)
   const known = kept.get(board) ?? UNKNOWN_BOARD
-  const learned = withSprintsSeen(known, board, { ...seen, at: readClock() })
+  const learned = withSprintsSeen(known, board, readClock(), seen)
   if (learned === known) return
   orgs.set(orgKey(org), new Map(kept).set(board, learned))
   const behind = (sprint: KnownSprint | undefined) =>
@@ -576,9 +571,10 @@ const byState = (sprints: ReadonlyArray<Sprint>) => ({
 /**
  * What each source says of the sprints of its board (`SprintsSeen`), each field of a read or answer
  * that names a sprint, by board id; the clock's time is added as it is learnt (`learnSprints`).
- * `sentAt` is when the read or write was sent. A source that names a board's active sprint names it
- * as the server had it after then (`namedActive`), as one that names none does only when it says
- * so: a board, plan, or History read.
+ * `sentAt` is when the read or write was sent. A source that names a sprint open names it so as the
+ * server had it after then (`shows`), and one that names a board's active sprint names that so
+ * (`namedActive`), as one that names none does only when it says so: a board, plan, or History
+ * read.
  */
 const sprintsSeenIn = {
   /** A board read: its active sprint, or that it has none. */
@@ -604,7 +600,7 @@ const sprintsSeenIn = {
    */
   plan: (id: string, { sprints, otherSprints, items }: Plan, sentAt: number) => {
     const listing = listingOf(items)
-    const seen = new Map<string, Omit<SprintsSeen, "at">>([
+    const seen = new Map<string, SprintsSeen>([
       [
         id,
         {
@@ -677,6 +673,7 @@ const sprintsSeenIn = {
           ended: [],
           whole: [sprint],
           namedActive: active ? sentAt : undefined,
+          shows: sentAt,
         },
       ],
     ])
@@ -708,6 +705,7 @@ const sprintsSeenIn = {
           planned,
           ended: [],
           namedActive: orderSaved || started.length > 0 ? sentAt : undefined,
+          shows: sentAt,
         },
       ],
     ])
@@ -718,7 +716,7 @@ const sprintsSeenIn = {
 const learnSeen = (
   queryClient: QueryClient,
   org: string,
-  seen: ReadonlyMap<string, Omit<SprintsSeen, "at">>,
+  seen: ReadonlyMap<string, SprintsSeen>,
 ) => {
   for (const [board, each] of seen) learnSprints(queryClient, org, board, each)
 }

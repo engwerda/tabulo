@@ -135,20 +135,24 @@ export const refusingD1 = (db: D1Database) => {
 }
 
 /**
- * A D1 database through which, once `race` arms it, the next History read runs `between` just
- * `before` or `after` it reads the board's sprints (`listSprints`), as another member's write that
- * lands while the read reads. `raced` says whether it ran.
+ * A D1 database through which, once `race` arms it, the next batch that runs the statement
+ * `statement` runs `between` just `before` or `after` it, as another member's write that lands
+ * meanwhile: by default a History read's batch that reads the board's sprints (`listSprints`).
+ * `raced` says whether it ran.
  */
 export const historyRaceD1 = (db: D1Database) => {
-  let armed: { readonly when: "before" | "after"; readonly between: () => Promise<void> } | null =
-    null
+  let armed: {
+    readonly when: "before" | "after"
+    readonly between: () => Promise<void>
+    readonly statement: keyof typeof PLAN_SQL
+  } | null = null
   let reading = false
   let ran = false
   const proxy = new Proxy(db, {
     get: (target, name) => {
       if (name === "prepare") {
         return (sql: string) => {
-          if (armed !== null && sql === PLAN_SQL["read-open-sprints"]) reading = true
+          if (armed !== null && sql === PLAN_SQL[armed.statement]) reading = true
           return target.prepare(sql)
         }
       }
@@ -171,8 +175,12 @@ export const historyRaceD1 = (db: D1Database) => {
   })
   return {
     db: proxy,
-    race: (when: "before" | "after", between: () => Promise<void>) => {
-      armed = { when, between }
+    race: (
+      when: "before" | "after",
+      between: () => Promise<void>,
+      statement: keyof typeof PLAN_SQL = "read-open-sprints",
+    ) => {
+      armed = { when, between, statement }
       ran = false
     },
     raced: () => ran,

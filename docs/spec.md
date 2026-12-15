@@ -572,14 +572,20 @@ the board.
     every board and plan shows it, at its rank, one list change on for each such end, so on again
     through a rollover deleted since, and every end of a list, neighbour, count, and placement takes
     it there. Of the end of a gone sprint or board, which may have been a close that rolled the
-    issue over into another sprint of the board that ended since, the page cannot tell how many list
-    changes it took: one, or one more for each other sprint of the board the page knows of that may
-    have taken the issue on, so not one a read showed ended while that sprint was open, nor one a
-    read showed active while that sprint was planned, since a close rolls over only into a planned
-    sprint of its board, a board has one active sprint, only an active sprint closes, and an ended
-    sprint never opens again, and a placement of the issue names each of those; one through a
-    sprint the page never knew of is someone else's change, which the server refuses as it refuses
-    any. Otherwise it is in the
+    issue over into another sprint of the board, and a close of that one into another in turn, each
+    ended since, the page cannot tell how many list changes it took: one, or one more for each
+    sprint of the longest such chain the sprints of the board the page knows of allow, and a
+    placement of the issue names each of those. A close rolls over only into a planned sprint of its
+    board, so each sprint of a chain ended after the one before it, and is none a read or answer
+    showed ended while that one or one before it was open, nor one a read showed active while that
+    one was planned, since a board has one active sprint, only an active sprint closes, and an ended
+    sprint never opens again. One the page knows was deleted or closed into the backlog ends the
+    chain, and one it knows closed into a rollover goes on only into that one, though either may
+    have held the issue, since an answer names no issue of a repository the server did not read
+    for it, and a deletion's none that joined the sprint after it read the sprint's issues. One
+    through a sprint the page
+    never knew of is someone else's change, which the server refuses as it refuses any. Otherwise
+    it is in the
     backlog or in any open sprint of that board, since the page can tell neither a deletion from a
     close, nor a close's rollover. A placement on
     its way that names none of those lists, as one from that sprint alone, shows nowhere, since the
@@ -792,7 +798,9 @@ the board.
   sprints of other boards that a plan read names for its issues, which are not that board's every
   sprint, so the page knows the sprints of a board it has only History of, or no read of at all. A
   read tells them as the server answered it, never as the page shows a write's answer on it since,
-  which tells only what that answer says. A
+  which tells only what that answer says. Each that names a sprint open says it was open after
+  every sprint of its board the page knew ended before it was sent, as the server read it after
+  then. A
   sprint has ended, closed or deleted, once anything the page learned this session says so, also
   once a later read replaced the one that did, since the server never makes an active sprint
   planned again nor opens one it closed or deleted: a read of the board, its plan, or its History,

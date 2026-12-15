@@ -380,12 +380,17 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     sprint of a board the page knows is gone, to the backlog (`EndingTo`); and any other end whose
     kind or rollover the page cannot tell to the backlog or any open sprint of its board. One rule
     says how many list changes an end took (`endedIn`, of `Ending.changes`): one for a deletion or
-    a close the page knows, else one more for each sprint that may have taken the issue on
-    (`mayTakeOn`): each other sprint of its board the page knows of but those that ended while the
-    sprint was open (`BoardFacts.openPast`) and those a source named active while it named the
-    sprint planned (`BoardFacts.plannedBeside`), since a close rolls over only into a planned
-    sprint of its board, a board has one active sprint, only an active sprint closes, and an ended
-    sprint never opens again; a rollover the page never heard of is
+    a close the page knows, else one more for each link of the longest chain of rollovers the
+    sprints of its board the page knows of allow (`mostTakenOn`): a close rolls over only into a
+    planned sprint of its board, so each link ended after the one before it, and is none that ended
+    while that one or an earlier link was open (`BoardFacts.openPast`), nor one a source named
+    active while it named that one planned (`BoardFacts.plannedBeside`), since a board has one
+    active sprint, only an active sprint closes, and an ended sprint never opens again; a link the
+    page knows was deleted or closed into the backlog ends the chain, and one it knows closed into a
+    rollover goes on only into that one (`deletedBy`, `BoardFacts.endedBy`), though either may
+    still have held the issue, since an answer names no issue of a repository its write did not
+    read; past `MAX_CHAIN_STEPS` links followed it counts every sprint that may have taken the issue
+    on from the first. A rollover the page never heard of is
     someone else's change, which the server refuses a placement after (409 `plan_changed`). A plan
     the page cannot tell the count of names its range (`CountedPlan.listChangesUpTo`), and every
     reader of the count takes each in it (`planStays`): the places a write takes the issue from, a
@@ -582,7 +587,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   its board a source named planned while it named this one active (`plannedBeside`), those of its
   board that had ended when a source named this one open (`openPast`): each the page knew ended
   before the source was sent, and each the source itself shows ended, so this one had not closed by
-  then; and the issues a board or plan read listed that itself shows this one ended, sent before the
+  then, of every source that names it open, each of which says when it was sent
+  (`SprintsSeen.shows`, which the type requires of a source that names a sprint open); and the
+  issues a board or plan read listed that itself shows this one ended, sent before the
   page knew it did (`listedEnded`, by `SprintsSeen.listing`): a board read reads its cards' plans
   and its active sprint in one batch, and a plan read its plans after its sprints, so it had them
   where they were after the end, as a read sent since does; and how it ended, the first a source
@@ -596,10 +603,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   until the board outlived History's answer as below (`goneEnded`); or
   deleted, once the server answered it has no such sprint (`KnownSprint.gone`) and the board
   outlived that answer (`goneEnded`): the default board, which the server never deletes, or one a
-  source sent after the answer came shows (`SprintsSeen.shows`), each read of the board, a plan
-  read's other sprints of it, which are open, and each write the server saved on it (`sendTo`,
-  `learnBoardShown`); until then the page tells a deletion from a close and the board's deletion
-  by nothing, since both answer alike. It keeps whether each board is gone (`KnownBoard.gone`): a
+  source sent after the answer came shows (`SprintsSeen.shows`), each read of the board, each
+  source that names a sprint of it open, since the server deletes no board with an open sprint,
+  and each write the server saved on it (`sendTo`, `learnBoardShown`); until then the page tells a
+  deletion from a close and the board's deletion by nothing, since both answer alike. It keeps whether each board is gone (`KnownBoard.gone`): a
   read of it, its plan, or its History, or a write on it, answered 404 `board_not_found`, or the
   server saved the member's deletion of it (`learnBoardGone`), which ends every sprint of it the
   page knows of or learns of since. Each read feeds
@@ -642,10 +649,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   behind (`recordBehind`), and once a record falls behind, the board's plan and History read again
   for the sprint as the server has it (`learnSprints`). `test/sprint-sources.test.ts` walks the
   answer schemas in `src/shared/api.ts` and fails on a field that names a sprint unless it says what
-  the field tells of the sprints it names (`SAYS`: open, started, planned, active, none, every,
-  ended, record) or why it tells nothing, and each refusal that names one alike (`REFUSED`, passed
-  too), and runs a scenario for each fact each field tells, a record's in the facts every reader
-  takes. `orgReads` answers it (`knownSprints`).
+  the field tells of the sprints it names (`SAYS`: open, outlives, started, planned, active, none,
+  every, ended, record), every field that says open also outlives, or why it tells nothing, and
+  each refusal that names one alike (`REFUSED`, passed too), and runs a scenario for each fact each
+  field tells, a record's in the facts every reader takes. `orgReads` answers it (`knownSprints`).
 - `keepNameOwners` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session
   which repository has each name of an organization and which name each repository has: the
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,
