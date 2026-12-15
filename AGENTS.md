@@ -220,8 +220,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the new issue's answer had it (`savedNeighbours`), and the projection shows it nowhere beside
   another repository's issue under the key (`neighbourOf`), or once the newest claims give the
   key's name to another repository or the neighbour's repository no name in the organization
-  (`OrgViews.owners`), or a refusal said another repository has the name (`OrgReads.replaced`,
-  `replacedAt`) and no read sent after it claims it back, whatever copy of the issue the write kept
+  (`OrgViews.owners`), or the session keeps a refusal of the name under the neighbour's repository
+  id (`OrgReads.replaced`, `nameRefused`), whatever copy of the issue the write kept
   (`replacedBeside`). A write keeps each neighbour under the key it names (`SeenBeside`), found by
   its repository id and number among the newest listings, with its newest plan, whatever key they
   show under (`Ahead.byIssue`, `sightsAhead`), when it shows under the key no more, as a Retry
@@ -312,8 +312,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     another repository's issue under it (`Overlap`), also by a read the cache replaced since
     (`OrgReads.dead`). `resolveListings` resolves every cached listing, and each listing the session
     keeps of a read the cache replaced since or of an answer (`OrgReads.seen`, `Sighting.from`), once, by which repository has each name and which name each repository has
-    (`OrgReads.owners`, `keepNameOwners`, `hasName`) and which names a refusal said another
-    repository has (`OrgReads.replaced`, `refusedName`), and each
+    (`OrgReads.owners`, `keepNameOwners`, `hasName`) and which names under a repository's id the
+    session keeps a refusal of (`OrgReads.replaced`, `nameRefused`), and each
     consumer takes one of its maps (`newestListings`): each issue's newest listing across
     all reads (`byIssue`), which `goneIssues` and `overlappingReads` compare, so a displaced issue's
     reads on either side of its rename still overlap; each key's newest listing, whichever issue
@@ -841,33 +841,65 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,
   and `NameOwners` in `projection.ts`). A listing shows under its name only while both agree
   (`hasName`), so a repository's newer name takes the older one from it, also once no read the
-  cache holds lists it under the newer. An answer's name is a claim of the organization its key
-  names (`learnAnsweredNames`, each organization's claims by `orgKey`, `unambiguousClaims` per
-  organization): one that names an issue under another organization, as after a transfer, claims
-  its repository has that name there, which takes it from any repository an older read of that
-  organization listed under it, and no name of this one (`RepoName` of `repo` null), which takes
-  every name of this one from it until a newer read or answer names it here again, and gives this
-  one's name to no repository; a board or plan read never names a repository so,
-  since the server takes a transferred repository's old name as unreadable (`readBoardRepos`).
-  Each board and plan read claims its `readRepos`, dated by when it was sent (`readTimesOf`); each
-  write answer claims the name of each issue it names, by its key and `repoId` (`storeBoardCard`,
-  `storePlan`, `storeSprintEnded`, through `learnAnsweredNames`), dated by when the answer came
-  (`sentWrite` in `src/client/api.ts`, `answeredAt`, which the test client's writes use too),
-  never when it is stored, so a read sent after it came, as `readBoardsAgain` makes before a
-  sprint deletion's answer is stored, is newer, whichever read the answer goes on. Each store takes the server's answer, `storeBoardCard` a
-  move's, new issue's, or edit's with its `card`; an answer no request dated is dated as stored.
-  A read or answer that names two repositories under one name, or one repository under two names,
-  claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
-  a name before and after another repository took it leaves the claims kept. `storeSprintEnded`
-  finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
-  a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
-  and lands late, gives no name back, to a repository or a repository's older name.
-  `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`);
-  `sessionNameOwners` answers every organization's, a new map whenever one changes, which every
-  Forgejo link follows (`claimedOwnerIds`, `forgejoUrl`; `useNameClaims` in `use-org-views.ts`,
-  by which `useForgejoLinks` renders again). A panel's
-  `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links, by full
-  name and id of any owner, and says only which repository does not have a name.
+  cache holds lists it under the newer. It hears each answer that names repositories by the name
+  Forgejo gave them and their Forgejo id as the answer comes, whatever the page does with it then,
+  one no cache holds included, as the settings dialog's board read after a conflict (`hearNames`).
+  `heardRead` and `heardWrite` in `src/client/api.ts` are the one way the page takes such an answer
+  in, and every function there that reads or writes one takes the query client whose session hears
+  it; `NAMING_ANSWERS` in `src/client/answer-names.ts` names each such schema and what its answer
+  names. `decodes` refuses any other schema that names a repository by its id
+  (`namesRepositories`), hearing one without an entry throws, and `test/answer-names.test.ts`
+  fails when an exported schema that does is neither in `NAMING_ANSWERS`, a part of one, a
+  request's, nor one of `REQUEST_NAMES`: the issue detail's and a new comment's answers, which echo
+  the name the request read the issue by, which Forgejo answers by redirect after a rename too, so
+  they claim nothing. A read's names are dated by when it was sent (`sentRead`), a write's by when
+  its answer came (`sentWrite`, `answeredAt`), never when a store took it in, so a read sent after
+  the answer came, as `readBoardsAgain` makes before a sprint deletion's answer is stored, is
+  newer. A request that names a repository by its name and id (`askedIn`: a body's or query's
+  `org`, `repo`, and `repoId`, and an issue's `number`) goes through them too, with that repository
+  (`asked`), and `requestJson` and `postJson` refuse to send one; `test/answer-names.test.ts` fails
+  when a request schema names a repository by its id other than so. Each tells the session as its
+  answer comes, whatever the cache does with it, a request the cache stopped included
+  (`HeardAsked`): the server's 409 `issue_replaced` or `repo_replaced`, never a gateway's, dated
+  when it came, or an answer under that name and id, dated when its request was sent.
+  `learnAsked` in `panel-issue.ts` keeps them (`refusalsOf`): a refusal the name and id, and the
+  issue the request named, and for the session when the last refusal under the name and id came
+  (`refusedAt`). `learnHeld` alone lets one go, by one rule: the answer to a read or write sent
+  after the refusal came that says the repository has the name, an answer under that name and id
+  or an answer's claim of it (`learnHeard`, by `saidAtOnce` and `HeardNames.sentAt`), clears the
+  name and every issue under it, however late the answer to a request sent before lands, and an
+  answer the cache is given, as a stored comment's, says nothing; each change tells
+  `subscribeRefusals`' listeners. Every reader of such a refusal goes by what `learnAsked` keeps,
+  never by a request's failure, which shows only while it keeps it (`shownFailure`, by the request
+  `refusedAsk` says the failure refused), nor by a claim: an issue panel (`panelRefusal`), a panel
+  read's notice, the views (`nameRefused`), and every Forgejo link (`nameReplaced`). The test
+  client's reads and writes hear their answers so too.
+  A page's edit of a read, as Mark read's, and an answer a test stores itself say nothing. Each name
+  is a claim of the organization its `owner/name` names (`learnHeard`, by `orgKey`): a write's
+  answer that names an issue under another organization than its request's, as after a transfer,
+  claims its repository has that name there, which takes it from any repository an older read of
+  that organization listed under it, and no name of the request's (`RepoName` of `repo` null),
+  which takes every name of that one from it until a newer read or answer names it there again,
+  and gives none to another repository; a board or plan read never names a repository so, since
+  the server takes a transferred repository's old name as unreadable (`readBoardRepos`). The
+  organization's listing keeps the date of its newest read also when its answer equals the one
+  before (`sharedAsRead`, which `keepNameOwners` installs for `org-repos`). One answer claims only
+  what it says unambiguously (`saidAtOnce`): a name it names under two repositories or more, or of
+  a repository it names under another name too, or none, claims nothing, so the views keep going by
+  the claims kept (`hasName`), and is contested as of the answer (`NameOwners.contested`): only the
+  repositories it named under the name may have it for a Forgejo link (`ownerIds`), since each had
+  it at some moment of the answer, until a newer claim of the name; a contest older than the
+  name's claim, or than a contest kept, is none. `storeSprintEnded` finds each issue it answers by
+  its identity, never by its key. A claim stands until a newer one: a read that replaces the one
+  that claimed it, or no longer reads the name, or was sent before it and lands late, gives no
+  name back, to a repository or a repository's older name. `orgReads` answers it (`owners`), and
+  `project` passes it on (`OrgViews.owners`); `sessionNameOwners` answers every organization's, a
+  new map whenever one changes, which every Forgejo link follows (`claimedOwnerIds`,
+  `forgejoUrl`); `subscribeNameClaims` tells of each change of the claims or, through
+  `subscribeRefusals`, the refusals, which
+  `useNameClaims` and `useOrgViews` in `use-org-views.ts` follow besides the caches, and so
+  `useForgejoLinks`. The refusals serve every page's Forgejo links and views (`OrgReads.replaced`),
+  by full name and id of any owner, and say only which repository does not have a name.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `epicWrites`, `settingsWrites`,
   `sprintWrites`, `epicRecordWrites`, and `boardDeletes` in `board-sync.ts` share one mutation scope
   per organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
@@ -917,8 +949,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   board takes no new issue of that repository by its name and id until a listing read sent since
   answers (`refuseRepo`, `offeredRepos`), in every control that adds one and in the composer
   (`newIssueRepos`, BoardPage's `canCreate`). The refusal and each listing answer are dated on the
-  clock that dates reads (`readClock`, `fetchOrgRepos` by `sentRead`), and an answer equal to the
-  one before keeps the newer read's date (`keepListingReads`, installed in `main.tsx`). An Edit waits while a read of the listing is on its way, or none
+  clock that dates reads (`readClock`, `fetchOrgRepos` by `heardRead`), and an answer equal to the
+  one before keeps the newer read's date (`sharedAsRead`, which `keepNameOwners` installs). An Edit waits while a read of the listing is on its way, or none
   answered, before it says the board takes no issues (`editOnBoard`'s `Waiting`, `listingRead`).
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
   column, the chosen, opened, and remembered repository, and the create mutation.
@@ -934,7 +966,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   made on a stale layout or of an issue another repository's replaced under its key. Cards mount by
   `cardMountKey`, and every issue panel, the card panel's included, and its comment box by
   `panelMountKey` in `src/client/issue/panel-issue.ts`, the repository's id and number: a
-  replacement closes a menu or picker opened on the first, and a rename keeps a comment on its way.
+  replacement closes a menu or picker opened on the first, and a rename keeps a notice the panel
+  shows and the text its comment box holds.
 - `src/client/board/BoardColumns.tsx` runs card and column drags in one `DndContext`, which must
   wrap every column, each kind's handling an entry of `Record<DragKind, DragBehaviour>`. While a
   card is held, the columns are not drop targets. Each column's sorting strategy opens the gap at
@@ -1007,20 +1040,62 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   place in the plan, Add to backlog, `PlanProperties`, read-only properties, and Open on board. All
   four share the `issue-detail` and `issue-pulls` queries (`issueQueryKey`), which name the issue's
   repository id (`IssueRef` in `src/client/api.ts`) so the server refuses another repository's issue
-  under the name, and once either answers so (`panelRead` makes 409 `issue_replaced` the read's
-  answer, `Replaced`, which stays until a read sent after it came answers the issue, for the session
-  once the cache lets the read go, a panel's reads starting from it: `keepReplacedReads`, installed
-  in `main.tsx`, `panelQuery`, `readAsReplaced`; each answer keeps when its read was sent,
-  `sentRead`, through structural sharing, `sharedAsRead`), the panel and `O` link nothing to
-  Forgejo; and the comment draft, kept by the issue's repository id and number
-  (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
+  under the name; the cache holds only the issue's answers, never a refusal. While `learnAsked`
+  keeps the server's refusal of a request of the issue, or of any request under its repository's
+  name and id (`panelRefusal`, through `useRefusals`), every answer the cache holds of the issue is
+  older than it: the panel shows the refusal, with the words of the issue's own, in place of the
+  description, comments, comment box, and pull requests, its Retry reads again each read the panel
+  makes (`panelReads`: a pull request's detail alone; its `issue-pulls` read is disabled), and the
+  panel and `O` link nothing to Forgejo. `panelShown` in `panel-issue.ts` alone decides what a panel shows of
+  each read, the description and comments, the pull requests, and a card panel's options alike, by
+  the record, the answer the cache keeps under the key the panel reads now (`ShownRead`:
+  `issueRead`, `optionsRead`), comments stored on it since included, and the session's record of
+  that read (`ReadRecord`), never TanStack Query's error or dates, which a stored comment's
+  `setQueriesData` clears: a refusal `learnAsked` keeps of what the read asks (`refusalOf`)
+  shows first, whatever answer the cache keeps; the failure of the newest read the cache took
+  (`TakenRead`) shows with Retry, beside the kept answer when there is one, dated when the newest
+  answer the cache took came, so a failed refresh keeps its warning through a comment stored since,
+  and with no kept answer as a read on its way while one is; a read's own refusal no longer
+  kept (`shownFailure`) shows the read as on its way, or its kept answer. A picker offers choices
+  only from the answer the options read shows (`Choices` in `CardPanel.tsx`): none while a refusal
+  stands or the read failed without one, and the kept ones beside a failed refresh's warning.
+  Retry is the member's (`panelRetry`, one `usePanelRetry` per panel): it reads each read its
+  notice names again, stopping one on its way first, which TanStack Query would join (`readAgain`),
+  and a notice's Retry is disabled only while a read a press sent of a key the notice names now is
+  on its way, by the key's hash, whatever other read is: another key's of the same press, or a
+  press's read of a key the panel no longer reads, as after a rename that kept the panel's mount
+  (`panelMountKey`). Each key's read ends apart, as TanStack Query has it (`Query.promise`): with
+  its answer, its failure, or once anything stops it, a read that replaces it included, and only
+  the newest press's read of a key ends its mark. Every panel read is built by `panelReadQuery`
+  (`panelQuery`, `issueOptionsQuery`), which keeps when it sent each request, and measures how long
+  its answer stays fresh from when the newest answer the cache took came (`TakenRead.loadedAt`),
+  never from TanStack Query's date, which a stored comment moves; and
+  `readAfterRefusals`, installed in `main.tsx`, keeps of each the newest read the cache took, as
+  the cache's events of reads say, never a stored comment's. By that record alone it reads again
+  each panel read a page shows whose newest read the cache took was sent before the last refusal
+  under its name (`refusedAt`, `readBehind`), once none of it is on its way (`owesRead`): as the
+  cache takes a read, and as the session lets go of a refusal, whatever the cache holds of it, a
+  comment stored since included. While a refusal still covers it, only an answer that came after
+  the refusal says the name may be the repository's again, so a read refused again while the name
+  stays taken reads nothing more; a read sent after the last refusal is not read again, whatever it
+  answered. Such a read is stale, as every panel read is while a refusal of it stands, so a panel
+  that opens on it reads it again. A panel never waits on a read sent before the last refusal
+  under its name: one opening on such a read on its way stops it in the cache, its request still
+  heard as it comes (`heardRead`). A refusal coming stops no read on its way, since a stopped
+  read's own refusal would stop its replacement in turn. They share the comment draft, kept by the issue's
+  repository id and
+  number (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
   rendered it under, the description the name the panel reads the issue by and a comment its own
-  (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link by that
-  name and id and the page it opens alone, whichever name the panel shows: an issue's or pull
-  request's by its number (`/issues/12`, `/pulls/12`, and the pages under them), else a page of
-  the repository with no number, on the Forgejo the panel issue's address names its repository on
-  (`linkedRepoPage`). Once `forgejoUrl` links nothing to that page,
-  as for any other link to it, the link shows as text. A saved comment shows on every detail read
+  (`CardComment.repo` and `repoId`, `RenderedUnder`), and `unlinkedIn` decides each link into a
+  page of the repository by that name, on the Forgejo the panel issue's address names its
+  repository on (`linkedRepoPage`), by that name and id alone, whichever name the panel shows.
+  Once `forgejoUrl` links nothing to that page,
+  as for any other link to it, the link shows as text. A comment is the write `commentWrite` in
+  `src/client/issue/comment-write.ts` makes, for `CommentBox` and `test/org-client.ts` alike, keyed
+  by the issue's repository id and number. The mutation cache alone says whether one is on its way
+  (`commentsOnTheirWay`), never a box's own state: a box a refusal or failure hid, or a panel
+  closed, shows its draft as on its way whenever it shows again, under any name, and sends nothing
+  meanwhile (`commentToSend`). Once saved, before it ends, the comment shows on every detail read
   of the issue, whatever name it was read under, with the name it was rendered under, a read of one
   on its way going again after it (`storeDetailComment`), and empties every box of the issue that
   still shows its text (`clearSentDraft`, `onDraftSent`).
@@ -1036,57 +1111,42 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   link's, past the panel issue's own address by its name, kind, and number, read as the parser
   reads one (`issuePageBase`, `linkedRepoPage`). An
   attention item names its issue's number (`AttentionItem.number`), never read from its address.
-  A link goes by the number of every page under an issue, since each opens that issue's of
-  whichever repository has the name; a notification opens a preview only for an issue's or pull
-  request's own page, the one the preview shows.
+  A notification opens a preview only for an issue's or pull request's own page, the one the
+  preview shows.
 - `forgejoUrl` in `src/client/issue/preview.ts` alone decides a Forgejo address, which names an
-  issue's, a pull request's, or another page's repository by name: the address, or null once a
-  panel's read of any issue of the repository under that name answered `Replaced`, or the server
-  refused a write or read under them as 409 `issue_replaced` or `repo_replaced` (`sentAbout`, which
-  every write of an issue goes through, the organization's writes, card edits, and comments, and a
-  card panel's read of its repository's options, `issueOptionsQuery`), which
-  `keepReplacedReads` keeps by the name and repository id until a panel read under them, sent after
-  that answer came, answers an issue (`nameReplaced`; a read sent before answers the server as it
-  was, however late it comes; an answer the cache is given, `manual`, as a stored comment's, neither
-  keeps nor clears it), or a read of this issue did (`readAsReplaced`), or the newest claim of the
+  issue's, a pull request's, or another page's repository by name: the address, or null while the
+  session keeps the server's refusal of a request under that name and id, of any issue of the
+  repository or of none (`nameReplaced`, `learnHeld`), or the newest claim of the
   name this session, in the organization the address names, whatever its spelling and whichever
   organization the page shows (`claimedTaken`: `claimedOwnerIds`, `ownerIds` of
-  `sessionNameOwners` by `orgKey`), gives it to another repository, as for a pull request of
-  another organization or a transferred repository's issue, or the page's `NameTaken` says another
-  repository has the name. Components ask through `useForgejoLinks(taken)` in
-  `src/client/issue/use-forgejo-links.ts`, which subscribes to `replacedReadsOf` and the claims
-  (`useNameClaims`), so the page renders again when a panel answers or a claim changes and the
-  function is a new one, which a memo follows. Every
+  `sessionNameOwners` by `orgKey`), gives it to another repository or contests it, as for a pull
+  request of another organization or a transferred repository's issue. Components ask through
+  `useForgejoLinks()` in
+  `src/client/issue/use-forgejo-links.ts`, which subscribes to the refusals (`useRefusals`:
+  `refusalsOf`, by `subscribeNameClaims`) and the claims (`useNameClaims`), so the page renders
+  again when the session keeps or lets go of a refusal or a claim changes, and the function is a
+  new one, which a memo follows. Every
   Forgejo link, Copy issue link, Open in Forgejo, and `O` takes its address from it: the board,
   the dashboard, Plan, and Epics rows (`useIssuePreview`'s `forgejoLink`),
   `IssuePanel` and its pull requests, insights' attention rows and summary (`attentionPage`, by the
-  item's `fullName`, no `taken`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
+  item's `fullName`), repository health rows (`repoPage`, by `RepoInsight.fullName`,
   no number) and milestones (`milestonePage`, by `MilestoneInsight.fullName`, no number), and the
-  palette (`takenAmong` its repositories, by `OrgRepo.repoId`, cards, work, and search results,
-  besides the claims, whatever a stale or failed listing says), its repository commands
+  palette (cards, work, and search results), its repository commands
   included (`repositoryLinks` in
   `src/client/palette/repositories.ts`, a repository's address with no number, each remembered by
   its repository's id). A memoized row takes
-  the address as a `string | null` prop, never the function. The board and the Plan page pass no
-  `NameTaken`: their reads claim every name they list (`keepNameOwners`), so the claims decide,
-  whatever issues or columns the reads show. The dashboard's
-  and the Epics page's `NameTaken`, each of one answer, look a name up in an index of the listing's
-  repository ids by name, each id once (`repoIdsByName` in `src/client/issue/repo-ids.ts`), which
-  `listedRepoIds` and `epicRepoIds` build once per listing (`indexedRepoIds`), never a scan of the
-  listing per row. Without one, a menu or palette item
+  the address as a `string | null` prop, never the function. No page decides a name by what it
+  lists: every answer that names repositories claims them as it comes (`keepNameOwners`), so the claims decide,
+  also once a refresh no longer lists the name. Without an address, a menu or palette item
   offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
   and a row link that opens a preview links the page itself (`href=""`).
 - `useIssuePreview` in `src/client/issue/use-issue-preview.tsx` owns the preview that `?item=` names
   on the dashboard, the Plan page, and the Epics page: the address, the history entry, which keeps
   the repository id of the row that opened it (`previewedRepoId`), the preview it holds with the
   address it was found for (`HeldPreview`, `previewNow`), which keeps the address on that issue's
-  repository id through renames and shows it when a refresh no longer lists the issue, and whether
-  another repository has the shown issue's repository name (`nameTaken`, a `NameTaken` of a
-  repository name and id, by the page's `listed`: `listedRepoIds` and `epicRepoIds`, of any
-  number the dashboard or Epics page lists under the name; the Plan page has none, its reads'
-  claims deciding in `forgejoUrl`), which `PreviewControls` passes to `IssuePanel`
-  and the page's rows take their Forgejo address by (`forgejoLink`, `forgejoUrl`),
-  which then links nothing to Forgejo, nor a referencing pull request of a taken name, the notice for an address the page does not list, `O` and
+  repository id through renames and shows it when a refresh no longer lists the issue, the Forgejo
+  address of the preview and the page's rows (`forgejoLink`, by `forgejoUrl`), the notice for an
+  address the page does not list, `O` and
   `Escape`, and where focus returns, to a row of the issue's repository id and number, whatever
   name it lists the issue under (`rowPreviews`). Its pure
   rules, `focusAfterPreview` among them, are in `src/client/issue/preview.ts`. Rows open a preview through `previewLink`, inside elements

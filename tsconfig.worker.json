@@ -9,6 +9,7 @@
   "include": [
     "src/worker",
     "src/shared",
+    "src/client/answer-names.ts",
     "src/client/api.ts",
     "src/client/format.ts",
     "src/client/board/board-commands.ts",
@@ -33,6 +34,7 @@
     "src/client/insights/people.ts",
     "src/client/epics/epic-writes.ts",
     "src/client/epics/epics-view.ts",
+    "src/client/issue/comment-write.ts",
     "src/client/issue/forgejo-address.ts",
     "src/client/issue/panel-issue.ts",
     "src/client/issue/preview.ts",

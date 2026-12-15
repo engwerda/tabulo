@@ -1,3 +1,4 @@
+import { type QueryClient, replaceEqualDeep } from "@tanstack/react-query"
 import { Schema } from "effect"
 import {
   Activity,
@@ -31,7 +32,8 @@ import {
   MoveCardResult,
   OpenEpics,
   Org,
-  OrgRepo,
+  type OrgRepo,
+  OrgRepos,
   type PlaceIssueRequest,
   Plan,
   PlanResult,
@@ -52,6 +54,7 @@ import {
   type UpdateSprintRequest,
   User,
 } from "../shared/api.ts"
+import { type NamedRepo, namedIn, namesRepositories } from "./answer-names.ts"
 
 /** The server answered 401: there is no usable session. */
 export class Unauthenticated extends Error {
@@ -99,31 +102,64 @@ export class NotSent extends Error {}
 export const mayHaveSaved = (error: Error) =>
   !(error instanceof NotSent) && failedRequestAs(error) === "unknown"
 
-const decodeUser = Schema.decodeUnknownPromise(User)
-const decodeDashboard = Schema.decodeUnknownPromise(Dashboard)
-const decodeOrgs = Schema.decodeUnknownPromise(Schema.Array(Org))
-const decodeOrgRepos = Schema.decodeUnknownPromise(Schema.Array(OrgRepo))
-const decodeBoard = Schema.decodeUnknownPromise(Board)
-const decodeBoardList = Schema.decodeUnknownPromise(BoardList)
-const decodeSavedBoardResult = Schema.decodeUnknownPromise(SavedBoardResult)
-const decodeEpics = Schema.decodeUnknownPromise(Epics)
-const decodeOpenEpics = Schema.decodeUnknownPromise(OpenEpics)
-const decodeEpicResult = Schema.decodeUnknownPromise(EpicResult)
-const decodeMoveCardResult = Schema.decodeUnknownPromise(MoveCardResult)
-const decodeCreateCardResult = Schema.decodeUnknownPromise(CreateCardResult)
-const decodeCardUpdateResult = Schema.decodeUnknownPromise(CardUpdateResult)
-const decodeAddCommentResult = Schema.decodeUnknownPromise(AddCommentResult)
-const decodeIssueOptions = Schema.decodeUnknownPromise(IssueOptions)
-const decodeCardDetail = Schema.decodeUnknownPromise(CardDetail)
-const decodeCardPullRequests = Schema.decodeUnknownPromise(CardPullRequests)
-const decodePlan = Schema.decodeUnknownPromise(Plan)
-const decodePlanResult = Schema.decodeUnknownPromise(PlanResult)
-const decodeSprintResult = Schema.decodeUnknownPromise(SprintResult)
-const decodeSprintDeleted = Schema.decodeUnknownPromise(SprintDeleted)
-const decodeCloseSprintResult = Schema.decodeUnknownPromise(CloseSprintResult)
-const decodeBoardSprintList = Schema.decodeUnknownPromise(BoardSprintList)
+/**
+ * A decoder of an answer that names no repository by its Forgejo id (`namesRepositories`). Any
+ * other is heard as it comes (`heardRead`, `heardWrite`), never decoded alone, so none escapes the
+ * name claims.
+ */
+const decodes = <S extends Schema.Decoder<unknown>>(schema: S) => {
+  if (namesRepositories(schema)) {
+    throw new Error("An answer that names repositories is heard (heardRead, heardWrite)")
+  }
+  return Schema.decodeUnknownPromise(schema)
+}
 
-const requestJson = async (path: string, init?: RequestInit): Promise<unknown> => {
+const decodeUser = decodes(User)
+const decodeOrgs = decodes(Schema.Array(Org))
+const decodeBoardList = decodes(BoardList)
+const decodeSavedBoardResult = decodes(SavedBoardResult)
+const decodeOpenEpics = decodes(OpenEpics)
+const decodeEpicResult = decodes(EpicResult)
+const decodeSprintResult = decodes(SprintResult)
+const decodeBoardSprintList = decodes(BoardSprintList)
+
+/**
+ * The repository a request names by its `owner/name` and Forgejo id, and the number of the issue
+ * it names, if any: the server checks that the name is that repository's, and refuses the request
+ * (409 `issue_replaced` or `repo_replaced`) once another repository has it.
+ */
+export type AskedRepo = NamedRepo & { readonly number: number | null }
+
+/**
+ * The repository the request `fields`, a request's body or query, names by its organization, name,
+ * and Forgejo id (`AskedRepo`); none for a request that names no repository by its id.
+ */
+export const askedIn = (fields: object): AskedRepo | null => {
+  const { org, repo, repoId, number } = fields as Record<string, unknown>
+  if (repoId === undefined) return null
+  if (typeof org !== "string" || typeof repo !== "string") {
+    throw new Error("A request that names a repository by its id names its organization and name")
+  }
+  return {
+    repo: `${org}/${repo}`,
+    repoId: Number(repoId),
+    number: number === undefined ? null : Number(number),
+  }
+}
+
+/** The fields of the query of `path`. */
+const queryOf = (path: string) => {
+  const start = path.indexOf("?")
+  return start < 0 ? {} : Object.fromEntries(new URLSearchParams(path.slice(start + 1)))
+}
+
+const postInit = (body: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(body),
+})
+
+const fetchJson = async (path: string, init?: RequestInit): Promise<unknown> => {
   const response = await fetch(path, {
     ...init,
     headers: { accept: "application/json", ...init?.headers },
@@ -144,6 +180,28 @@ const requestJson = async (path: string, init?: RequestInit): Promise<unknown> =
   return response.json()
 }
 
+/** Refuses to send a request that names a repository by its id past the hearing (`heardRead`). */
+const unasked = (fields: object) => {
+  if (askedIn(fields) !== null) {
+    throw new Error("A request that names a repository by its id is heard (heardRead, heardWrite)")
+  }
+}
+
+/**
+ * The answer to a read of `path`, which names no repository by its id: one that does is sent heard
+ * (`readHeard`), so the session hears the server's word of the name it names as it comes.
+ */
+const requestJson = (path: string) => {
+  unasked(queryOf(path))
+  return fetchJson(path)
+}
+
+/** The answer to a write of `body` to `path`, which names no repository by its id (`postHeard`). */
+const postJson = (path: string, body: object) => {
+  unasked(body)
+  return fetchJson(path, postInit(body))
+}
+
 /** The signed-in user, or `null` when the browser has no session. */
 export const fetchSessionUser = async (): Promise<User | null> => {
   try {
@@ -154,24 +212,23 @@ export const fetchSessionUser = async (): Promise<User | null> => {
   }
 }
 
-export const fetchDashboard = async (): Promise<Dashboard> =>
-  decodeDashboard(await requestJson("/api/dashboard"))
+/** The member's dashboard, heard by the session of `client` (`heardRead`). */
+export const fetchDashboard = (client: QueryClient): Promise<Dashboard> =>
+  readHeard(client, Dashboard, "/api/dashboard")
 
 export const fetchOrgs = async (): Promise<ReadonlyArray<Org>> =>
   decodeOrgs(await requestJson("/api/orgs"))
 
-/** The organization's repository listing, dated by when its read was sent (`sentRead`). */
-export const fetchOrgRepos = (org: string): Promise<ReadonlyArray<OrgRepo>> =>
-  sentRead(async () =>
-    decodeOrgRepos(await requestJson(`/api/orgs/${encodeURIComponent(org)}/repos`)),
-  )
+/** The organization's repository listing, heard by the session of `client` (`heardRead`). */
+export const fetchOrgRepos = (client: QueryClient, org: string): Promise<ReadonlyArray<OrgRepo>> =>
+  readHeard(client, OrgRepos, `/api/orgs/${encodeURIComponent(org)}/repos`)
 
 /**
  * When the page sent a read of a board, a plan, or an issue panel's issue (`sentAt`) and when its
  * answer came (`landedAt`), on one clock that never goes back. The server read what it answered in
  * between, so a read sent after another's answer came says what the server had later, and two
  * reads on their way together may have reached the server in either order (`orgReads`,
- * `keepReplacedReads`).
+ * `learnAsked`).
  */
 export type ReadTimes = { readonly sentAt: number; readonly landedAt: number }
 
@@ -206,6 +263,18 @@ export const keepReadTimes = (answer: object, copy: object) => {
   if (times !== undefined) readTimes.set(copy, times)
 }
 
+/**
+ * TanStack Query's structural sharing, which dates what it keeps by the read of `next`
+ * (`readTimesOf`): `previous` itself, when the answers are equal, is now the newer read's.
+ */
+export const sharedAsRead = (previous: unknown, next: unknown) => {
+  const shared = replaceEqualDeep(previous, next)
+  if (typeof next === "object" && next !== null && typeof shared === "object" && shared !== null) {
+    keepReadTimes(next, shared)
+  }
+  return shared
+}
+
 // When each write's answer came, by the answer, on the clock that dates reads (`readClock`).
 const answerTimes = new WeakMap<object, number>()
 
@@ -223,6 +292,157 @@ export const sentWrite = async <A extends object>(write: () => Promise<A>): Prom
 /** When the answer `answer` to a write came (`sentWrite`, `keepAnswerTime`); none for no write's. */
 export const answeredAt = (answer: object) => answerTimes.get(answer)
 
+/**
+ * What one answer said of which repository has each name: each repository it names, by its
+ * `owner/name` and Forgejo id (`namedIn`), said `at`, on the clock that dates reads, and of a write's
+ * answer the organization its request named (`writtenIn`), in which an issue it names under another
+ * organization's name, as after a transfer, has no name (`keepNameOwners`). `sentAt` is when its
+ * request was sent, a read's `at`: the server read the names at some moment after then, so only a
+ * refusal that came before then no longer holds against them (`learnHeld`).
+ */
+export type HeardNames = {
+  readonly named: ReadonlyArray<NamedRepo>
+  readonly at: number
+  readonly sentAt: number
+  readonly writtenIn: string | null
+}
+
+/**
+ * What the server said of the name a request named its repository by (`AskedRepo`), `at` on the
+ * clock that dates reads: that another repository has it now (`refused`, the server's words), as of
+ * when that refusal came; or, by its answer (`refused` null), that the server took the repository
+ * by it, which it checks of every read and write that names a repository by its name and id, as of
+ * when the request was sent, which a refusal that came before then no longer holds against
+ * (`learnHeld`).
+ */
+export type HeardAsked = {
+  readonly asked: AskedRepo
+  readonly refused: string | null
+  readonly at: number
+}
+
+/** What the session of a query client does with what each answer it hears says of names. */
+export type Hearing = {
+  /** What an answer's repositories say of which repository has each name (`HeardNames`). */
+  readonly names: (heard: HeardNames) => void
+  /** What the server said of the name a request named its repository by (`HeardAsked`). */
+  readonly asked: (heard: HeardAsked) => void
+}
+
+// What the session of each query client does with what an answer says of names (`hearNames`).
+const hearers = new WeakMap<QueryClient, Hearing>()
+
+/** Has the session of `client` take what each answer it hears says of names with `hearing`. */
+export const hearNames = (client: QueryClient, hearing: Hearing) => {
+  hearers.set(client, hearing)
+}
+
+const hear = <A extends object>(
+  client: QueryClient,
+  schema: Schema.Decoder<A>,
+  answer: A,
+  at: number,
+  sentAt: number,
+  writtenIn: string | null,
+) => {
+  const named = namedIn(schema, answer)
+  if (named.length > 0) hearers.get(client)?.names({ named, at, sentAt, writtenIn })
+  return answer
+}
+
+/** Whether `error` is the server's 409 `issue_replaced` or `repo_replaced`: a gateway's is not. */
+const nameTaken = (error: unknown): error is RequestFailed =>
+  error instanceof RequestFailed &&
+  error.status === 409 &&
+  (error.code === "issue_replaced" || error.code === "repo_replaced")
+
+// What each failure the session heard as the server's refusal of a name asked (`refusal`).
+const refusedAsks = new WeakMap<object, AskedRepo>()
+
+/**
+ * `error`, a request's failure, which the session of `client` hears as it comes when it is the
+ * server's refusal of the name the request named its repository by, `asked`, as another
+ * repository's (`HeardAsked`), dated as it came.
+ */
+const refusal = (client: QueryClient, asked: AskedRepo | null, error: unknown) => {
+  if (asked !== null && nameTaken(error)) {
+    refusedAsks.set(error, asked)
+    hearers.get(client)?.asked({ asked, refused: error.message, at: readClock() })
+  }
+  return error
+}
+
+/**
+ * What the request that failed with `error` asked (`AskedRepo`), when the session heard that
+ * failure as the server's refusal of the name it named its repository by (`heardRead`,
+ * `heardWrite`); undefined for any other failure.
+ */
+export const refusedAsk = (error: unknown): AskedRepo | undefined =>
+  typeof error === "object" && error !== null ? refusedAsks.get(error) : undefined
+
+/**
+ * `read`'s answer, of `schema`, dated as `sentRead` dates it, whose repositories (`namedIn`) the
+ * session of `client` takes as of when the read was sent, as the answer comes, whatever the page
+ * does with it then: the one way the page takes in a read's answer that names repositories, so
+ * none escapes the name claims (`keepNameOwners`), a read past the cache's included. A read that
+ * names a repository by its name and id, `asked`, tells the session too, as its answer comes, that
+ * the server read it by that name, or its refusal that another repository has the name
+ * (`HeardAsked`), a read the cache stopped included.
+ */
+export const heardRead = async <A extends object>(
+  client: QueryClient,
+  schema: Schema.Decoder<A>,
+  read: () => Promise<A>,
+  asked: AskedRepo | null = null,
+): Promise<A> => {
+  const answer = await sentRead(read).catch((error: unknown) => {
+    throw refusal(client, asked, error)
+  })
+  const at = readTimes.get(answer)?.sentAt ?? readClock()
+  if (asked !== null) hearers.get(client)?.asked({ asked, refused: null, at })
+  return hear(client, schema, answer, at, at, null)
+}
+
+/**
+ * `write`'s answer, of `schema`, to a request that named the organization `org`, dated as
+ * `sentWrite` dates it, whose repositories (`namedIn`) the session of `client` takes as of when it
+ * came: the one way the page takes in a write's answer that names repositories (`heardRead`). A
+ * write that names a repository by its name and id, `asked`, tells the session too, as its answer
+ * comes, that the server took the repository by that name, as of when the write was sent, or its
+ * refusal that another repository has the name (`HeardAsked`).
+ */
+export const heardWrite = async <A extends object>(
+  client: QueryClient,
+  org: string,
+  schema: Schema.Decoder<A>,
+  write: () => Promise<A>,
+  asked: AskedRepo | null = null,
+): Promise<A> => {
+  const sentAt = readClock()
+  const answer = await sentWrite(write).catch((error: unknown) => {
+    throw refusal(client, asked, error)
+  })
+  if (asked !== null) hearers.get(client)?.asked({ asked, refused: null, at: sentAt })
+  return hear(client, schema, answer, answerTimes.get(answer) ?? readClock(), sentAt, org)
+}
+
+/**
+ * The answer to a read of `path`, of `schema`, heard by the session of `client` (`heardRead`), of
+ * the repository its query names by its name and id, if any (`askedIn`).
+ */
+const readHeard = <A extends object>(
+  client: QueryClient,
+  schema: Schema.Decoder<A>,
+  path: string,
+  init?: RequestInit,
+) =>
+  heardRead(
+    client,
+    schema,
+    async () => Schema.decodeUnknownPromise(schema)(await fetchJson(path, init)),
+    askedIn(queryOf(path)),
+  )
+
 /** `copy`, `answer` with more fields, dated as `answer` came (`answeredAt`). */
 export const keepAnswerTime = <A extends object>(answer: object, copy: A): A => {
   const at = answerTimes.get(answer)
@@ -230,27 +450,34 @@ export const keepAnswerTime = <A extends object>(answer: object, copy: A): A => 
   return copy
 }
 
-export const fetchBoard = (org: string, board = DEFAULT_BOARD_ID): Promise<Board> =>
-  sentRead(async () =>
-    decodeBoard(await requestJson(`/api/board?${new URLSearchParams({ org, board })}`)),
-  )
+/** The board `board` of `org`, heard by the session of `client` (`heardRead`). */
+export const fetchBoard = (
+  client: QueryClient,
+  org: string,
+  board = DEFAULT_BOARD_ID,
+): Promise<Board> => readHeard(client, Board, `/api/board?${new URLSearchParams({ org, board })}`)
 
 export const fetchBoards = async (org: string): Promise<BoardList> =>
   decodeBoardList(await requestJson(`/api/boards?${new URLSearchParams({ org })}`))
 
-const postJson = (path: string, body: unknown) =>
-  requestJson(path, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  })
-
-/** A write's answer as `decode` reads it, dated as it came (`sentWrite`). */
-const postWrite = <A extends object>(
+/**
+ * A write's answer, of `schema`, to the request `body` of the organization it names, heard by the
+ * session of `client` (`heardWrite`), of the repository it names by its name and id, if any
+ * (`askedIn`).
+ */
+const postHeard = <A extends object>(
+  client: QueryClient,
   path: string,
-  body: unknown,
-  decode: (json: unknown) => Promise<A>,
-) => sentWrite(async () => decode(await postJson(path, body)))
+  body: { readonly org: string },
+  schema: Schema.Decoder<A>,
+) =>
+  heardWrite(
+    client,
+    body.org,
+    schema,
+    async () => Schema.decodeUnknownPromise(schema)(await fetchJson(path, postInit(body))),
+    askedIn(body),
+  )
 
 export const createBoard = async (request: CreateBoardRequest): Promise<SavedBoard> =>
   (await decodeSavedBoardResult(await postJson("/api/boards", request))).board
@@ -262,38 +489,53 @@ export const deleteBoard = async (request: DeleteBoardRequest): Promise<void> =>
   await postJson("/api/boards/delete", request)
 }
 
-export const moveCard = (move: MoveCardRequest): Promise<MoveCardResult> =>
-  postWrite("/api/board/move", move, decodeMoveCardResult)
+export const moveCard = (client: QueryClient, move: MoveCardRequest): Promise<MoveCardResult> =>
+  postHeard(client, "/api/board/move", move, MoveCardResult)
 
-export const createCard = (request: CreateCardRequest): Promise<CreateCardResult> =>
-  postWrite("/api/board/issues", request, decodeCreateCardResult)
+export const createCard = (
+  client: QueryClient,
+  request: CreateCardRequest,
+): Promise<CreateCardResult> => postHeard(client, "/api/board/issues", request, CreateCardResult)
 
-export const setAssignee = (request: SetAssigneeRequest): Promise<CardUpdateResult> =>
-  postWrite("/api/board/assignees", request, decodeCardUpdateResult)
+export const setAssignee = (
+  client: QueryClient,
+  request: SetAssigneeRequest,
+): Promise<CardUpdateResult> => postHeard(client, "/api/board/assignees", request, CardUpdateResult)
 
-export const setLabel = (request: SetLabelRequest): Promise<CardUpdateResult> =>
-  postWrite("/api/board/labels", request, decodeCardUpdateResult)
+export const setLabel = (
+  client: QueryClient,
+  request: SetLabelRequest,
+): Promise<CardUpdateResult> => postHeard(client, "/api/board/labels", request, CardUpdateResult)
 
-export const setMilestone = (request: SetMilestoneRequest): Promise<CardUpdateResult> =>
-  postWrite("/api/board/milestone", request, decodeCardUpdateResult)
+export const setMilestone = (
+  client: QueryClient,
+  request: SetMilestoneRequest,
+): Promise<CardUpdateResult> => postHeard(client, "/api/board/milestone", request, CardUpdateResult)
 
-export const addComment = async (request: AddCommentRequest): Promise<AddCommentResult> =>
-  decodeAddCommentResult(await postJson("/api/board/comment", request))
+/** The member's comment, heard by the session of `client` (`heardWrite`). */
+export const addComment = (
+  client: QueryClient,
+  request: AddCommentRequest,
+): Promise<AddCommentResult> => postHeard(client, "/api/board/comment", request, AddCommentResult)
 
 export const markNotificationRead = async (id: number): Promise<void> => {
   await postJson("/api/notifications/read", { id } satisfies MarkNotificationReadRequest)
 }
 
-/** The options of the repository `repo`, which the server refuses unless it has the id `repoId`. */
-export const fetchIssueOptions = async (
+/**
+ * The options of the repository `repo`, which the server refuses unless it has the id `repoId`,
+ * heard by the session of `client` (`heardRead`).
+ */
+export const fetchIssueOptions = (
+  client: QueryClient,
   org: string,
   repo: string,
   repoId: number,
 ): Promise<IssueOptions> =>
-  decodeIssueOptions(
-    await requestJson(
-      `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
-    ),
+  readHeard(
+    client,
+    IssueOptions,
+    `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
   )
 
 /**
@@ -316,22 +558,38 @@ const issueQuery = (issue: IssueRef) =>
     number: String(issue.number),
   })
 
-export const fetchCardDetail = async (issue: IssueRef): Promise<CardDetail> =>
-  decodeCardDetail(await requestJson(`/api/board/issue?${issueQuery(issue)}`))
+/**
+ * An issue's description and comments, which name its repository as the request did, heard by the
+ * session of `client` (`heardRead`).
+ */
+export const fetchCardDetail = (client: QueryClient, issue: IssueRef): Promise<CardDetail> =>
+  readHeard(client, CardDetail, `/api/board/issue?${issueQuery(issue)}`)
 
-export const fetchCardPullRequests = async (issue: IssueRef): Promise<CardPullRequests> =>
-  decodeCardPullRequests(await requestJson(`/api/board/issue-pulls?${issueQuery(issue)}`))
+/** The pull requests that reference an issue, heard by the session of `client` (`heardRead`). */
+export const fetchCardPullRequests = (
+  client: QueryClient,
+  issue: IssueRef,
+): Promise<CardPullRequests> =>
+  readHeard(client, CardPullRequests, `/api/board/issue-pulls?${issueQuery(issue)}`)
 
-export const fetchPlan = (org: string, board = DEFAULT_BOARD_ID): Promise<Plan> =>
-  sentRead(async () =>
-    decodePlan(await requestJson(`/api/plan?${new URLSearchParams({ org, board })}`)),
-  )
+/** The plan of the board `board` of `org`, heard by the session of `client` (`heardRead`). */
+export const fetchPlan = (
+  client: QueryClient,
+  org: string,
+  board = DEFAULT_BOARD_ID,
+): Promise<Plan> => readHeard(client, Plan, `/api/plan?${new URLSearchParams({ org, board })}`)
 
-export const placeIssue = (request: PlaceIssueRequest): Promise<PlanResult> =>
-  postWrite("/api/plan/place", request, decodePlanResult)
+/** The reads of a board and of its plan, heard by the session of `client` (`heardRead`). */
+export const boardReads = (client: QueryClient) => ({
+  board: (org: string, board: string) => fetchBoard(client, org, board),
+  plan: (org: string, board: string) => fetchPlan(client, org, board),
+})
 
-export const setPoints = (request: SetPointsRequest): Promise<PlanResult> =>
-  postWrite("/api/plan/points", request, decodePlanResult)
+export const placeIssue = (client: QueryClient, request: PlaceIssueRequest): Promise<PlanResult> =>
+  postHeard(client, "/api/plan/place", request, PlanResult)
+
+export const setPoints = (client: QueryClient, request: SetPointsRequest): Promise<PlanResult> =>
+  postHeard(client, "/api/plan/points", request, PlanResult)
 
 export const createSprint = async (request: CreateSprintRequest): Promise<Sprint> =>
   (await decodeSprintResult(await postJson("/api/sprints", request))).sprint
@@ -342,11 +600,15 @@ export const updateSprint = async (request: UpdateSprintRequest): Promise<Sprint
 export const startSprint = async (request: SprintVersionRequest): Promise<Sprint> =>
   (await decodeSprintResult(await postJson("/api/sprints/start", request))).sprint
 
-export const deleteSprint = (request: SprintVersionRequest): Promise<SprintDeleted> =>
-  postWrite("/api/sprints/delete", request, decodeSprintDeleted)
+export const deleteSprint = (
+  client: QueryClient,
+  request: SprintVersionRequest,
+): Promise<SprintDeleted> => postHeard(client, "/api/sprints/delete", request, SprintDeleted)
 
-export const closeSprint = (request: CloseSprintRequest): Promise<CloseSprintResult> =>
-  postWrite("/api/sprints/close", request, decodeCloseSprintResult)
+export const closeSprint = (
+  client: QueryClient,
+  request: CloseSprintRequest,
+): Promise<CloseSprintResult> => postHeard(client, "/api/sprints/close", request, CloseSprintResult)
 
 /** A board's open sprints and its latest closed ones with their totals. */
 /** A board's sprints and history, dated as a plan is, which tells a close from a deletion. */
@@ -355,9 +617,12 @@ export const fetchSprints = (org: string, board: string): Promise<BoardSprintLis
     decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`)),
   )
 
-/** The organization's open epics and those closed within the Done window, with their issues. */
-export const fetchEpics = async (org: string): Promise<Epics> =>
-  decodeEpics(await requestJson(`/api/epics?${new URLSearchParams({ org })}`))
+/**
+ * The organization's open epics and those closed within the Done window, with their issues, heard
+ * by the session of `client` (`heardRead`).
+ */
+export const fetchEpics = (client: QueryClient, org: string): Promise<Epics> =>
+  readHeard(client, Epics, `/api/epics?${new URLSearchParams({ org })}`)
 
 /** The organization's open epics by title, which an epic picker offers. */
 export const fetchOpenEpics = async (org: string): Promise<OpenEpics> =>
@@ -374,18 +639,22 @@ export const deleteEpic = async (request: DeleteEpicRequest): Promise<void> => {
 }
 
 /** Adds an issue to an epic, or takes it out of its epic with `epic: null`. */
-export const setEpic = (request: SetEpicRequest): Promise<PlanResult> =>
-  postWrite("/api/plan/epic", request, decodePlanResult)
+export const setEpic = (client: QueryClient, request: SetEpicRequest): Promise<PlanResult> =>
+  postHeard(client, "/api/plan/epic", request, PlanResult)
 
-const decodeSearchResults = Schema.decodeUnknownPromise(SearchResults)
-const decodeInstance = Schema.decodeUnknownPromise(Instance)
+const decodeInstance = decodes(Instance)
 
-export const fetchSearch = async (q: string, signal?: AbortSignal): Promise<SearchResults> =>
-  decodeSearchResults(
-    await requestJson(
-      `/api/search?${new URLSearchParams({ q })}`,
-      signal === undefined ? {} : { signal },
-    ),
+/** The issues and pull requests matching `q`, heard by the session of `client` (`heardRead`). */
+export const fetchSearch = (
+  client: QueryClient,
+  q: string,
+  signal?: AbortSignal,
+): Promise<SearchResults> =>
+  readHeard(
+    client,
+    SearchResults,
+    `/api/search?${new URLSearchParams({ q })}`,
+    signal === undefined ? {} : { signal },
   )
 
 export const fetchInstance = async (): Promise<Instance> =>
@@ -404,30 +673,33 @@ export const signOut = async (): Promise<void> => {
 
 // Insights and activity.
 
-const decodeInsights = Schema.decodeUnknownPromise(Insights)
-const decodeActivity = Schema.decodeUnknownPromise(Activity)
+const decodeActivity = decodes(Activity)
 
 /** The browser's IANA time zone, which buckets weeks and hours on the server. */
 export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone
 
-/** The insights of `repos`, narrowed to the person whose login is `user` unless it is null. */
-export const fetchInsights = async (
+/**
+ * The insights of `repos`, narrowed to the person whose login is `user` unless it is null, heard by
+ * the session of `client` (`heardRead`).
+ */
+export const fetchInsights = (
+  client: QueryClient,
   org: string,
   repos: ReadonlyArray<string>,
   days: InsightDays,
   tz: string,
   user: string | null,
 ): Promise<Insights> =>
-  decodeInsights(
-    await requestJson(
-      `/api/insights?${new URLSearchParams({
-        org,
-        repos: repos.join(","),
-        days: String(days),
-        tz,
-        ...(user === null ? {} : { user }),
-      })}`,
-    ),
+  readHeard(
+    client,
+    Insights,
+    `/api/insights?${new URLSearchParams({
+      org,
+      repos: repos.join(","),
+      days: String(days),
+      tz,
+      ...(user === null ? {} : { user }),
+    })}`,
   )
 
 export const fetchActivity = async (tz: string): Promise<Activity> =>

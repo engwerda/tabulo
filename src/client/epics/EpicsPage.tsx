@@ -31,7 +31,6 @@ import {
   type EpicSort,
   epicPreviewHome,
   epicPreviewMiss,
-  epicRepoIds,
   epicSummary,
   epicsQueryKey,
   findEpicPreview,
@@ -196,7 +195,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const writes = useEpicWrites(org)
   const epics = useQuery({
     queryKey: epicsQueryKey(org),
-    queryFn: () => fetchEpics(org),
+    queryFn: ({ client }) => fetchEpics(client, org),
     // A write on its way reads the epics again once it ends; a read before then would show the
     // epics as they were before it.
     refetchInterval: () => (writingBoards(queryClient, org) ? false : 60_000),
@@ -207,7 +206,6 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const preview = useIssuePreview({
     find: (ref, repoId) =>
       epics.data === undefined ? undefined : findEpicPreview(epics.data, ref, repoId),
-    listed: (repo) => (epics.data === undefined ? [] : epicRepoIds(epics.data, repo)),
     fresh: epics.isFetchedAfterMount && epics.isSuccess,
     missing: (ref) => (epics.data === undefined ? null : epicPreviewMiss(epics.data, ref)),
     homeSection: (previewed) => epicPreviewHome(previewed, shown),

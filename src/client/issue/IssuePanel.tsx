@@ -1,42 +1,39 @@
-import { type UseQueryResult, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import DOMPurify from "dompurify"
 import {
   type KeyboardEvent,
   type ReactNode,
   useEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react"
-import type { AddCommentRequest, CardPullRequest, CardPullRequests } from "../../shared/api.ts"
+import type { CardPullRequest, CardPullRequests } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { addComment, fetchCardDetail, fetchCardPullRequests } from "../api.ts"
-import { boardWriteKey } from "../board/board-view.ts"
-import { clearSentDraft, commentDraftKey, drafts, onDraftSent } from "../board/drafts.ts"
+import { commentDraftKey, drafts, onDraftSent } from "../board/drafts.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { IssueRef } from "../ui/IssueRef.tsx"
 import { ExternalIcon, IssueClosedIcon, LinkIcon, XIcon } from "../ui/icons.tsx"
 import { buttonClass, Kbd } from "../ui/primitives.tsx"
 import { useToast } from "../ui/toast.tsx"
+import { commentsOnTheirWay, commentToSend, commentWrite } from "./comment-write.ts"
 import { copyIssueLink } from "./copy-link.ts"
 import {
-  isReplaced,
+  issueRead,
   type PanelIssue,
+  type PanelRetry,
+  type PanelShown,
   panelMountKey,
   panelQuery,
-  type Replaced,
-  sentAbout,
-  storeDetailComment,
+  panelReads,
+  panelRetry,
+  panelShown,
 } from "./panel-issue.ts"
-import {
-  type ForgejoPage,
-  forgejoPage,
-  type NameTaken,
-  type RenderedUnder,
-  unlinkedIn,
-} from "./preview.ts"
-import { useForgejoLinks } from "./use-forgejo-links.ts"
+import { type ForgejoPage, forgejoPage, type RenderedUnder, unlinkedIn } from "./preview.ts"
+import { useForgejoLinks, useRefusals } from "./use-forgejo-links.ts"
 
 /**
  * The board and the dashboard read the same issue under the same key; Forgejo ignores case. The
@@ -103,6 +100,18 @@ const Rendered = ({ html, unlinked }: { html: string; unlinked: (href: string) =
     dangerouslySetInnerHTML={{ __html: sanitize(html, unlinked) }}
   />
 )
+
+/**
+ * The member's Retry of reads on this page (`panelRetry`), which renders the component again as a
+ * press starts and as each read it sent ends. It lives as long as the component, whose reads' keys
+ * may change meanwhile: each notice asks it of the keys it names now.
+ */
+export const usePanelRetry = () => {
+  const queryClient = useQueryClient()
+  const [, render] = useReducer((count: number) => count + 1, 0)
+  const [retry] = useState(() => panelRetry(queryClient, render))
+  return retry
+}
 
 /** One row of the panel's property list. */
 export const Property = ({ name, children }: { name: string; children: ReactNode }) => (
@@ -214,7 +223,8 @@ const CommentBox = ({
   /**
    * The issue the comment goes to. The panel keys the box by it, its repository's id included, so
    * a comment still pending when the panel steps to another issue, or another repository takes the
-   * name of its repository's, goes to, and shows on, the one it was written for.
+   * name of its repository's, goes to, and shows on, the one it was written for. Every box of that
+   * issue, whenever it mounts, shows the comment as on its way until it ends (`commentWrite`).
    */
   issue: PanelIssue
   /** False until the comments have loaded, so a new one cannot land before the ones it follows. */
@@ -223,13 +233,10 @@ const CommentBox = ({
 }) => {
   const queryClient = useQueryClient()
   const toast = useToast()
-  // A comment changes the comment count that boards show, so it is a board write. It names the
-  // issue as the member wrote it for, which a comment waiting to be sent keeps whatever the box
-  // shows by then.
+  // It names the issue as the member wrote it for, which a comment waiting to be sent keeps
+  // whatever the box shows by then.
   const comment = useMutation({
-    mutationKey: [...boardWriteKey(issue.owner), "comment"],
-    mutationFn: (request: AddCommentRequest) =>
-      sentAbout(queryClient, request, () => addComment(request)),
+    ...commentWrite(queryClient, issue, (request) => addComment(queryClient, request), onCommented),
     onMutate: () => {
       if (!navigator.onLine) {
         toast({
@@ -238,10 +245,6 @@ const CommentBox = ({
           detail: "The comment is sent once you are back online.",
         })
       }
-    },
-    onSuccess: async ({ comment: added }) => {
-      await storeDetailComment(queryClient, issue, added)
-      onCommented(issue)
     },
     onError: (error) =>
       toast({ tone: "error", title: "Could not add the comment", detail: error.message }),
@@ -267,26 +270,14 @@ const CommentBox = ({
       }),
     [draftKey],
   )
-  const [pending, setPending] = useState(false)
+  // A comment on the issue on its way, from this box or from one a refusal hid or a panel closed
+  // since, under any name: the box shows its draft as on its way, and sends nothing meanwhile.
+  const pending = useIsMutating(commentsOnTheirWay(issue)) > 0
   const input = useRef<HTMLTextAreaElement>(null)
   const form = useRef<HTMLFormElement>(null)
   const submit = () => {
-    const sent = body
-    const sentKey = draftKey
-    const trimmed = sent.trim()
-    if (trimmed === "" || pending || !ready) return
-    setPending(true)
-    comment
-      .mutateAsync({
-        org: issue.owner,
-        repo: issue.repo,
-        repoId: issue.repoId,
-        number: issue.number,
-        body: trimmed,
-      } satisfies AddCommentRequest)
-      .then(() => clearSentDraft(sentKey, sent))
-      .catch(() => {})
-      .finally(() => setPending(false))
+    const send = commentToSend(queryClient, issue, body, ready)
+    if (send !== null) comment.mutate(send)
   }
   return (
     // The form takes focus from the box on Escape: the reader keeps their place in the thread,
@@ -391,28 +382,37 @@ const pullRepo = (
 }
 
 /**
- * The pull requests that reference the issue, as `pulls` read them: only when there is one, when
- * the read failed, or when Forgejo may list more. Nothing shows while loading, so an issue without
- * pull requests never flashes an empty section. `url` is the issue's Forgejo address, null when
- * another repository took its name, and then no pull request links to Forgejo either; nor does one
- * without its own address (`linkOf`).
+ * The pull requests that reference the issue, as `shown` (`panelShown`): only when there is one,
+ * when the read failed, a refresh of it included, or when Forgejo may list more. Nothing shows
+ * while loading, so an issue without pull requests never flashes an empty section, nor while a
+ * refusal shows in place of the description and comments. `url` is the issue's Forgejo address,
+ * null when another repository took its name, and then no pull request links to Forgejo either; nor
+ * does one without its own address (`linkOf`).
  */
 const PullRequestList = ({
   issue,
-  pulls,
+  shown,
+  retry,
   url,
   linkOf,
 }: {
   issue: PanelIssue
-  pulls: UseQueryResult<CardPullRequests | Replaced>
+  shown: PanelShown<CardPullRequests>
+  retry: PanelRetry
   url: string | null
   linkOf: (page: ForgejoPage) => string | null
 }) => {
-  // A `Replaced` answer lists nothing; the panel says why it links nothing to Forgejo.
-  if (isReplaced(pulls.data)) return null
-  const data = pulls.data
-  if (data === undefined && !pulls.isError) return null
-  if (data !== undefined && data.pullRequests.length === 0 && data.complete) return null
+  if (shown.shows === "loading" || shown.shows === "refused") return null
+  const data = shown.shows === "answer" ? shown.answer : undefined
+  const refreshFailed = shown.shows === "answer" ? shown.refreshFailed : null
+  if (
+    data !== undefined &&
+    data.pullRequests.length === 0 &&
+    data.complete &&
+    refreshFailed === null
+  ) {
+    return null
+  }
   return (
     <section aria-labelledby="card-pulls" className="mt-8">
       <h3 id="card-pulls" className={`${sectionTitle} flex w-fit items-center gap-2`}>
@@ -423,17 +423,29 @@ const PullRequestList = ({
           </span>
         )}
       </h3>
-      {data === undefined ? (
+      {shown.shows === "failed" ? (
         <ErrorNotice
           bare
           tone="warning"
           title="Could not load the pull requests"
-          onRetry={() => void pulls.refetch()}
-          retrying={pulls.isFetching}
+          onRetry={() => void retry.press(shown.retry)}
+          retrying={retry.onItsWay(shown.retry)}
           className="mt-3"
         />
-      ) : (
+      ) : data === undefined ? null : (
         <>
+          {refreshFailed !== null && (
+            <ErrorNotice
+              bare
+              tone="warning"
+              title="Could not refresh the pull requests"
+              onRetry={() => void retry.press(refreshFailed.retry)}
+              retrying={retry.onItsWay(refreshFailed.retry)}
+              className="mt-3"
+            >
+              {`These were loaded ${relativeTime(new Date(refreshFailed.loadedAt).toISOString())}. ${refreshFailed.message}`}
+            </ErrorNotice>
+          )}
           <ul className="mt-2 space-y-0.5">
             {data.pullRequests.map((pull) => {
               const row = (
@@ -538,16 +550,6 @@ type IssuePanelProps = {
   /** Where focus goes when the panel closes while focus is inside it. */
   readonly restoreFocus: () => void
   readonly onClose: () => void
-  /**
-   * Whether another repository now has a repository's name, by what the page lists. One that has
-   * the name `issue` was read under makes its Forgejo address open that repository's issue: the
-   * panel links nothing to Forgejo and says why, as it does once its own read answers so
-   * (`readAsReplaced`). One that has a referencing pull request's repository's name leaves that
-   * pull request unlinked, and one that has the name a description or comment was rendered under
-   * leaves its links into that name unlinked (`unlinkedIn`). The session's claims of each name, of
-   * the organization the address names, do the same whatever the page lists (`forgejoUrl`).
-   */
-  readonly nameTaken?: NameTaken
 }
 
 /**
@@ -565,23 +567,37 @@ export const IssuePanel = ({
   onCommented,
   restoreFocus,
   onClose,
-  nameTaken,
 }: IssuePanelProps) => {
   const toast = useToast()
   const queryClient = useQueryClient()
-  // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
+  // An issue's pull requests are read with it; a pull request reads none of its own.
   const pulls = useQuery({
-    ...panelQuery(queryClient, "issue-pulls", issue, () => fetchCardPullRequests(issue)),
+    ...panelQuery(queryClient, "issue-pulls", issue, () =>
+      fetchCardPullRequests(queryClient, issue),
+    ),
     enabled: issue.kind === "issue",
   })
   const detail = useQuery(
-    panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(issue)),
+    panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(queryClient, issue)),
   )
-  // The read that answered that another repository's issue has the name, which Retry reads again.
-  const replacedBy = [detail, pulls].find((read) => isReplaced(read.data))
-  const replaced = replacedBy?.data
-  // Null once either read answered `Replaced` or the page lists another repository under the name.
-  const linkOf = useForgejoLinks(nameTaken)
+  // What the panel shows of each read, by the session's refusals and its record of the read under
+  // the key it has now (`panelShown`), whatever comment was stored on it since, and the member's
+  // Retry of each notice, on its way only while a read it sent of a key the notice names now is:
+  // never one of a name the issue had before.
+  const refusals = useRefusals()
+  const body = panelShown(
+    refusals,
+    queryClient,
+    issueRead("issue-detail", issue),
+    detail.data,
+    panelReads(issue),
+  )
+  const shownPulls = panelShown(refusals, queryClient, issueRead("issue-pulls", issue), pulls.data)
+  const retry = usePanelRetry()
+  // Null while the session keeps a refusal of the name or the newest word of it names another
+  // repository (`forgejoUrl`): the panel links nothing to Forgejo and says why. A referencing pull
+  // request, and a description's or comment's link into a repository, go by their own names.
+  const linkOf = useForgejoLinks()
   const url = linkOf(issue)
   // Each text's links into the repository carry the name Forgejo rendered it under: the
   // description the name the panel reads the issue by, and a comment its own, which a comment
@@ -589,8 +605,10 @@ export const IssuePanel = ({
   // id and the issue or pull request it opens, as any other link to that page.
   const unlinked = (rendered: RenderedUnder) => unlinkedIn(linkOf, issue, rendered)
   const readUnder = { repo: `${issue.owner}/${issue.repo}`, repoId: issue.repoId }
-  // The description and comments as the last read answered them, while it answered the issue.
-  const answer = isReplaced(detail.data) ? undefined : detail.data
+  // The description and comments as the last read answered them, while no refusal came since, and
+  // the failure of the read since.
+  const answer = body.shows === "answer" ? body.answer : undefined
+  const refreshFailed = body.shows === "answer" ? body.refreshFailed : null
   const heading = useRef<HTMLHeadingElement>(null)
   const layer = useRef<HTMLDivElement>(null)
   const wide = useSyncExternalStore(subscribeWide, () => wideQuery.matches)
@@ -709,41 +727,37 @@ export const IssuePanel = ({
                 </a>
               )
             ) : (
-              <PullRequestList issue={issue} pulls={pulls} url={url} linkOf={linkOf} />
+              <PullRequestList
+                issue={issue}
+                shown={shownPulls}
+                retry={retry}
+                url={url}
+                linkOf={linkOf}
+              />
             )}
 
-            {replacedBy !== undefined && isReplaced(replaced) ? (
+            {body.shows === "refused" || body.shows === "failed" ? (
               <ErrorNotice
                 bare
                 title="Could not load the description and comments"
-                onRetry={() => void replacedBy.refetch()}
-                retrying={replacedBy.isFetching}
+                onRetry={() => void retry.press(body.retry)}
+                retrying={retry.onItsWay(body.retry)}
                 className="mt-8"
               >
-                {replaced.message}
-              </ErrorNotice>
-            ) : answer === undefined && detail.isError ? (
-              <ErrorNotice
-                bare
-                title="Could not load the description and comments"
-                onRetry={() => void detail.refetch()}
-                retrying={detail.isFetching}
-                className="mt-8"
-              >
-                {detail.error.message}
+                {body.message ?? undefined}
               </ErrorNotice>
             ) : (
               <>
-                {detail.isError && (
+                {refreshFailed !== null && (
                   <ErrorNotice
                     bare
                     tone="warning"
                     title="Could not refresh the description and comments"
-                    onRetry={() => void detail.refetch()}
-                    retrying={detail.isFetching}
+                    onRetry={() => void retry.press(refreshFailed.retry)}
+                    retrying={retry.onItsWay(refreshFailed.retry)}
                     className="mt-8"
                   >
-                    {`These were loaded ${relativeTime(new Date(detail.dataUpdatedAt).toISOString())}, so newer comments may be missing. ${detail.error.message}`}
+                    {`These were loaded ${relativeTime(new Date(refreshFailed.loadedAt).toISOString())}, so newer comments may be missing. ${refreshFailed.message}`}
                   </ErrorNotice>
                 )}
                 <section aria-labelledby="card-description" className="mt-8">

@@ -1,7 +1,6 @@
 import type { Dashboard, DashboardItem, NotificationItem } from "../shared/api.ts"
 import { type PanelIssue, panelIssue } from "./issue/panel-issue.ts"
 import { type ForgejoPage, forgejoPage } from "./issue/preview.ts"
-import { indexedRepoIds } from "./issue/repo-ids.ts"
 
 /** The dashboard's sections in page order: what waits on the user first. */
 export const SECTION_ORDER = [
@@ -137,15 +136,6 @@ export const withNotificationNow = (data: Dashboard, preview: Preview): Preview 
   const notification = notificationAbout(data, preview.issue.repoId, preview.issue.number)
   return notification === preview.notification ? preview : { ...preview, notification }
 }
-
-/**
- * The ids of the repositories the dashboard lists items and notifications of under `repo`, an
- * `owner/name`, whatever the case (`indexedRepoIds`).
- */
-export const listedRepoIds = indexedRepoIds((data: Dashboard) => [
-  ...loadedItems(data),
-  ...(data.notifications._tag === "Loaded" ? data.notifications.items : []),
-])
 
 /**
  * The preview of `ref` from the loaded sections, matching without regard to case as Forgejo's

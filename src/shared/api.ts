@@ -92,6 +92,9 @@ export const OrgRepo = Schema.Struct({
 })
 export type OrgRepo = typeof OrgRepo.Type
 
+/** An organization's repository listing (`GET /api/orgs/{org}/repos`). */
+export const OrgRepos = Schema.Array(OrgRepo)
+
 export const BoardLabel = Schema.Struct({
   id: Schema.Number,
   name: Schema.String,

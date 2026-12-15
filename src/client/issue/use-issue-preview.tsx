@@ -12,8 +12,6 @@ import {
   type HeldPreview,
   issueRef,
   type MissNotice,
-  type NameTaken,
-  nameTaken,
   openedEntry,
   PREVIEW_PARAM,
   type PreviewOrigin,
@@ -30,17 +28,11 @@ import { useForgejoLinks } from "./use-forgejo-links.ts"
 /** Opens the preview of `ref` from the link that was clicked. */
 export type OpenPreview = (ref: string, link: HTMLAnchorElement) => void
 
-/**
- * What a page's panel gets to open another preview, close this one, and give focus back, and
- * whether the page lists another repository's issue under a repository's name (`nameTaken`), as of
- * the issue it shows or of a pull request that references it, which `forgejoUrl` takes besides the
- * session's claims of the name.
- */
+/** What a page's panel gets to open another preview, close this one, and give focus back. */
 export type PreviewControls = {
   readonly open: OpenPreview
   readonly close: () => void
   readonly restoreFocus: () => void
-  readonly nameTaken: NameTaken
 }
 
 /** The keys a page handles while a preview is open. */
@@ -56,8 +48,6 @@ const PREVIEW_SHORTCUTS: ReadonlyArray<ShortcutSection> = [
 ]
 
 const NO_SHORTCUTS: ReadonlyArray<ShortcutSection> = []
-
-const NOTHING_LISTED = (): ReadonlyArray<number> => []
 
 /** Marks what focus returns to after a preview: a dashboard section, an epic's card, a list. */
 export const previewSection = (id: string) => ({ "data-preview-section": id })
@@ -138,14 +128,6 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
    * page lists it.
    */
   readonly find: (ref: string, repoId: number | undefined) => P | undefined
-  /**
-   * The ids of the repositories the page lists issues of under `repo`, an `owner/name`, in any of
-   * its loaded data, matching without regard to case, each once (`nameTaken`): a lookup in an index
-   * of the listing (`indexedRepoIds`), since every row the page shows asks it. None for a page whose
-   * reads claim every name they list (`keepNameOwners`), as the Plan page's, which `forgejoUrl`
-   * reads itself.
-   */
-  readonly listed?: (repo: string) => ReadonlyArray<number>
   /** The page's last read succeeded and came after the page opened, so a miss is current. */
   readonly fresh: boolean
   /** The notice that closes a preview the page does not list; null keeps it in the address. */
@@ -165,7 +147,6 @@ export type PreviewSource<P extends { readonly issue: PanelIssue }> = {
  */
 export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   find,
-  listed = NOTHING_LISTED,
   fresh,
   missing,
   homeSection,
@@ -185,8 +166,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   const hold = previewNow(previewedRepoId(entry), held.current, ref, find)
   held.current = hold.held
   const shown = hold.shown
-  const taken = nameTaken(listed)
-  const forgejoLink = useForgejoLinks(taken)
+  const forgejoLink = useForgejoLinks()
 
   const opener = useRef<PreviewOrigin | null>(null)
   // A preview restored by a reload or reached through history takes its issue's row as its opener
@@ -279,9 +259,7 @@ export const useIssuePreview = <P extends { readonly issue: PanelIssue }>({
   }, [])
 
   const panel = shown !== undefined && (
-    <Suspense fallback={null}>
-      {render(shown, { open, close, restoreFocus, nameTaken: taken })}
-    </Suspense>
+    <Suspense fallback={null}>{render(shown, { open, close, restoreFocus })}</Suspense>
   )
   /**
    * `shown` is the preview open now, of the issue it resolved; `forgejoLink` the address of a Forgejo

@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
+import { heardWrite } from "../src/client/api.ts"
 import { orgReads, storeBoardCard } from "../src/client/board/board-sync.ts"
 import { boardQueryKey, type ShownCard } from "../src/client/board/board-view.ts"
 import { identityOf } from "../src/client/board/projection.ts"
@@ -111,20 +112,24 @@ const setUp = async (change: (forgejo: FakeForgejo) => void = renameApi) => {
   }
   forgejo.renameRepo("acme", "service", "legacy")
   let assigned = false
+  // The page hears the edit's answer as it comes (`heardWrite`).
   const assign = async () => {
     assigned = !assigned
     renaming = true
-    const response = await postJson(call, cookie, "/api/board/assignees", {
-      org: "acme",
-      repo: "api",
-      repoId: API,
-      number: 7,
-      login: "ada",
-      assigned,
+    const answer = await heardWrite(client.queryClient, "acme", CardUpdateResult, async () => {
+      const response = await postJson(call, cookie, "/api/board/assignees", {
+        org: "acme",
+        repo: "api",
+        repoId: API,
+        number: 7,
+        login: "ada",
+        assigned,
+      })
+      expect(renaming).toBe(false)
+      expect(response.status).toBe(200)
+      return Schema.decodeUnknownSync(CardUpdateResult)(await response.json())
     })
-    expect(renaming).toBe(false)
-    expect(response.status).toBe(200)
-    return Schema.decodeUnknownSync(CardUpdateResult)(await response.json()).card
+    return answer.card
   }
   const cached = (board: string) => ({
     board: client.queryClient.getQueryData<Board>(boardQueryKey("acme", board))?.cards,
