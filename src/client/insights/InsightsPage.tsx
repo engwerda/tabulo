@@ -177,7 +177,7 @@ export const InsightsPage = ({ org }: { org: string }) => {
   const chosen = repoSelection.selected.length > 0
   const insights = useQuery({
     queryKey: ["insights", org, repoSelection.selection, days, tz, person],
-    queryFn: () => fetchInsights(org, repoSelection.selected, days, tz, person),
+    queryFn: ({ client }) => fetchInsights(client, org, repoSelection.selected, days, tz, person),
     enabled: chosen,
     staleTime: STALE_TIME_MS,
     placeholderData: keepPreviousData,

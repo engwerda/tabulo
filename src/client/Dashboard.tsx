@@ -184,7 +184,7 @@ export const DashboardView = () => {
   const queryClient = useQueryClient()
   const dashboard = useQuery({
     queryKey: DASHBOARD,
-    queryFn: fetchDashboard,
+    queryFn: ({ client }) => fetchDashboard(client),
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
   })

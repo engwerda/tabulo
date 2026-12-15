@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { sentRead, sentWrite } from "../src/client/api.ts"
+import { heardRead, heardWrite } from "../src/client/api.ts"
 import { orgViews, storeBoardCard } from "../src/client/board/board-sync.ts"
 import { boardQueryKey } from "../src/client/board/board-view.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
@@ -17,7 +17,8 @@ import {
   CardUpdateResult,
   type Dashboard,
   type DashboardItem,
-  OrgRepo,
+  type OrgRepo,
+  OrgRepos,
   type SavedBoardResult,
 } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
@@ -79,7 +80,7 @@ const setUp = async (globexRepos: Array<FakeRepo> = []) => {
   }
   /** Assigns the member to api#1, as the card panel does, and answers as its edit does. */
   const assignOne = () =>
-    sentWrite(async () => {
+    heardWrite(client.queryClient, "acme", CardUpdateResult, async () => {
       const response = await postJson(call, cookie, "/api/board/assignees", {
         org: "acme",
         repo: "api",
@@ -101,9 +102,9 @@ const setUp = async (globexRepos: Array<FakeRepo> = []) => {
     expect(response.status).toBe(200)
     return ((await response.json()) as SavedBoardResult).board.id
   }
-  /** globex's board `board` as the page reads it, dated by when the read was sent (`sentRead`). */
+  /** globex's board `board` as the page reads it, heard as it comes (`heardRead`). */
   const fetchGlobexBoard = (board: string) =>
-    sentRead(async () => {
+    heardRead(client.queryClient, Board, async () => {
       const query = new URLSearchParams({ org: "globex", board })
       const response = await call(`/api/board?${query}`, { headers: { cookie } })
       expect(response.status).toBe(200)
@@ -117,10 +118,10 @@ const setUp = async (globexRepos: Array<FakeRepo> = []) => {
     landGlobexBoard(board, await fetchGlobexBoard(board))
   /** globex's repository listing, which the palette offers repositories by, read into the cache. */
   const readGlobexRepos = async () => {
-    const listing = await sentRead(async () => {
+    const listing = await heardRead(client.queryClient, OrgRepos, async () => {
       const response = await call("/api/orgs/globex/repos", { headers: { cookie } })
       expect(response.status).toBe(200)
-      return Schema.decodeUnknownSync(Schema.Array(OrgRepo))(await response.json())
+      return Schema.decodeUnknownSync(OrgRepos)(await response.json())
     })
     client.queryClient.setQueryData(["org-repos", "globex"], listing)
     return listing

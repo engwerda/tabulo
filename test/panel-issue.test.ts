@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
-import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { heardRead, RequestFailed } from "../src/client/api.ts"
 import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   isReplaced,
@@ -15,7 +15,7 @@ import {
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
 import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
-import type { CardComment, CardDetail, OrgRepo } from "../src/shared/api.ts"
+import { type CardComment, type CardDetail, type OrgRepo, OrgRepos } from "../src/shared/api.ts"
 
 const issue = (fullName: string, repoId: number, number: number) =>
   panelIssue(fullName, repoId, number, {
@@ -247,7 +247,10 @@ describe("an issue's Forgejo address", () => {
         archived: false,
       }),
     )
-    queryClient.setQueryData(["org-repos", "acme"], await sentRead(async () => listing))
+    queryClient.setQueryData(
+      ["org-repos", "acme"],
+      await heardRead(queryClient, OrgRepos, async () => listing),
+    )
   }
 
   it("is the issue's while nothing says another repository took its name", async () => {

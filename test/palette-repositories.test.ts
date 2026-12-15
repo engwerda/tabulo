@@ -1,11 +1,11 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { heardRead, RequestFailed } from "../src/client/api.ts"
 import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import { keepReplacedReads, panelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
 import { type ForgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
-import type { DashboardItem, OrgRepo } from "../src/shared/api.ts"
+import { type DashboardItem, type OrgRepo, OrgRepos, SearchResults } from "../src/shared/api.ts"
 
 const FORGEJO = "https://forgejo.example"
 
@@ -29,7 +29,10 @@ const session = () => {
 
 /** Reads `repos` as acme's repository listing into `queryClient`, as the palette does. */
 const readListing = async (queryClient: QueryClient, repos: ReadonlyArray<OrgRepo>) =>
-  queryClient.setQueryData(["org-repos", "acme"], await sentRead(async () => repos))
+  queryClient.setQueryData(
+    ["org-repos", "acme"],
+    await heardRead(queryClient, OrgRepos, async () => repos),
+  )
 
 /** The palette's `forgejoLink` in `queryClient`'s session. */
 const linksIn = (queryClient: QueryClient) => (page: ForgejoPage) => forgejoUrl(queryClient, page)
@@ -94,7 +97,10 @@ describe("the palette's repository commands", () => {
       updatedAt: "2026-11-01T00:00:00Z",
       comments: 0,
     }
-    queryClient.setQueryData(["search", "login"], await sentRead(async () => ({ items: [taker] })))
+    queryClient.setQueryData(
+      ["search", "login"],
+      await heardRead(queryClient, SearchResults, async () => ({ items: [taker] })),
+    )
 
     const links = repositoryLinks(listing, FORGEJO, linksIn(queryClient))
 

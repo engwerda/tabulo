@@ -554,7 +554,9 @@ export const IssuePanel = ({
   const queryClient = useQueryClient()
   // An issue's pull requests are read with it, so either answering `Replaced` hides the links.
   const pulls = useQuery({
-    ...panelQuery(queryClient, "issue-pulls", issue, () => fetchCardPullRequests(issue)),
+    ...panelQuery(queryClient, "issue-pulls", issue, () =>
+      fetchCardPullRequests(queryClient, issue),
+    ),
     enabled: issue.kind === "issue",
   })
   const detail = useQuery(

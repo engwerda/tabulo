@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useEffect, useSyncExternalStore } from "react"
 import { type IdentityKey, identityKey, type PlanItem } from "../../shared/api.ts"
-import { fetchBoard, fetchPlan, placeIssue, setEpic, setPoints } from "../api.ts"
+import { boardReads, placeIssue, setEpic, setPoints } from "../api.ts"
 import {
   epicWrites,
   orgQueue,
@@ -140,8 +140,8 @@ export const usePlanWrites = (
     ...placeWrites(
       queryClient,
       org,
-      placeIssue,
-      { board: fetchBoard, plan: fetchPlan },
+      (request) => placeIssue(queryClient, request),
+      boardReads(queryClient),
       failedNotices,
     ),
     onSuccess: (result, { shown, placement }) => {
@@ -191,7 +191,13 @@ export const usePlanWrites = (
   const estimate = useMutation({
     // In the one queue with the board's moves and the page's placements: an estimate of a New
     // issue puts it in the backlog, and a placement beside it may follow.
-    ...pointsWrites(queryClient, org, setPoints, { board: fetchBoard, plan: fetchPlan }, estimates),
+    ...pointsWrites(
+      queryClient,
+      org,
+      (request) => setPoints(queryClient, request),
+      boardReads(queryClient),
+      estimates,
+    ),
     onSuccess: (result, write) => {
       storePlan(queryClient, org, result)
       estimates.saved(write, pendingWrites(queryClient, org))
@@ -268,7 +274,13 @@ export const usePlanWrites = (
   const chooseEpic = useMutation({
     // In the one queue with the other writes, as an estimate: a choice for a New issue puts it in
     // the backlog, and a placement beside it may follow.
-    ...epicWrites(queryClient, org, setEpic, { board: fetchBoard, plan: fetchPlan }, epicChoices),
+    ...epicWrites(
+      queryClient,
+      org,
+      (request) => setEpic(queryClient, request),
+      boardReads(queryClient),
+      epicChoices,
+    ),
     onSuccess: (result, write) => {
       storePlan(queryClient, org, result)
       epicChoices.saved(write)

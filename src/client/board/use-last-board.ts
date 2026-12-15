@@ -13,13 +13,13 @@ export const useLastBoard = (org: string): LinkedBoard | undefined => {
   const id = rememberedBoard(org)
   const board = useQuery({
     queryKey: boardQueryKey(org, id),
-    queryFn: () => fetchBoard(org, id),
+    queryFn: ({ client }) => fetchBoard(client, org, id),
     enabled: false,
     select: (data) => data.board,
   })
   const plan = useQuery({
     queryKey: planQueryKey(org, id),
-    queryFn: () => fetchPlan(org, id),
+    queryFn: ({ client }) => fetchPlan(client, org, id),
     enabled: false,
     select: (data) => data.board,
   })

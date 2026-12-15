@@ -28,7 +28,10 @@ export const useRepoSelection = (org: string): RepoSelection => {
   const selection = selected.join(",")
   // Only a first visit needs the organization's repositories. The scope bar asks the same
   // query, so this adds no request.
-  const repos = useQuery({ queryKey: ["org-repos", org], queryFn: () => fetchOrgRepos(org) })
+  const repos = useQuery({
+    queryKey: ["org-repos", org],
+    queryFn: ({ client }) => fetchOrgRepos(client, org),
+  })
   const orgRepos = repos.data
 
   // The remembered selection fills an empty address once per organization; after that an empty

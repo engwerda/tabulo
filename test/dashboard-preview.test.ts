@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { sentRead } from "../src/client/api.ts"
+import { heardRead } from "../src/client/api.ts"
 import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   findPreview,
@@ -16,7 +16,12 @@ import {
 } from "../src/client/dashboard-preview.ts"
 import { panelMountKey } from "../src/client/issue/panel-issue.ts"
 import { claimedTaken, type HeldPreview, previewNow } from "../src/client/issue/preview.ts"
-import type { Dashboard, DashboardItem, NotificationItem, Section } from "../src/shared/api.ts"
+import {
+  Dashboard,
+  type DashboardItem,
+  type NotificationItem,
+  type Section,
+} from "../src/shared/api.ts"
 import { toNotificationItem } from "../src/worker/dashboard.ts"
 import { testRepoId } from "./fixtures.ts"
 
@@ -357,7 +362,10 @@ describe("findPreview", () => {
     }
     /** Reads `data` as the dashboard into `queryClient`'s session, as the page does. */
     const readInto = async (queryClient: QueryClient, data: Dashboard) => {
-      queryClient.setQueryData(["dashboard"], await sentRead(async () => data))
+      queryClient.setQueryData(
+        ["dashboard"],
+        await heardRead(queryClient, Dashboard, async () => data),
+      )
     }
     /**
      * The preview of `ref` the page shows for each read, and whether another repository took its

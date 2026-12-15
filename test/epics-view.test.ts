@@ -1,6 +1,6 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { RequestFailed, sentRead } from "../src/client/api.ts"
+import { heardRead, RequestFailed } from "../src/client/api.ts"
 import { claimedOwnerIds, keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
   type DialogEvent,
@@ -38,7 +38,7 @@ import {
 } from "../src/client/epics/epics-view.ts"
 import { issueRef } from "../src/client/issue/preview.ts"
 import { epicFailedNotice } from "../src/client/plan/epic-notices.ts"
-import type { Epic, EpicIssue, EpicLink, Epics } from "../src/shared/api.ts"
+import { type Epic, type EpicIssue, type EpicLink, Epics } from "../src/shared/api.ts"
 
 const read = (repo: string, number: number, fields: Partial<EpicLink> = {}) =>
   ({
@@ -269,7 +269,10 @@ describe("epic preview", () => {
     const queryClient = new QueryClient()
     keepNameOwners(queryClient)
 
-    queryClient.setQueryData(epicsQueryKey("acme"), await sentRead(async () => data))
+    queryClient.setQueryData(
+      epicsQueryKey("acme"),
+      await heardRead(queryClient, Epics, async () => data),
+    )
 
     // Two repositories under one name: the page cannot tell which has it, and links neither by it.
     expect(claimedOwnerIds(queryClient, "ACME/web")).toEqual(["acme/web".length, 99])

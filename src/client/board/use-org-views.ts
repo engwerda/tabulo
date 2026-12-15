@@ -1,12 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useCallback, useRef, useSyncExternalStore } from "react"
-import { orgQueue, orgReads, sessionNameOwners } from "./board-sync.ts"
+import { orgQueue, orgReads, sessionNameOwners, subscribeNameClaims } from "./board-sync.ts"
 import { nextOrgViews, type OrgViewsSnapshot } from "./org-views.ts"
 import type { NameOwners } from "./projection.ts"
 
 /**
- * Subscribes to every change of the query cache and the mutation cache, which change the reads,
- * the writes on their way, and the name claims (`keepNameOwners`) the views show.
+ * Subscribes to every change of the query cache, the mutation cache, and the name claims
+ * (`subscribeNameClaims`), which change the reads, the writes on their way, and which repository
+ * has each name, which the views show, also by an answer no cache holds (`keepNameOwners`).
  */
 const useCachesChanged = () => {
   const queryClient = useQueryClient()
@@ -14,9 +15,11 @@ const useCachesChanged = () => {
     (changed: () => void) => {
       const queries = queryClient.getQueryCache().subscribe(changed)
       const mutations = queryClient.getMutationCache().subscribe(changed)
+      const claims = subscribeNameClaims(queryClient, changed)
       return () => {
         queries()
         mutations()
+        claims()
       }
     },
     [queryClient],
@@ -27,7 +30,7 @@ const useCachesChanged = () => {
 /**
  * Every cached board and plan of the organization as it shows, with the organization's writes on
  * their way (`project`), and those writes, in the order the member made them. It follows the
- * query cache and the mutation cache, and keeps its answer while neither changes what it reads.
+ * caches and the name claims, and keeps its answer while none changes what it reads.
  */
 export const useOrgViews = (org: string): OrgViewsSnapshot => {
   const { queryClient, subscribe } = useCachesChanged()

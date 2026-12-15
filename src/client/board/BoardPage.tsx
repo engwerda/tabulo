@@ -11,6 +11,7 @@ import {
   sameIssue,
 } from "../../shared/api.ts"
 import {
+  boardReads,
   fetchBoard,
   fetchOrgRepos,
   fetchOrgs,
@@ -279,7 +280,10 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     setShortcutsOpen(true)
   }
 
-  const repos = useQuery({ queryKey: ["org-repos", org], queryFn: () => fetchOrgRepos(org) })
+  const repos = useQuery({
+    queryKey: ["org-repos", org],
+    queryFn: ({ client }) => fetchOrgRepos(client, org),
+  })
   const orgs = useQuery({ queryKey: ORGS, queryFn: fetchOrgs })
   const boards = useBoardList(org)
   const repoRemoval = useBoardUpdate(org)
@@ -300,7 +304,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const settled = !dragging && !moving
   const board = useQuery({
     queryKey: boardKey,
-    queryFn: () => fetchBoard(org, boardId),
+    queryFn: ({ client }) => fetchBoard(client, org, boardId),
     refetchInterval: settled ? REFRESH_MS : false,
     refetchOnWindowFocus: settled,
     refetchOnReconnect: settled,
@@ -407,7 +411,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // the Plan page does, which the page reads while a card's panel is open.
   useQuery({
     ...planPageReads(org, boardId, settled, {
-      plan: () => fetchPlan(org, boardId),
+      plan: () => fetchPlan(queryClient, org, boardId),
       history: () => fetchSprints(org, boardId),
     }).plan,
     enabled: selectedRef !== null,
@@ -422,7 +426,12 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const boardNow = () => orgViews(queryClient, org).boards.get(boardId)
 
   const move = useMutation({
-    ...moveWrites(queryClient, org, moveCard, { board: fetchBoard, plan: fetchPlan }),
+    ...moveWrites(
+      queryClient,
+      org,
+      (request) => moveCard(queryClient, request),
+      boardReads(queryClient),
+    ),
     onSuccess: (answer, write) => {
       const { card, was } = answer
       storeBoardCard(queryClient, org, answer)
@@ -665,7 +674,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     if (!isAnswered(card)) return
     const assigned = card.assignees.some((assignee) => assignee.login === viewer.login)
     const set = (to: boolean) => () =>
-      setAssignee({
+      setAssignee(queryClient, {
         org,
         repo: card.repo,
         repoId: card.repoId,

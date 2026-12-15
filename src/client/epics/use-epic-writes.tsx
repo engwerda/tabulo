@@ -1,7 +1,7 @@
 import { useMutation, useMutationState, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import type { Epic } from "../../shared/api.ts"
-import { createEpic, deleteEpic, fetchBoard, fetchPlan, updateEpic } from "../api.ts"
+import { boardReads, createEpic, deleteEpic, updateEpic } from "../api.ts"
 import { epicRecordWrites, storeEpic } from "../board/board-sync.ts"
 import { useToast } from "../ui/toast.tsx"
 import {
@@ -41,7 +41,7 @@ export const useEpicWrites = (org: string) => {
     select: (mutation) => mutation.state.variables as EpicRecordWrite,
   })
   const mutation = useMutation({
-    ...epicRecordWrites(queryClient, org, SENDS, { board: fetchBoard, plan: fetchPlan }),
+    ...epicRecordWrites(queryClient, org, SENDS, boardReads(queryClient)),
     onSuccess: (saved, write) => {
       storeEpic(queryClient, org, write, saved)
       toast({ tone: "success", ...epicSavedNotice(write), key: aboutEpic(write) })

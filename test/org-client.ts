@@ -11,7 +11,13 @@ import {
   timeoutManager,
 } from "@tanstack/react-query"
 import { Schema } from "effect"
-import { failedRequestAs, RequestFailed, sentRead, sentWrite } from "../src/client/api.ts"
+import {
+  failedRequestAs,
+  heardRead,
+  heardWrite,
+  RequestFailed,
+  sentRead,
+} from "../src/client/api.ts"
 import {
   type BoardDraft,
   columnSave,
@@ -99,7 +105,11 @@ import {
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
 import { epicsQueryKey } from "../src/client/epics/epics-view.ts"
-import { issueOptionsQuery, keepReplacedReads } from "../src/client/issue/panel-issue.ts"
+import {
+  issueOptionsQuery,
+  keepReplacedReads,
+  panelQuery,
+} from "../src/client/issue/panel-issue.ts"
 import { epicNotices } from "../src/client/plan/epic-notices.ts"
 import { estimateNotices, estimateSavedNotice } from "../src/client/plan/estimate-notices.ts"
 import {
@@ -123,6 +133,7 @@ import { lostSprintEnds } from "../src/client/plan/sprint-ends.ts"
 import {
   Board,
   BoardSprintList,
+  CardPullRequests,
   CloseSprintResult,
   CreateCardResult,
   Dashboard,
@@ -133,7 +144,7 @@ import {
   IssueOptions,
   MoveCardResult,
   OpenEpics,
-  OrgRepo,
+  OrgRepos,
   Plan,
   PlanResult,
   type SavedBoard,
@@ -266,8 +277,26 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   syncBoardsWithWrites(queryClient)
   settleOverlappingReads(queryClient)
   let clock = 1
+  /** The hold of the next read's answer, which `holdNextRead` set (`get`). */
+  let nextHeld: { readonly answered: () => void; readonly landed: Promise<void> } | null = null
+  /**
+   * Holds the answer of the next read the page makes, of any view or page, until `land` lets the
+   * page have it, as a slow network brings it late: `answered` settles once the worker answered.
+   */
+  const holdNextRead = () => {
+    const answered = deferred()
+    const landed = deferred()
+    nextHeld = { answered: answered.resolve, landed: landed.promise }
+    return { answered: answered.promise, land: landed.resolve }
+  }
   const get = async <A>(path: string, schema: Schema.Decoder<A>) => {
+    const held = nextHeld
+    nextHeld = null
     const response = await call(path, { headers: { cookie } })
+    if (held !== null) {
+      held.answered()
+      await held.landed
+    }
     const json = (await response.json()) as { error?: string; code?: string }
     if (response.status !== 200) {
       throw new RequestFailed(
@@ -279,11 +308,12 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     return Schema.decodeUnknownSync(schema)(json)
   }
   const query = (board: string) => new URLSearchParams({ org, board })
-  // Each read is dated by when it was sent, as the page's are (`sentRead`).
+  // Each read is dated by when it was sent, as the page's are (`sentRead`), and one that names
+  // repositories is heard as it comes, as the page hears it (`heardRead`).
   const fetchBoard = (_: string, board: string) =>
-    sentRead(() => get(`/api/board?${query(board)}`, Board))
+    heardRead(queryClient, Board, () => get(`/api/board?${query(board)}`, Board))
   const fetchPlan = (_: string, board: string) =>
-    sentRead(() => get(`/api/plan?${query(board)}`, Plan))
+    heardRead(queryClient, Plan, () => get(`/api/plan?${query(board)}`, Plan))
   const fetchHistory = (_: string, board: string) =>
     sentRead(() => get(`/api/sprints?${query(board)}`, BoardSprintList))
   const readBoard = async (board: string) => {
@@ -298,22 +328,28 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   }
   /** The Epics page's read, as the page holds it, dated by when it was sent (`fetchEpics`). */
   const readEpics = async () => {
-    const read = await sentRead(() => get(`/api/epics?${new URLSearchParams({ org })}`, Epics))
+    const read = await heardRead(queryClient, Epics, () =>
+      get(`/api/epics?${new URLSearchParams({ org })}`, Epics),
+    )
     queryClient.setQueryData(epicsQueryKey(org), read, { updatedAt: clock++ })
     return read
   }
   /** The organization's repository listing, which the board's composer offers repositories by. */
-  const readRepos = () => get(`/api/orgs/${encodeURIComponent(org)}/repos`, Schema.Array(OrgRepo))
+  const readRepos = () =>
+    heardRead(queryClient, OrgRepos, () =>
+      get(`/api/orgs/${encodeURIComponent(org)}/repos`, OrgRepos),
+    )
   /**
    * A read of a page that names repositories by name and id, as its page makes it: sent now, and
-   * dated so (`sentRead`), and `land` keeps it in the cache under the page's key once it came.
+   * dated so and heard as it comes (`heardRead`), and `land` keeps it in the cache under the page's
+   * key.
    */
   const pageRead = <A extends object>(
     queryKey: () => QueryKey,
     path: () => string,
     schema: Schema.Decoder<A>,
   ) => {
-    const fetch = () => sentRead(() => get(path(), schema))
+    const fetch = () => heardRead(queryClient, schema, () => get(path(), schema))
     const land = (read: A) => {
       queryClient.setQueryData(queryKey(), read, { updatedAt: clock++ })
       return read
@@ -324,7 +360,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const listing = pageRead(
     () => ["org-repos", org],
     () => `/api/orgs/${encodeURIComponent(org)}/repos`,
-    Schema.Array(OrgRepo),
+    OrgRepos,
   )
   /** The member's dashboard, as the dashboard and the palette keep it (`fetchDashboard`). */
   const dashboard = pageRead(
@@ -609,11 +645,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(schema)(json)
     }
-  // A write's answer, dated by when it came, as the page's are (`sentWrite`).
+  // A write's answer, dated by when it came and heard so, as the page's are (`heardWrite`).
   const sending =
     <A extends object>(path: string, schema: Schema.Decoder<A>) =>
-    (body: unknown): Promise<A> =>
-      sentWrite(() => answerTo(path, schema)(body))
+    (body: { readonly org: string }): Promise<A> =>
+      heardWrite(queryClient, body.org, schema, () => answerTo(path, schema)(body))
   const enqueue = <W extends QueuedWrite, R>(
     options: { readonly mutationFn: (write: W) => Promise<R> } & object,
     write: W,
@@ -1123,6 +1159,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
 
   return {
     queryClient,
+    holdNextRead,
     readBoard,
     readPlan,
     readHistory,
@@ -1139,6 +1176,32 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
           get(
             `/api/board/issue-options?${new URLSearchParams({ org, repo, repoId: String(repoId) })}`,
             IssueOptions,
+          ),
+        ),
+        retry: false,
+      }),
+    /**
+     * A panel's read of the pull requests that reference `issue`, by its repository's name and id,
+     * as the page makes it (`panelQuery`).
+     */
+    readPulls: (issue: {
+      readonly owner: string
+      readonly repo: string
+      readonly repoId: number
+      readonly number: number
+    }) =>
+      queryClient.fetchQuery({
+        ...panelQuery(queryClient, "issue-pulls", issue, () =>
+          heardRead(queryClient, CardPullRequests, () =>
+            get(
+              `/api/board/issue-pulls?${new URLSearchParams({
+                org: issue.owner,
+                repo: issue.repo,
+                repoId: String(issue.repoId),
+                number: String(issue.number),
+              })}`,
+              CardPullRequests,
+            ),
           ),
         ),
         retry: false,

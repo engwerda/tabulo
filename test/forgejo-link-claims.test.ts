@@ -1,10 +1,10 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { sentRead, sentWrite } from "../src/client/api.ts"
+import { heardRead, heardWrite } from "../src/client/api.ts"
 import { storeBoardCard } from "../src/client/board/board-sync.ts"
 import { issueQueryKey, panelQuery } from "../src/client/issue/panel-issue.ts"
 import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
-import { CardPullRequests, CardUpdateResult, OrgRepo } from "../src/shared/api.ts"
+import { CardPullRequests, CardUpdateResult, OrgRepos } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -77,21 +77,23 @@ const setUp = async () => {
   /** service#2's pull requests, read into the cache as its panel reads them (`panelQuery`). */
   const readPulls = () =>
     client.queryClient.fetchQuery(
-      panelQuery(client.queryClient, "issue-pulls", service, async () => {
-        const query = new URLSearchParams({
-          org: "acme",
-          repo: service.repo,
-          repoId: String(SERVICE),
-          number: String(service.number),
-        })
-        const response = await call(`/api/board/issue-pulls?${query}`, { headers: { cookie } })
-        expect(response.status).toBe(200)
-        return Schema.decodeUnknownSync(CardPullRequests)(await response.json())
-      }),
+      panelQuery(client.queryClient, "issue-pulls", service, () =>
+        heardRead(client.queryClient, CardPullRequests, async () => {
+          const query = new URLSearchParams({
+            org: "acme",
+            repo: service.repo,
+            repoId: String(SERVICE),
+            number: String(service.number),
+          })
+          const response = await call(`/api/board/issue-pulls?${query}`, { headers: { cookie } })
+          expect(response.status).toBe(200)
+          return Schema.decodeUnknownSync(CardPullRequests)(await response.json())
+        }),
+      ),
     )
   /** Assigns the member to acme's api#1, as the card panel does, and answers as its edit does. */
   const assignOne = () =>
-    sentWrite(async () => {
+    heardWrite(client.queryClient, "acme", CardUpdateResult, async () => {
       const response = await postJson(call, cookie, "/api/board/assignees", {
         org: "acme",
         repo: "api",
@@ -103,12 +105,12 @@ const setUp = async () => {
       expect(response.status).toBe(200)
       return Schema.decodeUnknownSync(CardUpdateResult)(await response.json())
     })
-  /** globex's repository listing, dated by when its read was sent, as a page reads it. */
+  /** globex's repository listing, heard as it comes, as a page reads it (`heardRead`). */
   const fetchGlobexRepos = () =>
-    sentRead(async () => {
+    heardRead(client.queryClient, OrgRepos, async () => {
       const response = await call("/api/orgs/globex/repos", { headers: { cookie } })
       expect(response.status).toBe(200)
-      return Schema.decodeUnknownSync(Schema.Array(OrgRepo))(await response.json())
+      return Schema.decodeUnknownSync(OrgRepos)(await response.json())
     })
   return { forgejo, client, readPulls, assignOne, fetchGlobexRepos }
 }

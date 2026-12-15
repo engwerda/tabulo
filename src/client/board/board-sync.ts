@@ -17,22 +17,17 @@ import type {
   CreateCardResult,
   CreateEpicRequest,
   CreateSprintRequest,
-  Dashboard,
   DeleteBoardRequest,
   DeleteEpicRequest,
   EpicResult,
   Epics,
-  Insights,
   MoveCardRequest,
   MoveCardResult,
   OpenEpics,
-  OrgRepo,
   PlaceIssueRequest,
   Plan,
   PlanResult,
   SavedBoard,
-  SearchResults,
-  Section,
   SetEpicRequest,
   SetPointsRequest,
   Sprint,
@@ -53,6 +48,8 @@ import {
 import {
   answeredAt,
   failedRequestAs,
+  type HeardNames,
+  hearNames,
   isNotFound,
   keepAnswerTime,
   keepReadTimes,
@@ -1084,10 +1081,13 @@ export const keepLastSeen = (queryClient: QueryClient) => {
  */
 const nameOwners = new WeakMap<QueryClient, ReadonlyMap<string, NameOwners>>()
 
+// Who hears of each change of the claims of each query client (`subscribeNameClaims`).
+const claimListeners = new WeakMap<QueryClient, Set<() => void>>()
+
 /**
  * Keeps each of `said`'s names, by organization (`orgKey`), said `at`, newer than the claim kept of
- * its name or of its repository in that organization (`withNameClaims`), which takes only what
- * each organization's names say unambiguously.
+ * its name or of its repository in that organization (`withNameClaims`), and tells each listener
+ * when any changed (`subscribeNameClaims`).
  */
 const learnNames = (
   queryClient: QueryClient,
@@ -1104,34 +1104,50 @@ const learnNames = (
     learnt ??= new Map(orgs)
     learnt.set(org, owners)
   }
-  if (learnt !== undefined) nameOwners.set(queryClient, learnt)
+  if (learnt === undefined) return
+  nameOwners.set(queryClient, learnt)
+  for (const listener of claimListeners.get(queryClient) ?? []) listener()
 }
 
 /**
- * Keeps the name of the repository of each issue `answer`, a write's answer to a request of `org`,
- * names (`answered`, each by its `owner/name#number` and its repository's id), said when the answer
- * came (`answeredAt`), whatever was read since (`keepNameOwners`), in the organization its key
- * names: the server read it there. A repository it names under another organization, as after a
- * transfer, has that name there, which it takes from any repository an older read listed under
- * it, and no name of `org` since, which takes every name of `org` from it and gives none to another
- * repository (`RepoName`). An answer no request dated, as one a test stores itself, came as it is
- * stored.
+ * Calls `listener` whenever the session's claims of any organization's names change
+ * (`sessionNameOwners`), which an answer heard past the caches, as the settings dialog's read of a
+ * board after a conflict, changes without a change of either cache. Answers what stops it.
  */
-const learnAnsweredNames = (
-  queryClient: QueryClient,
-  org: string,
-  answer: object,
-  answered: Iterable<{ readonly key: string; readonly repoId: number }>,
-) => {
-  const said = new Map<string, Array<RepoName>>()
-  const say = (owner: string, named: RepoName) =>
-    said.set(owner, [...(said.get(owner) ?? []), named])
-  for (const { key, repoId } of answered) {
-    const owner = orgKey(key.slice(0, key.indexOf("/")))
-    say(owner, { repo: key.slice(key.indexOf("/") + 1, key.lastIndexOf("#")), repoId })
-    if (owner !== orgKey(org)) say(orgKey(org), { repo: null, repoId })
+export const subscribeNameClaims = (queryClient: QueryClient, listener: () => void) => {
+  const listeners = claimListeners.get(queryClient) ?? new Set()
+  claimListeners.set(queryClient, listeners)
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
   }
-  if (said.size > 0) learnNames(queryClient, said, answeredAt(answer) ?? readClock())
+}
+
+/**
+ * Keeps what `heard`, one answer's, says of names (`HeardNames`), said `heard.at`: each repository
+ * it names by the name it named it under, in the organization its `owner/name` names (`orgKey`).
+ * The server read a write's answer in the organization its request named, so one that names an
+ * issue under another organization, as after a transfer, says its repository has that name there,
+ * which it takes from any repository an older read of that organization listed under it, and no
+ * name of the request's, which takes every name of that one from it and gives none to another
+ * repository (`RepoName`).
+ */
+const learnHeard = (queryClient: QueryClient, { named, at, writtenIn }: HeardNames) => {
+  const said = new Map<string, Array<RepoName>>()
+  const say = (org: string, name: RepoName) => {
+    const names = said.get(org) ?? []
+    names.push(name)
+    said.set(org, names)
+  }
+  for (const { repo, repoId } of named) {
+    const slash = repo.indexOf("/")
+    const owner = orgKey(repo.slice(0, slash))
+    say(owner, { repo: repo.slice(slash + 1), repoId })
+    if (writtenIn !== null && owner !== orgKey(writtenIn)) {
+      say(orgKey(writtenIn), { repo: null, repoId })
+    }
+  }
+  learnNames(queryClient, said, at)
 }
 
 /**
@@ -1163,126 +1179,31 @@ export const claimedOwnerIds = (queryClient: QueryClient, repo: string) => {
   return ownerIds(org, knownOwners(queryClient, org), repo)
 }
 
-/** A repository by its `owner/name`, in any case, and its Forgejo id, as a read named it. */
-type NamedRepo = { readonly repo: string; readonly repoId: number }
-
-const loaded = <A>(section: Section<A>) => (section._tag === "Loaded" ? section.items : [])
-
-/**
- * The first part of the query key of each read besides the boards' that names repositories by
- * their `owner/name` and Forgejo id, and what it names: the organization's repository listing
- * (`fetchOrgRepos`), the dashboard's sections and notifications (`fetchDashboard`), the search's
- * results (`fetchSearch`), and insights' repositories, attention items, and milestones
- * (`fetchInsights`). The Epics page's read sits under the boards' key (`epicsQueryKey`).
- */
-const NAMING_READS: Readonly<Record<string, (data: never) => Iterable<NamedRepo>>> = {
-  "org-repos": (listing: ReadonlyArray<OrgRepo>) =>
-    listing.map(({ fullName, repoId }) => ({ repo: fullName, repoId })),
-  dashboard: (data: Dashboard) => [
-    ...loaded(data.reviewRequests),
-    ...loaded(data.assigned),
-    ...loaded(data.mentioned),
-    ...loaded(data.created),
-    ...loaded(data.notifications),
-  ],
-  search: (data: SearchResults) => data.items,
-  insights: (data: Insights) =>
-    [...data.repoStats, ...data.attention, ...data.milestones].map(({ fullName, repoId }) => ({
-      repo: fullName,
-      repoId,
-    })),
-}
-
-/** Every issue the Epics page's read names, the issues that describe epics among them. */
-const epicsNames = (data: Epics): Iterable<NamedRepo> =>
-  data.epics.flatMap((epic) =>
-    [...epic.issues, ...(epic.issue === null ? [] : [epic.issue])].flatMap((issue) =>
-      issue._tag === "Issue" ? [issue] : [],
-    ),
-  )
-
-/**
- * Keeps each repository `named` names, by the organization its `owner/name` names (`orgKey`),
- * said `at` (`learnNames`).
- */
-const learnNamed = (queryClient: QueryClient, named: Iterable<NamedRepo>, at: number) => {
-  const said = new Map<string, Array<RepoName>>()
-  for (const { repo, repoId } of named) {
-    const slash = repo.indexOf("/")
-    const owner = orgKey(repo.slice(0, slash))
-    const names = said.get(owner) ?? []
-    names.push({ repo: repo.slice(slash + 1), repoId })
-    said.set(owner, names)
-  }
-  learnNames(queryClient, said, at)
-}
-
 /**
  * Keeps, for the session, which repository has each name of every organization and which name each
  * repository has: the newest claim of the name, and of the repository, the server answered
  * (`withNameClaims`), by which every view shows issues and every page links them to Forgejo
- * (`OrgReads.owners`, `hasName`, `claimedTaken`). Every read whose answer names repositories by
- * name and Forgejo id claims each by the name it read it under, said when the read was sent
- * (`readTimesOf`), in the organization its `owner/name` names: a board or plan read each repository
- * whose issues it listed (`readRepos`), whatever columns it shows; the Epics page's read each
- * issue's (`epicsQueryKey`); and the reads of `NAMING_READS`, the organization's repository
- * listing, the dashboard, the search, and insights, of any organization. Each of those is dated by
- * when it was sent, also an answer equal to the one before, which the cache keeps in its place: it
- * is now the newer read's (`sharedAsRead`), which the composer's refusals compare with too
- * (`newIssueRepos`). A page's edit of a read, not dated so, as Mark read's of the dashboard, says
- * nothing. A write's answer claims the name of the repository of each issue it
- * names, a card's (`storeBoardCard`), a plan's (`storePlan`), or a sprint's issue's
- * (`storeSprintEnded`), said when the answer came (`sentWrite`), not when it is stored, whichever
- * read the answer goes on: the server read the name while it answered, so a board read sent before
- * the answer came, which the write stops if it is still on its way (`syncBoardsWithWrites`), says
- * nothing newer, and only one sent after it does, as the reads a write makes once its answer came
- * and before it is stored (`readBoardsAgain`). Each name an answer says is a claim of the
- * organization its key names (`learnAnsweredNames`): one that names an issue under another
- * organization, as after a transfer, claims the repository has that name there, whichever
- * repository an older read of that organization listed under it, and no name of this one, which
- * gives no name of this one to any repository; a board or plan read never names one so, as the
- * server takes a transferred repository's old name as unreadable. A read or answer that names two
- * repositories under one name contests it (`NameOwners.contested`): no Forgejo link goes by it
- * until a newer one names one repository under it. A claim keeps its name and its
+ * (`OrgReads.owners`, `hasName`, `claimedTaken`). It hears every answer that names repositories by
+ * the name Forgejo gave them and their Forgejo id as it comes (`hearNames`, `NAMING_ANSWERS`),
+ * whatever the page does with it then, one the cache drops or never holds included, as the settings
+ * dialog's read of a board after a conflict: a read's said when it was sent (`heardRead`), a
+ * write's when its answer came (`heardWrite`), never when a store took it in, so a read sent after
+ * a write's answer came, as the reads `readBoardsAgain` makes before the answer is stored, is
+ * newer, and one sent before, which the write stops if it is still on its way
+ * (`syncBoardsWithWrites`), says nothing newer (`learnHeard`). An answer the page did not read,
+ * as a test's or a store's edit of a cached one, or a `Replaced` answer, says nothing. The
+ * organization's repository listing, which the composer's refusals compare with
+ * (`newIssueRepos`), keeps the date of its newest read also when its answer equals the one
+ * before, which the cache keeps in its place (`sharedAsRead`). A claim keeps its name and its
  * repository until a newer one: neither a read that replaces the one that claimed it, nor one that
  * no longer reads the name, nor a board that is gone, gives the name back to a repository an older
  * read listed under it, or a repository back a name an older read listed it under, nor does a read
- * sent before the claim, however late it lands. Only the server's answers feed it. It lives as
- * long as `queryClient`, whose cache nothing clears; answers what stops it.
+ * sent before the claim, however late it lands. It lives as long as `queryClient`.
  */
 export const keepNameOwners = (queryClient: QueryClient) => {
   if (!nameOwners.has(queryClient)) nameOwners.set(queryClient, new Map())
-  for (const scope of Object.keys(NAMING_READS)) {
-    queryClient.setQueryDefaults([scope], { structuralSharing: sharedAsRead })
-  }
-  return queryClient.getQueryCache().subscribe((event) => {
-    if (event.type !== "updated" || event.action.type !== "success") return
-    const { queryKey, queryHash, state } = event.query
-    if (!isAnswer(state.data)) return
-    const [scope, org] = queryKey
-    const naming = typeof scope === "string" ? NAMING_READS[scope] : undefined
-    if (naming !== undefined) {
-      const at = readTimesOf(state.data)?.sentAt
-      if (at !== undefined) learnNamed(queryClient, naming(state.data as never), at)
-      return
-    }
-    if (scope !== BOARD_READ || typeof org !== "string") return
-    if (queryHash === hashKey(epicsQueryKey(org))) {
-      const at = readTimesOf(state.data)?.sentAt
-      if (at !== undefined) learnNamed(queryClient, epicsNames(state.data as Epics), at)
-      return
-    }
-    const id = String(queryKey.at(-1))
-    if (
-      queryHash !== hashKey(boardQueryKey(org, id)) &&
-      queryHash !== hashKey(planQueryKey(org, id))
-    ) {
-      return
-    }
-    const read = state.data as Board | Plan
-    const at = readTimesOf(read)?.sentAt ?? state.dataUpdatedAt
-    learnNames(queryClient, new Map([[orgKey(org), read.readRepos]]), at)
-  })
+  queryClient.setQueryDefaults(["org-repos"], { structuralSharing: sharedAsRead })
+  hearNames(queryClient, (heard) => learnHeard(queryClient, heard))
 }
 
 /**
@@ -1455,9 +1376,8 @@ const editEveryCached = <A>(
 
 /**
  * Shows a board move, new issue, or card edit as the server answered it (`answer`'s card) on every
- * cached plan and board of the organization, and learns its repository's name as of when the
- * answer came (`learnAnsweredNames`): in its column and at its rank on every board read that shows that
- * column and its repository, by the settings it was listed under or by the board's newest
+ * cached plan and board of the organization: in its column and at its rank on every board read
+ * that shows that column and its repository, by the settings it was listed under or by the board's newest
  * settings, and off every other. A read so keeps every card its own settings show, or the views
  * would take the card for one someone moved since (`project`), and a board whose newest settings
  * read a repository that its read did not still holds the card, as a closed one that no plan
@@ -1488,7 +1408,6 @@ export const storeBoardCard = (
   const came = answeredAt(answer) ?? readClock()
   // The server read the plan in `org`, whatever organization has the issue now.
   learnPlans(queryClient, org, [card], came)
-  learnAnsweredNames(queryClient, org, answer, [card])
   // The issue is where the answer says, whatever read lists it, also when none can take it.
   if (ours) learnSeen(queryClient, org, [card], { readAt: came, landedAt: came })
   /** The answer as a read that lists `cards` takes it, under whichever name it lists the issue. */
@@ -1593,7 +1512,6 @@ export const storeSavedBoard = (queryClient: QueryClient, org: string, saved: Sa
 export const storePlan = (queryClient: QueryClient, org: string, result: PlanResult) => {
   const before = knownPlans(queryClient, org).get(identityOf(result)) ?? null
   learnPlans(queryClient, org, [result], answeredAt(result) ?? readClock())
-  learnAnsweredNames(queryClient, org, result, [result])
   // A read that has a later plan of the issue than the answer was made after that save, and one
   // whose card of the key is another issue, of a repository renamed away since, lists none of it.
   const keeps = (cards: ReadonlyArray<BoardCard>) =>
@@ -1748,7 +1666,6 @@ export const storeSprintEnded = (
     },
   }))
   learnPlans(queryClient, org, [...answered, ...was], came)
-  if (answer !== undefined) learnAnsweredNames(queryClient, org, answer, answered)
   const rollover = ended._tag === "SprintClose" ? ended.rollover : null
   const unnamed =
     answer !== undefined && "rolledOver" in answer

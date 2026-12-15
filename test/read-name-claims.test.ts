@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { fetchBoard, fetchCardPullRequests } from "../src/client/api.ts"
+import { subscribeNameClaims } from "../src/client/board/board-sync.ts"
 import { boardQueryKey } from "../src/client/board/board-view.ts"
 import { findPreview, type Preview } from "../src/client/dashboard-preview.ts"
 import { type EpicPreview, findEpicPreview } from "../src/client/epics/epics-view.ts"
@@ -8,7 +10,14 @@ import {
   type HeldPreview,
   previewNow,
 } from "../src/client/issue/preview.ts"
-import type { Board, Dashboard, EpicResult, Epics, SavedBoardResult } from "../src/shared/api.ts"
+import type {
+  Board,
+  CardPullRequests,
+  Dashboard,
+  EpicResult,
+  Epics,
+  SavedBoardResult,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
@@ -21,6 +30,9 @@ import { clearPlanTables } from "./plan-session.ts"
 // listing, the dashboard, Epics, insights, and the search, besides boards, plans, and answers.
 
 beforeEach(clearPlanTables)
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 const FORGEJO = "https://forgejo.example"
 
@@ -44,11 +56,24 @@ const notification = (id: number, repo: string, number: number) => ({
   updated_at: "2026-11-06T17:00:00Z",
 })
 
+/** service's pull request #9, which api's #7 names service's under the name api once it has it. */
+const pullNine = () => {
+  const html_url = `${FORGEJO}/acme/service/pulls/9`
+  return boardIssue("service", 9, {
+    id: 2009,
+    title: "Pull 9 in service",
+    html_url,
+    pull_request: { merged: false, merged_at: null, draft: false, html_url },
+  })
+}
+
 /**
- * A member of acme, whose board Api reads api, with #7, while service has a #7 and a #8 of its own.
- * The member's assigned issues and notifications are `assigned` and `notes`, which a test changes
- * between reads, each fixture by the name its repository had at the start. Forgejo answers
- * `intercept` first, which may hold a request, and runs `answered` once it answered one.
+ * A member of acme, whose board Api reads api, with #7, while service has a #7 and a #8 of its own,
+ * and a pull request #9, which api's #7's timeline references by the name api: the fake reads it
+ * only once service has that name (`replaceApi`). The member's assigned issues and notifications
+ * are `assigned` and `notes`, which a test changes between reads, each fixture by the name its
+ * repository had at the start. Forgejo answers `intercept` first, which may hold a request, and
+ * runs `answered` once it answered one.
  */
 const setUp = async (
   setting: {
@@ -61,10 +86,21 @@ const setUp = async (
   const forgejo: FakeForgejo = createFakeForgejo({
     orgs: [
       acme([
-        boardRepo("api", { id: API, issues: [boardIssue("api", 7)] }),
+        boardRepo("api", {
+          id: API,
+          issues: [
+            boardIssue("api", 7, {
+              timeline: [{ type: "pull_ref", from: { owner: "acme", repo: "api", number: 9 } }],
+            }),
+          ],
+        }),
         boardRepo("service", {
           id: SERVICE,
-          issues: [boardIssue("service", 7, { id: 2007 }), boardIssue("service", 8, { id: 2008 })],
+          issues: [
+            boardIssue("service", 7, { id: 2007 }),
+            boardIssue("service", 8, { id: 2008 }),
+            pullNine(),
+          ],
         }),
       ]),
     ],
@@ -108,7 +144,12 @@ const setUp = async (
     forgejo.renameRepo("acme", "api", "service")
     forgejo.renameRepo("acme", "legacy", "api")
   }
-  return { forgejo, client, board, assigned, notes, post, replaceApi, restoreApi }
+  /** Lets the page's own reads (`src/client/api.ts`) reach Tabulo as the member, as a browser does. */
+  const browse = () =>
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) =>
+      call(path, { ...init, headers: { ...init?.headers, cookie } }),
+    )
+  return { forgejo, client, board, assigned, notes, post, replaceApi, restoreApi, browse }
 }
 
 /** The address the page links api's #7 by, of the repository `repoId`, as `forgejoLink` gives it. */
@@ -385,5 +426,280 @@ describe("the search and insights, once they say another repository took a name"
     ])
     expect(apiSeven(client)).toBeNull()
     expect(apiSeven(client, SERVICE)).toBe(`${FORGEJO}/acme/api/issues/7`)
+  })
+})
+
+describe("a panel's read of the pull requests that reference an issue", () => {
+  /** api's #7 under the name legacy, which its repository has once service took api. */
+  const legacySeven = { owner: "acme", repo: "legacy", repoId: API, number: 7 }
+
+  /** The `owner/name`, repository id, and number of each pull request `read` lists. */
+  const pullsOf = (read: unknown) =>
+    (read as CardPullRequests).pullRequests.map(({ repo, repoId, number }) => [
+      repo,
+      repoId,
+      number,
+    ])
+
+  it("takes the name a pull request's repository answers under, so no page links api's #7 by it", async () => {
+    const { client, board, replaceApi } = await setUp()
+    await client.readBoard(board)
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    replaceApi()
+
+    const read = await client.readPulls(legacySeven)
+
+    // The panel lists service's pull request under api, which the board held still lists api's
+    // #7 under.
+    expect(pullsOf(read)).toEqual([["acme/api", SERVICE, 9]])
+    expect(apiSeven(client)).toBeNull()
+    expect(apiSeven(client, SERVICE)).toBe(`${FORGEJO}/acme/api/issues/7`)
+  })
+
+  it("links api's #7 again once a read since names its repository under the name", async () => {
+    const { client, board, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    await client.readPulls(legacySeven)
+    expect(apiSeven(client)).toBeNull()
+    restoreApi()
+
+    await client.listing.read()
+
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(apiSeven(client, SERVICE)).toBeNull()
+  })
+
+  it("takes no name from a read sent after it, however late it lands", async () => {
+    const { client, board, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    // The panel's read is answered while service has the name api, and lands only after a board
+    // read that was sent once api had it back.
+    const late = client.holdNextRead()
+    const pulls = client.readPulls(legacySeven)
+    await late.answered
+    restoreApi()
+    await client.readBoard(board)
+
+    late.land()
+
+    expect(pullsOf(await pulls)).toEqual([["acme/api", SERVICE, 9]])
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(apiSeven(client, SERVICE)).toBeNull()
+  })
+})
+
+describe("a board read the page does not keep, as the settings dialog's after a conflict", () => {
+  it("links no card of the board held still by a name it read another repository under", async () => {
+    const { client, board, replaceApi } = await setUp()
+    const read = await client.readBoard(board)
+    replaceApi()
+
+    // The dialog reads the board past its cache, and the board's own refresh does not come.
+    const theirs = await client.fetchBoard(board)
+
+    expect(theirs.readRepos).toEqual([{ repo: "api", repoId: SERVICE }])
+    expect(client.queryClient.getQueryData<Board>(boardQueryKey("acme", board))).toBe(read)
+    expect(apiSeven(client)).toBeNull()
+    expect(apiSeven(client, SERVICE)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(numbered(7, client.views().boards.get(board)?.cards)).toEqual([])
+  })
+
+  it("tells every page that follows the claims, which then links nothing by the name", async () => {
+    const { client, board, replaceApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    let told = 0
+    const stop = subscribeNameClaims(client.queryClient, () => {
+      told += 1
+    })
+
+    await client.fetchBoard(board)
+
+    stop()
+    expect(told).toBeGreaterThan(0)
+    expect(apiSeven(client)).toBeNull()
+  })
+
+  it("takes no name from it once a read sent after it named the name, however late it lands", async () => {
+    const { client, board, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    const late = client.holdNextRead()
+    const theirs = client.fetchBoard(board)
+    await late.answered
+    restoreApi()
+    await client.listing.read()
+
+    late.land()
+
+    expect((await theirs).readRepos).toEqual([{ repo: "api", repoId: SERVICE }])
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(apiSeven(client, SERVICE)).toBeNull()
+  })
+})
+
+describe("the page's own reads past the cache", () => {
+  it("take the name a panel's pull requests read under, as the panel reads them", async () => {
+    const { client, board, replaceApi, browse } = await setUp()
+    await client.readBoard(board)
+    replaceApi()
+    browse()
+
+    const read = await fetchCardPullRequests(client.queryClient, {
+      owner: "acme",
+      repo: "legacy",
+      repoId: API,
+      number: 7,
+    })
+
+    expect(read.pullRequests.map(({ repo, repoId }) => [repo, repoId])).toEqual([
+      ["acme/api", SERVICE],
+    ])
+    expect(apiSeven(client)).toBeNull()
+  })
+
+  it("take the names a board read past its cache read, as the settings dialog's after a conflict", async () => {
+    const { client, board, replaceApi, browse } = await setUp()
+    const cached = await client.readBoard(board)
+    replaceApi()
+    browse()
+
+    const theirs = await fetchBoard(client.queryClient, "acme", board)
+
+    expect(theirs.readRepos).toEqual([{ repo: "api", repoId: SERVICE }])
+    expect(client.queryClient.getQueryData<Board>(boardQueryKey("acme", board))).toBe(cached)
+    expect(apiSeven(client)).toBeNull()
+  })
+})
+
+describe("a dashboard read that names one repository under two names", () => {
+  /**
+   * A setting whose dashboard read, once `armed`, reads the member's notifications only after
+   * Forgejo answered the assigned search, and gives service api's name in between, once api took
+   * the name legacy: the read names service under service, then under api, and api under neither.
+   */
+  const splitRead = () => {
+    let armed = false
+    const searched = deferred()
+    return {
+      arm: () => {
+        armed = true
+      },
+      intercept: async (forgejo: FakeForgejo, path: string) => {
+        if (!armed || path !== "/api/v1/notifications") return
+        armed = false
+        await searched.promise
+        forgejo.renameRepo("acme", "api", "legacy")
+        forgejo.renameRepo("acme", "service", "api")
+      },
+      answered: (path: string, query: URLSearchParams) => {
+        if (path === "/api/v1/repos/issues/search" && query.get("assigned") === "true") {
+          searched.resolve()
+        }
+      },
+    }
+  }
+
+  it("links no issue of another repository by either name, while the board shows as before", async () => {
+    const split = splitRead()
+    const { client, board, assigned, notes } = await setUp(split)
+    const preview = previewer<Preview>(client, "acme/api#7", API)
+    const shown = (data: Dashboard) => preview((ref, repoId) => findPreview(data, ref, repoId))
+    expect(shown(await client.dashboard.read())).toEqual({
+      shown: ["acme/api#7", API],
+      url: `${FORGEJO}/acme/api/issues/7`,
+    })
+    await client.readBoard(board)
+    // The member is assigned service's #8, not api's #7, and has a notification about service's #7.
+    assigned.splice(0, assigned.length, boardIssue("service", 8, { id: 2008 }))
+    notes.push(notification(1, "service", 7))
+    split.arm()
+
+    const read = await client.dashboard.read()
+
+    const items = read.assigned._tag === "Loaded" ? read.assigned.items : []
+    const noted = read.notifications._tag === "Loaded" ? read.notifications.items : []
+    expect(items.map(({ repo, repoId }) => [repo, repoId])).toEqual([["acme/service", SERVICE]])
+    expect(noted.map(({ repo, repoId }) => [repo, repoId])).toEqual([["acme/api", SERVICE]])
+    // The preview holds api's #7, which the read lists nowhere: service had the name api as it
+    // read the notifications, so its address by that name may open service's #7.
+    expect(shown(read)).toEqual({ shown: ["acme/api#7", API], url: null })
+    expect(apiSeven(client)).toBeNull()
+    // service had the name service as the read began, which another repository may have since.
+    const serviceEight = forgejoPage("acme/service", {
+      repoId: SERVICE,
+      number: 8,
+      url: `${FORGEJO}/acme/service/issues/8`,
+    })
+    expect(forgejoUrl(client.queryClient, serviceEight)).toBe(`${FORGEJO}/acme/service/issues/8`)
+    expect(
+      forgejoUrl(
+        client.queryClient,
+        forgejoPage("acme/service", {
+          repoId: 99,
+          number: 8,
+          url: `${FORGEJO}/acme/service/issues/8`,
+        }),
+      ),
+    ).toBeNull()
+    // The views go by the claims, which the read changed nothing of.
+    expect(numbered(7, client.views().boards.get(board)?.cards)).toEqual([["acme/api#7", API]])
+  })
+
+  it("links api's #7 again once a read since names api under the name", async () => {
+    const split = splitRead()
+    const { client, assigned, notes, restoreApi } = await setUp(split)
+    assigned.splice(0, assigned.length, boardIssue("service", 8, { id: 2008 }))
+    notes.push(notification(1, "service", 7))
+    split.arm()
+    await client.dashboard.read()
+    expect(apiSeven(client)).toBeNull()
+    restoreApi()
+
+    await client.listing.read()
+
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+  })
+
+  it("is cleared by no read sent before it, however late it lands", async () => {
+    const split = splitRead()
+    const { client, assigned, notes } = await setUp(split)
+    assigned.splice(0, assigned.length, boardIssue("service", 8, { id: 2008 }))
+    notes.push(notification(1, "service", 7))
+    // A listing sent before the dashboard's read, which names api as api's, lands after it.
+    const late = client.holdNextRead()
+    const listing = client.listing.read()
+    await late.answered
+    split.arm()
+    await client.dashboard.read()
+    late.land()
+    await listing
+
+    expect(apiSeven(client)).toBeNull()
+    expect(apiSeven(client, SERVICE)).toBe(`${FORGEJO}/acme/api/issues/7`)
+  })
+
+  it("contests no name once a read sent after it named the name, however late it lands", async () => {
+    const split = splitRead()
+    const { client, assigned, notes, restoreApi } = await setUp(split)
+    assigned.splice(0, assigned.length, boardIssue("service", 8, { id: 2008 }))
+    notes.push(notification(1, "service", 7))
+    split.arm()
+    // The dashboard's read names service under both names; a listing sent after it, once api has
+    // its name back, names api as api's, and lands first.
+    const late = client.holdNextRead()
+    const dashboard = client.dashboard.read()
+    await late.answered
+    restoreApi()
+    await client.listing.read()
+    late.land()
+    const read = await dashboard
+
+    const noted = read.notifications._tag === "Loaded" ? read.notifications.items : []
+    expect(noted.map(({ repo, repoId }) => [repo, repoId])).toEqual([["acme/api", SERVICE]])
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(apiSeven(client, SERVICE)).toBeNull()
   })
 })

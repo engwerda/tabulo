@@ -97,7 +97,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
   const org = lastScope?.org ?? orgs.data?.[0]?.name
   const repos = useQuery({
     queryKey: ["org-repos", org],
-    queryFn: () => fetchOrgRepos(org ?? ""),
+    queryFn: ({ client }) => fetchOrgRepos(client, org ?? ""),
     enabled: active && org !== undefined,
   })
   const boards = useQuery({
@@ -105,7 +105,11 @@ export const usePaletteGroups = (query: string, active: boolean) => {
     queryFn: () => fetchBoards(org ?? ""),
     enabled: active && org !== undefined,
   })
-  const dashboard = useQuery({ queryKey: DASHBOARD, queryFn: fetchDashboard, enabled: false })
+  const dashboard = useQuery({
+    queryKey: DASHBOARD,
+    queryFn: ({ client }) => fetchDashboard(client),
+    enabled: false,
+  })
   const instance = useQuery({
     queryKey: ["instance"],
     queryFn: fetchInstance,
@@ -166,7 +170,7 @@ export const usePaletteGroups = (query: string, active: boolean) => {
   const searching = text.length >= MIN_SEARCH_LENGTH
   const search = useQuery({
     queryKey: ["search", debounced],
-    queryFn: ({ signal }) => fetchSearch(debounced, signal),
+    queryFn: ({ client, signal }) => fetchSearch(client, debounced, signal),
     enabled: active && debounced.length >= MIN_SEARCH_LENGTH,
     staleTime: 30_000,
     retry: false,

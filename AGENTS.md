@@ -497,40 +497,46 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   newest claim of each name and of each repository (`withNameClaims`, `NameClaim`, `RepoClaim`,
   and `NameOwners` in `projection.ts`). A listing shows under its name only while both agree
   (`hasName`), so a repository's newer name takes the older one from it, also once no read the
-  cache holds lists it under the newer. An answer's name is a claim of the organization its key
-  names (`learnAnsweredNames`, each organization's claims by `orgKey`, `unambiguousClaims` per
-  organization): one that names an issue under another organization, as after a transfer, claims
-  its repository has that name there, which takes it from any repository an older read of that
-  organization listed under it, and no name of this one (`RepoName` of `repo` null), which takes
-  every name of this one from it until a newer read or answer names it here again, and gives this
-  one's name to no repository; a board or plan read never names a repository so,
-  since the server takes a transferred repository's old name as unreadable (`readBoardRepos`).
-  Every read whose answer names repositories by name and Forgejo id claims each, dated by when it
-  was sent (`readTimesOf`), in the organization its `owner/name` names: a board or plan read its
-  `readRepos`, the Epics page's read each issue's, and each read of `NAMING_READS`, the
-  organization's repository listing, the dashboard, the search, and insights, whose answer equal
-  to the one before is the newer read's (`sharedAsRead`); a page's edit of a read, as Mark read's,
-  claims nothing. Each write answer claims the name of each issue it names, by its key and `repoId` (`storeBoardCard`,
-  `storePlan`, `storeSprintEnded`, through `learnAnsweredNames`), dated by when the answer came
-  (`sentWrite` in `src/client/api.ts`, `answeredAt`, which the test client's writes use too),
-  never when it is stored, so a read sent after it came, as `readBoardsAgain` makes before a
-  sprint deletion's answer is stored, is newer, whichever read the answer goes on. Each store takes the server's answer, `storeBoardCard` a
-  move's, new issue's, or edit's with its `card`; an answer no request dated is dated as stored.
-  A read or answer that names two repositories under one name, or one repository under two names,
-  claims neither (`unambiguousClaims`), so a sprint deletion's answer that read
-  a name before and after another repository took it leaves the claims kept; a name it names under
-  two repositories is contested (`NameOwners.contested`), so no Forgejo link goes by it
-  (`ownerIds`) until a newer claim of it, while the views go by the claims (`hasName`), and a
-  contest older than the name's claim is none. `storeSprintEnded`
-  finds each issue it answers by its identity, never by its key. A claim stands until a newer one:
-  a read that replaces the one that claimed it, or no longer reads the name, or was sent before it
-  and lands late, gives no name back, to a repository or a repository's older name.
-  `orgReads` answers it (`owners`), and `project` passes it on (`OrgViews.owners`);
-  `sessionNameOwners` answers every organization's, a new map whenever one changes, which every
-  Forgejo link follows (`claimedOwnerIds`, `forgejoUrl`; `useNameClaims` in `use-org-views.ts`,
-  by which `useForgejoLinks` renders again). A panel's
-  `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links, by full
-  name and id of any owner, and says only which repository does not have a name.
+  cache holds lists it under the newer. It hears each answer that names repositories by the name
+  Forgejo gave them and their Forgejo id as the answer comes, whatever the page does with it then,
+  one no cache holds included, as the settings dialog's board read after a conflict (`hearNames`).
+  `heardRead` and `heardWrite` in `src/client/api.ts` are the one way the page takes such an answer
+  in, and every function there that reads or writes one takes the query client whose session hears
+  it; `NAMING_ANSWERS` in `src/client/answer-names.ts` names each such schema and what its answer
+  names. `decodes` refuses any other schema that names a repository by its id
+  (`namesRepositories`), hearing one without an entry throws, and `test/answer-names.test.ts`
+  fails when an exported schema that does is neither in `NAMING_ANSWERS`, a part of one, a
+  request's, nor one of `REQUEST_NAMES`: the issue detail's and a new comment's answers, which echo
+  the name the request read the issue by, which Forgejo answers by redirect after a rename too, so
+  they claim nothing. A read's names are dated by when it was sent (`sentRead`), a write's by when
+  its answer came (`sentWrite`, `answeredAt`), never when a store took it in, so a read sent after
+  the answer came, as `readBoardsAgain` makes before a sprint deletion's answer is stored, is
+  newer. The test client's reads and writes hear their answers so too. A `Replaced` answer, a
+  page's edit of a read, as Mark read's, and an answer a test stores itself say nothing. Each name
+  is a claim of the organization its `owner/name` names (`learnHeard`, by `orgKey`): a write's
+  answer that names an issue under another organization than its request's, as after a transfer,
+  claims its repository has that name there, which takes it from any repository an older read of
+  that organization listed under it, and no name of the request's (`RepoName` of `repo` null),
+  which takes every name of that one from it until a newer read or answer names it there again,
+  and gives none to another repository; a board or plan read never names a repository so, since
+  the server takes a transferred repository's old name as unreadable (`readBoardRepos`). The
+  organization's listing keeps the date of its newest read also when its answer equals the one
+  before (`sharedAsRead`, which `keepNameOwners` installs for `org-repos`). One answer claims only
+  what it says unambiguously (`saidAtOnce`): a name it names under two repositories or more, or of
+  a repository it names under another name too, or none, claims nothing, so the views keep going by
+  the claims kept (`hasName`), and is contested as of the answer (`NameOwners.contested`): only the
+  repositories it named under the name may have it for a Forgejo link (`ownerIds`), since each had
+  it at some moment of the answer, until a newer claim of the name; a contest older than the
+  name's claim, or than a contest kept, is none. `storeSprintEnded` finds each issue it answers by
+  its identity, never by its key. A claim stands until a newer one: a read that replaces the one
+  that claimed it, or no longer reads the name, or was sent before it and lands late, gives no
+  name back, to a repository or a repository's older name. `orgReads` answers it (`owners`), and
+  `project` passes it on (`OrgViews.owners`); `sessionNameOwners` answers every organization's, a
+  new map whenever one changes, which every Forgejo link follows (`claimedOwnerIds`,
+  `forgejoUrl`); `subscribeNameClaims` tells of each change, which `useNameClaims` and
+  `useOrgViews` in `use-org-views.ts` follow besides the caches, and so `useForgejoLinks`. A
+  panel's `issue_replaced` stays with `keepReplacedReads`: it serves every page's Forgejo links,
+  by full name and id of any owner, and says only which repository does not have a name.
 - `moveWrites`, `createWrites`, `placeWrites`, `pointsWrites`, `epicWrites`, `settingsWrites`,
   `sprintWrites`, `epicRecordWrites`, and `boardDeletes` in `board-sync.ts` share one mutation scope
   per organization (`placeScope`, whatever the spelling of its name), so the writes reach the server
@@ -574,7 +580,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   board takes no new issue of that repository by its name and id until a listing read sent since
   answers (`refuseRepo`, `offeredRepos`), in every control that adds one and in the composer
   (`newIssueRepos`, BoardPage's `canCreate`). The refusal and each listing answer are dated on the
-  clock that dates reads (`readClock`, `fetchOrgRepos` by `sentRead`), and an answer equal to the
+  clock that dates reads (`readClock`, `fetchOrgRepos` by `heardRead`), and an answer equal to the
   one before keeps the newer read's date (`sharedAsRead`, which `keepNameOwners` installs). An Edit waits while a read of the listing is on its way, or none
   answered, before it says the board takes no issues (`editOnBoard`'s `Waiting`, `listingRead`).
   `useComposer` in `src/client/board/use-composer.tsx` holds the rest for `BoardPage`: the open
@@ -723,7 +729,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `src/client/palette/repositories.ts`, a repository's address with no number, each remembered by
   its repository's id). A memoized row takes
   the address as a `string | null` prop, never the function. No page decides a name by what it
-  lists: every read that names repositories claims them (`keepNameOwners`), so the claims decide,
+  lists: every answer that names repositories claims them as it comes (`keepNameOwners`), so the claims decide,
   also once a refresh no longer lists the name. Without an address, a menu or palette item
   offers no Forgejo action, a row or palette item that only opened Forgejo links or lists nothing,
   and a row link that opens a preview links the page itself (`href=""`).

@@ -397,7 +397,8 @@ export const CardPanel = ({
                   picked={new Set(card.assignees.map((person) => person.login))}
                   onPick={(login) => {
                     const on = card.assignees.some((person) => person.login === login)
-                    const set = (to: boolean) => () => setAssignee({ ...ref, login, assigned: to })
+                    const set = (to: boolean) => () =>
+                      setAssignee(queryClient, { ...ref, login, assigned: to })
                     onUpdate({
                       run: set(!on),
                       undo: {
@@ -468,7 +469,7 @@ export const CardPanel = ({
                   const labelName =
                     options.data?.labels.find((label) => String(label.id) === id)?.name ?? "label"
                   const set = (to: boolean) => () =>
-                    setLabel({ ...ref, labelId: Number(id), present: to })
+                    setLabel(queryClient, { ...ref, labelId: Number(id), present: to })
                   onUpdate({
                     run: set(!on),
                     undo: {
@@ -519,12 +520,12 @@ export const CardPanel = ({
                   const back = card.milestone === null ? null : (currentMilestone?.id ?? undefined)
                   const backTitle = card.milestone
                   onUpdate({
-                    run: () => setMilestone({ ...ref, milestoneId: to }),
+                    run: () => setMilestone(queryClient, { ...ref, milestoneId: to }),
                     ...(back === undefined
                       ? {}
                       : {
                           undo: {
-                            run: () => setMilestone({ ...ref, milestoneId: back }),
+                            run: () => setMilestone(queryClient, { ...ref, milestoneId: back }),
                             done:
                               backTitle === null
                                 ? `Cleared the milestone of ${name}`

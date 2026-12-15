@@ -28,7 +28,7 @@ export const ChooseRepos = ({
 }) => {
   const repos = useQuery({
     queryKey: ["org-repos", org],
-    queryFn: () => fetchOrgRepos(org),
+    queryFn: ({ client }) => fetchOrgRepos(client, org),
     // A refetch on mount would put a failed query back to loading, which shows the view's
     // skeleton and unmounts this notice, which then mounts again when it fails: a loop.
     retryOnMount: false,
