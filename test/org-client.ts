@@ -1279,7 +1279,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   const showOptions = (repo: string, repoId: number) => {
     const reads: Array<Promise<unknown>> = []
     const observer = new QueryObserver(queryClient, {
-      ...issueOptionsQuery({ org, repo, repoId }, () => {
+      ...issueOptionsQuery(queryClient, { org, repo, repoId }, () => {
         const read = readOptions(repo, repoId)
         reads.push(read)
         return read
@@ -1291,8 +1291,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     const now = () =>
       panelShown(
         refusalsOf(queryClient),
+        queryClient,
         optionsRead({ org, repo, repoId }),
-        observer.getCurrentResult(),
+        observer.getCurrentResult().data,
       )
     /** The reads the pickers' Retry reads, while the member can press it. */
     const pressable = () => {
@@ -1327,8 +1328,9 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   /**
    * Shows an issue panel on `issue`, of `kind`, as `IssuePanel` reads it (`panelQuery`): its detail,
    * and for an issue the pull requests that reference it. `detail` and `pulls` are the reads as the
-   * cache has them, `readsSent` how many reads the panel sent, `shows` what it shows of the
-   * description and comments as `IssuePanel` decides it, and `showsPulls` of the pull requests
+   * cache has them, `readsSent` how many reads the panel sent, `detailReadsSent` and
+   * `pullsReadsSent` how many of them read the detail and the pull requests, `shows` what it shows
+   * of the description and comments as `IssuePanel` decides it, and `showsPulls` of the pull requests
    * (`shownAs`). `landed` waits for every read it sent, or those from the `from`th up to the `to`th,
    * in the order it sent them, `refresh` reads the detail again, as the panel's refresh does, and
    * `refreshPulls` the pull requests. `canRetry` is whether the description and comments' notice
@@ -1341,18 +1343,24 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    */
   const showPanel = (issue: PanelRef, kind: "issue" | "pull" = "issue") => {
     const reads: Array<Promise<unknown>> = []
-    const sent = <A>(read: Promise<A>) => {
+    const sentOf = { "issue-detail": 0, "issue-pulls": 0 }
+    const sent = <A>(what: keyof typeof sentOf, read: Promise<A>) => {
       reads.push(read)
+      sentOf[what] += 1
       return read
     }
     let shown = issue
     const pullsOf = (named: PanelRef) => ({
-      ...panelQuery(queryClient, "issue-pulls", named, () => sent(readIssuePulls(named))),
+      ...panelQuery(queryClient, "issue-pulls", named, () =>
+        sent("issue-pulls", readIssuePulls(named)),
+      ),
       enabled: kind === "issue",
       retry: false,
     })
     const detailOf = (named: PanelRef) => ({
-      ...panelQuery(queryClient, "issue-detail", named, () => sent(readDetail(named))),
+      ...panelQuery(queryClient, "issue-detail", named, () =>
+        sent("issue-detail", readDetail(named)),
+      ),
       retry: false,
     })
     // In `IssuePanel`'s order: the pull requests' read first.
@@ -1363,12 +1371,18 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     const body = () =>
       panelShown(
         refusalsOf(queryClient),
+        queryClient,
         issueRead("issue-detail", shown),
-        detail.getCurrentResult(),
+        detail.getCurrentResult().data,
         panelReads({ ...shown, kind }),
       )
     const pullsNow = () =>
-      panelShown(refusalsOf(queryClient), issueRead("issue-pulls", shown), pulls.getCurrentResult())
+      panelShown(
+        refusalsOf(queryClient),
+        queryClient,
+        issueRead("issue-pulls", shown),
+        pulls.getCurrentResult().data,
+      )
     let retryRenders = 0
     const retry = panelRetry(queryClient, () => {
       retryRenders += 1
@@ -1387,6 +1401,8 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       detail: () => detail.getCurrentResult(),
       pulls: () => pulls.getCurrentResult(),
       readsSent: () => reads.length,
+      detailReadsSent: () => sentOf["issue-detail"],
+      pullsReadsSent: () => sentOf["issue-pulls"],
       shows: () => shownAs("detail", body()),
       showsPulls: () => shownAs("pulls", pullsNow()),
       landed: (from = 0, to?: number) => settled(reads.slice(from, to)),
@@ -1420,12 +1436,17 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   /**
    * The member's comment `body` on `issue`, as the panel's comment box sends it: a board write of the
    * issue's organization, stored on every cached detail of the issue once saved
-   * (`storeDetailComment`). `answered` runs as its answer comes, before the page takes it in.
+   * (`storeDetailComment`). `answered` runs as its answer comes, before the page takes it in, and
+   * holds the answer until what it returns settles, as a slow network does.
    */
-  const comment = (issue: PanelRef, body: string, answered: () => void = () => {}) => {
+  const comment = (
+    issue: PanelRef,
+    body: string,
+    answered: () => void | Promise<void> = () => {},
+  ) => {
     const send = async (request: AddCommentRequest) => {
       const response = await postJson(call, cookie, "/api/board/comment", request)
-      answered()
+      await answered()
       const json = (await response.json()) as { error?: string; code?: string }
       if (response.status !== 200) {
         throw new RequestFailed(json.error ?? "comment", response.status, json.code)
@@ -1468,7 +1489,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     /** A card panel's read of its repository's options, by its name and id, as the page makes it. */
     readIssueOptions: (repo: string, repoId: number) =>
       queryClient.fetchQuery({
-        ...issueOptionsQuery({ org, repo, repoId }, () => readOptions(repo, repoId)),
+        ...issueOptionsQuery(queryClient, { org, repo, repoId }, () => readOptions(repo, repoId)),
         retry: false,
       }),
     openOptions,

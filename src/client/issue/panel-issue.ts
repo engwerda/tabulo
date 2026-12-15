@@ -1,4 +1,10 @@
-import { hashKey, type Query, type QueryClient, type QueryKey } from "@tanstack/react-query"
+import {
+  hashKey,
+  isCancelledError,
+  type Query,
+  type QueryClient,
+  type QueryKey,
+} from "@tanstack/react-query"
 import type { CardComment, CardDetail, IssueIdentity } from "../../shared/api.ts"
 import { forgejoAddress, issuePageBase } from "../../shared/forgejo-address.ts"
 import { type AskedRepo, type HeardAsked, readClock, refusedAsk } from "../api.ts"
@@ -106,6 +112,12 @@ export type KeptRefusals = {
    * issue's number, the server refuses the name once the repository by it is another one.
    */
   readonly names: ReadonlyMap<string, number>
+  /**
+   * When the server last refused a request under each name and id (`takenNameKey`), kept for the
+   * session, also once a read since took the refusal away (`names`): every answer of a read sent
+   * before then is older than a refusal, whatever the cache did with it since (`readBehind`).
+   */
+  readonly refusedAt: ReadonlyMap<string, number>
 }
 
 /** By query client, what the session heard of the server's refusals of names. */
@@ -128,7 +140,7 @@ export const subscribeRefusals = (queryClient: QueryClient, listener: () => void
   }
 }
 
-const NOTHING_REFUSED: KeptRefusals = { issues: new Map(), names: new Map() }
+const NOTHING_REFUSED: KeptRefusals = { issues: new Map(), names: new Map(), refusedAt: new Map() }
 
 /** A repository by its `owner/name`, whatever the case, and its id, as `KeptRefusals.names` keeps it. */
 const takenNameKey = (fullName: string, repoId: number) => `${repoId}:${fullName.toLowerCase()}`
@@ -168,9 +180,10 @@ export const learnAsked = (queryClient: QueryClient, { asked, refused, at }: Hea
   const name = takenNameKey(asked.repo, asked.repoId)
   const issue =
     asked.number === null ? undefined : refusedIssueKey(asked.repo, asked.repoId, asked.number)
-  let { issues, names } = kept
+  let { issues, names, refusedAt } = kept
   if (refused !== null) {
     names = withEntry(names, name, at)
+    refusedAt = withEntry(refusedAt, name, at)
     if (issue !== undefined) issues = withEntry(issues, issue, { message: refused, at })
   } else {
     const sentSince = (came: number | undefined) => came !== undefined && at > came
@@ -180,7 +193,7 @@ export const learnAsked = (queryClient: QueryClient, { asked, refused, at }: Hea
     }
   }
   if (issues === kept.issues && names === kept.names) return
-  refusals.set(queryClient, { issues, names })
+  refusals.set(queryClient, { issues, names, refusedAt })
   for (const listener of refusalListeners.get(queryClient) ?? []) listener()
 }
 
@@ -213,14 +226,14 @@ export const optionsRead = ({ org, repo, repoId }: OptionsOf): ShownRead => ({
 
 /**
  * The options of `optionsRead` of `named` with `read`, which the session hears as it comes
- * (`fetchIssueOptions`): the server refuses it as 409 `repo_replaced` once another repository took
- * the name.
+ * (`fetchIssueOptions`), as every panel read's (`panelReadQuery`): the server refuses it as 409
+ * `repo_replaced` once another repository took the name. Its answer is fresh for five minutes.
  */
-export const issueOptionsQuery = <A>(named: OptionsOf, read: () => Promise<A>) => ({
-  queryKey: optionsRead(named).queryKey,
-  queryFn: read,
-  staleTime: 5 * 60_000,
-})
+export const issueOptionsQuery = <A>(
+  queryClient: QueryClient,
+  named: OptionsOf,
+  read: () => Promise<A>,
+) => panelReadQuery(queryClient, optionsRead(named), read, 5 * 60_000)
 
 /** What a request of `issue` asks the server: its repository's name and id, and its number. */
 const askedOf = (issue: QueriedIssue): AskedRepo => ({
@@ -271,7 +284,7 @@ const refusalOf = ({ issues, names }: KeptRefusals, asked: AskedRepo): PanelRefu
 
 /**
  * The refusal a panel of `issue` shows (`refusalOf` of a request of the issue), which its reads are
- * stale under (`panelQuery`).
+ * stale under (`panelReadQuery`).
  */
 export const panelRefusal = (refusals: KeptRefusals, issue: QueriedIssue) =>
   refusalOf(refusals, askedOf(issue))
@@ -282,16 +295,9 @@ export const panelRefusal = (refusals: KeptRefusals, issue: QueriedIssue) =>
  * while the session keeps it (`refusals`). Once a read since took it away, the read shows as one
  * on its way, and is read again (`readAfterRefusals`).
  */
-export const shownFailure = (refusals: KeptRefusals, error: Error | null) => {
+const shownFailure = (refusals: KeptRefusals, error: Error | null) => {
   const asked = refusedAsk(error)
   return asked === undefined || refusalOf(refusals, asked) !== null ? error : null
-}
-
-/** A panel read as TanStack Query has it under its key now, which a panel decides by (`panelShown`). */
-export type PanelRead<A> = {
-  readonly data: A | undefined
-  readonly error: Error | null
-  readonly dataUpdatedAt: number
 }
 
 /** A panel's issue as its reads name it (`issueQueryKey`), and whether it reads pull requests. */
@@ -323,33 +329,40 @@ export type PanelShown<A> =
     }
 
 /**
- * What a panel shows of its read `read`, as TanStack Query has it under that key now (`state`):
- * one decision for every read a panel shows, its description and comments, its pull requests, and
- * a card panel's options alike. A refusal the session keeps of what the read asks (`refusalOf`)
- * shows first, whatever answer the cache keeps, with Retry of `refused`: the read, or every read
- * the refusal stands in place of. Else any other failure (`shownFailure`) shows with Retry of the
- * read, beside the answer the cache keeps when there is one. The read's own refusal that the
- * session no longer keeps shows nothing: the read shows as on its way, or its kept answer, while it
- * is read again (`readAfterRefusals`).
+ * What a panel shows of its read `read`, whose answer the cache keeps under its key now is
+ * `answer`, comments stored on it since included (`storeDetailComment`): one decision for every
+ * read a panel shows, its description and comments, its pull requests, and a card panel's options
+ * alike. A refusal the session keeps of what the read asks (`refusalOf`) shows first, whatever
+ * answer the cache keeps, with Retry of `refused`: the read, or every read the refusal stands in
+ * place of. Else the failure of the newest read the cache took (`TakenRead`), which no comment
+ * stored since takes away, shows with Retry of the read (`shownFailure`): beside the answer when
+ * there is one, dated as the session kept it, and else in place of it, but while a read of it is
+ * on its way, which shows as such. The read's own refusal that the session no longer keeps shows
+ * nothing: the read shows as on its way, or its kept answer, while it is read again
+ * (`readAfterRefusals`).
  */
 export const panelShown = <A>(
   refusals: KeptRefusals,
+  queryClient: QueryClient,
   read: ShownRead,
-  state: PanelRead<A>,
+  answer: A | undefined,
   refused: ReadonlyArray<QueryKey> = [read.queryKey],
 ): PanelShown<A> => {
   const refusal = refusalOf(refusals, read.asked)
   if (refusal !== null) return { shows: "refused", message: refusal.message, retry: refused }
-  const failure = shownFailure(refusals, state.error)
+  const query = queryClient.getQueryCache().get(hashKey(read.queryKey))
+  const taken = query === undefined ? undefined : readRecords.get(query)?.taken
+  const failure = shownFailure(refusals, taken?.failure ?? null)
   const retry = [read.queryKey]
-  if (state.data === undefined) {
-    return failure === null
+  if (answer === undefined) {
+    const onItsWay = query !== undefined && query.state.fetchStatus !== "idle"
+    return failure === null || onItsWay
       ? { shows: "loading" }
       : { shows: "failed", message: failure.message, retry }
   }
   const refreshFailed =
-    failure === null ? null : { message: failure.message, loadedAt: state.dataUpdatedAt, retry }
-  return { shows: "answer", answer: state.data, refreshFailed }
+    failure === null ? null : { message: failure.message, loadedAt: taken?.loadedAt ?? 0, retry }
+  return { shows: "answer", answer, refreshFailed }
 }
 
 /**
@@ -418,99 +431,174 @@ export const panelRetry = (queryClient: QueryClient, changed: () => void) => {
 export type PanelRetry = ReturnType<typeof panelRetry>
 
 /**
- * When the newest refusal that a panel of `issue` shows came (`panelRefusal`), on the clock that
- * dates reads; undefined when none stands.
+ * The newest read of a panel read whose answer or failure the cache took, as the session keeps it
+ * (`readAfterRefusals`), which nothing but a read changes: an answer the cache is given rather than
+ * read, as a comment stored on it (`storeDetailComment`), clears no failure and dates no answer.
  */
-const refusalCame = (refusals: KeptRefusals, issue: QueriedIssue) => {
-  const own = refusals.issues.get(issueKeyOf(issue))?.at
-  const named = refusals.names.get(takenNameKey(`${issue.owner}/${issue.repo}`, issue.repoId))
-  if (own === undefined || named === undefined) return own ?? named
-  return Math.max(own, named)
+type TakenRead = {
+  /** When it was sent, on the clock that dates reads. */
+  readonly sentAt: number
+  /** When the cache took it, on the clock that dates reads. */
+  readonly landedAt: number
+  /** Its failure, or null when it answered. */
+  readonly failure: Error | null
+  /** When the newest answer the cache took came, as TanStack Query dated it then; none yet. */
+  readonly loadedAt: number | undefined
 }
 
-/** The issue each panel read is of, and when its newest request was sent (`panelQuery`). */
-const sentPanelReads = new WeakMap<
-  Query,
-  { readonly issue: QueriedIssue; readonly sentAt: number }
->()
+/**
+ * What the session keeps of a panel read (`panelReadQuery`): what its request asks the server, when
+ * its newest request was sent, on the clock that dates reads, and the newest read the cache took.
+ */
+type ReadRecord = {
+  readonly asked: AskedRepo
+  readonly sentAt: number
+  readonly taken: TakenRead | undefined
+}
+
+/** Each panel read's record, by its query (`Query`), whatever its answer's type. */
+const readRecords = new WeakMap<object, ReadRecord>()
+
+/**
+ * When the server last refused a request under the name and id a request that asked `asked` named
+ * its repository by (`KeptRefusals.refusedAt`), whether or not a read since took it away.
+ */
+const lastRefused = (refusals: KeptRefusals, asked: AskedRepo) =>
+  refusals.refusedAt.get(takenNameKey(asked.repo, asked.repoId))
+
+/**
+ * Whether the newest read of a panel read that the cache took was sent before the server last
+ * refused a request under its name (`lastRefused`): what the cache holds of it is older than that
+ * refusal, whatever answer was stored on it since.
+ */
+const readBehind = (refusals: KeptRefusals, record: ReadRecord | undefined) => {
+  const came = record === undefined ? undefined : lastRefused(refusals, record.asked)
+  return came !== undefined && record?.taken !== undefined && record.taken.sentAt < came
+}
+
+/**
+ * Whether a page that shows the panel read `query` reads it again now (`readAfterRefusals`): no read
+ * of it is on its way, and the newest read the cache took is older than the last refusal under its
+ * name (`readBehind`). While a refusal still covers it (`refusalOf`), only an answer that came after
+ * that refusal says the name may be the repository's again; reading any other again would be
+ * refused again, and so on while the name stays taken.
+ */
+const owesRead = (refusals: KeptRefusals, query: Query) => {
+  const record = readRecords.get(query)
+  const taken = record?.taken
+  if (record === undefined || taken === undefined || query.state.fetchStatus !== "idle")
+    return false
+  if (!readBehind(refusals, record)) return false
+  if (refusalOf(refusals, record.asked) === null) return true
+  const came = lastRefused(refusals, record.asked)
+  return taken.failure === null && came !== undefined && taken.landedAt > came
+}
+
+/**
+ * The options of a panel's read `read` with `fetch`, which the session hears as it comes
+ * (`heardRead`), and whose record the session keeps (`ReadRecord`): when it sent each request, on
+ * the clock that dates reads. Its answer is stale after `freshFor`, and at once while a refusal of
+ * what it asks stands (`refusalOf`) or the newest read the cache took of it is older than the last
+ * refusal under its name (`readBehind`): a panel that shows it then reads it again. A panel decides
+ * by that record (`panelShown`), which changes as each read ends, so every change of the read
+ * renders it again.
+ */
+const panelReadQuery = <A>(
+  queryClient: QueryClient,
+  read: ShownRead,
+  fetch: () => Promise<A>,
+  freshFor: number,
+) => ({
+  queryKey: read.queryKey,
+  queryFn: () => {
+    const query = queryClient.getQueryCache().get(hashKey(read.queryKey))
+    if (query !== undefined) {
+      const taken = readRecords.get(query)?.taken
+      readRecords.set(query, { asked: read.asked, sentAt: readClock(), taken })
+    }
+    return fetch()
+  },
+  staleTime: (query: object) => {
+    const refusals = refusalsOf(queryClient)
+    const stale =
+      refusalOf(refusals, read.asked) !== null || readBehind(refusals, readRecords.get(query))
+    return stale ? 0 : freshFor
+  },
+  notifyOnChangeProps: "all" as const,
+})
 
 /**
  * The options of a panel's `what` read of `issue` (`issueQueryKey`) with `read`, which the session
- * hears as it comes (`fetchCardDetail`, `fetchCardPullRequests`), and which keeps when it sent each
- * request, on the clock that dates reads, for `readAfterRefusals`. Its answer is stale after 30
- * seconds, and at once while the session keeps a refusal of the issue (`panelRefusal`), which came
- * after it: a panel that shows the read then reads the issue again.
+ * hears as it comes (`fetchCardDetail`, `fetchCardPullRequests`), as every panel read's
+ * (`panelReadQuery`). Its answer is fresh for 30 seconds.
  */
 export const panelQuery = <A>(
   queryClient: QueryClient,
   what: IssueRead,
   issue: QueriedIssue,
   read: () => Promise<A>,
-) => {
-  const queryKey = issueQueryKey(what, issue)
-  return {
-    queryKey,
-    queryFn: () => {
-      const query = queryClient.getQueryCache().find({ queryKey, exact: true })
-      if (query !== undefined) sentPanelReads.set(query, { issue, sentAt: readClock() })
-      return read()
-    },
-    staleTime: () => (panelRefusal(refusalsOf(queryClient), issue) === null ? 30_000 : 0),
-  }
-}
+) => panelReadQuery(queryClient, issueRead(what, issue), read, 30_000)
 
 /**
- * Has a panel that shows the server's refusal of its issue or name (`panelRefusal`) wait on no
- * read sent before that refusal came, whose answer cannot take it away (`learnAsked`). A panel that
- * opens on such a read on its way, which TanStack Query would join however stale, stops it in the
- * cache, so the panel sends its own (`panelQuery`'s `staleTime`); one sent after the refusal came
- * serves. Such a read that answers the issue while a panel shows it is read again. A stopped read's
- * request goes on, and the session hears its answer as it comes (`heardRead`). A refusal coming
- * stops no read on its way: the read answers first, and is read again then. Stopping it would make
- * the stopped read's own refusal stop its replacement in turn, and so on while the name stays
- * taken. Once the session lets go of a refusal, each read a page shows whose last answer was that
- * refusal, which the page shows as on its way (`shownFailure`), is read again; one no page shows
- * is, as any failed read, once one does. Its own refusal, while the name stays taken, is kept
- * again, and reads nothing. It lives as long as `queryClient`.
+ * Keeps each panel read's record (`ReadRecord`) as the cache takes each of its reads, and reads
+ * again, by that record alone, each panel read a page shows that is older than the last refusal
+ * under its name (`owesRead`): whatever the cache holds of it, a comment stored on it since
+ * included. It reads it again as the cache takes a read of it, and as the session lets go of a
+ * refusal; one no page shows is stale (`panelReadQuery`), and read once one does. A read on its way
+ * answers first, and is read again then: a refusal coming stops none. Stopping it would make the
+ * stopped read's own refusal stop its replacement in turn, and so on while the name stays taken.
+ * Its own refusal, while the name stays taken, is kept, and reads nothing more; nor does a read
+ * sent after the refusal came, whatever it answered. A panel that opens on a read on its way, which
+ * TanStack Query would join however stale, sent before the last refusal under its name, stops it
+ * in the cache, so the panel sends its own; one sent after serves. A stopped read's request goes
+ * on, and the session hears its answer as it comes (`heardRead`). It lives as long as `queryClient`.
  */
 export const readAfterRefusals = (queryClient: QueryClient) => {
-  const refusedSince = (query: Query) =>
-    query.state.fetchStatus === "idle" &&
-    query.state.error !== null &&
-    shownFailure(refusalsOf(queryClient), query.state.error) === null
+  const readOwed = (query: Query) => {
+    if (!query.isActive() || !owesRead(refusalsOf(queryClient), query)) return
+    void queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" })
+  }
   const letGo = subscribeRefusals(queryClient, () =>
     // Not from within the answer that let it go, which the cache has yet to take in.
-    queueMicrotask(
-      () => void queryClient.refetchQueries({ type: "active", predicate: refusedSince }),
-    ),
+    queueMicrotask(() => {
+      for (const query of queryClient.getQueryCache().getAll()) readOwed(query)
+    }),
   )
-  const answered = queryClient.getQueryCache().subscribe((event) => {
+  const taken = queryClient.getQueryCache().subscribe((event) => {
     const query = event.query
-    const sentBeforeRefusal = () => {
-      const read = sentPanelReads.get(query)
-      if (read === undefined) return false
-      const came = refusalCame(refusalsOf(queryClient), read.issue)
-      return came !== undefined && read.sentAt < came
-    }
+    const record = readRecords.get(query)
+    if (record === undefined) return
     if (event.type === "observerAdded") {
       const { enabled } = event.observer.options
       const shows = (typeof enabled === "function" ? enabled(query) : enabled) !== false
-      if (shows && query.state.fetchStatus === "fetching" && sentBeforeRefusal()) {
+      const came = lastRefused(refusalsOf(queryClient), record.asked)
+      if (
+        shows &&
+        query.state.fetchStatus === "fetching" &&
+        came !== undefined &&
+        record.sentAt < came
+      ) {
         void query.cancel({ revert: true })
       }
-    } else if (event.type === "updated" && event.action.type === "success") {
-      // A stored comment is no answer of a read (`storeDetailComment`).
-      if (event.action.manual === true) return
-      // Once every other reader of the cache took the answer in.
-      queueMicrotask(() => {
-        if (!query.isActive() || !sentBeforeRefusal()) return
-        void queryClient.refetchQueries({ queryKey: query.queryKey, exact: true, type: "active" })
-      })
+      return
     }
+    if (event.type !== "updated") return
+    const { action } = event
+    let failure: Error | null
+    if (action.type === "success" && action.manual !== true) failure = null
+    else if (action.type === "error" && !isCancelledError(action.error)) failure = action.error
+    else return
+    const loadedAt = failure === null ? query.state.dataUpdatedAt : record.taken?.loadedAt
+    readRecords.set(query, {
+      ...record,
+      taken: { sentAt: record.sentAt, landedAt: readClock(), failure, loadedAt },
+    })
+    // Once every other reader of the cache took the read in.
+    queueMicrotask(() => readOwed(query))
   })
   return () => {
     letGo()
-    answered()
+    taken()
   }
 }
 

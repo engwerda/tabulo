@@ -598,12 +598,19 @@ export const IssuePanel = ({
   const detail = useQuery(
     panelQuery(queryClient, "issue-detail", issue, () => fetchCardDetail(queryClient, issue)),
   )
-  // What the panel shows of each read, by the session's refusals and the read under the key it
-  // has now (`panelShown`), and the member's Retry of each notice, on its way only while a read it
-  // sent of a key the notice names now is: never one of a name the issue had before.
+  // What the panel shows of each read, by the session's refusals and its record of the read under
+  // the key it has now (`panelShown`), whatever comment was stored on it since, and the member's
+  // Retry of each notice, on its way only while a read it sent of a key the notice names now is:
+  // never one of a name the issue had before.
   const refusals = useRefusals()
-  const body = panelShown(refusals, issueRead("issue-detail", issue), detail, panelReads(issue))
-  const shownPulls = panelShown(refusals, issueRead("issue-pulls", issue), pulls)
+  const body = panelShown(
+    refusals,
+    queryClient,
+    issueRead("issue-detail", issue),
+    detail.data,
+    panelReads(issue),
+  )
+  const shownPulls = panelShown(refusals, queryClient, issueRead("issue-pulls", issue), pulls.data)
   const retry = usePanelRetry()
   // Null while the session keeps a refusal of the name or the newest word of it names another
   // repository (`forgejoUrl`): the panel links nothing to Forgejo and says why. A referencing pull

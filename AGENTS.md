@@ -519,7 +519,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   (`HeardAsked`): the server's 409 `issue_replaced` or `repo_replaced`, never a gateway's, dated
   when it came, or a read's answer under that name and id, dated when it was sent. `learnAsked` in
   `panel-issue.ts` keeps them (`refusalsOf`): a refusal the name and id, and the issue the request
-  named; a read's answer clears the name, and the issue it read, only when it was sent after the
+  named, and for the session when the last refusal under the name and id came (`refusedAt`); a
+  read's answer clears the name, and the issue it read, only when it was sent after the
   refusal came, however late one sent before lands; a write's answer, and an answer the cache is
   given, as a stored comment's, neither keeps nor clears one; each change tells
   `subscribeRefusals`' listeners. Every reader of such a refusal goes by what `learnAsked` keeps,
@@ -690,14 +691,17 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   name and id (`panelRefusal`, through `useRefusals`), every answer the cache holds of the issue is
   older than it: the panel shows the refusal, with the words of the issue's own, in place of the
   description, comments, comment box, and pull requests, its Retry reads again each read the panel
-  makes (`panelReads`: a pull request's detail alone; its `issue-pulls` read is disabled), each
-  read is stale while it stands, so a panel shown reads the issue again (`panelQuery`), and the
+  makes (`panelReads`: a pull request's detail alone; its `issue-pulls` read is disabled), and the
   panel and `O` link nothing to Forgejo. `panelShown` in `panel-issue.ts` alone decides what a panel shows of
   each read, the description and comments, the pull requests, and a card panel's options alike, by
-  the record and the read as the cache has it under the key the panel reads now (`ShownRead`:
-  `issueRead`, `optionsRead`): a refusal `learnAsked` keeps of what the read asks (`refusalOf`)
-  shows first, whatever answer the cache keeps; any other failure shows with Retry, beside the kept
-  answer when there is one, so a failed refresh keeps its warning; a read's own refusal no longer
+  the record, the answer the cache keeps under the key the panel reads now (`ShownRead`:
+  `issueRead`, `optionsRead`), comments stored on it since included, and the session's record of
+  that read (`ReadRecord`), never TanStack Query's error or dates, which a stored comment's
+  `setQueriesData` clears: a refusal `learnAsked` keeps of what the read asks (`refusalOf`)
+  shows first, whatever answer the cache keeps; the failure of the newest read the cache took
+  (`TakenRead`) shows with Retry, beside the kept answer when there is one, dated when the newest
+  answer the cache took came, so a failed refresh keeps its warning through a comment stored since,
+  and with no kept answer as a read on its way while one is; a read's own refusal no longer
   kept (`shownFailure`) shows the read as on its way, or its kept answer. A picker offers choices
   only from the answer the options read shows (`Choices` in `CardPanel.tsx`): none while a refusal
   stands or the read failed without one, and the kept ones beside a failed refresh's warning.
@@ -708,15 +712,21 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   press's read of a key the panel no longer reads, as after a rename that kept the panel's mount
   (`panelMountKey`). Each key's read ends apart, as TanStack Query has it (`Query.promise`): with
   its answer, its failure, or once anything stops it, a read that replaces it included, and only
-  the newest press's read of a key ends its mark. A panel
-  never waits on a read sent before the refusal came, which
-  cannot take it away (`readAfterRefusals`, installed in `main.tsx`, by when `panelQuery` sent
-  each request): one opening on such a read on its way stops it in the cache, its request still
-  heard as it comes (`heardRead`), and such a read that answers the issue while a panel shows it is
-  read again. A refusal coming stops no read on its way, since a stopped read's own refusal would
-  stop its replacement in turn. Once the session lets go of a refusal, each read a page shows whose
-  last answer was it is read again (`readAfterRefusals`); one refused again while the name stays
-  taken is kept again, and reads nothing. They share the comment draft, kept by the issue's
+  the newest press's read of a key ends its mark. Every panel read is built by `panelReadQuery`
+  (`panelQuery`, `issueOptionsQuery`), which keeps when it sent each request, and
+  `readAfterRefusals`, installed in `main.tsx`, keeps of each the newest read the cache took, as
+  the cache's events of reads say, never a stored comment's. By that record alone it reads again
+  each panel read a page shows whose newest read the cache took was sent before the last refusal
+  under its name (`refusedAt`, `readBehind`), once none of it is on its way (`owesRead`): as the
+  cache takes a read, and as the session lets go of a refusal, whatever the cache holds of it, a
+  comment stored since included. While a refusal still covers it, only an answer that came after
+  the refusal says the name may be the repository's again, so a read refused again while the name
+  stays taken reads nothing more; a read sent after the last refusal is not read again, whatever it
+  answered. Such a read is stale, as every panel read is while a refusal of it stands, so a panel
+  that opens on it reads it again. A panel never waits on a read sent before the last refusal
+  under its name: one opening on such a read on its way stops it in the cache, its request still
+  heard as it comes (`heardRead`). A refusal coming stops no read on its way, since a stopped
+  read's own refusal would stop its replacement in turn. They share the comment draft, kept by the issue's
   repository id and
   number (`commentDraftKey`). Each rendered text's links into its repository carry the name Forgejo
   rendered it under, the description the name the panel reads the issue by and a comment its own

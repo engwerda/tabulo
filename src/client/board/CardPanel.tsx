@@ -246,7 +246,9 @@ export const CardPanel = ({
   const queryClient = useQueryClient()
   const named = { org, repo: card.repo, repoId: card.repoId }
   const options = useQuery({
-    ...issueOptionsQuery(named, () => fetchIssueOptions(queryClient, org, card.repo, card.repoId)),
+    ...issueOptionsQuery(queryClient, named, () =>
+      fetchIssueOptions(queryClient, org, card.repo, card.repoId),
+    ),
     enabled: editable,
   })
   const column = columns.find((candidate) => candidate.key === card.column)
@@ -257,7 +259,7 @@ export const CardPanel = ({
 
   // What the pickers show of the options, as every panel read decides it (`panelShown`), and the
   // member's Retry of it, on its way only while a read it sent of the key the pickers read now is.
-  const shownOptions = panelShown(useRefusals(), optionsRead(named), options)
+  const shownOptions = panelShown(useRefusals(), queryClient, optionsRead(named), options.data)
   // The options the pickers offer, which the picks name.
   const offered = shownOptions.shows === "answer" ? shownOptions.answer : undefined
   const retryOptions = usePanelRetry()

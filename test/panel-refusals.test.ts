@@ -141,12 +141,18 @@ const setUp = async () => {
     forgejo.renameRepo("acme", "api", "service")
     forgejo.renameRepo("acme", "legacy", "api")
   }
+  const seventh = forgejo.issue("acme", "api", 7)
+  /** Changes the description of repository 11's #7, as its author does, whatever its name. */
+  const describeSeven = (body: string) => {
+    if (seventh === undefined) throw new Error("no api#7")
+    seventh.body = body
+  }
   /** Lets the page's own requests (`src/client/api.ts`) reach Tabulo as the member, as a browser does. */
   const browse = () =>
     vi.stubGlobal("fetch", (path: string, init?: RequestInit) =>
       call(path, { ...init, headers: { ...init?.headers, cookie, origin: APP_URL } }),
     )
-  return { client, board, holdNext, failNext, replaceApi, restoreApi, browse }
+  return { client, board, holdNext, failNext, replaceApi, restoreApi, describeSeven, browse }
 }
 
 /** The address every page links api's #7 by, as `forgejoLink` gives it. */
@@ -487,8 +493,11 @@ describe("a panel's read sent before a refusal the panel shows", () => {
     held.release()
     await client.panelReadsHeard()
 
-    // The two reads it opened with, the held one, and the one sent after the refusal came.
-    expect(panel.readsSent()).toBe(4)
+    // The description's first read, the held one, and the one sent after the refusal came, which
+    // took the refusal away; and the pull requests' first read, sent before the refusal came, and
+    // their read again once it was taken away.
+    expect(panel.detailReadsSent()).toBe(3)
+    expect(panel.pullsReadsSent()).toBe(2)
     expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
     expect(sevenLink(client)).toBe(SEVEN_URL)
   })
@@ -611,7 +620,10 @@ describe("a panel read whose last answer was a refusal the session let go of", (
     expect(sevenLink(client)).toBe(SEVEN_URL)
     held.release()
     await client.panelReadsHeard()
-    expect(panel.readsSent()).toBe(4)
+    // Each read again once the refusal was taken away: the description's refused refresh, and the
+    // pull requests' first read, sent before the refusal came.
+    expect(panel.detailReadsSent()).toBe(3)
+    expect(panel.pullsReadsSent()).toBe(2)
     expect(panel.detail().error).toBeNull()
     expect(panel.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#7" }) })
   })
@@ -1104,5 +1116,234 @@ describe("a panel's Retry, each of whose reads ends on its own", () => {
     expect(panel.shows()).toEqual({ refused: refusedWords(8) })
     expect(panel.canRetry()).toBe(true)
     other.close()
+  })
+})
+
+/** api's #7 as a panel shows it once its description says the login fails on Safari. */
+const sevenOnSafari = {
+  detail: expect.objectContaining({
+    key: "acme/api#7",
+    bodyHtml: expect.stringContaining("The login fails on Safari"),
+  }),
+}
+
+/** The member's comment on api's #7, as a panel shows it among the comments. */
+const onIt = expect.objectContaining({ bodyHtml: expect.stringContaining("On it") })
+
+describe("a panel's read whose refusal a comment stored since stands on", () => {
+  /**
+   * The panel of api's #7 shows the issue while the member's comment on it is on its way: Forgejo
+   * saved it, and its answer is slow to come. Service then takes api, and the panel's refresh of the
+   * description is refused, which the session keeps.
+   */
+  const refusedUnderComment = async () => {
+    const setup = await setUp()
+    const { client, board, replaceApi } = setup
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const reached = deferred()
+    const landing = deferred()
+    const commented = client.comment(seven, "On it", () => {
+      reached.resolve()
+      return landing.promise
+    })
+    await reached.promise
+    replaceApi()
+    panel.refresh()
+    await panel.landed()
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    /** Lets the comment's answer come, which the page stores on the panel's cached detail. */
+    const land = async () => {
+      landing.resolve()
+      await commented
+    }
+    return { ...setup, panel, land }
+  }
+
+  it("is read again once a read since takes the refusal away, though the comment landed on it", async () => {
+    // The comment lands, api gets its name back with a new description, and the panel's pull
+    // requests, read again, take the refusal away.
+    const { client, panel, land, restoreApi, describeSeven } = await refusedUnderComment()
+    await land()
+    describeSeven("The login fails on Safari")
+    restoreApi()
+
+    panel.refreshPulls()
+    await client.panelReadsHeard()
+
+    // Its first read, the refused refresh, and the read again.
+    expect(panel.detailReadsSent()).toBe(3)
+    expect(panel.shows()).toEqual(sevenOnSafari)
+    expect(panel.detail().data?.comments).toEqual([onIt])
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+  })
+
+  it("is read again once a read since takes the refusal away, with no comment", async () => {
+    const { client, board, replaceApi, restoreApi, describeSeven } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    replaceApi()
+    panel.refresh()
+    await panel.landed()
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    describeSeven("The login fails on Safari")
+    restoreApi()
+
+    panel.refreshPulls()
+    await client.panelReadsHeard()
+
+    expect(panel.detailReadsSent()).toBe(3)
+    expect(panel.shows()).toEqual(sevenOnSafari)
+  })
+
+  it("keeps showing the refusal once the comment lands while it stands, and reads nothing more", async () => {
+    const { client, panel, land } = await refusedUnderComment()
+    const sent = panel.readsSent()
+
+    await land()
+    await client.panelReadsHeard()
+
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    expect(panel.canRetry()).toBe(true)
+    expect(panel.readsSent()).toBe(sent)
+    expect(sevenLink(client)).toBeNull()
+  })
+
+  it("is read no more once its read sent after the refusal came answers, whatever took the refusal away first", async () => {
+    // The panel reads the description again once api has its name back, which Forgejo holds, and
+    // its pull requests, read again meanwhile, take the refusal away first.
+    const { client, panel, land, holdNext, restoreApi } = await refusedUnderComment()
+    await land()
+    restoreApi()
+    const held = holdNext(commentsPath(7))
+    const sentBefore = panel.readsSent()
+    panel.refresh()
+    await held.reached
+    panel.refreshPulls()
+    await panel.landed(sentBefore + 1, sentBefore + 2)
+
+    // The description and comments it keeps, the stored comment among them, while its read is on
+    // its way.
+    expect(panel.detail().fetchStatus).toBe("fetching")
+    expect(panel.shows()).toEqual(sevenShown)
+    held.release()
+    await client.panelReadsHeard()
+
+    expect(panel.detailReadsSent()).toBe(3)
+    expect(panel.shows()).toEqual(sevenShown)
+    expect(panel.detail().data?.comments).toEqual([onIt])
+  })
+
+  it("is read again once its panel opens again, when a read elsewhere took the refusal away meanwhile", async () => {
+    // The member closes the panel; the comment lands on its cached detail, api gets its name back
+    // with a new description, and another page reads #7's pull requests past the cache.
+    const { client, panel, land, restoreApi, describeSeven, browse } = await refusedUnderComment()
+    panel.close()
+    await land()
+    describeSeven("The login fails on Safari")
+    restoreApi()
+    browse()
+    await fetchCardPullRequests(client.queryClient, seven)
+
+    const again = await client.openPanel(seven)
+
+    // Both reads it keeps were sent before the refusal came.
+    expect(again.detailReadsSent()).toBe(1)
+    expect(again.pullsReadsSent()).toBe(1)
+    expect(again.shows()).toEqual(sevenOnSafari)
+    expect(sevenLink(client)).toBe(SEVEN_URL)
+  })
+})
+
+describe("a panel's answer read before a refusal that a read since took away", () => {
+  it("is read again, whichever of the panel's reads took it away", async () => {
+    // The member's comment on api's #7 is refused once service took api. api gets its name back,
+    // and the panel reads the description again, which takes the refusal away: its pull requests,
+    // read before the refusal came, are older than it.
+    const { client, board, replaceApi, restoreApi } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    replaceApi()
+    await expect(client.comment(seven, "On it")).rejects.toMatchObject({ status: 409 })
+    expect(panel.shows()).toEqual({ refused: refusedWords(7) })
+    restoreApi()
+
+    panel.refresh()
+    await client.panelReadsHeard()
+
+    expect(panel.detailReadsSent()).toBe(2)
+    expect(panel.pullsReadsSent()).toBe(2)
+    expect(panel.shows()).toEqual(sevenShown)
+    expect(panel.showsPulls()).toEqual(sevenPulls)
+  })
+
+  it("is read again once it lands after the refusal was taken away, when it was on its way", async () => {
+    // The panel's refresh of api's #7 was answered before service took api, and its answer lands
+    // only once the member's comment was refused, api has its name back with a new description,
+    // and another page's read took the refusal away.
+    const { client, board, replaceApi, restoreApi, describeSeven, browse } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    const late = client.holdNextRead()
+    panel.refresh()
+    await late.answered
+    replaceApi()
+    await expect(client.comment(seven, "On it")).rejects.toMatchObject({ status: 409 })
+    describeSeven("The login fails on Safari")
+    restoreApi()
+    browse()
+    await fetchCardPullRequests(client.queryClient, seven)
+
+    late.land()
+    await client.panelReadsHeard()
+
+    expect(panel.detailReadsSent()).toBe(3)
+    expect(panel.shows()).toEqual(sevenOnSafari)
+  })
+
+  it("on its way is not what a panel opened on the issue waits on", async () => {
+    // The panel of api's pull request #8 is closed while Forgejo holds its read. Service takes api,
+    // a read of #7 is refused, api gets its name back, and another page reads #7 past the cache.
+    const { client, board, holdNext, replaceApi, restoreApi, browse } = await setUp()
+    await client.readBoard(board)
+    const held = holdNext()
+    const first = client.showPanel(eight, "pull")
+    await held.reached
+    first.close()
+    replaceApi()
+    ;(await client.openPanel(seven)).close()
+    restoreApi()
+    browse()
+    await fetchCardDetail(client.queryClient, seven)
+    expect(eightLink(client)).toBe(EIGHT_URL)
+
+    const again = client.showPanel(eight, "pull")
+    await again.landed()
+
+    // The held read is still on its way.
+    expect(again.readsSent()).toBe(1)
+    expect(again.shows()).toEqual({ detail: expect.objectContaining({ key: "acme/api#8" }) })
+    held.release()
+    await client.panelReadsHeard()
+  })
+})
+
+describe("a panel's failed refresh on which a comment lands", () => {
+  it("keeps its warning and Retry beside the answer the comment joined", async () => {
+    const { client, board, failNext } = await setUp()
+    await client.readBoard(board)
+    const panel = await client.openPanel(seven)
+    failNext(commentsPath(7))
+    panel.refresh()
+    await panel.landed()
+    expect(panel.shows()).toEqual({ ...sevenShown, refreshFailed: expect.any(String) })
+
+    await client.comment(seven, "On it")
+
+    expect(panel.detail().data?.comments).toEqual([onIt])
+    expect(panel.shows()).toEqual({ ...sevenShown, refreshFailed: expect.any(String) })
+    expect(panel.canRetry()).toBe(true)
+    await panel.retry()
+    expect(panel.shows()).toEqual(sevenShown)
   })
 })

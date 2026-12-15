@@ -248,14 +248,19 @@ again once the page no longer knows so, by a read sent after the refusal came (*
 a read sent before, however late it lands, a failed read, a comment saved meanwhile, and a panel
 closed and opened on the issue again change nothing. A read sent before that answers the issue
 while a panel shows the refusal, as one the panel waited on when the refusal came, is read again;
-one answered with a refusal is not. A panel's read that the server answered with such a refusal
-shows nothing of it once the page no longer knows the refusal: the panel shows that read as on its
-way, beside what it read before, if anything, and reads it again; a read refused again while the
-name stays taken shows the refusal, and is read no more. A card panel's pickers show the refusal
+one answered with a refusal is not. Once the page no longer knows the refusal, a panel's read that
+the server answered with it shows nothing of it: the panel shows that read as on its way, beside
+what it read before, if anything. Every read of a panel whose newest answer or failure came of a
+request sent before the last such refusal under the name is older than that refusal, whatever
+comment was saved on it since: the panel reads it again once the page no longer knows the refusal,
+or once it opens on it later, and waits on no read of it sent before that refusal still on its way.
+A read sent since serves, whatever it answered; a read refused again while the name stays taken
+shows the refusal, and is read no more. A card panel's pickers show the refusal
 of their repository's name in place of their choices, with Retry, only while the page knows it,
 also over choices they read before, and offer none meanwhile. Every other failure of a panel's read
 shows with Retry, also beside what the read gave before, which stays: the description and
-comments, the pull requests, or a picker's choices. Retry is the member's: it reads again each
+comments, the pull requests, or a picker's choices. A comment saved since neither takes the failure
+away nor makes what the read gave before newer. Retry is the member's: it reads again each
 read its notice names, stopping first a read of one on its way, and is disabled only while a read
 it sent of one its notice names now is on its way, which ends with its answer, its failure, or
 once it is stopped or replaced, whatever other read of the panel is on its way: another the same

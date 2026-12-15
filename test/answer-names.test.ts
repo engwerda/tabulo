@@ -147,7 +147,11 @@ describe("a refusal that another repository has the name a request named", () =>
       error,
     )
 
-    expect(refusalsOf(queryClient)).toEqual({ issues: new Map(), names: new Map() })
+    expect(refusalsOf(queryClient)).toEqual({
+      issues: new Map(),
+      names: new Map(),
+      refusedAt: new Map(),
+    })
   })
 
   it.each([
