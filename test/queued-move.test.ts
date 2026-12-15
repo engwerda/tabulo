@@ -8249,28 +8249,17 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   it.each(["board", "plan"] as const)(
     "shows a write on Other's %s sent before the page knew Other gone, which the server saved before Other's deletion, where the server put it",
     async (view) => {
-      let learn: (() => Promise<void>) | null = null
-      const { client, other, learnGone } = await goneOther({
-        answered: async () => {
-          const run = learn
-          learn = null
-          await run?.()
-        },
-      })
+      const { client, other, learnGone } = await goneOther()
       if (view === "board") client.move(other, toTop("acme/api#3", "todo"))
       else client.place(other, { key: "acme/api#3", toSprint: null, target: TOP_END })
-      let during: ReadonlyArray<string> = []
-      // The server saved the write; then someone deletes Other, and the page learns it, while the
-      // write's answer is on its way.
-      learn = async () => {
-        await learnGone()
-        during = backlogOf(client.views().plans.get("default"))
-      }
+      // The server saved the write, and a gateway lost its answer; then someone deletes Other, and
+      // the page learns it, as no read lands while the write's answer is on its way.
+      expect(await client.lose()).toMatchObject({ status: "rejected", reason: { status: 502 } })
+      await learnGone()
 
-      expect(await client.step()).toMatchObject(fulfilled)
-
-      expect(during).toEqual(["api#3", "api#1", "api#2"])
-      expect(backlogOf(await client.fetchPlan("default"))).toEqual(during)
+      const shown = backlogOf(client.views().plans.get("default"))
+      expect(shown).toEqual(["api#3", "api#1", "api#2"])
+      expect(backlogOf(await client.fetchPlan("default"))).toEqual(shown)
     },
   )
 
@@ -8800,14 +8789,19 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * api#1 into Other's sprint (`into`), or of api#2 out of it into the default board's planned
    * sprint (`out`), or a close of the default board's active sprint, which holds api#3, into its
    * planned one; the server saved it, or it never reached the server (`reached`). Someone then
-   * deleted the sprint the write put the issue in, or took it out of, and Other with it; with
-   * `movedOn`, another member then moved api#1 into the default board's planned sprint. The page
-   * learnt of the deletion by a History read, of Other, which answers 404, or of the default board,
+   * deleted the sprint the write put the issue in, or took it out of, and Other with it, while
+   * the write's answer was on its way. No read lands then, so the page learnt of the deletion once
+   * the answer was lost, by a History read, of Other, which answers 404, or of the default board,
    * which lists the planned sprint neither open nor closed, before the member made the placement or
-   * only after (`learnt`). The placement names the lists `from` gives, each by its sprint and count
-   * of list changes: the write's lists, and those it may have left the issue in past each end the
-   * page knew when the member made the placement; the server takes it, unless the member made it on
-   * a picture someone changed since (`taken`).
+   * only after (`learnt`). The member made the placement while the write's answer was on its way,
+   * or, to make it once the page learnt, after an estimate of api#4 made then, which keeps the
+   * write among the writes before the placement; by then the page read the default board's plan
+   * again (`readBoardsAgain`), which has the issue where the server does. With `movedOn`, another
+   * member then moved api#1 into the default board's planned sprint. The placement names the lists
+   * `from` gives, each by its sprint and count of list changes: the write's lists, and those it may
+   * have left the issue in past each end the page knew when the member made the placement, or the
+   * list the read since has it in; the server takes it, unless the member made it on a picture
+   * someone changed since (`taken`).
    */
   const LOST_BEFORE: Record<string, LostBefore> = {
     "a placement into Other's sprint was saved, and the page learnt of the sprint's deletion before":
@@ -8816,10 +8810,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reached: true,
         learnt: "before",
         movedOn: false,
-        from: [
-          [null, 0],
-          [null, 2],
-        ],
+        from: [[null, 2]],
         taken: true,
       },
     "a placement into Other's sprint never reached the server, and the page learnt of the sprint's deletion before":
@@ -8828,10 +8819,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reached: false,
         learnt: "before",
         movedOn: false,
-        from: [
-          [null, 0],
-          [null, 2],
-        ],
+        from: [[null, 0]],
         taken: true,
       },
     "a placement into Other's sprint was saved, and the page learnt of the sprint's deletion only after":
@@ -8852,10 +8840,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reached: true,
         learnt: "before",
         movedOn: true,
-        from: [
-          [null, 0],
-          [null, 2],
-        ],
+        from: [[null, 2]],
         taken: false,
       },
     "a placement out of Other's sprint was saved, and the page learnt of the sprint's deletion before":
@@ -8864,10 +8849,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reached: true,
         learnt: "before",
         movedOn: false,
-        from: [
-          [null, 2],
-          ["planned", 2],
-        ],
+        from: [["planned", 2]],
         taken: true,
       },
     "a close into the planned sprint was saved, and the page learnt of that sprint's deletion before":
@@ -8876,11 +8858,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         reached: true,
         learnt: "before",
         movedOn: false,
-        from: [
-          ["active", 1],
-          [null, 3],
-          [null, 2],
-        ],
+        from: [[null, 3]],
         taken: true,
       },
     "a close into the planned sprint was saved, and the page learnt of that sprint's deletion only after":
@@ -8912,6 +8890,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       // The default board's backlog as the page shows it once the member made the placement, and
       // once the write before it ended (`shown`).
       let made: ReadonlyArray<string> = []
+      const place = () => {
+        client.place("default", { key, toSprint: null, target: BOTTOM_END })
+        made = backlogOf(client.views().plans.get("default"))
+      }
       whileAnswered(async () => {
         if (how.write === "close") {
           await ok("/api/sprints/delete", {
@@ -8923,22 +8905,11 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           await ok("/api/sprints/delete", { org: "acme", sprint: only.id, version: only.version })
           await ok("/api/boards/delete", { org: "acme", board: other, version: 1 })
         }
-        if (how.movedOn) {
-          await ok("/api/plan/place", {
-            org: "acme",
-            board: "default",
-            repo: "api",
-            number,
-            repoId: API,
-            from: [{ sprint: null, listChanges: 2 }],
-            toSprint: planned.id,
-            place: BOTTOM_END,
-          })
-        }
-        if (how.learnt === "before") await learn()
-        client.place("default", { key, toSprint: null, target: BOTTOM_END })
-        made = backlogOf(client.views().plans.get("default"))
-        if (how.learnt === "after") await learn()
+        // No read lands while the write's answer is on its way, so the page learns only once it
+        // was lost. To learn before it makes the placement, the member first estimates api#4,
+        // which keeps the write among the writes before the placement until it ends.
+        if (how.learnt === "before") client.estimate("default", "acme/api#4", 3)
+        else place()
       })
       if (how.write === "into") client.place(other, { key, toSprint: only.id, target: BOTTOM_END })
       else if (how.write === "out") {
@@ -8946,8 +8917,23 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       } else client.changeSprint("default", active.id, { rollover: planned.id })
       const lost = how.reached ? await client.lose() : await client.failAtGateway()
       expect(lost).toMatchObject({ status: "rejected", reason: { status: 502 } })
+      await learn()
+      if (how.learnt === "before") place()
+      if (how.movedOn) {
+        await ok("/api/plan/place", {
+          org: "acme",
+          board: "default",
+          repo: "api",
+          number,
+          repoId: API,
+          from: [{ sprint: null, listChanges: 2 }],
+          toSprint: planned.id,
+          place: BOTTOM_END,
+        })
+      }
       const shown = backlogOf(client.views().plans.get("default"))
 
+      if (how.learnt === "before") expect(await client.step()).toMatchObject(fulfilled)
       const placed = await client.step()
 
       const sprints = { only: only.id, active: active.id, planned: planned.id }
@@ -9561,6 +9547,229 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * No read of a board, plan, history, or epics goes while a write's request is on its way
+   * (`afterRequests`). Other's sprint `s` holds api#1, one list change on, and the default board's
+   * planned `u` holds api#2, with api#3, api#4, api#2, and api#1 in that order; a third board,
+   * Third, reads api too. The page reads the default board and both plans. `holdAnswer` lets the
+   * member's next write go and holds the worker's answer on its way until `land`, and answers how
+   * the write ended.
+   */
+  const readGate = async () => {
+    const waits = deferred()
+    const reached = deferred()
+    let holding = false
+    const all = await session(
+      [
+        repo(
+          "api",
+          API,
+          [1, 2, 3, 4].map((n) => issue("api", n)),
+        ),
+      ],
+      () => undefined,
+      {
+        answered: async () => {
+          if (!holding) return
+          holding = false
+          reached.resolve()
+          await waits.promise
+        },
+      },
+    )
+    const { client, ok, boardOver, order } = all
+    const other = await boardOver("Other", ["api"])
+    const third = await boardOver("Third", ["api"])
+    const s = await addSprint(ok, FIELDS, other)
+    const u = await addSprint(ok)
+    await order(["acme/api#3", "acme/api#4", "acme/api#2", "acme/api#1"])
+    for (const [number, board, toSprint] of [
+      [1, other, s.id],
+      [2, "default", u.id],
+    ] as const) {
+      await ok("/api/plan/place", {
+        org: "acme",
+        board,
+        repo: "api",
+        number,
+        repoId: API,
+        from: [{ sprint: null, listChanges: 0 }],
+        toSprint,
+        place: BOTTOM_END,
+      })
+    }
+    await client.readBoard("default")
+    for (const board of ["default", other]) await client.readPlan(board)
+    return {
+      ...all,
+      third,
+      u,
+      holdAnswer: async () => {
+        holding = true
+        const ended = client.step()
+        await reached.promise
+        return { ended }
+      },
+      land: waits.resolve,
+    }
+  }
+
+  /** The plan the server answers `board` now, as the views name its issues. */
+  const savedPlan = async (client: OrgClient, board: string) => {
+    const plan = await client.fetchPlan(board)
+    return { ...plan, items: plan.items } as ShownPlan
+  }
+
+  /** Where `plan`, a read's own answer, has api#1: its sprint and list changes. */
+  const api1In = (plan: unknown) =>
+    (plan as Plan | undefined)?.items.find((item) => item.key === "acme/api#1")?.plan
+
+  it.each(["is saved", "fails"] as const)(
+    "lands History the page opens while a placement into a sprint someone then deletes is on its way only once its answer came, and rests a drop on the move that decides the end the page then knows, when the move %s",
+    async (how) => {
+      const { client, ok, u, holdAnswer, land } = await readGate()
+      client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+      const { ended } = await holdAnswer()
+      await ok("/api/sprints/delete", { org: "acme", sprint: u.id, version: u.version })
+      const history = { kind: "history", board: "default" } as const
+      await client.open(history)
+      // The read waits while the placement's answer is on its way.
+      expect(client.reading()).toEqual([])
+      expect(client.queryClient.getQueryData(historyQueryKey("acme", "default"))).toBeUndefined()
+      expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(["api#2", "api#1"])
+      land()
+      expect(await ended).toMatchObject(fulfilled)
+      expect(client.reading()).toEqual([history])
+      await client.landAll()
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(3, 4, 2, 1))
+
+      const move = client.move("default", toTop("acme/api#1", "todo"))
+      const toEnd = client.place("default", {
+        key: "acme/api#3",
+        toSprint: null,
+        target: BOTTOM_END,
+      })
+      client.place("default", {
+        key: "acme/api#4",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+      })
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(1, 2, 4, 3))
+      if (how === "fails") expect(await client.fail()).toMatchObject({ status: "rejected" })
+      else expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = backlogOf(await savedPlan(client, "default"))
+      if (how === "fails") {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: move, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(backlog(4, 2, 1, 3))
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(backlog(1, 2, 4, 3))
+    },
+  )
+
+  it("reads a board's plan the page opens while a placement is on its way only after the writes made meanwhile, which go where the server puts them", async () => {
+    const { client, u, third, holdAnswer, land } = await readGate()
+    client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+    const { ended } = await holdAnswer()
+    const view = { kind: "plan", board: third } as const
+    await client.open(view)
+    // The read waits while the placement's answer is on its way; the writes made meanwhile stop it.
+    expect(client.reading()).toEqual([])
+    client.place("default", { key: "acme/api#3", toSprint: u.id, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: u.id,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
+    })
+    expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+    land()
+    expect(await ended).toMatchObject(fulfilled)
+    expect(client.reading()).toEqual([])
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+
+    // The last write's end reads it.
+    expect(client.reading()).toEqual([view])
+    await client.landAll()
+    expect(api1In(client.queryClient.getQueryData(planQueryKey("acme", third)))).toMatchObject({
+      sprint: u.id,
+      listChanges: 2,
+    })
+    expect(sprintItems(await savedPlan(client, "default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+    expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+  })
+
+  it("shows a placement whose answer was lost where a board's plan read since has it, and the drops beside it where the server puts them", async () => {
+    const { client, u, third } = await readGate()
+    client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+    expect(await client.lose()).toMatchObject({ status: "rejected" })
+    const view = { kind: "plan", board: third } as const
+    await client.open(view)
+    await client.landAll()
+    expect(api1In(client.queryClient.getQueryData(planQueryKey("acme", third)))).toMatchObject({
+      sprint: u.id,
+      listChanges: 2,
+    })
+    client.place("default", { key: "acme/api#3", toSprint: u.id, target: BOTTOM_END })
+    client.place("default", {
+      key: "acme/api#4",
+      toSprint: u.id,
+      target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/api#3" },
+    })
+    expect(sprintItems(client.views().plans.get("default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(sprintItems(await savedPlan(client, "default"), u.id)).toEqual(backlog(2, 1, 4, 3))
+  })
+
+  it.each(["is saved", "fails"] as const)(
+    "rests a drop on the move that decides an end a placement whose answer was lost may have put its issue at, once History told the page someone deleted the sprint it went to, when the move %s",
+    async (how) => {
+      const { client, ok, u } = await readGate()
+      client.place("default", { key: "acme/api#1", toSprint: u.id, target: BOTTOM_END })
+      expect(await client.lose()).toMatchObject({ status: "rejected" })
+      await ok("/api/sprints/delete", { org: "acme", sprint: u.id, version: u.version })
+      await client.open({ kind: "history", board: "default" })
+      await client.landAll()
+
+      const move = client.move("default", toTop("acme/api#1", "todo"))
+      const toEnd = client.place("default", {
+        key: "acme/api#3",
+        toSprint: null,
+        target: BOTTOM_END,
+      })
+      client.place("default", {
+        key: "acme/api#4",
+        toSprint: null,
+        target: { _tag: "Between", afterKey: "acme/api#2", beforeKey: "acme/api#3" },
+      })
+      expect(backlogOf(client.views().plans.get("default"))).toEqual(backlog(1, 2, 4, 3))
+      if (how === "fails") expect(await client.fail()).toMatchObject({ status: "rejected" })
+      else expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = backlogOf(await savedPlan(client, "default"))
+      if (how === "fails") {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: move, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(backlog(4, 2, 1, 3))
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(backlog(1, 2, 4, 3))
+    },
+  )
+
+  /**
    * The default board's planned sprint `t` holds api#1, one list change on, beside its planned
    * sprint `u` and api#2 in the backlog, and the page reads the board and its plan. `holdNext`
    * holds the worker's next read of api#1 from Forgejo, once it reached it (`reached`), until
@@ -9752,8 +9961,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * The member deletes `t` (`lostDeletion`), and its answer is lost, then places api#1 at the
    * bottom of `u`, which another member filled meanwhile. While the placement's request waits on
    * Forgejo's read of api#1, the deletion lands, unless it never reached the server (`unsent`), and
-   * a read of the plan lands, as a page that opens it reads it, which tells the page whether the
-   * deletion applies no more. The server refuses the placement (400 `sprint_full`). Once `u` has
+   * the page reads the plan, as a page that opens it does, which waits until the placement's answer
+   * came and tells the page whether the deletion applies no more. The server refuses the placement
+   * (400 `sprint_full`). Once `u` has
    * room, with `movedAfter` another member places api#1 into it, and the member presses Retry: the
    * server takes it at the bottom of `u` with the count `taken` gives, or refuses it.
    */
@@ -9796,12 +10006,15 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const placing = client.step()
       await hold.reached.promise
       expect(await land()).toEqual(how.deletion === "held" ? [200] : [])
-      await client.readPlan("default")
+      // A read of the plan made while the placement's request is on its way waits, and goes once
+      // its answer came (`requestsSettled`).
+      const read = client.readPlan("default")
       hold.waits.resolve()
       expect(await placing).toMatchObject({
         status: "rejected",
         reason: { status: 400, code: "sprint_full" },
       })
+      await read
       await client.landAll()
       const named = [
         { sprint: t.id, listChanges: 1 },
@@ -9848,11 +10061,11 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * The member renames the default board's planned sprint, then closes its active sprint, which
    * holds api#3 (`lostBefore`), into the backlog, or deletes it, and drops api#1 between api#4 and
    * api#3 in the backlog, where only that end put api#3. The server takes the end, and a History
-   * read sent after it did lands before the end's answer comes, with the sprint closed at the next
-   * version or left out, which may be the end's own doing; or another member renamed the sprint
-   * first, which a History read sent as the rename's answer came, before the end was sent, shows at
-   * the next version, which no close or deletion leaves, as the end's answer comes, so the server
-   * refuses the end, and the drop beside api#3 (`renamed`).
+   * read the page opens as the end's answer comes waits until it came; or another member renamed
+   * the sprint first, which a History read sent once the rename's answer came, before the end was
+   * sent, shows at the next version, which no close or deletion leaves: it lands before the end's
+   * turn, so the page sends no end, and the server refuses the drop beside api#3 (`renamed`). The
+   * member then places api#3 at the top of the backlog.
    */
   const OWN_VERSION = {
     "the server closed it, and History sent since shows it closed at the next version": {
@@ -9891,16 +10104,23 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         })
       }
       let made: ReadonlyArray<string> = []
-      // A write's start stops the reads in flight, so History sent before the end is sent while the
-      // write ahead of it is answered, and lands as the end is.
+      const raise = () => {
+        client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
+        made = backlogOf(client.views().plans.get("default"))
+      }
+      // No read lands while a write's request is on its way, and a request stops the reads on
+      // theirs: History sent as the write ahead of the end is answered goes once that answer came,
+      // and lands before the end is sent; History sent as the end is answered goes once the end's
+      // answer came.
       whileAnswered(async () => {
         if (renamed) await client.open(history)
-        whileAnswered(async () => {
-          if (!renamed) await client.open(history)
-          await client.landAll()
-          client.place("default", { key: "acme/api#3", toSprint: null, target: TOP_END })
-          made = backlogOf(client.views().plans.get("default"))
-        })
+        else {
+          whileAnswered(async () => {
+            await client.open(history)
+            await client.landAll()
+            raise()
+          })
+        }
       })
       const { startsOn, endsOn } = planned
       client.changeSprint("default", planned.id, { name: "Sprint 3", startsOn, endsOn })
@@ -9912,6 +10132,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       })
 
       expect(await client.step()).toMatchObject(fulfilled)
+      if (renamed) {
+        await client.landAll()
+        raise()
+      }
       const ended = await client.step()
       const placed = await client.step()
       const raised = await client.step()
@@ -9919,7 +10143,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const backlog = backlogOf(await client.fetchPlan("default"))
       expect(raised).toMatchObject(fulfilled)
       if (renamed) {
-        expect(ended).toMatchObject({ status: "rejected", reason: { status: 409 } })
+        expect(ended).toMatchObject(NOT_SENT)
         expect(placed).toMatchObject({
           status: "rejected",
           reason: { status: 409, code: "neighbour_moved" },
@@ -9940,9 +10164,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * renamed the sprint and then closed it into the backlog, or closed it before the member's
    * deletion came, so it is closed at a version no write of the member's leaves
    * (`BoardFacts.followsFrom`). The server refuses the end, so the placement names the sprint
-   * api#3 left, and the server refuses it too (409 `plan_changed`). History and a plan read sent
-   * after the end was sent land before its answer comes: the page takes the end as one the server
-   * refused (`versionPassed`), so it shows the placement nowhere, as it names no list api#3 is in.
+   * api#3 left, and the server refuses it too (409 `plan_changed`). History and a plan read the
+   * page opens while the end's answer is on its way wait, and land once it came, before the
+   * placement's turn: the page shows the placement nowhere, as it names no list api#3 is in.
    */
   const ENDED_BEFORE = {
     "renamed and then closed it before the member's close came": {
@@ -9961,12 +10185,12 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         planned: sprintItems(plan, planned.id),
         backlog: backlogOf(plan),
       })
-      let made: ReturnType<typeof shown> | undefined
+      let waited: ReturnType<OrgClient["reading"]> | undefined
       whileAnswered(async () => {
         await client.open({ kind: "history", board: "default" })
         await client.open({ kind: "plan", board: "default" })
         await client.landAll()
-        made = shown(client.views().plans.get("default"))
+        waited = client.reading()
       })
       client.changeSprint("default", active.id, write)
       client.place("default", { key: "acme/api#3", toSprint: planned.id, target: TOP_END })
@@ -9986,6 +10210,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       })
 
       const ended = await client.step()
+      // The reads made while the end's answer was on its way waited, and land once it came.
+      expect(waited).toEqual([])
+      await client.landAll()
+      const made = shown(client.views().plans.get("default"))
       const placed = await client.step()
 
       expect(ended).toMatchObject({ status: "rejected", reason: { status: 409 } })
@@ -10002,12 +10230,12 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   /**
    * The member closes the default board's active sprint (`lostBefore`), which holds api#3 one list
    * change on, into the backlog, and places api#3 at the top of the planned sprint. Another member
-   * renamed the active sprint before the close came, so the server refuses the close; while its
-   * answer is on its way, a read (`read`) shows the sprint open at the version the rename gave it,
-   * which no close leaves (`BoardFacts.followsFrom`): Other's plan, which names it by its version
-   * and state alone (`Plan.otherSprints`), the default board's read, or its History. The other
-   * member then closes the sprint into the backlog, and a plan read sent since shows api#3 there two
-   * list changes on, as the member's close would. The page takes the member's close as refused, so
+   * renamed the active sprint before the close came, so the server refuses the close; once its
+   * answer came, a read (`read`) shows the sprint open at the version the rename gave it, which no
+   * close leaves (`BoardFacts.followsFrom`): Other's plan, which names it by its version and state
+   * alone (`Plan.otherSprints`), the default board's read, or its History. The other member then
+   * closes the sprint into the backlog, and a plan read sent since shows api#3 there two list
+   * changes on, as the member's close would. The page takes the member's close as refused, so
    * the placement names the sprint api#3 was in, which the server refuses too (409
    * `plan_changed`), and shows it nowhere. Or nobody renamed the sprint, so the member's close came
    * first, and History, or Other's plan, sent since shows the sprint closed at the version the close
@@ -10048,7 +10276,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const sprint = { org: "acme", sprint: active.id, version: active.version + 1 }
       const { name, startsOn, endsOn } = active
       let made: ReturnType<typeof shown> | undefined
-      whileAnswered(async () => {
+      const readAndClose = async () => {
         await client.open({ ...read, board: read.board === "other" ? other : read.board })
         await client.landAll()
         if (renamed) {
@@ -10057,7 +10285,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         await client.open({ kind: "plan", board: "default" })
         await client.landAll()
         made = shown(client.views().plans.get("default"))
-      })
+      }
+      // No read lands while the close's answer is on its way: once another member renamed the
+      // sprint, the page reads once the close's answer came, before the placement's turn.
+      if (!renamed) whileAnswered(readAndClose)
       client.changeSprint("default", active.id, { rollover: null })
       client.place("default", { key: "acme/api#3", toSprint: planned.id, target: TOP_END })
       expect(shown(client.views().plans.get("default"))).toEqual({
@@ -10069,6 +10300,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       }
 
       const closed = await client.step()
+      if (renamed) await readAndClose()
       const placed = await client.step()
 
       if (renamed) {
@@ -10093,12 +10325,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * The default board's planned sprint (`lostBefore`) holds api#4. The member renames Other's only
    * sprint, closes the active sprint, which holds api#3, into the planned one, and drops api#1 there
    * between api#4 and api#3, where only that close put api#3. Another member starts the rollover
-   * once the close came, and a plan read or History sent since lands before the close's answer, with
-   * the rollover active: the close may have come while it was planned, so the page shows the close
+   * once the close came, and a plan read or History the page opens meanwhile waits until the close's
+   * answer came: the close may have come while it was planned, so the page shows the close
    * and the drop beside api#3 where the server puts them (`rolloverMayBePlanned`). Or another
-   * member deleted the rollover before the close was sent, which a History read sent before or
-   * after it shows beside the closed sprint still active: the rollover ended before that sprint did
-   * (`BoardFacts.endedBefore`), so the server refuses the close, and the page shows neither.
+   * member deleted the rollover before the close was sent, which a History read shows: sent before
+   * the close, it lands before the close's turn, so the page sends no close
+   * (`SprintRolloverLeft`); sent after, it lands once the close's answer came, beside the closed
+   * sprint still active, and the server refuses the close. The page shows neither.
    */
   const ROLLOVER_LEFT = {
     "another member started the rollover after the close came, which a plan read sent since shows":
@@ -10137,15 +10370,21 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const rollover = { org: "acme", sprint: planned.id, version: planned.version }
       const view = { kind: read, board: "default" } as const
       let made: ReturnType<typeof shown> | undefined
-      // The rename's answer comes before the close is sent, and the close's before the drop is.
+      const look = async () => {
+        await client.landAll()
+        made = shown(client.views().plans.get("default"))
+      }
+      // The rename's answer comes before the close is sent, and the close's before the drop is. No
+      // read lands while a request is on its way, and a request stops the reads on theirs: History
+      // sent once the rename's answer came lands before the close's turn, and History sent once the
+      // close's answer came before the drop's.
       whileAnswered(async () => {
         if (left === "deleted") await ok("/api/sprints/delete", rollover)
         if (sent === "before") await client.open(view)
         whileAnswered(async () => {
           if (left === "started") await ok("/api/sprints/start", rollover)
           if (sent === "after") await client.open(view)
-          await client.landAll()
-          made = shown(client.views().plans.get("default"))
+          if (left === "started") await look()
         })
       })
       const { startsOn, endsOn } = only
@@ -10162,7 +10401,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       })
 
       expect(await client.step()).toMatchObject(fulfilled)
+      if (sent === "before") await look()
       const closed = await client.step()
+      if (left === "deleted" && sent === "after") await look()
       const placed = await client.step()
 
       if (left === "started") {
@@ -10170,10 +10411,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         expect(placed).toMatchObject(fulfilled)
         expect(made).toEqual({ rollover: ["api#4", "api#1", "api#3"], backlog: [] })
       } else {
-        expect(closed).toMatchObject({
-          status: "rejected",
-          reason: { status: 409, code: "plan_changed" },
-        })
+        // History sent before the close lands before its turn, so the page sends no close, which
+        // the server would refuse.
+        expect(closed).toMatchObject(
+          sent === "before"
+            ? { status: "rejected", reason: expect.any(SprintRolloverLeft) }
+            : { status: "rejected", reason: { status: 409, code: "plan_changed" } },
+        )
         expect(placed).toMatchObject({
           status: "rejected",
           reason: { status: 409, code: "sprint_not_found" },
@@ -10188,15 +10432,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * The member closes the default board's active sprint, which holds api#3 one list change on
    * (`lostBefore`), into its planned sprint, and places api#3 at the top of Other's sprint.
    * Another member deleted the rollover before the close came, so the server refuses the close
-   * (409 `plan_changed`); while its answer is on its way, a History read shows the closing sprint
-   * active beside the rollover deleted, so the rollover ended first (`BoardFacts.endedBefore`), and
-   * another member then closes the sprint into the backlog, which a plan read shows with api#3
-   * there two list changes on. The page knows the server refuses the close
-   * (`rolloverMayBePlanned`), so the placement names no list the close would have put api#3 in,
-   * and the page shows it, which the server refuses too, nowhere. Or the other member deleted the
-   * rollover only after the close came, which History and a plan read show before the member makes
-   * the placement while the close is on its way: the close may have come while the rollover was
-   * planned, so the placement names where the deletion then sent api#3, and the server takes both.
+   * (409 `plan_changed`); a History read the page opens while its answer is on its way waits, and
+   * once it came shows the closing sprint active beside the rollover deleted, so the rollover ended
+   * first (`BoardFacts.endedBefore`), and another member then closes the sprint into the backlog,
+   * which a plan read shows with api#3 there two list changes on. The placement names no list the
+   * close would have put api#3 in, and the page shows it, which the server refuses too, nowhere. Or
+   * the other member deleted the rollover only after the close came, which History and a plan read
+   * show once the close's answer came, before the member makes the placement: it names where the
+   * deletion then sent api#3, and the server takes both.
    */
   const ROLLOVER_GONE = {
     "another member deleted the rollover before the close came, and then closed the sprint": {
@@ -10225,22 +10468,11 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const place = () =>
         client.place(other, { key: "acme/api#3", toSprint: only.id, target: TOP_END })
       const rollover = { org: "acme", sprint: planned.id, version: planned.version }
-      let made: ReturnType<typeof shown> | undefined
+      let waited: ReturnType<OrgClient["reading"]> | undefined
       whileAnswered(async () => {
         if (deleted === "after") await ok("/api/sprints/delete", rollover)
         await client.open({ kind: "history", board: "default" })
-        if (deleted === "before") {
-          await ok("/api/sprints/close", {
-            org: "acme",
-            sprint: active.id,
-            version: active.version + 1,
-            rollover: null,
-          })
-        }
-        await client.open({ kind: "plan", board: "default" })
-        await client.landAll()
-        if (deleted === "after") place()
-        made = shownNow()
+        waited = client.reading()
       })
       client.changeSprint("default", active.id, { rollover: planned.id })
       if (deleted === "before") {
@@ -10250,6 +10482,21 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       }
 
       const closed = await client.step()
+      // History, made while the close's answer was on its way, waited, and lands once it came.
+      expect(waited).toEqual([])
+      await client.landAll()
+      if (deleted === "before") {
+        await ok("/api/sprints/close", {
+          org: "acme",
+          sprint: active.id,
+          version: active.version + 1,
+          rollover: null,
+        })
+      }
+      await client.open({ kind: "plan", board: "default" })
+      await client.landAll()
+      if (deleted === "after") place()
+      const made = shownNow()
       const placed = await client.step()
 
       if (deleted === "after") {
@@ -10276,8 +10523,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   /**
    * The member closes the default board's active sprint (`lostBefore`), which holds api#3 one list
    * change on, into its planned sprint. While the close's answer is on its way, another member
-   * ends the rollover, and a History read alone shows it ended, beside the closed sprint, before
-   * the member places api#1 at the bottom of the backlog. The close may have come while the
+   * ends the rollover, and a History read the page opens meanwhile waits; once the answer came, it
+   * alone shows the rollover ended, beside the closed sprint, before the member places api#1 at the
+   * bottom of the backlog. The close may have come while the
    * rollover was planned (`Projecting.selfEnded`), so the page sends api#3 into the rollover and on
    * where the rollover's end, as the page knows it (`BoardFacts.endOf`), sent it: a deletion to
    * the backlog, two list changes on, beside api#1 as the server puts them; and nowhere when it
@@ -10358,20 +10606,22 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           rollover: next?.id ?? null,
         })
       }
-      let seen: ReturnType<typeof shown> | undefined
-      let made: ReturnType<typeof shown> | undefined
+      let waited: ReturnType<OrgClient["reading"]> | undefined
       whileAnswered(async () => {
         if (ended !== "before") await endRollover()
         await client.open({ kind: "history", board: "default" })
-        await client.landAll()
-        seen = shown(client.views().plans.get("default"))
-        client.place("default", { key: `acme/api#${drop}`, toSprint: null, target: BOTTOM_END })
-        made = shown(client.views().plans.get("default"))
+        waited = client.reading()
       })
       if (ended === "before") await endRollover()
       client.changeSprint("default", active.id, { rollover: planned.id })
 
       const closed = await client.step()
+      // History, made while the close's answer was on its way, waited, and lands once it came.
+      expect(waited).toEqual([])
+      await client.landAll()
+      const seen = shown(client.views().plans.get("default"))
+      client.place("default", { key: `acme/api#${drop}`, toSprint: null, target: BOTTOM_END })
+      const made = shown(client.views().plans.get("default"))
       const placed = await client.step()
 
       expect(closed).toMatchObject(
@@ -11144,9 +11394,10 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * Other's active sprint holds api#1 one list change on, beside its planned sprint T
    * (`sprintOnOther`) and three more planned sprints, U, V, and W. Another member closes the active
    * sprint into T, two list changes on. The member estimates api#1, which the server saves in T,
-   * and while its answer is on its way the page learns, by History of Other, that the active
-   * sprint closed, U, V, and W are open, and T ended as `ended` says; another member deletes what
-   * is left of Other, and the member places api#1 at the top of the backlog, after the estimate.
+   * and T ends as `ended` says while its answer is on its way; the page reads History of Other
+   * meanwhile, which goes once the answer came, and learns that the active sprint closed, U, V,
+   * and W are open, and T ended; another member deletes what is left of Other, and the member
+   * places api#1 at the top of the backlog, after the estimate.
    * The read's own chain from the active sprint, a close into U and on through V and W, may have
    * left api#1 in the backlog two to five list changes on, but the estimate's answer has it in T
    * two list changes on, past every end the page knew of but T's, and the page knew T ended as
@@ -11211,7 +11462,14 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           rollover: later[0]?.id,
         })
       } else await ok("/api/sprints/delete", t)
-      const history = await client.readHistory(other)
+      // History, read while the estimate's answer is on its way, waits, and goes once it came.
+      const reading = client.readHistory(other)
+      release.resolve()
+      expect(await estimated).toMatchObject({
+        status: "fulfilled",
+        value: { plan: { sprint: planned.id, listChanges: 2 } },
+      })
+      const history = await reading
       expect(history.sprints.map(({ id }) => id)).toEqual(later.map(({ id }) => id))
       expect(history.closed.map(({ id }) => id).sort()).toEqual(
         (closed ? [sprint.id, planned.id] : [sprint.id]).sort(),
@@ -11225,11 +11483,6 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(backlogOf(client.views().plans.get("default"))).toContain("api#1")
 
       client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
-      release.resolve()
-      expect(await estimated).toMatchObject({
-        status: "fulfilled",
-        value: { plan: { sprint: planned.id, listChanges: 2 } },
-      })
       const placed = await client.step()
 
       expect(placed).toMatchObject(
@@ -13442,11 +13695,17 @@ describe("a read that started before a write was stored", () => {
     const seen = column(client.views().boards.get("default"))
     expect(seen).toEqual(["api#3", "api#2", "api#1"])
 
-    // api#3's move is stored; then the plan's read lands.
+    // api#3's move goes, which stops the plan's read, whose answer predates it, and is stored.
     expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.reading()).toEqual([])
+    expect(column(client.views().boards.get("default"))).toEqual(seen)
+    // The last write's end reads the plan again, which then lands.
+    expect(await client.step()).toMatchObject(fulfilled)
+    expect(client.reading()).toEqual([{ kind: "plan", board: "default" }])
     await client.land({ kind: "plan", board: "default" })
     expect(column(client.views().boards.get("default"))).toEqual(seen)
     expect(backlogOf(client.views().plans.get("default"))).toEqual(seen)
+    expect(backlogOf(await client.fetchPlan("default"))).toEqual(seen)
   })
 })
 

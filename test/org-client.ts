@@ -44,6 +44,7 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
+  requestsSettled,
   type SprintSends,
   settingsWrites,
   settleOverlappingReads,
@@ -385,18 +386,23 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     heardRead(queryClient, Plan, () => get(`/api/plan?${query(board)}`, Plan))
   const fetchHistory = (_: string, board: string) =>
     sentRead(() => get(`/api/sprints?${query(board)}`, BoardSprintList))
+  // A page's read of a board, plan, history, or epics goes only while no request of the
+  // organization's board writes is on its way, as the page's cache sends it (`requestsSettled`).
   const readBoard = async (board: string) => {
+    await requestsSettled(queryClient, org)
     const read = await fetchBoard(org, board)
     queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
   const readPlan = async (board: string) => {
+    await requestsSettled(queryClient, org)
     const read = await fetchPlan(org, board)
     queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
   /** The Epics page's read, as the page holds it, dated by when it was sent (`fetchEpics`). */
   const readEpics = async () => {
+    await requestsSettled(queryClient, org)
     const read = await heardRead(queryClient, Epics, () =>
       get(`/api/epics?${new URLSearchParams({ org })}`, Epics),
     )
@@ -452,6 +458,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       Insights,
     ).read()
   const readHistory = async (board: string) => {
+    await requestsSettled(queryClient, org)
     const read = await fetchHistory(org, board)
     queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
     return read

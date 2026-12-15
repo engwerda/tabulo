@@ -373,7 +373,12 @@ the board.
     What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server
-    refuses the write.
+    refuses the write. The page sends no read of the organization's boards, plans, History, or
+    epics while the request of one of these writes, or of an epic's record, is on its way: a read
+    waits until its answer came or was lost, and the request stops every such read in flight, so
+    every read the page has was sent before the request went or after its answer came, and the
+    pages take each write on its way to come after every read. A page with no read yet shows that
+    it is loading meanwhile, and the boards and plans read again once the last write ends.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, and whether it is open. Reads are ordered
     by when the page sent them, not when their answers landed, which may be in another order. A

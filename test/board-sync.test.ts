@@ -1,4 +1,10 @@
-import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
+import {
+  MutationObserver,
+  QueryClient,
+  type QueryKey,
+  QueryObserver,
+  type QueryPersister,
+} from "@tanstack/react-query"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { RequestFailed, readClock, sentRead, sentWrite } from "../src/client/api.ts"
 import {
@@ -2027,6 +2033,16 @@ describe("a confirmed card move or new issue", () => {
   })
 
   /**
+   * A read past the gate (`afterRequests`), which sends no read while a write's request is on its
+   * way: the reads below stand for reads the server answered while the close's request was, which
+   * the rules of reads on their way with a close (`keepBatch`, `closeOrder`, `mostHeld`) still take.
+   */
+  const pastTheGate =
+    <T, K extends QueryKey>(): QueryPersister<T, K> =>
+    (queryFn, context) =>
+      queryFn(context)
+
+  /**
    * Closes Sprint 5 of the board into Sprint 6 through `sprintWrites`, which rolls `rolledOver`
    * issues over, naming only `moved`, while the reads `meanwhile` makes land, on their way with it.
    */
@@ -2074,6 +2090,7 @@ describe("a confirmed card move or new issue", () => {
   /** A read of `board`, as `sentRead` dates it, that the cache takes as its own answer. */
   const readBoard = (queryClient: QueryClient, board: Board) =>
     queryClient.fetchQuery({
+      persister: pastTheGate(),
       queryKey: boardQueryKey("acme", board.board.id),
       queryFn: () => sentRead(async () => board),
     })
@@ -2081,30 +2098,32 @@ describe("a confirmed card move or new issue", () => {
   /** A read of `plan`, as `sentRead` dates it, that the cache takes as its own answer. */
   const readPlan = (queryClient: QueryClient, plan: Plan) =>
     queryClient.fetchQuery({
+      persister: pastTheGate(),
       queryKey: planQueryKey("acme", plan.board.id),
       queryFn: () => sentRead(async () => plan),
     })
 
   /**
    * A read of `read`, a board or a plan, sent now, as `readBoard` and `readPlan` make it, whose
-   * answer comes once the function it answers is called.
+   * answer comes once the function it answers is called. The cache takes it in only then, past the
+   * gate, since a write's request stops a read in flight (`onItsWay`).
    */
   const sendRead = (queryClient: QueryClient, read: Board | Plan) => {
     let answer = () => {}
     const answered = new Promise<void>((resolve) => {
       answer = resolve
     })
-    const sent = queryClient.fetchQuery<Board | Plan>({
-      queryKey: ("cards" in read ? boardQueryKey : planQueryKey)("acme", read.board.id),
-      queryFn: () =>
-        sentRead(async () => {
-          await answered
-          return read
-        }),
+    const sent = sentRead(async () => {
+      await answered
+      return read
     })
     return () => {
       answer()
-      return sent
+      return queryClient.fetchQuery<Board | Plan>({
+        persister: pastTheGate(),
+        queryKey: ("cards" in read ? boardQueryKey : planQueryKey)("acme", read.board.id),
+        queryFn: () => sent,
+      })
     }
   }
 

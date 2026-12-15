@@ -669,8 +669,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `boardWriteKey(org)`. `syncBoardsWithWrites` stops the organization's reads in flight when one
   starts, and when the last ends stops those started meanwhile and reads every board and plan again.
   `planQueryKey`, `historyQueryKey`, and `epicsQueryKey` sit under `everyBoardQueryKey(org)`, so
-  plans, histories, and epics are among those reads. While `writingBoards` is true, a refresh of a
-  loaded board or plan does nothing, and the settings dialog's 409 reload reads past the cache.
+  plans, histories, and epics are among those reads. No such read is sent while a write's request
+  is on its way (**Writes on their way**): each request goes through `onItsWay` (`sendTo`,
+  `readAgainUnlessNotSaved`, an epic record's), which stops those reads in flight, and each read
+  through the `afterRequests` persister of `keepBoardReads`, which waits until no request is on its
+  way (`requestsSettled`), with `networkMode: "online"`, since a persister would otherwise send it
+  offline. So the projection takes every write on its way to come after every read. While
+  `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the settings
+  dialog's 409 reload reads past the cache once `requestsSettled`. `test/org-client.ts`'s reads
+  wait alike.
 - The caches hold only what the server answered, each store run in `onSuccess` before the next write
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
   `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read
@@ -773,7 +780,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   and of each issue a deletion's or close's answer names, the plan it had in that
   sprint right before, one list change and one revision fewer (`storeSprintEnded`). It keeps each
   read's own answer, never a store's edit, that was on its way with a close of the member's
-  (`closingUntil`, set by `sprintWrites`), as the one batch the server read its plans in: each
+  (`closingUntil`, set by `sprintWrites`; since no read goes while its request does, only the reads
+  `readBoardsAgain` makes once its answer was lost, which test/board-sync.test.ts sends past the
+  gate, `pastTheGate`), as the one batch the server read its plans in: each
   issue's revision, the sprints open, as its plans named them or as a board's active one, the
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
   it found active, each of those it found planned, and the version of each sprint it read whole, a

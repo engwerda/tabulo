@@ -1007,7 +1007,9 @@ const corrupted = (data: unknown, kind: number): unknown => {
 
 /**
  * Evicts or corrupts the organization's cached boards, plans, and saved settings in place, at
- * random, and answers what puts every one back as it was.
+ * random, and answers what puts every one's data back as it was. It puts back only what it
+ * corrupted: the write's request stops the reads on their way meanwhile (`onItsWay`), and a read
+ * it stopped stays stopped.
  */
 const corruptCaches = (queryClient: QueryClient, random: Random) => {
   count("corrupted")
@@ -1023,7 +1025,9 @@ const corruptCaches = (queryClient: QueryClient, random: Random) => {
     })
   }
   return () => {
-    for (const [query, state] of states) query.setState(state)
+    for (const [query, { data, dataUpdatedAt }] of states) {
+      query.setState({ ...query.state, data, dataUpdatedAt })
+    }
   }
 }
 
@@ -1054,6 +1058,11 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    */
   let holdAnswer: (() => Promise<void>) | null = null
   let turning: OrgWrite | undefined
+  /**
+   * What happens once that answer came: a page that opened while it waited sends its read only
+   * then (`afterRequests`), which lands, and what the member does after it (`afterHeldAnswer`).
+   */
+  let afterAnswer: (() => Promise<void>) | null = null
   /** The issue someone else moved on while the answer to the member's placement of it waited. */
   let movedWhileHeld: string | null = null
   /** The repository the member gained access to, whose issues show once a page reads them. */
@@ -3219,7 +3228,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
    * Someone else re-ranks an issue, moves it to another column or, on the plan of the default
    * board, to another list (`wanted`, or often one a placement of the member's on its way places),
    * or closes it. Then one page of the member's often reads it (`reads`, or any), when no write or
-   * read is on its way.
+   * read is on its way, or opens and reads it, once the answer to the request on its way came.
    */
   const changeElsewhere = async (
     kind: "foreign" | "foreign move" | "foreign close" | "foreign list",
@@ -3363,34 +3372,44 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     } else {
       await client.refresh(view)
     }
-    await client.land(view)
-    // A read that lists the issue shows it as it is on every page. One that leaves it out, though
-    // it would show it in the column it was in, takes it off every page until a read lists it; one
-    // that would not show it there brings nothing, though a write on its way may show it there.
-    // A page that opens while writes wait, with a read the cache kept, shows that read and reads
-    // nothing, so it brings nothing either.
-    const shown = client.views()
-    const read = view.kind === "board" ? shown.boards.get(view.board) : shown.plans.get(view.board)
-    const answer = client.queryClient.getQueryData<Board | Plan>(queryKey)
-    const listed = answer === undefined ? [] : "cards" in answer ? answer.cards : answer.items
-    const wouldShow =
-      read !== undefined &&
-      readsRepo(read, repoName) &&
-      ("cards" in read ? read.columns.some((column) => column.key === from) : from !== "done")
-    if (client.queryClient.getQueryState(queryKey)?.dataUpdatedAt === readBefore) foreign.add(key)
-    else if (!listed.some((card) => card.key === key)) (wouldShow ? missing : foreign).add(key)
-    // Often the member then leaves that page for longer than TanStack Query keeps a read that no
-    // page shows, while the other pages show what they read before it.
-    if (view.board !== "default" && random(2) === 0) {
-      followUps.push(ROLL.close, ROLL.gap)
-      followView = view
+    const lands = async () => {
+      await client.land(view)
+      // A read that lists the issue shows it as it is on every page. One that leaves it out,
+      // though it would show it in the column it was in, takes it off every page until a read
+      // lists it; one that would not show it there brings nothing, though a write on its way may
+      // show it there. A page that opens while writes wait, with a read the cache kept, shows that
+      // read and reads nothing, so it brings nothing either.
+      const shown = client.views()
+      const read =
+        view.kind === "board" ? shown.boards.get(view.board) : shown.plans.get(view.board)
+      const answer = client.queryClient.getQueryData<Board | Plan>(queryKey)
+      const listed = answer === undefined ? [] : "cards" in answer ? answer.cards : answer.items
+      const wouldShow =
+        read !== undefined &&
+        readsRepo(read, repoName) &&
+        ("cards" in read ? read.columns.some((column) => column.key === from) : from !== "done")
+      if (client.queryClient.getQueryState(queryKey)?.dataUpdatedAt === readBefore) {
+        foreign.add(key)
+      } else if (!listed.some((card) => card.key === key)) {
+        ;(wouldShow ? missing : foreign).add(key)
+      }
+      // Often the member then leaves that page for longer than TanStack Query keeps a read that
+      // no page shows, while the other pages show what they read before it.
+      if (view.board !== "default" && random(2) === 0) {
+        followUps.push(ROLL.close, ROLL.gap)
+        followView = view
+      }
+      if (random(4) !== 0) {
+        followUps.push(random(2) === 0 ? ROLL.top : ROLL.create)
+        followColumn = from
+        // The default board shows every column and repository, so it showed the issue there.
+        if (missing.has(key)) followBoard = "default"
+      }
     }
-    if (random(4) !== 0) {
-      followUps.push(random(2) === 0 ? ROLL.top : ROLL.create)
-      followColumn = from
-      // The default board shows every column and repository, so it showed the issue there.
-      if (missing.has(key)) followBoard = "default"
-    }
+    // While the request of the write whose turn it is waits for its answer (`turning`), a page
+    // sends no read (`afterRequests`): the page's read goes once the answer came, and lands then.
+    if (turning === undefined) await lands()
+    else afterAnswer = lands
     return key
   }
 
@@ -3487,8 +3506,9 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
 
   /**
    * In the list seeds, the answer to a placement the server saves often waits, while someone else
-   * moves its issue on to another list and a page of the member's often reads that, and the member
-   * then drops the issue on from where the page shows it. Answers whether the answer waits.
+   * moves its issue on to another list and a page of the member's often opens, whose read goes
+   * once the answer came and brings that, and the member then drops the issue on from where the
+   * page shows it: at once when no page opened. Answers whether the answer waits.
    */
   const holdsAnswer = (write: QueuedWrite | undefined) => {
     if (rolls !== "lists" || write === undefined || !("_tag" in write) || write._tag !== "Place") {
@@ -3505,10 +3525,33 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
       count("held answer")
       movedWhileHeld = key
       // The member drops it after the change, which a read may have brought.
-      event += 1
-      if (sprintPlaceOn("default", key) !== undefined) count("sprint place")
+      const drop = () => {
+        event += 1
+        if (sprintPlaceOn("default", key) !== undefined) count("sprint place")
+      }
+      const read = afterAnswer
+      if (read === null) drop()
+      else {
+        afterAnswer = async () => {
+          await read()
+          drop()
+        }
+      }
     }
     return true
+  }
+
+  /**
+   * Once the answer `holdsAnswer` held came, the read a page sent then lands, and the member does
+   * what follows it. The sync's reads start in a task of their own once the write ended
+   * (`deletedBoardAnswered`), so this waits for that task first.
+   */
+  const afterHeldAnswer = async () => {
+    const next = afterAnswer
+    afterAnswer = null
+    if (next === null) return
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await next()
   }
 
   /** Makes one random event happen, and checks what every board and plan shows after it. */
@@ -3727,6 +3770,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
         except = turn.except
         answerBrought = "brought" in turn ? turn.brought : []
         holdAnswer = null
+        await afterHeldAnswer()
         if (held) except = null
         // The member then waits, offline, longer than TanStack Query keeps a write that ended.
         if (rested && random(3) !== 0) followUps.push(ROLL.gap)
@@ -3939,6 +3983,7 @@ const run = async (seed: number, corrupt: boolean, rolls: Rolls): Promise<Transc
     const turn = await endTurn("step")
     const { except } = turn
     holdAnswer = null
+    await afterHeldAnswer()
     expectAgreement(client.views(), `event ${event}`)
     expectKnownNeighbours(`event ${event}`)
     noteForgotten()

@@ -29,6 +29,7 @@ import {
   toCreateRequest,
   toUpdateRequest,
 } from "./board-settings.ts"
+import { requestsSettled } from "./board-sync.ts"
 import { boardListQueryKey, type ShownBoard } from "./board-view.ts"
 import { ColumnSettings } from "./ColumnSettings.tsx"
 import { useBoardWrites } from "./use-board-writes.ts"
@@ -169,7 +170,9 @@ export const BoardSettingsDialog = ({
     if (!isOpen()) return fail(title, "Someone else changed it meanwhile")
     try {
       // Not through the board's cache: a card move may still be pending, and the boards are read
-      // again once the organization's writes end.
+      // again once the organization's writes end. Sent while no write's request is on its way
+      // (`requestsSettled`), as every board read is.
+      await requestsSettled(queryClient, org)
       const theirs = await fetchBoard(queryClient, org, current.board.id)
       if (!isOpen()) return fail(title, "Someone else changed it meanwhile")
       setClash({ theirChanges: rebaseDraft(current, theirs, draft).theirChanges, during })

@@ -3,6 +3,7 @@ import {
   type Query,
   type QueryClient,
   type QueryFilters,
+  type QueryFunctionContext,
   type QueryKey,
   replaceEqualDeep,
 } from "@tanstack/react-query"
@@ -172,6 +173,86 @@ const [BOARD_WRITE] = boardWriteKey("")
 /** Whether a board write of the organization is pending, so a read now could undo it on screen. */
 export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
+
+/** How many requests of an organization's board writes are on their way, and who waits them out. */
+type Requests = { count: number; readonly waiting: Set<() => void> }
+
+/** By query client and organization (`orgKey`), its board writes' requests on their way. */
+const requestsOnTheirWay = new WeakMap<QueryClient, Map<string, Requests>>()
+
+const requestsOf = (queryClient: QueryClient, org: string) => {
+  const byOrg = requestsOnTheirWay.get(queryClient) ?? new Map<string, Requests>()
+  requestsOnTheirWay.set(queryClient, byOrg)
+  const requests = byOrg.get(orgKey(org)) ?? { count: 0, waiting: new Set() }
+  byOrg.set(orgKey(org), requests)
+  return requests
+}
+
+/**
+ * Sends a board write's request with `send` (`sendTo`, `readAgainUnlessNotSaved`): while it is on
+ * its way, until its answer comes or is lost, no read of the organization's boards, plans,
+ * histories, or epics is sent (`afterRequests`), and it stops those on their way as it goes, whose
+ * answers may or may not show it. So the views take each write on its way to come after every
+ * read they have.
+ */
+const onItsWay = async <A>(queryClient: QueryClient, org: string, send: () => Promise<A>) => {
+  const requests = requestsOf(queryClient, org)
+  requests.count += 1
+  void queryClient.cancelQueries({ queryKey: everyBoardQueryKey(org) })
+  try {
+    return await send()
+  } finally {
+    requests.count -= 1
+    if (requests.count === 0) {
+      const waiting = [...requests.waiting]
+      requests.waiting.clear()
+      for (const go of waiting) go()
+    }
+  }
+}
+
+/**
+ * Settles once no request of a board write of `org` is on its way (`onItsWay`): at once when none
+ * is. Rejects when `signal` aborts first.
+ */
+export const requestsSettled = (queryClient: QueryClient, org: string, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted === true) return reject(signal.reason)
+    const requests = requestsOf(queryClient, org)
+    if (requests.count === 0) return resolve()
+    const go = () => {
+      signal?.removeEventListener("abort", abort)
+      resolve()
+    }
+    const abort = () => {
+      requests.waiting.delete(go)
+      reject(signal?.reason)
+    }
+    requests.waiting.add(go)
+    signal?.addEventListener("abort", abort, { once: true })
+  })
+
+/**
+ * The gate every read of an organization's boards, plans, histories, and epics goes through
+ * (`keepBoardReads`): it sends the read only while no request of the organization's board writes
+ * is on its way (`onItsWay`). A read that waits is stopped as any read on its way is, and then
+ * never sent.
+ */
+const afterRequests =
+  (queryClient: QueryClient) =>
+  async <T>(
+    queryFn: (context: QueryFunctionContext<QueryKey>) => T | Promise<T>,
+    context: QueryFunctionContext<QueryKey>,
+    query: Query,
+  ): Promise<T> => {
+    const org = String(query.queryKey[1])
+    // The signal is taken only to wait: TanStack Query stops a read whose signal was taken once
+    // no page shows it, which it lets go on otherwise.
+    while (requestsOf(queryClient, org).count > 0) {
+      await requestsSettled(queryClient, org, context.signal)
+    }
+    return queryFn(context)
+  }
 
 /** A view a drag holds still (`holdForDrag`), and whether it is to be read again as the drag ends. */
 type DragHold = { readonly queryKey: QueryKey; readAgain: boolean }
@@ -375,12 +456,16 @@ const sharedAsSent = (previous: unknown, next: unknown) => {
  * Keeps every board and plan read in the cache for the session, also once no page shows it: each
  * may hold the newest facts of an issue, or the newest settings of a board, which every board and
  * plan shows (`project`). An organization has at most `MAX_BOARDS` boards, each with a board and a
- * plan. Each read stays dated by when it was sent (`sharedAsSent`).
+ * plan. Each read stays dated by when it was sent (`sharedAsSent`), and is sent only while no board
+ * write's request of its organization is on its way (`afterRequests`).
  */
 export const keepBoardReads = (queryClient: QueryClient) =>
   queryClient.setQueryDefaults([BOARD_READ], {
     gcTime: Number.POSITIVE_INFINITY,
     structuralSharing: sharedAsSent,
+    persister: afterRequests(queryClient),
+    // A persister makes TanStack Query send a read offline once; a read waits for the network.
+    networkMode: "online",
   })
 
 /**
@@ -1632,12 +1717,13 @@ export const keepNameOwners = (queryClient: QueryClient) => {
 
 /**
  * Makes every mutation keyed under `boardWriteKey(org)` a board write. When one starts, it stops
- * the organization's board reads in flight, whose answers predate it. When the organization's last
- * pending write ends, it stops the reads that started meanwhile and reads the boards again, once,
- * however many writes ended with it, and lets go of the writes that ended, which the writes that
- * the board's moves, new issues, and placements keep (`KEPT_WRITES`), unless a view a drag held may
- * show what predates them (`letGoOfEnded`). A board's first read would
- * otherwise not restart: the read again joins a read in flight while the board has no answer yet.
+ * the organization's board reads in flight, whose answers predate it, as its request does again
+ * (`onItsWay`). When the organization's last pending write ends, it stops the reads that started
+ * meanwhile and reads the boards again, once, however many writes ended with it, and lets go of
+ * the writes that ended, which the writes that the board's moves, new issues, and placements keep
+ * (`KEPT_WRITES`), unless a view a drag held may show what predates them (`letGoOfEnded`). A
+ * board's first read would otherwise not restart: the read again joins a read in flight while the
+ * board has no answer yet.
  */
 export const syncBoardsWithWrites = (queryClient: QueryClient) => {
   const writes = queryClient.getMutationCache()
@@ -2462,7 +2548,7 @@ const sendTo = async <A>(
     const goneAt = knownSprints(queryClient, write.org).get(write.board)?.gone ?? null
     if (refusedAsGone(goneAt, sentAt)) throw boardGoneAnswer()
     sentWrites.set(write, sentAt)
-    const answer = await send()
+    const answer = await onItsWay(queryClient, write.org, send)
     learnBoardShown(queryClient, write.org, write.board, sentAt)
     return answer
   } catch (error) {
@@ -2685,7 +2771,7 @@ const readAgainUnlessNotSaved = async <A>(
   send: () => Promise<A>,
 ) => {
   try {
-    return await send()
+    return await onItsWay(queryClient, org, send)
   } catch (error) {
     if (failedRequestAs(error) === "unknown") {
       await readBoardsAgain(queryClient, org, reads, changed)
@@ -2922,7 +3008,7 @@ export const epicRecordWrites = (
   mutationKey: epicRecordMutationKey(org),
   scope: placeScope(org),
   mutationFn: async (write: EpicRecordWrite) => {
-    if (!changesChips(write)) return sendEpicRecord(write, sends)
+    if (!changesChips(write)) return onItsWay(queryClient, org, () => sendEpicRecord(write, sends))
     const changed = (card: BoardCard) =>
       card.plan?.epic?.id === write.epic ||
       knownPlans(queryClient, org).get(identityOf(card))?.epic?.id === write.epic
