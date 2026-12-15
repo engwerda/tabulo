@@ -10196,6 +10196,75 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   })
 
   /**
+   * As above, but someone closes the active sprint A, adds a planned sprint T, moves S's first day
+   * before A's, starts S, and closes it into T, which moves api#1 into T two list changes on; then
+   * starts and closes `MAX_SPRINT_HISTORY` sprints whose first days come between A's and the one the
+   * page's read had for S. History, ordered by first day, lists T open and those sprints closed, the
+   * oldest of them before the first day the page knows for S, but neither A nor S. A planned or
+   * active sprint's first day may change, so S may have closed with any first day: its end stays one
+   * the page cannot tell, and the plan keeps api#1 in S, as its read had it.
+   */
+  it("keeps an issue of Other's planned sprint where its read had it once a full History leaves the sprint out, though the first day the page knows sorts it among those History lists, since its first day may have changed before it closed", async () => {
+    const { client, ok, other, active, later } = await activeOnOther(0, true)
+    const planned = later as Sprint
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version + 1,
+      rollover: null,
+    })
+    const rollover = await addSprint(
+      ok,
+      { name: "Sprint 3", startsOn: "2026-12-07", endsOn: "2026-12-18" },
+      other,
+    )
+    const redated = { org: "acme", sprint: planned.id, version: planned.version }
+    await ok("/api/sprints/update", {
+      ...redated,
+      name: planned.name,
+      startsOn: "2026-01-05",
+      endsOn: "2026-01-16",
+    })
+    await ok("/api/sprints/start", { ...redated, version: planned.version + 1 })
+    await ok("/api/sprints/close", {
+      ...redated,
+      version: planned.version + 2,
+      rollover: rollover.id,
+    })
+    for (let n = 1; n <= MAX_SPRINT_HISTORY; n += 1) {
+      const day = `2026-11-${String(n + 9).padStart(2, "0")}`
+      const done = await addSprint(ok, { name: `Later ${n}`, startsOn: day, endsOn: day }, other)
+      const started = { org: "acme", sprint: done.id, version: done.version }
+      await ok("/api/sprints/start", started)
+      await ok("/api/sprints/close", { ...started, version: done.version + 1, rollover: null })
+    }
+    await readLanded(client, { kind: "history", board: other })
+    expect(historyOf(client, other)?.sprints.map(({ id }) => id)).toEqual([rollover.id])
+    const closed = historyOf(client, other)?.closed ?? []
+    expect(closed).toHaveLength(MAX_SPRINT_HISTORY)
+    expect(closed.map(({ id }) => id)).not.toContain(planned.id)
+    expect(closed.map(({ id }) => id)).not.toContain(active.id)
+    expect(closed.every(({ startsOn }) => startsOn < planned.startsOn)).toBe(true)
+    expect(
+      client
+        .views()
+        .plans.get("default")
+        ?.items.find((item) => item.key === "acme/api#1")?.plan,
+    ).toMatchObject({ sprint: planned.id, listChanges: 1 })
+
+    client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+    expect(backlogOf(client.views().plans.get("default"))).not.toContain("api#1")
+    const placement = await client.step()
+
+    expect(lastFrom(client)).toEqual([{ sprint: planned.id, listChanges: 1 }])
+    expect(placement).toMatchObject({
+      status: "rejected",
+      reason: { status: 409, code: "plan_changed" },
+    })
+    expect(await firstAsSaved(client)).toMatchObject({ sprint: rollover.id, listChanges: 2 })
+  })
+
+  /**
    * A write on Other (`goneOther`) of the New api#3 whose answer was lost: a move from Todo to the
    * top of Review, or a placement to the top of the backlog, made before the page knew Other gone
    * and sent `sent` it knew, while a drag held the default board's `view` or none did (`held`).

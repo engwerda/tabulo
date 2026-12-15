@@ -652,7 +652,9 @@ the board.
     the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is where
     that end sent it until a read lists it: in the backlog once the page knows the sprint was
     deleted, by the member's saved deletion; by History, which lists every closed sprint of the
-    board while it lists fewer than 12, and never a deleted one, so a sprint that ended before it
+    board while it lists fewer than 12 (with 12 it tells nothing of one it leaves out, whatever first
+    day the page knows of it, since a planned or active sprint's first day may change before it
+    closes), and never a deleted one, so a sprint that ended before it
     was sent and that it does not list was deleted, while the page does not know the board is gone,
     once History itself lists an open sprint of the board, as the server deletes no board with an
     open sprint and adds none to a gone one, so History read the board's sprints while the board
