@@ -2289,8 +2289,8 @@ describe("a confirmed card move or new issue", () => {
           ...planOf([two, inSeven, four]),
           board: other,
           otherSprints: [
-            { id: 6, board: "default", name: "Sprint 6", state: "active" },
-            { id: 7, board: "default", name: "Sprint 7", state: "planned" },
+            { id: 6, board: "default", name: "Sprint 6", state: "active", version: 1 },
+            { id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 },
           ],
         })
       },
@@ -2378,8 +2378,8 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "planned" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "planned", version: 1 },
         ],
       })
       await readBoard(queryClient, {
@@ -2436,8 +2436,8 @@ describe("a confirmed card move or new issue", () => {
       ...planOf([two, inSeven, four]),
       board: other,
       otherSprints: [
-        { id: 6, board: "default", name: "Sprint 6", state: "active" },
-        { id: 7, board: "default", name: "Sprint 7", state: "planned" },
+        { id: 6, board: "default", name: "Sprint 6", state: "active", version: 1 },
+        { id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 },
       ],
     })
     await closeWhile(
@@ -2495,8 +2495,8 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([two, inSeven, five]),
         board: other,
         otherSprints: [
-          { id: 7, board: "default", name: "Sprint 7", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await first()
@@ -2633,8 +2633,8 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
@@ -2687,8 +2687,8 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
@@ -2734,15 +2734,15 @@ describe("a confirmed card move or new issue", () => {
     await readPlan(queryClient, {
       ...planOf([two, five]),
       board: { ...SAVED, id: "fourth" },
-      otherSprints: [{ id: 9, board: "third", name: "Sprint 9", state: "active" }],
+      otherSprints: [{ id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 }],
     })
     await closeWhile(queryClient, async () => {
       const first = sendRead(queryClient, {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
@@ -2801,8 +2801,8 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
@@ -2864,8 +2864,8 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readBoard(queryClient, { ...boardOf([two, inSeven]), board: third })
@@ -2922,14 +2922,14 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readPlan(queryClient, {
         ...planOf([two, inSeven]),
         board: third,
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await first()
     })
@@ -2980,14 +2980,14 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readPlan(queryClient, {
         ...planOf([two, inSeven]),
         board: third,
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await first()
     })
@@ -3038,14 +3038,14 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readPlan(queryClient, {
         ...planOf([two, inSeven]),
         board: third,
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await first()
     })
@@ -3095,14 +3095,14 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readPlan(queryClient, {
         ...planOf([two, inSeven]),
         board: third,
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await first()
     })
@@ -3158,14 +3158,14 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readPlan(queryClient, {
         ...planOf([two, inSeven]),
         board: third,
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await first()
     })
@@ -3213,14 +3213,14 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([inSix, two, five]),
         board: other,
         otherSprints: [
-          { id: 6, board: "default", name: "Sprint 6", state: "planned" },
-          { id: 9, board: "third", name: "Sprint 9", state: "active" },
+          { id: 6, board: "default", name: "Sprint 6", state: "planned", version: 1 },
+          { id: 9, board: "third", name: "Sprint 9", state: "active", version: 1 },
         ],
       })
       await readPlan(queryClient, {
         ...planOf([two, inSeven]),
         board: third,
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await first()
     })
@@ -3271,7 +3271,7 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([two, inSeven]),
         board: other,
         sprints: [nine(3)],
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await planRead()
       await boardRead()
@@ -3323,7 +3323,7 @@ describe("a confirmed card move or new issue", () => {
         ...planOf([two, inSeven]),
         board: other,
         sprints: [nine(2)],
-        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned" }],
+        otherSprints: [{ id: 7, board: "default", name: "Sprint 7", state: "planned", version: 1 }],
       })
       await planRead()
       await boardRead()
@@ -3400,6 +3400,118 @@ describe("a confirmed card move or new issue", () => {
     const lists = planLists(shown as Plan)
     expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1", "acme/api#3"])
     expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover none of an issue a board read on its way with the close showed before a plan read, answered before the close was sent, found its sprint at a later version", async () => {
+    // Round 190: a read of the other board, sent before the close and answered on its way, finds
+    // its Sprint 9 at version 2 and api#1 in Sprint 6 at revision 2. A read of the third board's
+    // plan, answered before the close was sent, finds Sprint 9 at version 3 among its other
+    // sprints: the board read came before it, so before the close, which did not move api#1. Sprint
+    // 6 holds the 199 the close rolled over and api#1, it is full, and the server refuses api#2.
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 199, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const inSix = { ...one, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const inNine = { ...issue(5, null), plan: { ...inSprint(1), sprint: 9 } }
+    const other = { ...SAVED, id: "other" }
+    const nine = (name: string, version: number) => ({
+      ...sprintOf(9, "active"),
+      board: "other",
+      name,
+      version,
+    })
+
+    const boardRead = sendRead(queryClient, {
+      ...boardOf([inSix, two]),
+      board: other,
+      sprint: nine("Alpha", 2),
+    })
+    await readPlan(queryClient, {
+      ...planOf([two, inNine]),
+      board: { ...SAVED, id: "third" },
+      otherSprints: [{ id: 9, board: "other", name: "Beta", state: "active", version: 3 }],
+    })
+    await closeWhile(queryClient, async () => {
+      await boardRead()
+    })
+    await readBoard(queryClient, {
+      ...boardOf([inSix, two]),
+      board: other,
+      sprint: nine("Beta", 3),
+    })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover an issue a board read on its way with the close showed when a plan read before the close found its sprint at the same version", async () => {
+    // Round 190: as above, but the plan read finds Sprint 9 at version 2 too, so the board read may
+    // have read after the close, which may have moved api#1, and the page cannot tell Sprint 6 is
+    // full.
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const [one, two] = [issue(1, null), issue(2, null)]
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([one, two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 199, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const inSix = { ...one, plan: { ...inSprint(2), sprint: 6, listChanges: 2 } }
+    const inNine = { ...issue(5, null), plan: { ...inSprint(1), sprint: 9 } }
+    const other = { ...SAVED, id: "other" }
+    const nine = (name: string, version: number) => ({
+      ...sprintOf(9, "active"),
+      board: "other",
+      name,
+      version,
+    })
+
+    const boardRead = sendRead(queryClient, {
+      ...boardOf([inSix, two]),
+      board: other,
+      sprint: nine("Alpha", 2),
+    })
+    await readPlan(queryClient, {
+      ...planOf([two, inNine]),
+      board: { ...SAVED, id: "third" },
+      otherSprints: [{ id: 9, board: "other", name: "Beta", state: "active", version: 2 }],
+    })
+    await closeWhile(queryClient, async () => {
+      await boardRead()
+    })
+    await readBoard(queryClient, {
+      ...boardOf([inSix, two]),
+      board: other,
+      sprint: nine("Beta", 2),
+    })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#1"])
+    expect(knownFull(lists, 6)).toBe(false)
   })
 
   it("counts in its rollover once an issue a board read on its way with the close showed in the closed sprint", async () => {

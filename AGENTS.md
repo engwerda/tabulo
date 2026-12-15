@@ -65,7 +65,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   `GET /api/v1/repositories/{id}`.
 - `PlanStore` in `src/worker/plan-store.ts` owns the plan tables; nothing else writes them. Its
   `PLAN_SQL` is the single copy of their SQL in code, keyed by the statement's file in
-  `sql/plans/statements/`. A plan, its epic's title, and its sprint's board, state, and name come
+  `sql/plans/statements/`. A plan, its epic's title, and its sprint's board, state, name, and version come
   from one statement, so a sprint that closes after a read's batch never shows a plan it read in
   the backlog.
   `test/plan-sql.test.ts` fails when a constant differs from its file outside comments, and
@@ -388,7 +388,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   the server's, and `closeOrder` orders them by every chain of what the page knows: one's answer
   came before the other was sent; one found a sprint at a lower version, which every change of it
   raises, than the other (`SprintsSeen.versions`: a board read's active sprint, a plan read's own
-  `sprints`); one found a sprint at an earlier phase of its life, not made
+  `sprints` and its `otherSprints`); one found a sprint at an earlier phase of its life, not made
   yet, planned, active, or ended, which only goes forward, and a sprint is made after every sprint
   of a lower id, than the other (`Moment.phases`: a
   plan's sprint is open, a board read's own active sprint and a plan read's `otherSprints` and own
@@ -437,7 +437,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   issue's revision, the sprints open, as its plans named them or as a board's active one, the
   active sprint it found of each board, a board read's own and each of a plan read's `otherSprints`
   it found active, each of those it found planned, and the version of each sprint it read whole, a
-  board read's active one and a plan read's own (`ReadBatch`, `keepBatch`). What every read's
+  board read's active one and a plan read's own and `otherSprints` (`ReadBatch`, `keepBatch`). What every read's
   own answer found of sprints it keeps for the session apart, a plan read's own `sprints` as the
   moment before its items' (`earlier`): of each set of facts the read whose answer came first and
   the one sent last,

@@ -67,8 +67,8 @@ export const UNPLANNED: InList = { sprint: null, listChanges: 0 }
 
 export type SprintState = "planned" | "active" | "closed"
 
-/** An open sprint as a plan read names it: its board, name, and state. */
-export type OpenSprint = Pick<SprintRecord, "id" | "board" | "name"> & {
+/** An open sprint as a plan read names it: its board, name, version, and state. */
+export type OpenSprint = Pick<SprintRecord, "id" | "board" | "name" | "version"> & {
   readonly state: "planned" | "active"
 }
 
@@ -185,7 +185,7 @@ export const PLAN_SQL = {
   (SELECT title FROM epics
    WHERE epics.org = issue_plans.org AND epics.id = issue_plans.epic_id) AS epic_title,
   sprints.board_id AS sprint_board, sprints.state AS sprint_state, sprints.name AS sprint_name,
-  issue_plans.list_changes, issue_plans.revision
+  sprints.version AS sprint_version, issue_plans.list_changes, issue_plans.revision
 FROM issue_plans
 LEFT JOIN sprints ON sprints.org = issue_plans.org AND sprints.id = issue_plans.sprint_id
 WHERE issue_plans.org = ?1 AND issue_plans.repo_id = ?2 AND issue_plans.number IN (?3, ?4, ?5);`,
@@ -727,6 +727,7 @@ const PlanRow = Schema.Struct({
   sprint_board: Schema.NullOr(BoardIdText),
   sprint_state: Schema.NullOr(Schema.Literals(["planned", "active", "closed"])),
   sprint_name: Schema.NullOr(Schema.String),
+  sprint_version: Schema.NullOr(Schema.Int),
   list_changes: Schema.Int,
   revision: Schema.Int,
 })
@@ -946,10 +947,11 @@ export const makePlanStore = (db: D1Database): PlanStore["Service"] => {
         sprint_board: board,
         sprint_state: state,
         sprint_name: name,
+        sprint_version: version,
       } of rows) {
         const opened = state === "planned" || state === "active"
-        if (opened && id !== null && board !== null && name !== null) {
-          open.set(id, { id, board, name, state })
+        if (opened && id !== null && board !== null && name !== null && version !== null) {
+          open.set(id, { id, board, name, version, state })
         }
       }
       const plans = new Map(

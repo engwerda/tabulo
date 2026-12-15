@@ -160,8 +160,8 @@ export type PlanSeen = { readonly plan: CardPlan | null; readonly at: number }
  * (`Plan.otherSprints`); and each sprint it found planned, with its board (`planned`): a plan read's
  * own board's by its `sprints`, which it read at another moment than its items, and each other
  * board's of `Plan.otherSprints`; the version it found of each sprint it read whole (`versions`), a
- * board read's active sprint and a plan read's own `sprints`, which every change of the sprint
- * raises; and the board whose every open sprint it found (`openOf`), a plan read's own by its
+ * board read's active sprint, a plan read's own `sprints`, and its `otherSprints`, which every change
+ * of the sprint raises; and the board whose every open sprint it found (`openOf`), a plan read's own by its
  * `sprints`, so each other sprint of that board was not made yet or had ended.
  */
 export type SprintsSeen = {

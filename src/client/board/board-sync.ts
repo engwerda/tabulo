@@ -505,7 +505,7 @@ const sprintsFound = (
 }
 
 /** The version of each of `sprints`, as one read found them (`SprintsSeen.versions`). */
-const versionsOf = (sprints: ReadonlyArray<Sprint>) =>
+const versionsOf = (sprints: ReadonlyArray<Pick<Sprint, "id" | "version">>) =>
   sprints.map(({ id: sprint, version }) => ({ sprint, version }))
 
 /**
@@ -649,6 +649,7 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
         planned: otherSprints.flatMap(({ id: sprint, board, state }) =>
           state === "planned" ? [{ board, sprint }] : [],
         ),
+        versions: versionsOf(otherSprints),
         earlier: ownFound,
       })
       keepSprintsSeen(queryClient, org, found)

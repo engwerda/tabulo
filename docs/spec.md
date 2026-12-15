@@ -1591,8 +1591,8 @@ board's active sprint first, then its planned sprints by first day. `items` hold
 the board's repositories that the user can read, and those of the board's planned and active sprints
 that closed since `closedSince`, the start of the plan's window as an ISO time. An item in another
 board's sprint names that sprint, which `sprints` does not
-hold and `otherSprints` does, with its `id`, `board`, `name`, and `state`, as the read of the items'
-plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
+hold and `otherSprints` does, with its `id`, `board`, `name`, `state`, and `version`, as the read of
+the items' plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
 which that board's plan shows anyone who sees the organization. `unlisted` counts, by sprint id, the
 issues of each of the board's planned or active sprints that `items` leaves out: closed before
 `closedSince`, in a repository the board does not list or that failed to load, or in one the user
