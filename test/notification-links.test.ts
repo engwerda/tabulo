@@ -1,26 +1,22 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { RequestFailed } from "../src/client/api.ts"
-import {
-  findPreview,
-  listedRepoIds,
-  notificationPage,
-  notificationRef,
-} from "../src/client/dashboard-preview.ts"
-import { isReplaced, type PanelIssue, panelQuery } from "../src/client/issue/panel-issue.ts"
-import { forgejoUrl, nameTaken, unlinkedIn } from "../src/client/issue/preview.ts"
-import { CardDetail, Dashboard } from "../src/shared/api.ts"
+import { findPreview, notificationPage, notificationRef } from "../src/client/dashboard-preview.ts"
+import type { PanelIssue } from "../src/client/issue/panel-issue.ts"
+import { forgejoUrl, unlinkedIn } from "../src/client/issue/preview.ts"
+import { CardDetail } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { signIn, tabulo } from "./harness.ts"
 import { orgClient } from "./org-client.ts"
+import { panelReadOf } from "./panel-reads.ts"
 import { clearPlanTables } from "./plan-session.ts"
 
 // What the dashboard links to Forgejo from a notification, and from the text of the issue a
 // notification's preview shows, once a panel's read of one issue answered that another repository
-// had its repository's name, and a read of another issue since says the name is the repository's
-// again.
+// had its repository's name, and once a read of another issue since says the name is the
+// repository's again.
 
 beforeEach(clearPlanTables)
 
@@ -71,11 +67,14 @@ const setUp = async () => {
   })
   const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
   const cookie = await signIn(call, forgejo)
-  const { queryClient } = orgClient(call, cookie)
+  const { queryClient, dashboard: dashboardRead } = orgClient(call, cookie)
   /** A panel's read of `issue`'s description and comments, read into the cache. */
   const panelDetail = (issue: Pick<PanelIssue, "owner" | "repo" | "repoId" | "number">) =>
-    queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", issue, async () => {
+    panelReadOf(
+      queryClient,
+      "issue-detail",
+      issue,
+      async () => {
         const query = new URLSearchParams({
           org: issue.owner,
           repo: issue.repo,
@@ -89,65 +88,70 @@ const setUp = async () => {
           throw new RequestFailed(error, response.status, code)
         }
         return Schema.decodeUnknownSync(CardDetail)(json)
-      }),
-      staleTime: 0,
-    })
+      },
+      { staleTime: 0 },
+    )
+  /** The dashboard, read into the cache as the page reads it. */
   const readDashboard = async () => {
-    const response = await call("/api/dashboard", { headers: { cookie } })
-    expect(response.status).toBe(200)
-    return Schema.decodeUnknownSync(Dashboard)(await response.json())
-  }
-  /**
-   * web is renamed frontend, next takes the name web, and a panel of web#9 reads the issue, which
-   * the server answers another repository has the name. Then next gives the name back, frontend
-   * takes it again, and a panel of web#10 reads the issue: the name is web's again, but web#9's own
-   * read still answered otherwise.
-   */
-  const nameGivenBack = async () => {
-    forgejo.renameRepo("acme", "web", "frontend")
-    forgejo.renameRepo("acme", "next", "web")
-    expect(
-      isReplaced(await panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 9 })),
-    ).toBe(true)
-    forgejo.renameRepo("acme", "web", "next")
-    forgejo.renameRepo("acme", "frontend", "web")
-    const ten = await panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 10 })
-    if (isReplaced(ten)) throw new Error("web#10's read answered Replaced")
-    const dashboard = await readDashboard()
+    const dashboard = await dashboardRead.read()
     if (dashboard.notifications._tag !== "Loaded") throw new Error("no notifications")
-    /** The address a notification's row links, as the dashboard decides it. */
+    /** The address the row of the notification `id` links, as the dashboard decides it. */
     const rowLink = (id: number) => {
       const listed = dashboard.notifications._tag === "Loaded" ? dashboard.notifications.items : []
       const about = listed.find((each) => each.id === id)
       if (about === undefined) throw new Error(`no notification ${id}`)
-      const taken = nameTaken((repo) => listedRepoIds(dashboard, repo))
-      return { about, url: forgejoUrl(queryClient, notificationPage(about), taken) }
+      return { about, url: forgejoUrl(queryClient, notificationPage(about)) }
     }
-    return { dashboard, ten, rowLink }
+    return { dashboard, rowLink }
   }
-  return { queryClient, nameGivenBack }
+  /**
+   * web is renamed frontend, next takes the name web, and a panel of web#9 reads the issue, which
+   * the server answers another repository has the name.
+   */
+  const takeName = async () => {
+    forgejo.renameRepo("acme", "web", "frontend")
+    forgejo.renameRepo("acme", "next", "web")
+    await expect(
+      panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 9 }),
+    ).rejects.toMatchObject({ status: 409, code: "issue_replaced" })
+  }
+  /**
+   * next gives the name back, frontend takes it again, and a panel of web#10 reads the issue: the
+   * name is web's again, for every issue of it, web#9 among them, whose read the server refused
+   * only for the name.
+   */
+  const giveNameBack = async () => {
+    forgejo.renameRepo("acme", "web", "next")
+    forgejo.renameRepo("acme", "frontend", "web")
+    await panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 10 })
+  }
+  return { queryClient, panelDetail, readDashboard, takeName, giveNameBack }
 }
 
 describe("a notification about a page under an issue whose own read answered that another repository had its name", () => {
-  it("links nothing to Forgejo once the name is the repository's again, as the issue's own page", async () => {
-    const { nameGivenBack } = await setUp()
-    const { rowLink } = await nameGivenBack()
+  it("links nothing to Forgejo while the refusal stands, as every page of the repository by the name, and links again once the name is the repository's again", async () => {
+    const { readDashboard, takeName, giveNameBack } = await setUp()
+    const { rowLink } = await readDashboard()
+    await takeName()
 
-    // web#9's own read answered otherwise, so neither its page nor its pull request's files link.
     const files = rowLink(2)
     expect(files.about.url).toBe(`${FORGEJO}/acme/web/pulls/9/files`)
     expect(notificationRef(files.about)).toBeNull()
-    expect(files.url).toBeNull()
-    expect(rowLink(4).url).toBeNull()
-    // web#10's read answered the issue, so the files of its number link.
+    expect([1, 2, 3, 4].map((id) => rowLink(id).url)).toEqual([null, null, null, null])
+
+    await giveNameBack()
+
+    expect(rowLink(2).url).toBe(`${FORGEJO}/acme/web/pulls/9/files`)
     expect(rowLink(3).url).toBe(`${FORGEJO}/acme/web/pulls/10/files`)
+    expect(rowLink(4).url).toBe(`${FORGEJO}/acme/web/issues/9`)
   })
 })
 
 describe("the preview of a notification whose address's query and fragment hold another issue's path", () => {
   it("decides its text's links by the Forgejo the address's path names", async () => {
-    const { queryClient, nameGivenBack } = await setUp()
-    const { dashboard, ten } = await nameGivenBack()
+    const { queryClient, panelDetail, readDashboard, takeName, giveNameBack } = await setUp()
+    const { dashboard } = await readDashboard()
+    const ten = await panelDetail({ owner: "acme", repo: "web", repoId: WEB, number: 10 })
 
     const preview = findPreview(dashboard, "acme/web#10", WEB)
     if (preview === undefined) throw new Error("no preview of web#10")
@@ -156,12 +160,19 @@ describe("the preview of a notification whose address's query and fragment hold 
       `${FORGEJO}/acme/web/issues/9`,
       `${FORGEJO}/acme/web/issues/11`,
     ])
-    // #10's description links #11, as everywhere on the page, and shows its #9 as text.
     const unlinked = unlinkedIn((page) => forgejoUrl(queryClient, page), preview.issue, {
       repo: "acme/web",
       repoId: WEB,
     })
+    // Both links are into web by the name, on the Forgejo the address's path is on: they show as
+    // text while another repository has the name, as everywhere on the page.
+    await takeName()
+    expect(links(ten.bodyHtml).filter((href) => !unlinked(href))).toEqual([])
+
+    await giveNameBack()
+
     expect(links(ten.bodyHtml).filter((href) => !unlinked(href))).toEqual([
+      `${FORGEJO}/acme/web/issues/9`,
       `${FORGEJO}/acme/web/issues/11`,
     ])
   })

@@ -153,7 +153,7 @@ const PlanView = ({ org, boardId }: { org: string; boardId: string }) => {
   const writing = useIsMutating({ mutationKey: writeKey }) > 0
   const settled = !dragging && !writing
   const reads = planPageReads(org, boardId, settled, {
-    plan: () => fetchPlan(org, boardId),
+    plan: () => fetchPlan(queryClient, org, boardId),
     history: () => fetchSprints(org, boardId),
   })
   const plan = useQuery(reads.plan)

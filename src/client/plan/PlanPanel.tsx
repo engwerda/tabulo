@@ -89,10 +89,12 @@ const PlanPlace = ({
   const { item, list, index, count } = preview
   const place = useRef<HTMLSpanElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
-  // The issue added from here, and whether the add button had focus, which follows the issue to
-  // its place in the plan, and back to the button when the add fails and the issue is New again.
-  const [added, setAdded] = useState<{ readonly key: string; readonly focus: boolean } | null>(null)
-  const ours = added !== null && added.key === item.key && listed
+  // Whether the member added the issue from here, and whether the add button had focus, which
+  // follows the issue to its place in the plan, and back to the button when the add fails and the
+  // issue is New again. The panel mounts by the issue's identity, so a read that gives the issue
+  // its repository's new name meanwhile keeps it.
+  const [added, setAdded] = useState<{ readonly focus: boolean } | null>(null)
+  const ours = added !== null && listed
   const landed = ours && list !== "fresh"
   const returned = ours && list === "fresh"
   useEffect(() => {
@@ -149,7 +151,7 @@ const PlanPlace = ({
           ref={addButton}
           type="button"
           onClick={(event) => {
-            setAdded({ key: item.key, focus: event.currentTarget === document.activeElement })
+            setAdded({ focus: event.currentTarget === document.activeElement })
             onPlaceIn(item, null, "bottom")
           }}
           className={`${buttonClass.secondary} h-7 px-2 text-xs`}
@@ -190,7 +192,6 @@ export const PlanPanel = ({
   onCommented,
   close,
   restoreFocus,
-  nameTaken,
 }: PlanPanelProps) => {
   const { issue, item } = preview
   const column = columns.find((candidate) => candidate.key === item.column)
@@ -308,7 +309,6 @@ export const PlanPanel = ({
       onCommented={onCommented}
       restoreFocus={restoreFocus}
       onClose={close}
-      nameTaken={nameTaken}
     />
   )
 }

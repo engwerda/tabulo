@@ -113,7 +113,7 @@ export const useComposer = (org: string, board: string) => {
   }
 
   const create = useMutation({
-    ...createWrites(queryClient, org, createCard),
+    ...createWrites(queryClient, org, (request) => createCard(queryClient, request)),
     onSuccess: (answer, write) => {
       const { card } = answer
       storeBoardCard(queryClient, org, answer)

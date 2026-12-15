@@ -18,7 +18,7 @@ import {
 import { optimisticRank, type RankedKey, rankOrder } from "../../shared/card-order.ts"
 import { inBoardWindow, listedSince } from "../../shared/closed-window.ts"
 import { RequestFailed } from "../api.ts"
-import { replacedAt } from "../issue/panel-issue.ts"
+import { nameRefused } from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -258,7 +258,7 @@ export type OrgReads = {
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
-   * named, with when (`keepReplacedReads`, `replacedAt`).
+   * named, with when, as long as the session keeps each refusal (`learnHeld`, `nameRefused`).
    */
   readonly replaced: ReadonlyMap<string, number>
   /**
@@ -301,8 +301,8 @@ export const identityOf = ({ repoId, number }: IssueIdentity) => `${repoId}#${nu
 
 /**
  * A repository's name in the organization as a read or an answer said it, as its cards' `repo` has
- * it: `repo` null for none, as an answer that named the repository under another organization's
- * name, as after a transfer (`learnAnsweredNames`), said.
+ * it: `repo` null for none, as a write's answer that named the repository under another
+ * organization's name, as after a transfer, said (`learnHeard`).
  */
 export type RepoName = { readonly repo: string | null; readonly repoId: number }
 
@@ -322,32 +322,58 @@ export type RepoClaim = {
 export type NameClaim = RepoClaim & { readonly name: string }
 
 /**
+ * The server's word, said `at`, that one answer or read named the name `name` of the organization,
+ * lowercased, under the repositories `repoIds`, and under two of them or more, or one of them under
+ * another name too, or none: it read the name, or a repository's names, before and after a change,
+ * and does not tell which of them has the name now, only that each of `repoIds` had it at some
+ * moment of the answer (`saidAtOnce`).
+ */
+export type NameContest = {
+  readonly name: string
+  readonly repoIds: ReadonlyArray<number>
+  readonly at: number
+}
+
+/**
  * Which repository has each name of the organization, lowercased, and which name each repository
  * has, or that it has none: the newest claim of each name (`byName`) and of each repository
  * (`byRepo`) (`withNameClaims`). A repository has a name only while both say so (`hasName`): a
  * claim of a newer name of the repository, or that it has none, takes the older one from it,
  * whatever repository the server said nothing of since has the older one now. A claim that a
- * repository has no name gives no name to any repository.
+ * repository has no name gives no name to any repository. A name the newest word of it names
+ * ambiguously (`NameContest`) is contested (`contested`) until a newer claim of it: only the
+ * repositories that word named under it may have it for a Forgejo link (`ownerIds`), while the
+ * views keep showing issues by the claims (`hasName`).
  */
 export type NameOwners = {
   readonly byName: ReadonlyMap<string, NameClaim>
   readonly byRepo: ReadonlyMap<number, RepoClaim>
+  readonly contested: ReadonlyMap<string, NameContest>
 }
 
 /** No claim of any name. */
-export const NO_NAME_CLAIMS: NameOwners = { byName: new Map(), byRepo: new Map() }
+export const NO_NAME_CLAIMS: NameOwners = {
+  byName: new Map(),
+  byRepo: new Map(),
+  contested: new Map(),
+}
 
 /**
- * The id of the repository that has the name `repo`, an `owner/name` of the organization `org`
- * in any case, by the newest claim of the name (`NameOwners.byName`); none for a name the server
- * said nothing of this session. With `nameTaken`, whether another repository took the name an issue
- * shows under, whose Forgejo address by that name would open that repository's page, as on a board
- * held still that shows a card a newer read or answer displaced.
+ * The ids of the repositories that may have the name `repo`, an `owner/name` of the organization
+ * `org` in any case, by the newest word of the name: the one its newest claim gives it to
+ * (`NameOwners.byName`), or every one a newer answer that named it ambiguously named under it
+ * (`NameOwners.contested`); none for a name the server said nothing of this session. A Forgejo
+ * address of a repository by a name any other of them may have would open that one's page
+ * (`claimedTaken`), as on a board held still that shows a card a newer read or answer displaced.
  */
 export const ownerIds = (org: string, owners: NameOwners, repo: string): ReadonlyArray<number> => {
   const owner = `${orgKey(org)}/`
   const name = repo.toLowerCase()
-  const claim = name.startsWith(owner) ? owners.byName.get(name.slice(owner.length)) : undefined
+  if (!name.startsWith(owner)) return []
+  const bare = name.slice(owner.length)
+  const contest = owners.contested.get(bare)
+  if (contest !== undefined) return contest.repoIds
+  const claim = owners.byName.get(bare)
   return claim === undefined ? [] : [claim.repoId]
 }
 
@@ -367,25 +393,9 @@ export const hasName = (owners: NameOwners, repo: string, repoId: number | null)
 }
 
 /**
- * Whether the server refused a write or read under the name `fullName`, an `owner/name` of the
- * organization, as another repository's than `repoId` (`OrgReads.replaced`), and no claim since
- * (`NameOwners.byName`) gave the name to that repository again.
- */
-export const refusedName = (
-  owners: NameOwners,
-  replaced: ReadonlyMap<string, number>,
-  fullName: string,
-  repoId: number,
-) => {
-  const refused = replacedAt(replaced, fullName, repoId)
-  if (refused === undefined) return false
-  const owner = owners.byName.get(fullName.slice(fullName.indexOf("/") + 1).toLowerCase())
-  return owner === undefined || owner.repoId !== repoId || owner.at <= refused
-}
-
-/**
  * Whether the repository `repoId` has the name `fullName`, an `owner/name` of the organization, by
- * the newest word the page has: the claims (`hasName`) and no refusal since (`refusedName`).
+ * the newest word the page has: the claims (`hasName`) and no refusal the session keeps
+ * (`nameRefused`), which only an answer to a request sent after it came takes away (`learnHeld`).
  */
 export const holdsName = (
   owners: NameOwners,
@@ -394,7 +404,7 @@ export const holdsName = (
   repoId: number,
 ) =>
   hasName(owners, fullName.slice(fullName.indexOf("/") + 1), repoId) &&
-  !refusedName(owners, replaced, fullName, repoId)
+  !nameRefused(replaced, fullName, repoId)
 
 /** The `owner/name` of the repository an issue's key `owner/name#number` names. */
 const fullNameOf = (key: string) => key.slice(0, key.lastIndexOf("#"))
@@ -406,26 +416,47 @@ const replaces = (known: RepoClaim | undefined, claim: RepoClaim) =>
   (known.at === claim.at && (known.repoId !== claim.repoId || known.name !== claim.name))
 
 /**
- * Of `named`, the repositories' names and ids one answer or read said at once, those it says
- * something of: none that it names under a name it names another repository under too, nor of a
- * repository it names under two names, none among them (`RepoName`). The server read those at
- * different times, as a rename between its reads of two repositories or of one gave a name to
- * another repository, so the answer does not tell which of them is the newer.
+ * What `named`, the repositories' names and ids one answer or read said at once, says of each name
+ * and repository: the claims it makes (`claims`), each of a name it names one repository under
+ * and of a repository it names under that name alone, and the names it contests as of `at`
+ * (`contests`, `NameContest`), each name it names otherwise, under two repositories or more or of a
+ * repository it names under another name too, or none (`RepoName`), with the repositories it names
+ * under it. The server read those at different times, as a rename between its reads of two
+ * repositories or of one gave a name to another repository, so the answer does not tell which of
+ * them is the newer; each repository it names under a name had the name at some moment of it,
+ * which every older claim of the name by another repository no longer outweighs.
  */
-const unambiguousClaims = (named: Iterable<RepoName>): ReadonlyArray<RepoName> => {
-  const claims = [...named]
+export const saidAtOnce = (named: Iterable<RepoName>, at: number) => {
+  const said = [...named]
   const ids = new Map<string, Set<number>>()
   const names = new Map<number, Set<string | null>>()
-  for (const { repo, repoId } of claims) {
+  for (const { repo, repoId } of said) {
     const name = repo?.toLowerCase() ?? null
     if (name !== null) ids.set(name, (ids.get(name) ?? new Set()).add(repoId))
     names.set(repoId, (names.get(repoId) ?? new Set()).add(name))
   }
-  return claims.filter(
-    ({ repo, repoId }) =>
-      (repo === null || ids.get(repo.toLowerCase())?.size === 1) && names.get(repoId)?.size === 1,
+  const plain = ({ repo, repoId }: RepoName) =>
+    (repo === null || ids.get(repo.toLowerCase())?.size === 1) && names.get(repoId)?.size === 1
+  const contested = new Set(
+    said.flatMap((each) => (each.repo === null || plain(each) ? [] : [each.repo.toLowerCase()])),
   )
+  return {
+    claims: said.filter(plain),
+    contests: [...contested].map(
+      (name): NameContest => ({
+        name,
+        repoIds: [...(ids.get(name) ?? [])].sort((a, b) => a - b),
+        at,
+      }),
+    ),
+  }
 }
+
+/** Whether `contest` replaces `known`, the contest kept of its name. */
+const contests = (known: NameContest | undefined, contest: NameContest) =>
+  known === undefined ||
+  known.at < contest.at ||
+  (known.at === contest.at && known.repoIds.join() !== contest.repoIds.join())
 
 /**
  * `owners` with each of `named`, a repository's name and id the server answered, said `at`, in
@@ -435,31 +466,52 @@ const unambiguousClaims = (named: Iterable<RepoName>): ReadonlyArray<RepoName> =
  * reads the cache holds since: a read sent later says what the server had later, though a read
  * sent before another's answer came may still reach the server after it, so this is the page's best
  * guess, as it is of Forgejo's facts (`goneIssues`). Of `named`, it takes only what it says
- * unambiguously (`unambiguousClaims`): two repositories under one name, or one repository under two
- * names, claim nothing, and the claims kept stand until another answer or read says which.
+ * unambiguously (`saidAtOnce`): two repositories under one name, or one repository under two
+ * names, claim nothing, and the claims kept stand until another answer or read says which. Each
+ * name it names so is contested as of `at` (`NameContest`), unless a claim or contest of the name
+ * is newer, until a claim of it newer than that (`NameOwners.contested`), which the views do not
+ * read: only Forgejo links do (`ownerIds`).
  */
 export const withNameClaims = (
   owners: NameOwners,
   named: Iterable<RepoName>,
   at: number,
 ): NameOwners => {
+  const said = saidAtOnce(named, at)
   let byName: Map<string, NameClaim> | undefined
   let byRepo: Map<number, RepoClaim> | undefined
-  for (const { repo, repoId } of unambiguousClaims(named)) {
+  let contested: Map<string, NameContest> | undefined
+  for (const { repo, repoId } of said.claims) {
     const name = repo?.toLowerCase() ?? null
     const claim = { name, repoId, at }
     if (name !== null && replaces((byName ?? owners.byName).get(name), claim)) {
       byName ??= new Map(owners.byName)
       byName.set(name, { name, repoId, at })
+      const contest = (contested ?? owners.contested).get(name)
+      if (contest !== undefined && contest.at < at) {
+        contested ??= new Map(owners.contested)
+        contested.delete(name)
+      }
     }
     if (replaces((byRepo ?? owners.byRepo).get(repoId), claim)) {
       byRepo ??= new Map(owners.byRepo)
       byRepo.set(repoId, claim)
     }
   }
-  return byName === undefined && byRepo === undefined
+  for (const contest of said.contests) {
+    const claim = (byName ?? owners.byName).get(contest.name)
+    if (claim !== undefined && claim.at > at) continue
+    if (!contests((contested ?? owners.contested).get(contest.name), contest)) continue
+    contested ??= new Map(owners.contested)
+    contested.set(contest.name, contest)
+  }
+  return byName === undefined && byRepo === undefined && contested === undefined
     ? owners
-    : { byName: byName ?? owners.byName, byRepo: byRepo ?? owners.byRepo }
+    : {
+        byName: byName ?? owners.byName,
+        byRepo: byRepo ?? owners.byRepo,
+        contested: contested ?? owners.contested,
+      }
 }
 
 /**
@@ -469,8 +521,8 @@ export const withNameClaims = (
  * read it is; a tie keeps the read met first. A read sent later may still reach the server first,
  * so that order decides only Forgejo's facts of the issue, the name it is under among them, and
  * which reads leave it out (`goneIssues`). An issue shows under one key at most (`shown`), and only
- * while its repository has the name the key names (`OrgReads.owners`) and no refusal since says
- * another repository has it (`refusedName`), never the name a read from
+ * while its repository has the name the key names (`OrgReads.owners`) and the session keeps no
+ * refusal that says another repository has it (`nameRefused`), never the name a read from
  * before a rename or transfer of its repository lists it under (`renamedIn`). Its plan is its
  * newest by its identity (`newestPlans`), whatever order the reads reached the server in, but as
  * the newest read that lists it has it (`sighted`), which a drop's kept copy is weighed by
@@ -581,7 +633,7 @@ export const newestListings = <
   const shown = new Map<string, L>()
   for (const listing of byIssue.values()) {
     const { repo, repoId, key } = listing.data
-    const refused = repoId !== null && refusedName(owners, replaced, fullNameOf(key), repoId)
+    const refused = repoId !== null && nameRefused(replaced, fullNameOf(key), repoId)
     if (hasName(owners, repo, repoId) && !refused) shown.set(key, listing)
   }
   return { byIssue, byKey, shown }
@@ -1444,9 +1496,9 @@ const seenAt = (target: MovePlace, key: string) =>
  * there another repository's issue than the one the drop showed, or one of a repository another
  * organization holds now (`readShownIssue`), by the newest word the page has: another repository's
  * issue under the key so far, the newest claims (`owners`) of the key's name or of the issue's
- * repository, or a refusal that said another repository has the name (`replaced`) that no claim
- * since gives back. The server refuses the drop (409 `neighbour_moved`), and every write that rests
- * on it is not sent (`refusal`).
+ * repository, or a refusal the session keeps that said another repository has the name
+ * (`replaced`). The server refuses the drop (409 `neighbour_moved`), and every write that rests on
+ * it is not sent (`refusal`).
  */
 const replacedBeside = ({ cards, owners, replaced }: Projecting, write: OrgWrite) => {
   const target =
@@ -1465,7 +1517,7 @@ const replacedBeside = ({ cards, owners, replaced }: Projecting, write: OrgWrite
       (listed !== undefined && isAnswered(listed) && listed.repoId !== seen) ||
       (owner !== undefined && owner.repoId !== seen) ||
       owners.byRepo.get(seen)?.name === null ||
-      refusedName(owners, replaced, fullNameOf(key), seen)
+      nameRefused(replaced, fullNameOf(key), seen)
     )
   })
 }

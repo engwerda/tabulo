@@ -8,7 +8,6 @@ import {
   homeSections,
   type ItemSection,
   itemRef,
-  listedRepoIds,
   notificationPage,
   SECTION_ORDER,
   type SectionKey,
@@ -185,7 +184,7 @@ export const DashboardView = () => {
   const queryClient = useQueryClient()
   const dashboard = useQuery({
     queryKey: DASHBOARD,
-    queryFn: fetchDashboard,
+    queryFn: ({ client }) => fetchDashboard(client),
     refetchInterval: 60_000,
     refetchOnWindowFocus: true,
   })
@@ -205,7 +204,6 @@ export const DashboardView = () => {
   const homes = data === undefined ? null : homeSections(data)
   const preview = useIssuePreview({
     find: (ref, repoId) => (data === undefined ? undefined : findPreview(data, ref, repoId)),
-    listed: (repo) => (data === undefined ? [] : listedRepoIds(data, repo)),
     fresh: dashboard.isFetchedAfterMount && dashboard.isSuccess,
     // A section that failed this time may list it; the address keeps it until they load.
     missing: (ref) =>
@@ -217,7 +215,7 @@ export const DashboardView = () => {
           },
     // Mark read takes rows from the notifications section.
     homeSection: () => SECTIONS.notifications.id,
-    render: (shown, { close, restoreFocus, nameTaken }) => (
+    render: (shown, { close, restoreFocus }) => (
       <DashboardPanel
         key={panelMountKey(shown.issue)}
         preview={data === undefined ? shown : withNotificationNow(data, shown)}
@@ -232,7 +230,6 @@ export const DashboardView = () => {
         onCommented={() => void queryClient.invalidateQueries({ queryKey: DASHBOARD })}
         restoreFocus={restoreFocus}
         onClose={close}
-        nameTaken={nameTaken}
       />
     ),
   })

@@ -27,7 +27,7 @@ export const ScopeBar = ({ org, view, repoSelection, children }: ScopeBarProps) 
   const orgs = useQuery({ queryKey: ORGS, queryFn: fetchOrgs })
   const repos = useQuery({
     queryKey: ["org-repos", org],
-    queryFn: () => fetchOrgRepos(org),
+    queryFn: ({ client }) => fetchOrgRepos(client, org),
     enabled: repoSelection !== undefined,
   })
   const [pickerOpen, setPickerOpen] = useState(false)

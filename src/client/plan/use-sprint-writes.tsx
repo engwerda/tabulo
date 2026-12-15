@@ -2,12 +2,11 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useEffect, useRef, useState } from "react"
 import type { CloseSprintResult, Sprint, SprintDeleted } from "../../shared/api.ts"
 import {
+  boardReads,
   closeSprint,
   createSprint,
   deleteSprint,
   failedRequestAs,
-  fetchBoard,
-  fetchPlan,
   fetchSprints,
   startSprint,
   updateSprint,
@@ -240,10 +239,10 @@ export const useSprintWrites = (
         create: createSprint,
         update: updateSprint,
         start: startSprint,
-        delete: deleteSprint,
-        close: closeSprint,
+        delete: (request) => deleteSprint(queryClient, request),
+        close: (request) => closeSprint(queryClient, request),
       },
-      { board: fetchBoard, plan: fetchPlan },
+      boardReads(queryClient),
     ),
     onSuccess: (saved, write) => {
       lostEnds.saved(write)

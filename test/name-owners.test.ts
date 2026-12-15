@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
-import { sentWrite } from "../src/client/api.ts"
+import { heardWrite } from "../src/client/api.ts"
 import { storeBoardCard, storeSprintEnded } from "../src/client/board/board-sync.ts"
 import { ownerIds } from "../src/client/board/projection.ts"
 import { claimedTaken } from "../src/client/issue/preview.ts"
@@ -10,7 +10,7 @@ import {
   type Plan,
   type SavedBoardResult,
   type Sprint,
-  type SprintDeleted,
+  SprintDeleted,
 } from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo } from "./fake-forgejo.ts"
@@ -128,10 +128,10 @@ const setUp = async (setting: {
     })
   /**
    * Assigns or unassigns the member to the issue `repo#number` of the repository `repoId`, and
-   * answers as the page's card edit does, dated by when the answer came (`sentWrite`).
+   * answers as the page's card edit does, heard as it came (`heardWrite`).
    */
   const assign = (repo: string, repoId: number, number: number, assigned: boolean) =>
-    sentWrite(async () =>
+    heardWrite(client.queryClient, "acme", CardUpdateResult, async () =>
       Schema.decodeUnknownSync(CardUpdateResult)(
         await ok("/api/board/assignees", {
           org: "acme",
@@ -467,7 +467,7 @@ describe("a repository an edit's answer names under another organization", () =>
 })
 
 describe("a sprint deletion whose answer names two repositories under one name", () => {
-  it("takes the name for neither, and returns each issue to the backlog by its identity", async () => {
+  it("takes the name for neither, links neither under it, and returns each issue to the backlog by its identity", async () => {
     let deleting = false
     const checked = deferred()
     const setting = await setUp({
@@ -500,21 +500,25 @@ describe("a sprint deletion whose answer names two repositories under one name",
       ["acme/service#7", SERVICE],
     ])
     deleting = true
-    const response = await post("/api/sprints/delete", {
-      org: "acme",
-      sprint: planned.id,
-      version: planned.version,
+    // The page hears the answer as it comes (`heardWrite`), after a read of the default board, sent
+    // before it came, read service as api's.
+    const answer = await heardWrite(client.queryClient, "acme", SprintDeleted, async () => {
+      const response = await post("/api/sprints/delete", {
+        org: "acme",
+        sprint: planned.id,
+        version: planned.version,
+      })
+      expect(response.status).toBe(200)
+      const json = await response.json()
+      await client.readBoard("default")
+      return Schema.decodeUnknownSync(SprintDeleted)(json)
     })
-    expect(response.status).toBe(200)
-    const answer = (await response.json()) as SprintDeleted
     expect(deleting).toBe(false)
     // The answer names both issues under service, api's last.
     expect(answer.returned.map((each) => [each.key, each.repoId])).toEqual([
       ["acme/service#7", API],
       ["acme/service#7", SERVICE],
     ])
-    // A read of the default board, sent before the answer comes, reads service as api's.
-    await client.readBoard("default")
 
     storeSprintEnded(
       client.queryClient,
@@ -525,8 +529,10 @@ describe("a sprint deletion whose answer names two repositories under one name",
 
     const views = client.views()
     expect(issuesNumbered(7, views.boards.get("default")?.cards)).toEqual([["acme/service#7", API]])
+    // The answer, newer than the board read, names both under service: a link to service may open
+    // either, so it opens neither until a newer read says which has it.
     const taken = claimedTaken(client.queryClient)
-    expect(taken("acme/service", API)).toBe(false)
+    expect(taken("acme/service", API)).toBe(true)
     expect(taken("acme/service", SERVICE)).toBe(true)
     // The plan read before the deletion lists api's #7 under api, and the answer names it under
     // service, which it names service's #7 under too.
@@ -535,6 +541,11 @@ describe("a sprint deletion whose answer names two repositories under one name",
       ["acme/api#7", API, null],
       ["acme/service#7", SERVICE, null],
     ])
+
+    await client.readBoard("default")
+
+    expect(taken("acme/service", API)).toBe(false)
+    expect(taken("acme/service", SERVICE)).toBe(true)
   })
 })
 

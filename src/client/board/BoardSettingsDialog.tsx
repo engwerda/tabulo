@@ -77,7 +77,10 @@ export const BoardSettingsDialog = ({
   const toast = useToast()
   const [, navigate] = useLocation()
   const writes = useBoardWrites(org)
-  const orgRepos = useQuery({ queryKey: ["org-repos", org], queryFn: () => fetchOrgRepos(org) })
+  const orgRepos = useQuery({
+    queryKey: ["org-repos", org],
+    queryFn: ({ client }) => fetchOrgRepos(client, org),
+  })
 
   const [base, setBase] = useState<SettingsBase | null>(mode._tag === "Edit" ? mode.board : null)
   const [draft, setDraft] = useState<BoardDraft>(() =>
@@ -167,7 +170,7 @@ export const BoardSettingsDialog = ({
     try {
       // Not through the board's cache: a card move may still be pending, and the boards are read
       // again once the organization's writes end.
-      const theirs = await fetchBoard(org, current.board.id)
+      const theirs = await fetchBoard(queryClient, org, current.board.id)
       if (!isOpen()) return fail(title, "Someone else changed it meanwhile")
       setClash({ theirChanges: rebaseDraft(current, theirs, draft).theirChanges, during })
       setDraft((mine) => rebaseDraft(current, theirs, mine).draft)

@@ -1,7 +1,7 @@
 import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
-import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
-import { sightsAhead } from "../src/client/board/board-sync.ts"
+import { askedIn, failedRequestAs, heardWrite, RequestFailed } from "../src/client/api.ts"
+import { keepNameOwners, sightsAhead } from "../src/client/board/board-sync.ts"
 import { columnCards } from "../src/client/board/board-view.ts"
 import {
   identityOf,
@@ -32,7 +32,7 @@ import {
   type SprintWrite,
   sentPlacement,
 } from "../src/client/board/writes.ts"
-import { replacedReadsOf, sentAbout } from "../src/client/issue/panel-issue.ts"
+import { refusalsOf } from "../src/client/issue/panel-issue.ts"
 import {
   addedAs,
   addsAgain,
@@ -114,6 +114,7 @@ import {
   MAX_SPRINT_ISSUES,
   type Plan,
   type PlanItem,
+  PlanResult,
   type Sprint,
 } from "../src/shared/api.ts"
 import { rankBetween } from "../src/shared/card-order.ts"
@@ -939,6 +940,7 @@ describe("a placement into a sprint whose count holds an issue the plan does not
   const renamed: NameOwners = {
     byName: new Map([["site", { name: "site", repoId: testRepoId("web"), at: 2 }]]),
     byRepo: new Map([[testRepoId("web"), { name: "site", repoId: testRepoId("web"), at: 2 }]]),
+    contested: new Map(),
   }
   const heldIn = (views: ReturnType<typeof viewsOf>) =>
     sprintIssues(planLists(views.plans.get("default") as Plan), 7)
@@ -1840,10 +1842,15 @@ describe("a drop beside an issue that no read lists any more", () => {
       names.flatMap(([name, repoId]) => (name === null ? [] : [[name, { name, repoId, at: 2 }]])),
     ),
     byRepo: new Map(names.map(([name, repoId]) => [repoId, { name, repoId, at: 2 }])),
+    contested: new Map(),
   })
   /** What the page has ahead of a write made on `reads` with no write on its way (`writesAhead`). */
   const aheadOf = (reads: OrgReads): Ahead => ({ ...NOTHING_AHEAD, ...sightsAhead(reads) })
-  const namedViewsOf = (read: typeof seen, owners: NameOwners) =>
+  const namedViewsOf = (
+    read: typeof seen,
+    owners: NameOwners,
+    replaced: ReadonlyMap<string, number> = new Map(),
+  ) =>
     project(
       {
         boards: new Map(),
@@ -1857,7 +1864,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         dead: new Map(),
         archived: new Map(),
         owners,
-        replaced: new Map(),
+        replaced,
       },
       { ...NO_WRITES, pending: [named] },
     )
@@ -1918,44 +1925,31 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
-  it("shows it nowhere after a refusal said another repository has the key's name, until a read sent after it claims the name for the issue's repository", async () => {
-    // An estimate of web#8 came back 409 issue_replaced; then the name moved back to web's own
-    // repository, as a read sent after the refusal says.
+  it("shows it nowhere after a refusal said another repository has the key's name, until the answer to a request sent after it says the name is the issue's repository's", async () => {
+    // An estimate of web#8 came back 409 issue_replaced while an earlier one was on its way. The
+    // earlier one's answer, which came last, names web#8 under web's own repository, as the claims
+    // do since, but the server read it before the refusal; an estimate sent after the refusal
+    // gives the name back.
     const queryClient = new QueryClient()
+    keepNameOwners(queryClient)
+    const estimate = { org: "acme", repo: "web", repoId: web(null).repoId, number: 8 }
+    const answer = { key: "acme/web#8", repoId: web(null).repoId, number: 8, plan: null }
+    const estimated = (send: () => Promise<typeof answer>) =>
+      heardWrite(queryClient, "acme", PlanResult, send, askedIn(estimate))
+    let land = (_: typeof answer) => {}
+    const earlier = estimated(() => new Promise((resolve) => (land = resolve)))
     const refusal = new RequestFailed("Another issue", 409, "issue_replaced")
-    await expect(
-      sentAbout(queryClient, { org: "acme", repo: "web", repoId: web(null).repoId }, () =>
-        Promise.reject(refusal),
-      ),
-    ).rejects.toBe(refusal)
-    const { names } = replacedReadsOf(queryClient)
-    const refusedAt = Math.max(...names.values())
-    const viewsWith = (claimedAt: number) =>
-      project(
-        {
-          boards: new Map(),
-          plans: new Map([["default", seen]]),
-          saved: new Map(),
-          known: new Map(),
-          history: new Map(),
-          batches: [],
-          sprintsSeen: [],
-          seen: new Map(),
-          dead: new Map(),
-          archived: new Map(),
-          owners: {
-            byName: new Map([["web", { name: "web", repoId: web(null).repoId, at: claimedAt }]]),
-            byRepo: new Map([
-              [web(null).repoId, { name: "web", repoId: web(null).repoId, at: claimedAt }],
-            ]),
-          },
-          replaced: names,
-        },
-        { ...NO_WRITES, pending: [named] },
-      )
+    await expect(estimated(() => Promise.reject(refusal))).rejects.toBe(refusal)
+    land(answer)
+    await earlier
+    const viewsNow = () =>
+      namedViewsOf(seen, claimsOf([["web", web(null).repoId]]), refusalsOf(queryClient).names)
 
-    expect(viewsWith(refusedAt - 1).placedBy.get("acme/api#2")).toBeUndefined()
-    expect(viewsWith(refusedAt + 1).placedBy.get("acme/api#2")?.rank).toBe(named)
+    expect(viewsNow().placedBy.get("acme/api#2")).toBeUndefined()
+
+    await estimated(() => Promise.resolve(answer))
+
+    expect(viewsNow().placedBy.get("acme/api#2")?.rank).toBe(named)
   })
 
   it("shows it beside the issue as the read it was made on has it once the newest claims put the issue under no key", () => {

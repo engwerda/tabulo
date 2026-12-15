@@ -1,20 +1,20 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
+import { Schema } from "effect"
 import { describe, expect, it, vi } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { askedIn, heardRead, heardWrite, RequestFailed } from "../src/client/api.ts"
+import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import {
-  isReplaced,
   issueQueryKey,
-  keepReplacedReads,
   linkedRepoPage,
   panelIssue,
   panelQuery,
-  panelRead,
-  readAsReplaced,
-  sentAbout,
+  panelRefusal,
+  refusalsOf,
   storeDetailComment,
 } from "../src/client/issue/panel-issue.ts"
-import { forgejoPage, forgejoUrl, takenAmong } from "../src/client/issue/preview.ts"
-import type { CardComment, CardDetail } from "../src/shared/api.ts"
+import { forgejoPage, forgejoUrl } from "../src/client/issue/preview.ts"
+import { type CardComment, CardDetail, type OrgRepo, OrgRepos } from "../src/shared/api.ts"
+import { askedOf, issueReplaced, panelReadOf, type ReadIssue } from "./panel-reads.ts"
 
 const issue = (fullName: string, repoId: number, number: number) =>
   panelIssue(fullName, repoId, number, {
@@ -108,63 +108,136 @@ describe("a comment the member made, in the cached details", () => {
 
 describe("a panel's read that another repository's issue now has the name", () => {
   const web = issue("acme/web", 12, 9)
-  const replaced = () => new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced")
+  const replaced = () => issueReplaced("acme/web#9 is now another issue")
+  /** A session's cache, which hears each panel read's answer as it comes (`keepNameOwners`). */
+  const session = () => {
+    const queryClient = new QueryClient()
+    keepNameOwners(queryClient)
+    return queryClient
+  }
   const read = (
     queryClient: QueryClient,
     what: "issue-detail" | "issue-pulls",
     answer: () => Promise<CardDetail>,
-  ) =>
-    queryClient
+  ) => panelReadOf(queryClient, what, web, answer, { staleTime: 0 }).catch(() => undefined)
+
+  /** What a panel of `shown` shows in place of the issue, as the session keeps it. */
+  const shownOf = (queryClient: QueryClient, shown: ReadIssue = web) =>
+    panelRefusal(refusalsOf(queryClient), shown)
+
+  it.each(["issue-detail", "issue-pulls"] as const)(
+    "is what a panel shows after the %s read, with the server's words, which the cache keeps none of",
+    async (what) => {
+      const queryClient = session()
+      expect(shownOf(queryClient)).toBeNull()
+
+      await read(queryClient, what, () => Promise.reject(replaced()))
+
+      expect(shownOf(queryClient)).toEqual({ message: "acme/web#9 is now another issue" })
+      expect(queryClient.getQueryData(issueQueryKey(what, web))).toBeUndefined()
+      expect(shownOf(queryClient, issue("acme/web", 13, 9))).toBeNull()
+    },
+  )
+
+  it("is none of a read the session did not hear", async () => {
+    const queryClient = session()
+
+    await queryClient
       .fetchQuery({
-        queryKey: issueQueryKey(what, web),
-        queryFn: () => panelRead(answer),
+        queryKey: issueQueryKey("issue-detail", web),
+        queryFn: () => Promise.reject(replaced()),
         retry: false,
       })
       .catch(() => undefined)
 
-  it.each(["issue-detail", "issue-pulls"] as const)(
-    "is the %s read's answer, with the server's words",
-    async (what) => {
-      const queryClient = new QueryClient()
-      expect(readAsReplaced(queryClient, web)).toBe(false)
+    expect(shownOf(queryClient)).toBeNull()
+  })
 
-      await read(queryClient, what, () => Promise.reject(replaced()))
+  it("is a refusal of another issue under the name too, without its words, until a read under the name answers", async () => {
+    const queryClient = session()
+    const tenth = issue("acme/web", 12, 10)
 
-      expect(queryClient.getQueryData(issueQueryKey(what, web))).toEqual({
-        _tag: "Replaced",
-        message: "acme/web#9 is now another issue",
+    await panelReadOf(queryClient, "issue-pulls", tenth, () =>
+      Promise.reject(issueReplaced("acme/web#10 is now another issue")),
+    ).catch(() => undefined)
+
+    expect(shownOf(queryClient)).toEqual({ message: null })
+    expect(shownOf(queryClient, tenth)).toEqual({ message: "acme/web#10 is now another issue" })
+    expect(shownOf(queryClient, issue("acme/web", 13, 9))).toBeNull()
+
+    await panelReadOf(queryClient, "issue-detail", tenth, () =>
+      Promise.resolve(detail(tenth.key, [])),
+    )
+
+    expect(shownOf(queryClient)).toBeNull()
+    expect(shownOf(queryClient, tenth)).toBeNull()
+  })
+
+  it("makes the answers the cache keeps of the issue stale while it stands, so a panel shown reads again", async () => {
+    const queryClient = session()
+    let reads = 0
+    const answer = () => {
+      reads += 1
+      return heardRead(queryClient, CardDetail, async () => detail(web.key, []), askedOf(web))
+    }
+    /** Shows a panel's detail read of web#9 until it is idle, then closes it. */
+    const show = async () => {
+      const observer = new QueryObserver(queryClient, {
+        ...panelQuery(queryClient, "issue-detail", web, answer),
+        retry: false,
       })
-      expect(readAsReplaced(queryClient, web)).toBe(true)
-      expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
-    },
-  )
+      const stop = observer.subscribe(() => {})
+      await vi.waitFor(() => expect(observer.getCurrentResult().fetchStatus).toBe("idle"))
+      stop()
+    }
+    await show()
+    await show()
+    expect(reads).toBe(1)
+
+    // The member's comment on web#9 is refused as another repository's.
+    await heardWrite(
+      queryClient,
+      "acme",
+      CardDetail,
+      () => Promise.reject(replaced()),
+      askedOf(web),
+    ).catch(() => undefined)
+    expect(shownOf(queryClient)).not.toBeNull()
+
+    // A panel shown reads the issue again, which answers it, and then shows that answer.
+    await show()
+    expect(reads).toBe(2)
+    expect(shownOf(queryClient)).toBeNull()
+    await show()
+    expect(reads).toBe(2)
+  })
 
   it("stays through a stored comment and a read on its way, until a read answers the issue", async () => {
-    const queryClient = new QueryClient()
+    const queryClient = session()
     await read(queryClient, "issue-detail", () => Promise.reject(replaced()))
 
     await storeDetailComment(queryClient, web, comment(2))
-    expect(readAsReplaced(queryClient, web)).toBe(true)
+    expect(shownOf(queryClient)).not.toBeNull()
 
     let answer: (detail: CardDetail) => void = () => {}
     const again = read(queryClient, "issue-detail", () => new Promise((done) => (answer = done)))
-    expect(readAsReplaced(queryClient, web)).toBe(true)
+    expect(shownOf(queryClient)).not.toBeNull()
     answer(detail(web.key, [comment(2)]))
     await again
 
-    expect(readAsReplaced(queryClient, web)).toBe(false)
+    expect(shownOf(queryClient)).toBeNull()
   })
 
   it.each([
     ["another refusal", new RequestFailed("Not found", 404, "not_found")],
     ["a gateway's answer that says so", new RequestFailed("Bad gateway", 502, "issue_replaced")],
   ])("is not %s, which leaves the issue's answer as it was", async (_, error) => {
-    const queryClient = new QueryClient()
+    const queryClient = session()
     queryClient.setQueryData(issueQueryKey("issue-detail", web), detail(web.key, [comment(1)]))
 
     await read(queryClient, "issue-detail", () => Promise.reject(error))
 
-    expect(readAsReplaced(queryClient, web)).toBe(false)
+    expect(shownOf(queryClient)).toBeNull()
     expect(queryClient.getQueryData(issueQueryKey("issue-detail", web))).toEqual(
       detail(web.key, [comment(1)]),
     )
@@ -172,50 +245,26 @@ describe("a panel's read that another repository's issue now has the name", () =
   })
 
   it("stays for the session once the cache lets it go, until a read answers the issue", async () => {
-    const queryClient = new QueryClient()
-    keepReplacedReads(queryClient)
+    const queryClient = session()
     const key = issueQueryKey("issue-detail", web)
-    const panelReads = (answer: () => Promise<CardDetail>) =>
-      queryClient
-        .fetchQuery({ ...panelQuery(queryClient, "issue-detail", web, answer), retry: false })
-        .catch(() => undefined)
     await read(queryClient, "issue-detail", () => Promise.reject(replaced()))
     // The member closes the panel, and the cache lets its read go.
     queryClient.removeQueries({ queryKey: key })
-    expect(readAsReplaced(queryClient, web)).toBe(true)
-    expect(readAsReplaced(queryClient, issue("acme/web", 13, 9))).toBe(false)
+    expect(shownOf(queryClient)).not.toBeNull()
+    expect(shownOf(queryClient, issue("acme/web", 13, 9))).toBeNull()
 
-    // A panel opened on the issue again starts from the answer, while its read is on its way and
-    // once it fails.
+    // A panel opened on the issue again shows the refusal while its read is on its way and once
+    // it fails.
     let fail: (error: Error) => void = () => {}
-    const failing = panelReads(() => new Promise((_, reject) => (fail = reject)))
-    expect(isReplaced(queryClient.getQueryData(key))).toBe(true)
+    const failing = read(queryClient, "issue-detail", () => new Promise((_, no) => (fail = no)))
+    expect(shownOf(queryClient)).toEqual({ message: "acme/web#9 is now another issue" })
     fail(new RequestFailed("Bad gateway", 502, undefined))
     await failing
-    expect(isReplaced(queryClient.getQueryData(key))).toBe(true)
-    expect(readAsReplaced(queryClient, web)).toBe(true)
+    expect(shownOf(queryClient)).toEqual({ message: "acme/web#9 is now another issue" })
 
-    await panelReads(() => Promise.resolve(detail(web.key, [])))
+    await read(queryClient, "issue-detail", () => Promise.resolve(detail(web.key, [])))
     queryClient.removeQueries({ queryKey: key })
-    expect(readAsReplaced(queryClient, web)).toBe(false)
-  })
-
-  it("reaches a panel that shows only the answer, after an answer of the issue", async () => {
-    const queryClient = new QueryClient()
-    queryClient.setQueryData(issueQueryKey("issue-pulls", web), detail(web.key, []))
-    const observer = new QueryObserver(queryClient, {
-      queryKey: issueQueryKey("issue-pulls", web),
-      notifyOnChangeProps: ["data"],
-      enabled: false,
-    })
-    const heard = vi.fn()
-    const stop = observer.subscribe(heard)
-
-    await read(queryClient, "issue-pulls", () => Promise.reject(replaced()))
-    stop()
-
-    expect(heard).toHaveBeenCalled()
-    expect(isReplaced(observer.getCurrentResult().data)).toBe(true)
+    expect(shownOf(queryClient)).toBeNull()
   })
 })
 
@@ -228,36 +277,63 @@ describe("an issue's Forgejo address", () => {
   })
   const sessionClient = () => {
     const queryClient = new QueryClient()
-    keepReplacedReads(queryClient)
+    keepNameOwners(queryClient)
     return queryClient
   }
+  /** acme's repository listing naming `repos`, read into the cache as a page reads it. */
+  const readListing = async (
+    queryClient: QueryClient,
+    repos: ReadonlyArray<{ readonly fullName: string; readonly repoId: number }>,
+  ) => {
+    const listing = repos.map(
+      ({ fullName, repoId }): OrgRepo => ({
+        name: fullName.slice(fullName.indexOf("/") + 1),
+        fullName,
+        repoId,
+        private: true,
+        archived: false,
+      }),
+    )
+    queryClient.setQueryData(
+      ["org-repos", "acme"],
+      await heardRead(queryClient, OrgRepos, async () => listing),
+    )
+  }
+  /** A panel's `what` read of `read` that the server refused as another repository's issue. */
+  const refusedRead = (
+    queryClient: QueryClient,
+    what: "issue-detail" | "issue-pulls",
+    read: ReadIssue,
+  ) =>
+    panelReadOf(queryClient, what, read, () =>
+      Promise.reject(issueReplaced(`acme/${read.repo}#${read.number} is now another issue`)),
+    ).catch(() => undefined)
+  /** A panel's `what` read of `read` that answers the issue, sent now. */
+  const answeredRead = (
+    queryClient: QueryClient,
+    what: "issue-detail" | "issue-pulls",
+    read: ReadIssue & { readonly key: string },
+  ) =>
+    panelReadOf(queryClient, what, read, () => Promise.resolve(detail(read.key, [])), {
+      staleTime: 0,
+    })
 
-  it("is the issue's while nothing says another repository took its name", () => {
+  it("is the issue's while nothing says another repository took its name", async () => {
     const queryClient = sessionClient()
-    const listed = takenAmong([
-      { repo: "ACME/Web", repoId: 12 },
-      { repo: "acme/api", repoId: 13 },
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
+
+    await readListing(queryClient, [
+      { fullName: "ACME/Web", repoId: 12 },
+      { fullName: "acme/api", repoId: 13 },
     ])
 
     expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
-    expect(forgejoUrl(queryClient, web, listed)).toBe("https://forgejo.example/acme/web/issues/9")
-    expect(forgejoUrl(queryClient, commit, listed)).toBe(
-      "https://forgejo.example/acme/web/commit/a1b2c3",
-    )
+    expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
   })
 
   it("is none once a panel's read answered that another repository's issue has the name", async () => {
     const queryClient = sessionClient()
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-detail", web, () =>
-          Promise.reject(
-            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await refusedRead(queryClient, "issue-detail", web)
 
     expect(forgejoUrl(queryClient, web)).toBeNull()
     // The member closes the panel, and the cache lets its read go.
@@ -282,63 +358,35 @@ describe("an issue's Forgejo address", () => {
     const queryClient = sessionClient()
     const tenth = issue("acme/web", 12, 10)
     queryClient.setQueryData(issueQueryKey("issue-detail", tenth), detail(tenth.key, []))
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-pulls", web, () =>
-          Promise.reject(
-            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await refusedRead(queryClient, "issue-pulls", web)
 
     // A comment stored on a detail the cache had before is no read of the name.
     await storeDetailComment(queryClient, tenth, comment(3))
     expect(forgejoUrl(queryClient, commit)).toBeNull()
 
     // The name moved back: a read of issue 10 under it answers the repository's issue.
-    await queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", tenth, () =>
-        Promise.resolve(detail(tenth.key, [])),
-      ),
-      staleTime: 0,
-    })
+    await answeredRead(queryClient, "issue-detail", tenth)
 
     expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
     expect(forgejoUrl(queryClient, tenth)).toBe("https://forgejo.example/acme/web/issues/10")
-    // Issue 9's own read still answers `Replaced` until a read of it answers the issue.
-    expect(forgejoUrl(queryClient, web)).toBeNull()
+    // The server refused issue 9 only for its name, which the read says is the repository's again.
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
   })
 
   it("stays the repository's through a comment stored on a read that answered another repository's issue", async () => {
     const queryClient = sessionClient()
     const tenth = issue("acme/web", 12, 10)
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-detail", web, () =>
-          Promise.reject(
-            new RequestFailed("acme/web#9 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await refusedRead(queryClient, "issue-detail", web)
     // The name moved back: a read of issue 10 under it answers the repository's issue.
-    await queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", tenth, () =>
-        Promise.resolve(detail(tenth.key, [])),
-      ),
-      staleTime: 0,
-    })
+    await answeredRead(queryClient, "issue-detail", tenth)
     expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
 
-    // The member's comment on issue 9 goes on its detail, which still answers `Replaced`.
+    // The member's comment on issue 9 is stored on its detail, which is no read of the name.
     await storeDetailComment(queryClient, web, comment(4))
 
     expect(forgejoUrl(queryClient, commit)).toBe("https://forgejo.example/acme/web/commit/a1b2c3")
     expect(forgejoUrl(queryClient, tenth)).toBe("https://forgejo.example/acme/web/issues/10")
-    expect(forgejoUrl(queryClient, web)).toBeNull()
+    expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
   })
 
   it("stays none through an answer of the issue whose read was sent before the answer that another repository took the name", async () => {
@@ -355,24 +403,13 @@ describe("an issue's Forgejo address", () => {
     })
     queryClient.setQueryData(issueQueryKey("issue-detail", second), detail(second.key, []))
     let land: (answer: CardDetail) => void = () => {}
-    const detailRead = queryClient.fetchQuery(
-      panelQuery(
-        queryClient,
-        "issue-detail",
-        first,
-        () => new Promise<CardDetail>((done) => (land = done)),
-      ),
+    const detailRead = panelReadOf(
+      queryClient,
+      "issue-detail",
+      first,
+      () => new Promise<CardDetail>((done) => (land = done)),
     )
-    await queryClient
-      .fetchQuery({
-        ...panelQuery(queryClient, "issue-pulls", first, () =>
-          Promise.reject(
-            new RequestFailed("acme/api#1 is now another issue", 409, "issue_replaced"),
-          ),
-        ),
-        retry: false,
-      })
-      .catch(() => undefined)
+    await refusedRead(queryClient, "issue-pulls", first)
     expect(forgejoUrl(queryClient, second)).toBeNull()
 
     land(detail(first.key, []))
@@ -388,34 +425,32 @@ describe("an issue's Forgejo address", () => {
     expect(forgejoUrl(queryClient, second)).toBeNull()
 
     // A read sent since, of the same answer as the cache has, says the name is 10's again.
-    await queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", second, () =>
-        Promise.resolve(detail(second.key, [])),
-      ),
-      staleTime: 0,
-    })
+    await answeredRead(queryClient, "issue-detail", second)
     expect(forgejoUrl(queryClient, second)).toBe("https://forgejo.example/acme/api/issues/2")
     expect(forgejoUrl(queryClient, tree)).toBe("https://forgejo.example/acme/api/src/branch/main")
-    // api#1's own pulls read still answers `Replaced` until a read of it answers the issue.
-    expect(forgejoUrl(queryClient, first)).toBeNull()
+    // The server refused api#1 only for its name, which the read says is 10's again.
+    expect(forgejoUrl(queryClient, first)).toBe("https://forgejo.example/acme/api/issues/1")
   })
 
   it("is none once the server refused a write under the name as another repository's, until a read since answers", async () => {
     // Round 117: a new issue refused as `repo_replaced` left the card linking to the issue of the
     // repository that took its name, while no read of the board or the issue came.
     const queryClient = sessionClient()
-    const named = { org: "acme", repo: "web", repoId: 12 }
+    const named = askedIn({ org: "acme", repo: "web", repoId: 12 })
+    const Saved = Schema.Struct({ saved: Schema.Boolean })
+    const write = (answer: () => Promise<{ readonly saved: boolean }>) =>
+      heardWrite(queryClient, "acme", Saved, answer, named)
     const refused = (status: number, code: string) => () =>
       Promise.reject(new RequestFailed("acme/web is now another repository", status, code))
 
     // A gateway may answer any status with any code: only the server's 409 says so.
     for (const code of ["repo_replaced", "issue_replaced"]) {
-      await expect(sentAbout(queryClient, named, refused(503, code))).rejects.toThrow()
+      await expect(write(refused(503, code))).rejects.toThrow()
     }
-    await expect(sentAbout(queryClient, named, refused(409, "off_board"))).rejects.toThrow()
+    await expect(write(refused(409, "off_board"))).rejects.toThrow()
     expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
 
-    await expect(sentAbout(queryClient, named, refused(409, "issue_replaced"))).rejects.toThrow()
+    await expect(write(refused(409, "issue_replaced"))).rejects.toThrow()
     expect(forgejoUrl(queryClient, web)).toBeNull()
     expect(forgejoUrl(queryClient, commit)).toBeNull()
     expect(forgejoUrl(queryClient, issue("acme/frontend", 12, 9))).toBe(
@@ -423,27 +458,25 @@ describe("an issue's Forgejo address", () => {
     )
 
     // The name moved back: a panel read sent since answers the repository's issue under it.
-    await queryClient.fetchQuery({
-      ...panelQuery(queryClient, "issue-detail", web, () => Promise.resolve(detail(web.key, []))),
-      staleTime: 0,
-    })
+    await answeredRead(queryClient, "issue-detail", web)
     expect(forgejoUrl(queryClient, web)).toBe("https://forgejo.example/acme/web/issues/9")
-    expect(await sentAbout(queryClient, named, () => Promise.resolve("saved"))).toBe("saved")
+    expect(await write(() => Promise.resolve({ saved: true }))).toEqual({ saved: true })
   })
 
-  it("is none while the page lists another repository's issue under the name, whatever the case", () => {
+  it("is none once a read names another repository under the name, whatever the case", async () => {
     const queryClient = sessionClient()
-    const taken = takenAmong([
-      { repo: "acme/api", repoId: 14 },
-      { repo: "ACME/Web", repoId: 13 },
+
+    await readListing(queryClient, [
+      { fullName: "acme/api", repoId: 14 },
+      { fullName: "ACME/Web", repoId: 13 },
     ])
 
-    expect(forgejoUrl(queryClient, web, taken)).toBeNull()
-    expect(forgejoUrl(queryClient, commit, taken)).toBeNull()
-    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9), taken)).toBe(
+    expect(forgejoUrl(queryClient, web)).toBeNull()
+    expect(forgejoUrl(queryClient, commit)).toBeNull()
+    expect(forgejoUrl(queryClient, issue("acme/web", 13, 9))).toBe(
       "https://forgejo.example/acme/web/issues/9",
     )
-    expect(forgejoUrl(queryClient, issue("acme/api", 14, 2), taken)).toBe(
+    expect(forgejoUrl(queryClient, issue("acme/api", 14, 2))).toBe(
       "https://forgejo.example/acme/api/issues/2",
     )
   })

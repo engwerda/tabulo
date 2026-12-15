@@ -1,11 +1,17 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
 import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
-import { IssuePanel, Property } from "../issue/IssuePanel.tsx"
-import { issueOptionsQuery, type PanelIssue } from "../issue/panel-issue.ts"
+import { IssuePanel, Property, usePanelRetry } from "../issue/IssuePanel.tsx"
+import {
+  issueOptionsQuery,
+  optionsRead,
+  type PanelIssue,
+  panelShown,
+} from "../issue/panel-issue.ts"
+import { useRefusals } from "../issue/use-forgejo-links.ts"
 import { ErrorNotice } from "../ui/ErrorNotice.tsx"
 import { ChevronDownIcon, LockIcon, UserMinusIcon, UserPlusIcon } from "../ui/icons.tsx"
 import { LabelChip, LabelList } from "../ui/LabelChip.tsx"
@@ -25,16 +31,27 @@ type Choice = {
   readonly display?: ReactNode
 }
 
-/** The choices come from one request per repository, which can still be on its way or fail. */
+/** A picker's notice of its read: why, and the member's Retry of it. */
+type ChoicesNotice = {
+  readonly reason: string
+  readonly retry: () => void
+  readonly retrying: boolean
+}
+
+/**
+ * The choices come from one request per repository, which can still be on its way or fail. A
+ * picker offers choices only from the answer its read shows (`panelShown`): none while a refusal of
+ * the repository's name stands or the read failed without one, which show with Retry, and the
+ * answer kept beside a failed refresh's warning and Retry.
+ */
 type Choices =
   | { readonly status: "pending" }
+  | ({ readonly status: "failed" } & ChoicesNotice)
   | {
-      readonly status: "failed"
-      readonly reason: string
-      readonly retry: () => void
-      readonly retrying: boolean
+      readonly status: "ready"
+      readonly list: ReadonlyArray<Choice>
+      readonly refreshFailed: ChoicesNotice | null
     }
-  | { readonly status: "ready"; readonly list: ReadonlyArray<Choice> }
 
 /** A searchable menu of choices: several stay picked for labels and assignees, one for others. */
 const Picker = ({
@@ -100,6 +117,18 @@ const Picker = ({
           </ErrorNotice>
         ) : (
           <>
+            {choices.status === "ready" && choices.refreshFailed !== null && (
+              <ErrorNotice
+                bare
+                tone="warning"
+                title={`Could not refresh ${searchName}`}
+                onRetry={choices.refreshFailed.retry}
+                retrying={choices.refreshFailed.retrying}
+                className="mb-1 p-1.5 [&>button]:ml-11"
+              >
+                {choices.refreshFailed.reason}
+              </ErrorNotice>
+            )}
             <SearchField
               label={`Search ${searchName}`}
               value={search}
@@ -215,9 +244,10 @@ export const CardPanel = ({
 }: CardPanelProps) => {
   const editable = card.readOnlyReason === null
   const queryClient = useQueryClient()
+  const named = { org, repo: card.repo, repoId: card.repoId }
   const options = useQuery({
-    ...issueOptionsQuery(queryClient, { org, repo: card.repo, repoId: card.repoId }, () =>
-      fetchIssueOptions(org, card.repo, card.repoId),
+    ...issueOptionsQuery(queryClient, named, () =>
+      fetchIssueOptions(queryClient, org, card.repo, card.repoId),
     ),
     enabled: editable,
   })
@@ -227,17 +257,38 @@ export const CardPanel = ({
   const ref = { org, repo: card.repo, repoId: card.repoId, number: card.number }
   const name = `${card.repo}#${card.number}`
 
-  const choicesFrom = (build: (data: IssueOptions) => ReadonlyArray<Choice>): Choices =>
-    options.data !== undefined
-      ? { status: "ready", list: build(options.data) }
-      : options.isError
-        ? {
-            status: "failed",
-            reason: options.error.message,
-            retry: () => void options.refetch(),
-            retrying: options.isFetching,
-          }
-        : { status: "pending" }
+  // What the pickers show of the options, as every panel read decides it (`panelShown`), and the
+  // member's Retry of it, on its way only while a read it sent of the key the pickers read now is.
+  const shownOptions = panelShown(useRefusals(), queryClient, optionsRead(named), options.data)
+  // The options the pickers offer, which the picks name.
+  const offered = shownOptions.shows === "answer" ? shownOptions.answer : undefined
+  const retryOptions = usePanelRetry()
+  const notice = (reason: string, retry: ReadonlyArray<QueryKey>): ChoicesNotice => ({
+    reason,
+    retry: () => void retryOptions.press(retry),
+    retrying: retryOptions.onItsWay(retry),
+  })
+  const choicesFrom = (build: (data: IssueOptions) => ReadonlyArray<Choice>): Choices => {
+    switch (shownOptions.shows) {
+      case "refused": {
+        const reason =
+          shownOptions.message ?? `Another repository now has the name ${org}/${card.repo}.`
+        return { status: "failed", ...notice(reason, shownOptions.retry) }
+      }
+      case "failed":
+        return { status: "failed", ...notice(shownOptions.message, shownOptions.retry) }
+      case "loading":
+        return { status: "pending" }
+      case "answer": {
+        const failed = shownOptions.refreshFailed
+        return {
+          status: "ready",
+          list: build(shownOptions.answer),
+          refreshFailed: failed === null ? null : notice(failed.message, failed.retry),
+        }
+      }
+    }
+  }
   // The card's own assignees stay choosable even when Forgejo no longer offers them.
   const assigneeChoices = choicesFrom((data) =>
     [
@@ -268,7 +319,7 @@ export const CardPanel = ({
     })),
   ])
   // A closed milestone is not among the choices, so nothing is ticked rather than "No milestone".
-  const currentMilestone = options.data?.milestones.find(
+  const currentMilestone = offered?.milestones.find(
     (milestone) => milestone.title === card.milestone,
   )
   const pickedMilestone =
@@ -397,7 +448,8 @@ export const CardPanel = ({
                   picked={new Set(card.assignees.map((person) => person.login))}
                   onPick={(login) => {
                     const on = card.assignees.some((person) => person.login === login)
-                    const set = (to: boolean) => () => setAssignee({ ...ref, login, assigned: to })
+                    const set = (to: boolean) => () =>
+                      setAssignee(queryClient, { ...ref, login, assigned: to })
                     onUpdate({
                       run: set(!on),
                       undo: {
@@ -466,9 +518,9 @@ export const CardPanel = ({
                 onPick={(id) => {
                   const on = card.labels.some((label) => String(label.id) === id)
                   const labelName =
-                    options.data?.labels.find((label) => String(label.id) === id)?.name ?? "label"
+                    offered?.labels.find((label) => String(label.id) === id)?.name ?? "label"
                   const set = (to: boolean) => () =>
-                    setLabel({ ...ref, labelId: Number(id), present: to })
+                    setLabel(queryClient, { ...ref, labelId: Number(id), present: to })
                   onUpdate({
                     run: set(!on),
                     undo: {
@@ -512,19 +564,17 @@ export const CardPanel = ({
                 picked={new Set(pickedMilestone === null ? [] : [pickedMilestone])}
                 onPick={(id) => {
                   const to = id === "" ? null : Number(id)
-                  const title = options.data?.milestones.find(
-                    (milestone) => milestone.id === to,
-                  )?.title
+                  const title = offered?.milestones.find((milestone) => milestone.id === to)?.title
                   // A closed milestone has no choice to go back to, so it gets no Undo.
                   const back = card.milestone === null ? null : (currentMilestone?.id ?? undefined)
                   const backTitle = card.milestone
                   onUpdate({
-                    run: () => setMilestone({ ...ref, milestoneId: to }),
+                    run: () => setMilestone(queryClient, { ...ref, milestoneId: to }),
                     ...(back === undefined
                       ? {}
                       : {
                           undo: {
-                            run: () => setMilestone({ ...ref, milestoneId: back }),
+                            run: () => setMilestone(queryClient, { ...ref, milestoneId: back }),
                             done:
                               backTitle === null
                                 ? `Cleared the milestone of ${name}`

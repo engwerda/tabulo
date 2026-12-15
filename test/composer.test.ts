@@ -1,6 +1,7 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query"
 import { describe, expect, it, vi } from "vitest"
 import { RequestFailed, readClock, sentRead } from "../src/client/api.ts"
+import { keepNameOwners } from "../src/client/board/board-sync.ts"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import {
   type AfterCreateFailure,
@@ -17,7 +18,6 @@ import {
   draftRepos,
   editOnBoard,
   keepCreateFailure,
-  keepListingReads,
   listingRead,
   newIssueRepos,
   offeredRepos,
@@ -616,7 +616,7 @@ describe("the repositories a board takes new issues of", () => {
     // to the one before, answered in the refusal's millisecond, and the board took no issue of api.
     const now = vi.spyOn(Date, "now").mockReturnValue(1_765_000_000_000)
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    keepListingReads(queryClient)
+    keepNameOwners(queryClient)
     try {
       const api = {
         name: "api",
