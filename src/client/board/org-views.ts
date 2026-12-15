@@ -45,24 +45,26 @@ const sameQueue = (a: OrgQueue, b: OrgQueue) =>
  * and each of the session's maps, which are replaced, never changed, by itself. Every part has
  * one, so the views follow each part the projection reads.
  */
-const SAME_READS: { readonly [K in keyof OrgReads]: (a: OrgReads[K], b: OrgReads[K]) => boolean } =
-  {
-    boards: sameReads,
-    plans: sameReads,
-    saved: sameReads,
-    known: Object.is,
-    history: Object.is,
-    batches: Object.is,
-    sprintsSeen: Object.is,
-    seen: Object.is,
-    dead: Object.is,
-    archived: Object.is,
-    owners: Object.is,
-    replaced: Object.is,
-  }
+const SAME_READS: {
+  readonly [K in keyof OrgReads]-?: (a: OrgReads[K], b: OrgReads[K]) => boolean
+} = {
+  boards: sameReads,
+  plans: sameReads,
+  saved: sameReads,
+  known: Object.is,
+  history: Object.is,
+  batches: Object.is,
+  sprintsSeen: Object.is,
+  seen: Object.is,
+  dead: Object.is,
+  archived: Object.is,
+  owners: Object.is,
+  replaced: Object.is,
+  madeFrom: Object.is,
+}
 
 const samePart = <K extends keyof OrgReads>(key: K, a: OrgReads, b: OrgReads) =>
-  SAME_READS[key](a[key], b[key])
+  (SAME_READS[key] as (one: OrgReads[K], other: OrgReads[K]) => boolean)(a[key], b[key])
 
 const sameOrgReads = (a: OrgReads, b: OrgReads) =>
   (Object.keys(SAME_READS) as Array<keyof OrgReads>).every((key) => samePart(key, a, b))

@@ -4272,6 +4272,141 @@ describe("a confirmed card move or new issue", () => {
     expect(knownFull(lists, 6)).toBe(true)
   })
 
+  it("counts in its rollover none of an issue first seen in it at one list change when a read this session found its board without the closed sprint", async () => {
+    // Round 199: a read of the board's History finds no open sprint; another member then adds
+    // Sprints 5 and 6 and starts 5, which a read of the plan finds, and the member closes 5 into
+    // empty 6. Sprint 5 was not made at the History read, so it was made since list changes are
+    // counted: api#9, first seen in Sprint 6 at one list change, is not one of the 199, Sprint 6 is
+    // full, and the server refuses api#2 (400 sprint_full).
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const two = issue(2, null)
+    const placed = { ...issue(9, null), plan: { ...inSprint(2), sprint: 6, listChanges: 1 } }
+    await queryClient.fetchQuery({
+      queryKey: historyQueryKey("acme", "default"),
+      queryFn: () => sentRead(async () => ({ sprints: [], closed: [] })),
+    })
+    await readPlan(queryClient, {
+      ...planOf([two]),
+      sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+      unlisted: { 5: 199, 6: 0 },
+    })
+    await closeWhile(queryClient, async () => {})
+    await readBoard(queryClient, { ...boardOf([two, placed]), board: { ...SAVED, id: "other" } })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#9"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover none of an issue first seen in it at one list change when the member made a sprint of a lower id in another organization", async () => {
+    // Round 199: the member adds Sprint 4 to a board of another organization; sprints' ids grow
+    // across organizations, so Sprint 5, which another member made, came later, since list changes
+    // are counted: api#9, first seen in Sprint 6 at one list change, is not one of the 199.
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const two = issue(2, null)
+    const placed = { ...issue(9, null), plan: { ...inSprint(2), sprint: 6, listChanges: 1 } }
+    const notSent = () => Promise.reject(new Error("not sent"))
+    await new MutationObserver(queryClient, {
+      ...sprintWrites(
+        queryClient,
+        "beta",
+        {
+          create: () => sentWrite(async () => sprintOf(4, "planned")),
+          update: notSent,
+          start: notSent,
+          delete: notSent,
+          close: notSent,
+        },
+        { board: notSent, plan: notSent },
+      ),
+    }).mutate({
+      _tag: "SprintCreate",
+      org: "beta",
+      board: "default",
+      sprint: -1,
+      fields: { name: "Sprint 4", startsOn: "2026-11-02", endsOn: "2026-11-13" },
+      known: [],
+    })
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 199, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    await closeWhile(queryClient, async () => {})
+    await readBoard(queryClient, { ...boardOf([two, placed]), board: { ...SAVED, id: "other" } })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#9"])
+    expect(knownFull(lists, 6)).toBe(true)
+  })
+
+  it("counts in its rollover an issue first seen in it at one list change when only a read sent before a listing of its board came found a sprint that listing left out", async () => {
+    // Round 199: a read of another board's plan, which finds Sprint 3 of the third board active, is
+    // sent before a read of the third board's History comes that lists Sprint 3 closed, and answers
+    // after: Sprint 3 may have ended between, so nothing shows it was made this session, and api#9,
+    // first seen in Sprint 6 at one list change, may be one of the 199: the page shows api#2 placed.
+    const queryClient = new QueryClient()
+    keepBoardReads(queryClient)
+    keepNewestPlans(queryClient)
+    const two = issue(2, null)
+    const placed = { ...issue(9, null), plan: { ...inSprint(2), sprint: 6, listChanges: 1 } }
+    queryClient.setQueryData(
+      planQueryKey("acme", "default"),
+      {
+        ...planOf([two]),
+        sprints: [sprintOf(5, "active"), sprintOf(6, "planned")],
+        unlisted: { 5: 199, 6: 0 },
+      },
+      { updatedAt: 1 },
+    )
+    const otherRead = sendRead(queryClient, {
+      ...planOf([two, { ...issue(4, null), plan: { ...inSprint(1), sprint: 3, rank: "a0" } }]),
+      board: { ...SAVED, id: "other" },
+      otherSprints: [{ id: 3, board: "third", name: "Sprint 3", state: "active", version: 2 }],
+    })
+    await queryClient.fetchQuery({
+      queryKey: historyQueryKey("acme", "third"),
+      queryFn: () =>
+        sentRead(async () => ({
+          sprints: [],
+          closed: [
+            {
+              ...sprintOf(3, "closed"),
+              board: "third",
+              version: 3,
+              done: { issues: 0, points: 0 },
+            },
+          ],
+        })),
+    })
+    await otherRead()
+    await closeWhile(queryClient, async () => {})
+    await readBoard(queryClient, { ...boardOf([two, placed]), board: { ...SAVED, id: "fourth" } })
+
+    const shown = project(orgReads(queryClient, "acme"), {
+      ...NO_WRITES,
+      pending: [placing(queryClient, two, 6)],
+    }).plans.get("default")
+    const lists = planLists(shown as Plan)
+    expect(lists.planned[0]?.items.map((each) => each.key)).toEqual(["acme/api#9", "acme/api#2"])
+  })
+
   it("counts in its rollover an issue first seen in it at one list change when the closed sprint may be older than counted list changes", async () => {
     // Round 198: as above, but another member made Sprint 5, so it may hold an issue placed before
     // list changes were counted, at none, which the close moved at one: api#9 may be one of the 199,

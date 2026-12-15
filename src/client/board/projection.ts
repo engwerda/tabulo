@@ -245,6 +245,12 @@ export type OrgReads = {
    * named, with when (`keepReplacedReads`, `replacedAt`).
    */
   readonly replaced: ReadonlyMap<string, number>
+  /**
+   * The lowest id of a sprint the page knows was made this session, by any organization's reads or
+   * answers (`keepMadeFrom`): every sprint of it or a higher id was made since list changes are
+   * counted, since sprints' ids grow table-wide as they are made (`AUTOINCREMENT`).
+   */
+  readonly madeFrom?: number
 }
 
 /**
@@ -2607,6 +2613,7 @@ const rolledBy = (
   id: string,
   history: ReadonlyArray<PlanSeen>,
   sides: (close: RolledUnnamed) => CloseSides,
+  madeFrom: number | undefined,
 ): ReadonlyArray<ReadonlyArray<number>> => {
   const revisionOf = (plan: CardPlan | null) => plan?.revision ?? 0
   /** The revisions the issue had in `batches`. */
@@ -2656,7 +2663,7 @@ const rolledBy = (
       plans[stretch]?.plan ?? null,
       at.map((each) => closes[each]?.closed ?? Number.NaN),
       closes[at[0] ?? 0]?.sprint ?? Number.NaN,
-      closes[at[0] ?? 0]?.counted === true,
+      madeFrom !== undefined && (closes[at[0] ?? 0]?.closed ?? Number.NaN) >= madeFrom,
     )
   /** Whether the closes `set`, in order, fit the stretches together. */
   const together = (set: ReadonlyArray<number>) => {
@@ -2771,6 +2778,7 @@ const withUnnamedMoved = (
   history: (id: string) => ReadonlyArray<PlanSeen> | undefined,
   batches: ReadonlyArray<ReadBatch>,
   sprintsSeen: ReadonlyArray<SprintsSeen>,
+  madeFrom: number | undefined,
   plannedIssues: Iterable<IssueIdentity> = [],
 ): ShownPlan => {
   const listed = new Set(read.readRepos.map(({ repoId }) => repoId))
@@ -2878,7 +2886,7 @@ const withUnnamedMoved = (
       const sides = sidesIn(order, world)
       const mayBe = new Map<string, ReadonlyArray<ReadonlyArray<number>>>()
       for (const id of ids) {
-        const of = rolledBy(closes, id, history(id) ?? [], sides)
+        const of = rolledBy(closes, id, history(id) ?? [], sides, madeFrom)
         if (of.length > 0) mayBe.set(id, of)
       }
       return mayBe
@@ -3109,6 +3117,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       (id) => reads.history.get(id),
       reads.batches,
       reads.sprintsSeen,
+      reads.madeFrom,
       plannedIssues,
     )
   }
