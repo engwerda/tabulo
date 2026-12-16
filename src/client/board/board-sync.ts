@@ -24,9 +24,11 @@ import type {
   DeleteEpicRequest,
   EpicResult,
   Epics,
+  IssueOptions,
   MoveCardRequest,
   MoveCardResult,
   OpenEpics,
+  OptionLabel,
   PlaceIssueRequest,
   Plan,
   PlanResult,
@@ -66,7 +68,13 @@ import {
 } from "../api.ts"
 import { changesChips, type EpicRecordWrite, epicRecordMutationKey } from "../epics/epic-writes.ts"
 import { epicsQueryKey, openEpicsQueryKey } from "../epics/epics-view.ts"
-import { learnAsked, learnHeld, refusalsOf, subscribeRefusals } from "../issue/panel-issue.ts"
+import {
+  ISSUE_OPTIONS,
+  learnAsked,
+  learnHeld,
+  refusalsOf,
+  subscribeRefusals,
+} from "../issue/panel-issue.ts"
 import {
   type CachedPlan,
   compareSprints,
@@ -984,8 +992,9 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * sent, so that every listing sent no later and answered before says no more of where it is
  * (`dead`); whether each repository is archived, by its id, as the newest read or answer that
  * had any issue of it had it (`archived`), which no omission takes away; each status a read or
- * answer had each issue at, with when the last such read was sent or answer came (`states`); and
- * the layout of each board's and plan's read (`layouts`, `LayoutsSeen`) (`keepLastSeen`).
+ * answer had each issue at, with when the last such read was sent or answer came (`states`); the
+ * layout of each board's and plan's read (`layouts`, `LayoutsSeen`); and the labels the newest read
+ * of each repository's options listed, by the repository's id (`options`) (`keepLastSeen`).
  */
 type Sightings = {
   readonly cards: ReadonlyMap<string, ReadonlyArray<Sighting>>
@@ -994,6 +1003,7 @@ type Sightings = {
   readonly archived: ReadonlyMap<number, ArchivedAsSeen>
   readonly states: ReadonlyMap<string, StatesSeen>
   readonly layouts: LayoutsSeen
+  readonly options: ReadonlyMap<number, ReadonlyArray<OptionLabel>>
 }
 
 /**
@@ -1018,6 +1028,7 @@ const NOTHING_SEEN: Sightings = {
   archived: new Map(),
   states: new Map(),
   layouts: [],
+  options: new Map(),
 }
 
 const listedAt = ({ readAt, landedAt = readAt }: Sighting): ListedAt => ({ readAt, landedAt })
@@ -1197,6 +1208,7 @@ const learnSeen = (
       archived: archived ?? kept.archived,
       states: states ?? kept.states,
       layouts: kept.layouts,
+      options: kept.options,
     })
   }
 }
@@ -1239,6 +1251,24 @@ const learnLayout = (
   if (layouts !== kept.layouts) orgs.set(name, { ...kept, layouts })
 }
 
+/**
+ * Keeps the labels a card panel's read of the options of `org`'s repository `repoId` answered
+ * (`optionsRead`), in place of those an older one did.
+ */
+const learnOptions = (
+  queryClient: QueryClient,
+  org: string,
+  repoId: number,
+  labels: ReadonlyArray<OptionLabel>,
+) => {
+  const orgs = lastSeen.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const kept = orgs.get(name) ?? NOTHING_SEEN
+  if (kept.options.get(repoId) === labels) return
+  orgs.set(name, { ...kept, options: new Map(kept.options).set(repoId, labels) })
+}
+
 /** What the session's reads and answers said of each issue of `org` (`keepLastSeen`). */
 const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
   lastSeen.get(queryClient)?.get(orgKey(org)) ?? NOTHING_SEEN
@@ -1253,8 +1283,8 @@ const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
  * the issue out where it would show it does, and with it every listing of the issue sent no later
  * and answered before that read was sent, which the session keeps too (`dead`), so a read that
  * replaces that one, as once its repository's listing failed, does not bring it back. It also
- * keeps each read's layout (`learnLayout`), whatever later reads show. It lives as long as
- * `queryClient`.
+ * keeps each read's layout (`learnLayout`), whatever later reads show, and the labels of each
+ * card panel's read of a repository's options (`learnOptions`). It lives as long as `queryClient`.
  */
 export const keepLastSeen = (queryClient: QueryClient) => {
   if (!lastSeen.has(queryClient)) lastSeen.set(queryClient, new Map())
@@ -1262,6 +1292,14 @@ export const keepLastSeen = (queryClient: QueryClient) => {
     if (event.type !== "updated" || event.action.type !== "success") return
     const { queryKey, queryHash, state } = event.query
     const [scope, org] = queryKey
+    if (scope === ISSUE_OPTIONS) {
+      const [, repoId, owner] = queryKey
+      const options = state.data as IssueOptions | undefined
+      if (typeof repoId === "number" && typeof owner === "string" && options !== undefined) {
+        learnOptions(queryClient, owner, repoId, options.labels)
+      }
+      return
+    }
     if (scope !== BOARD_READ || typeof org !== "string" || !isAnswer(state.data)) return
     const times = readTimesOf(state.data)
     const at = {
@@ -2425,6 +2463,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     archived: sightings.archived,
     states: sightings.states,
     layouts: sightings.layouts,
+    options: sightings.options,
     owners: names?.owners ?? knownOwners(queryClient, org),
     knownSprints: knownSprints(queryClient, org),
     replaced: names?.replaced ?? refusalsOf(queryClient).names,

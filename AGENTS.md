@@ -432,7 +432,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     organization's, then a repository label's id. `misdirectedRemoval` takes the first removal of a
     move it says so of, which the worker refuses before any write (403, `removalRefused`, reading
     the repository's labels whenever a move removes one), the projection by the labels the page
-    knows (`removalRefuses`, `misdirects` of `knownLabels`), and a lost move's replay by dropping
+    knows (`removalRefuses`, `misdirects` of `knownLabels`), each under the newest name a card or
+    layout had it under (`LabelFacts.seen`), whatever a later layout leaves out, and those of each
+    card panel's newest read of a repository's options, by whose each is (`IssueOptions`' `org`,
+    `OrgReads.options`, `learnOptions` in `keepLastSeen`), and a lost move's replay by dropping
     each read it refuses (`lostMoveLeaves`); the card label edit refuses a removal by
     `removedInstead` alike (`setLabel`). A lost move replays the other reads' removals whatever
     they are (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and

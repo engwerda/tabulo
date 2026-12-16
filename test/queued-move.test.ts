@@ -11183,6 +11183,96 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   it.each([
+    [
+      "40, which Forgejo finds first when the worker removes the repository's label by its id",
+      "40",
+    ],
+    ["Bug, which takes no removal", "Bug"],
+  ] as const)(
+    "shows a move to Todo of api#1, in In progress by the repository's own label of id 40, once a later board's layout leaves out the organization's label named %s",
+    async (_, name) => {
+      // api#1 has the repository's nonexclusive Status/In Progress, of id 40, and api#2, in Backlog,
+      // the organization's label named `name`, of id 41, which is no column. The member reads the
+      // default board, then a board of web alone, whose layout leaves label 41 out as a column, and
+      // moves api#1 to the bottom of Todo.
+      const own = repoLabel("api", 40, inProgress.name, "00aabb", false)
+      const orgs = label(41, name, "0075ca", false)
+      const { client, forgejo, order, boardOver } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: [own],
+          issues: [
+            issue("api", 3),
+            boardIssue("api", 1, { labels: [own] }),
+            boardIssue("api", 2, { labels: [backlogLabel, orgs] }),
+          ],
+        }),
+        boardRepo("web", { id: WEB, issues: [boardIssue("web", 7, { labels: [backlogLabel] })] }),
+      ])
+      forgejo.addLabel("acme", orgs)
+      await order(["acme/api#3", "acme/api#1"])
+      await client.readBoard("default")
+      const web = await boardOver("Web", ["web"])
+      await client.readBoard(web)
+      expect(column(client.views().boards.get("default"), inProgress.name)).toEqual(["api#1"])
+      client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
+      const refused = name === "40"
+      const after = refused ? ["api#3"] : ["api#3", "api#1"]
+      expect(column(client.views().boards.get("default"))).toEqual(after)
+
+      expect(await client.settle()).toMatchObject([refused ? { status: "rejected" } : fulfilled])
+      expect(column(await client.fetchBoard("default"))).toEqual(after)
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
+        refused ? [own.id] : [],
+      )
+    },
+  )
+
+  it.each([
+    ["the repository's label named 40, which Forgejo finds first", "repo", "40"],
+    ["the organization's label named 40, which Forgejo finds first", "org", "40"],
+    ["the repository's label named Bug, which takes no removal", "repo", "Bug"],
+  ] as const)(
+    "shows a move to Todo of api#1, in In progress by the repository's own label of id 40, by the card panel's options, which list %s",
+    async (_, owner, name) => {
+      // api#1 has the repository's nonexclusive Status/In Progress, of id 40. A label named `name`,
+      // of id 41, the repository's or the organization's, is on no issue, so only the card panel's
+      // read of the repository's options lists it. The member moves api#1 to the bottom of Todo.
+      const own = repoLabel("api", 40, inProgress.name, "00aabb", false)
+      const other =
+        owner === "org"
+          ? label(41, name, "0075ca", false)
+          : repoLabel("api", 41, name, "0075ca", false)
+      const { client, forgejo, order } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: owner === "repo" ? [own, other] : [own],
+          issues: [issue("api", 2), boardIssue("api", 1, { labels: [own] })],
+        }),
+      ])
+      if (owner === "org") forgejo.addLabel("acme", other)
+      await order(["acme/api#2", "acme/api#1"])
+      await client.readBoard("default")
+      expect(await client.readIssueOptions("api", API)).toMatchObject({
+        labels: expect.arrayContaining([
+          expect.objectContaining({ id: other.id, name, org: owner === "org" }),
+        ]),
+      })
+      expect(column(client.views().boards.get("default"), inProgress.name)).toEqual(["api#1"])
+      client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
+      const refused = name === "40"
+      const after = refused ? ["api#2"] : ["api#2", "api#1"]
+      expect(column(client.views().boards.get("default"))).toEqual(after)
+
+      expect(await client.settle()).toMatchObject([refused ? { status: "rejected" } : fulfilled])
+      expect(column(await client.fetchBoard("default"))).toEqual(after)
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
+        refused ? [own.id] : [],
+      )
+    },
+  )
+
+  it.each([
     ["and the repository's own label of that name, which the worker refuses to move to Todo", true],
     ["alone, which the worker moves to Todo", false],
   ] as const)(

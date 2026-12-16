@@ -690,7 +690,10 @@ the board.
     it does not know, which it adds and removes by the name, and which names no column when the
     name keys none now. A move that would remove a label that Forgejo finds another label for (step 5
     of `POST /api/board/move`), a label of its repository or organization the page knows of, the
-    issue's own or another card's or layout's, with the name the removal names, shows nowhere, and
+    issue's own, another card's or layout's, or one a card panel's read of a repository's options
+    listed, the repository's own of that repository and the organization's of any, under the newest
+    name a card or layout had it under, whether or not it is a column's then, with the name the
+    removal names, shows nowhere, and
     the writes that rest on it as they would on any refused one, since the server refuses it before
     any write. Labels the page knows not may take the removal too, so the server may refuse a move
     the page shows. One whose answer was lost
@@ -1156,7 +1159,7 @@ the board.
 | `POST /api/board/comment` | Comments on the issue and answers with `{ comment }`. |
 | `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
-| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
+| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. Each label is `{ id, name, color, org }`, `org` true for the organization's and false for the repository's. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
 
 A column in an answer, of a board's `columns` and `allColumns` and a plan's `columns`, is
 `{ _tag, key, title }`: Todo, Done, or a Status column, whose `label` is the organization's status

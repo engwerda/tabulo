@@ -3577,10 +3577,10 @@ describe("GET /api/board/issue-options", () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       labels: [
-        { id: 32, name: "Area/Docs", color: "#0075ca" },
-        { id: 20, name: "Kind/Bug", color: "#d73a4a" },
-        { id: 21, name: "Priority/High", color: "#b60205" },
-        { id: 31, name: "Status/Abandoned", color: "#999999" },
+        { id: 32, name: "Area/Docs", color: "#0075ca", org: false },
+        { id: 20, name: "Kind/Bug", color: "#d73a4a", org: true },
+        { id: 21, name: "Priority/High", color: "#b60205", org: true },
+        { id: 31, name: "Status/Abandoned", color: "#999999", org: false },
       ],
       milestones: [
         { id: 5, title: "2.0" },
@@ -3597,6 +3597,35 @@ describe("GET /api/board/issue-options", () => {
         .filter((r) => r.path === "/api/v1/repos/acme/api/milestones")
         .map((r) => r.query.get("state")),
     ).toEqual(["open", "open"])
+  })
+
+  it("says whose each label is, of two of one name, and of one named another's id", async () => {
+    // The organization and api each have a label named 40, and api one named the organization's
+    // label's id, which a removal by that identifier finds first (`removedInstead`).
+    const org = boardOrg()
+    org.labels = [...org.labels, label(40, "40", "0075ca", false)]
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("fixture has no api repository")
+    api.labels = [
+      repoLabel("api", 41, "40", "00aabb", false),
+      repoLabel("api", 42, "20", "999999", false),
+    ]
+    const { forgejo, call, cookie } = await boardSession({ orgs: [org] })
+
+    const response = await call(
+      `/api/board/issue-options?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}`,
+      { headers: { cookie } },
+    )
+
+    expect(response.status).toBe(200)
+    const { labels } = (await response.json()) as { labels: Array<{ id: number; org: boolean }> }
+    expect(labels.map(({ id, org }) => [id, org])).toEqual([
+      [42, false],
+      [40, true],
+      [41, false],
+      [20, true],
+      [21, true],
+    ])
   })
 
   it("refuses the options of a repository that took the name of the one the member saw", async () => {

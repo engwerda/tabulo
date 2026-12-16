@@ -12,6 +12,7 @@ import {
   laterPlan,
   listMoved,
   type MovePlace,
+  type OptionLabel,
   planList,
   planStays,
   type SavedBoard,
@@ -334,6 +335,11 @@ export type OrgReads = {
    * besides those of `boards` and `plans`.
    */
   readonly layouts?: LayoutsSeen
+  /**
+   * The labels the newest read of each repository's options this session listed, each with its
+   * owner, by the repository's id (`IssueOptions`, `keepLastSeen`).
+   */
+  readonly options?: ReadonlyMap<number, ReadonlyArray<OptionLabel>>
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
@@ -3885,15 +3891,17 @@ const lostMoveLeaves = (
 
 /**
  * What the page knows of each label (`LabelFacts`): the layout of every board's and plan's read
- * this session (`OrgReads.layouts`) and of those cached, and each column label of each status a
- * read or answer had an issue at (`OrgReads.states`).
+ * this session (`OrgReads.layouts`) and of those cached, each column label of each status a read or
+ * answer had an issue at (`OrgReads.states`), and the labels of each repository's options
+ * (`OrgReads.options`).
  */
 export const labelFactsFrom = ({
   layouts = [],
   boards,
   plans,
   states,
-}: Pick<OrgReads, "layouts" | "boards" | "plans" | "states">) =>
+  options,
+}: Pick<OrgReads, "layouts" | "boards" | "plans" | "states" | "options">) =>
   labelFactsOf(
     [
       ...[...boards.values()].map(({ data, readAt }) => layoutOf(data.allColumns, readAt)),
@@ -3902,6 +3910,7 @@ export const labelFactsFrom = ({
     [...states].flatMap(([id, seen]) =>
       seen.map((status) => ({ ...status, repoId: repoIdOf(id) })),
     ),
+    options,
   )
 
 /**

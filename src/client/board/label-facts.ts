@@ -1,4 +1,4 @@
-import type { BoardColumn, CardLabel, ColumnLabel } from "../../shared/api.ts"
+import type { BoardColumn, CardLabel, ColumnLabel, OptionLabel } from "../../shared/api.ts"
 import { type IssueStatus, type LabelsOf, statusColumn } from "../../shared/move-writes.ts"
 
 /**
@@ -84,14 +84,19 @@ export type LabelFacts = {
   /** The names each layout keyed, the newest layout first. */
   readonly keyed: ReadonlyArray<{ readonly at: number; readonly names: ReadonlySet<string> }>
   /**
-   * Each label as the newest layout or card that had it had it: its color and whether it is
-   * exclusive.
+   * Each label as the newest layout or card that had it had it: its name, color, and whether it
+   * is exclusive. A layout that leaves an organization label out changes none of it.
    */
   readonly seen: ReadonlyMap<number, CardLabel>
   /** The organization's labels the page knows of. */
   readonly org: ReadonlySet<number>
   /** Each repository label the page knows of: its repository's id by the label's. */
   readonly repoOf: ReadonlyMap<number, number>
+  /**
+   * The labels the newest read of each repository's options listed, by the repository's id
+   * (`OrgReads.options`): neither a column's nor archived, each with its owner.
+   */
+  readonly options: ReadonlyMap<number, ReadonlyArray<OptionLabel>>
 }
 
 /** A status a read or answer had an issue of the repository `repoId` at, as of `at`. */
@@ -109,9 +114,14 @@ const newestFirst = <F extends { readonly at: number }>(
 
 /**
  * The facts of `layouts` and of `statuses`, each status a read or answer had an issue at, with when
- * that read was sent or answer came (`OrgReads.states`).
+ * that read was sent or answer came (`OrgReads.states`), and the labels of each repository's
+ * `options`.
  */
-export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen>): LabelFacts => {
+export const labelFactsOf = (
+  layouts: LayoutsSeen,
+  statuses: Iterable<StatusSeen>,
+  options: ReadonlyMap<number, ReadonlyArray<OptionLabel>> = new Map(),
+): LabelFacts => {
   const org = new Set(layouts.flatMap(({ columns }) => [...columns.keys()]))
   const repoOf = new Map<number, number>()
   const byId = new Map<number, Array<LabelFact>>()
@@ -155,7 +165,7 @@ export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen
     }))
     .reverse()
   const seen = new Map([...seenAt].map(([id, { label }]) => [id, label]))
-  return { byId, byName, keyed, seen, org, repoOf }
+  return { byId, byName, keyed, seen, org, repoOf, options }
 }
 
 const atOrBefore =
@@ -274,18 +284,25 @@ export const columnNow = (card: IssueStatus & { readonly column: string }, facts
 
 /**
  * The labels of the repository `repoId` and of the organization as the page knows them now, each
- * under its newest name: of `status`, an issue of it, and each a card or layout had, the
- * repository's of a card of that repository; those a removal's check takes (`removedInstead`).
+ * under the newest name a layout or card had it under (`LabelFacts.seen`), whether or not it is a
+ * column's then, else as `status` or an options read names it: of `status`, an issue of it, each
+ * a card or layout had, the repository's of a card of that repository, and each the newest read of
+ * a repository's options listed (`LabelFacts.options`), by its owner: the repository's of its
+ * own, the organization's of any; those a removal's check takes (`removedInstead`).
  */
 export const knownLabels = (status: IssueStatus, repoId: number, facts: LabelFacts): LabelsOf => {
+  const listed = [
+    ...status.labels,
+    ...[...facts.options].flatMap(([repo, labels]) =>
+      labels.filter((label) => label.org || repo === repoId),
+    ),
+  ]
   const named = (ids: Iterable<number>) =>
     [...new Set(ids)].flatMap((id) => {
-      const name =
-        factAt(facts, id, undefined)?.name ?? status.labels.find((label) => label.id === id)?.name
-      return name == null ? [] : [{ id, name }]
+      const name = facts.seen.get(id)?.name ?? listed.find((label) => label.id === id)?.name
+      return name === undefined ? [] : [{ id, name }]
     })
-  const of = (org: boolean) =>
-    status.labels.filter((label) => label.org === org).map((label) => label.id)
+  const of = (org: boolean) => listed.filter((label) => label.org === org).map((label) => label.id)
   return {
     repo: named([
       ...of(false),

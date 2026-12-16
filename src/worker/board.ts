@@ -1333,7 +1333,7 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, pool: Pag
 
 /**
  * What a card's labels, milestone, and assignees can be set to in the repository: its labels
- * and the organization's except status column labels and archived labels, its open
+ * and the organization's, each saying whose, except status column labels and archived labels, its open
  * milestones, and the users Forgejo lets be assigned. Forgejo reads them by the repository's name,
  * so the repository is read before and after them, and its id tells that they are of `repoId`
  * (`namedNow`).
@@ -1362,9 +1362,12 @@ export const issueOptions = (token: AccessToken, query: RepoQuery) =>
     const [orgLabels, repoLabels, milestones, assignees] = yield* reads
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     return {
-      labels: [...orgLabels, ...repoLabels]
-        .filter((label) => label.is_archived !== true && !layout.isColumnLabel(label))
-        .map(toBoardLabel)
+      labels: [
+        ...orgLabels.map((label) => ({ label, org: true })),
+        ...repoLabels.map((label) => ({ label, org: false })),
+      ]
+        .filter(({ label }) => label.is_archived !== true && !layout.isColumnLabel(label))
+        .map(({ label, org }) => ({ ...toBoardLabel(label), org }))
         .toSorted((a, b) => byName(a.name, b.name)),
       milestones: milestones.map(({ id, title }) => ({ id, title })),
       assignees: assignees.map(({ login, avatar_url }) => ({ login, avatarUrl: avatar_url })),

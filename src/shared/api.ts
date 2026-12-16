@@ -548,10 +548,14 @@ export const CardPullRequests = Schema.Struct({
 })
 export type CardPullRequests = typeof CardPullRequests.Type
 
+/** A label a card can take (`IssueOptions`): whether it is the organization's or the repository's. */
+export const OptionLabel = Schema.Struct({ ...BoardLabel.fields, org: Schema.Boolean })
+export type OptionLabel = typeof OptionLabel.Type
+
 /** What a card's labels, milestone, and assignees can be set to in one repository. */
 export const IssueOptions = Schema.Struct({
   /** Organization and repository labels, without status column labels or archived labels. */
-  labels: Schema.Array(BoardLabel),
+  labels: Schema.Array(OptionLabel),
   /** The repository's open milestones. */
   milestones: Schema.Array(Schema.Struct({ id: Schema.Number, title: Schema.String })),
   /** Users Forgejo lets be assigned to the repository's issues. */
