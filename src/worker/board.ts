@@ -20,7 +20,7 @@ import type {
   SetMilestoneRequest,
   Sprint,
 } from "../shared/api.ts"
-import { MAX_REPOS } from "../shared/api.ts"
+import { chipLabels, MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
 import {
   boardListingStart,
@@ -30,7 +30,7 @@ import {
   sprintListedSince,
 } from "../shared/closed-window.ts"
 import { issuePageBase } from "../shared/forgejo-address.ts"
-import { statusColumn } from "../shared/move-writes.ts"
+import { type IssueStatus, statusColumn } from "../shared/move-writes.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -117,6 +117,12 @@ export type BoardLayout = {
    * can define their own label with an organization status label's name.
    */
   readonly isColumnLabel: (label: ForgejoLabel) => boolean
+  /**
+   * The issue's status as the layout reads it: its state, and every label of it in Forgejo's
+   * order, each as a card answers it (`CardLabel`), the organization's by the listing the layout
+   * was made from.
+   */
+  readonly statusOf: (issue: ForgejoRepoIssue) => IssueStatus
   /** The column an issue belongs in, ignoring the Done window: every closed issue is Done. */
   readonly columnOf: (issue: ForgejoRepoIssue) => string
   /** The open column the issue's labels name, Todo when none does, whatever its state. */
@@ -176,14 +182,24 @@ export const boardLayout = (
   const isColumnLabel = (label: ForgejoLabel) => statusLabels.has(label.name)
   const labelColumnOf = (issue: ForgejoRepoIssue) =>
     issue.labels.find(isColumnLabel)?.name ?? TODO.key
+  const orgIds = new Set(orgLabels.map((label) => label.id))
+  const statusOf = (issue: ForgejoRepoIssue): IssueStatus => ({
+    state: issue.state,
+    labels: issue.labels.map((label) => ({
+      ...toBoardLabel(label),
+      exclusive: label.exclusive,
+      org: orgIds.has(label.id),
+      column: isColumnLabel(label),
+    })),
+  })
 
   return {
     columns,
     hidden: new Set(plan.hidden.filter((key) => byKey.has(key))),
     column: (key) => byKey.get(key),
     isColumnLabel,
-    columnOf: (issue) =>
-      statusColumn({ state: issue.state, columnLabels: issue.labels.filter(isColumnLabel) }),
+    statusOf,
+    columnOf: (issue) => statusColumn(statusOf(issue)),
     labelColumnOf,
   }
 }
@@ -244,9 +260,9 @@ export const toSprint = (
   done: SprintTotals | null = null,
 ): Sprint => ({ id, board, name, startsOn, endsOn, state, version, done })
 
-/** The issue's labels as a card shows them: every one but the status labels. */
-export const cardLabels = (layout: BoardLayout, issue: ForgejoRepoIssue) =>
-  issue.labels.filter((label) => !layout.isColumnLabel(label)).map(toBoardLabel)
+/** The issue's labels as a card shows them: every one but the status labels (`chipLabels`). */
+export const cardLabels = (layout: BoardLayout, issue: ForgejoRepoIssue): Array<BoardLabel> =>
+  chipLabels(layout.statusOf(issue).labels).map(({ id, name, color }) => ({ id, name, color }))
 
 /** The issue's assignees as a card shows them. */
 export const cardAssignees = (issue: ForgejoRepoIssue) =>
@@ -258,28 +274,28 @@ export const toBoardCard = (
   org: string,
   repo: ForgejoRepo,
   issue: ForgejoRepoIssue,
-): Omit<BoardCard, "plan"> => ({
-  key: cardKey(org, repo.name, issue.number),
-  repo: repo.name,
-  repoId: issue.repository.id,
-  number: issue.number,
-  title: issue.title,
-  url: issue.html_url,
-  state: issue.state,
-  labels: cardLabels(layout, issue),
-  assignees: cardAssignees(issue),
-  milestone: issue.milestone?.title ?? null,
-  author: { login: issue.user.login, avatarUrl: issue.user.avatar_url },
-  comments: issue.comments,
-  createdAt: issue.created_at,
-  updatedAt: issue.updated_at,
-  closedAt: issue.closed_at,
-  column: layout.columnOf(issue),
-  columnLabels: issue.labels
-    .filter(layout.isColumnLabel)
-    .map(({ id, name, exclusive }) => ({ id, name, exclusive })),
-  readOnlyReason: repo.archived ? "archived" : null,
-})
+): Omit<BoardCard, "plan"> => {
+  const status = layout.statusOf(issue)
+  return {
+    key: cardKey(org, repo.name, issue.number),
+    repo: repo.name,
+    repoId: issue.repository.id,
+    number: issue.number,
+    title: issue.title,
+    url: issue.html_url,
+    state: issue.state,
+    labels: status.labels,
+    assignees: cardAssignees(issue),
+    milestone: issue.milestone?.title ?? null,
+    author: { login: issue.user.login, avatarUrl: issue.user.avatar_url },
+    comments: issue.comments,
+    createdAt: issue.created_at,
+    updatedAt: issue.updated_at,
+    closedAt: issue.closed_at,
+    column: statusColumn(status),
+    readOnlyReason: repo.archived ? "archived" : null,
+  }
+}
 
 /**
  * A card's fields from the issue Forgejo answered a write with, without its plan: named by the

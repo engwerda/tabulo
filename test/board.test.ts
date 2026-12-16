@@ -3,7 +3,14 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
-import { Board, type CardPlan, OrgRepo, type Plan } from "../src/shared/api.ts"
+import {
+  Board,
+  type CardLabel,
+  type CardPlan,
+  chipLabels,
+  OrgRepo,
+  type Plan,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
   createFakeForgejo,
@@ -36,7 +43,7 @@ type Card = {
   key: string
   column: string
   plan: CardPlan | null
-  labels: Array<{ name: string }>
+  labels: Array<CardLabel>
   readOnlyReason: string | null
 }
 type BoardBody = {
@@ -162,7 +169,6 @@ describe("GET /api/board", () => {
         updatedAt: "2026-11-01T08:00:00Z",
         closedAt: null,
         column: "todo",
-        columnLabels: [],
         plan: null,
         readOnlyReason: null,
       },
@@ -174,7 +180,25 @@ describe("GET /api/board", () => {
         title: "Retry failed webhooks",
         url: "https://forgejo.example/acme/api/issues/2",
         state: "open",
-        labels: [{ id: 20, name: "Kind/Bug", color: "#d73a4a" }],
+        // Every label in Forgejo's order, each with whose it is and whether it names a column.
+        labels: [
+          {
+            id: inProgress.id,
+            name: "Status/In Progress",
+            color: "#fbca04",
+            exclusive: true,
+            org: true,
+            column: true,
+          },
+          {
+            id: 20,
+            name: "Kind/Bug",
+            color: "#d73a4a",
+            exclusive: false,
+            org: true,
+            column: false,
+          },
+        ],
         assignees: [{ login: "ada", avatarUrl: "" }],
         milestone: null,
         author: { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },
@@ -183,7 +207,6 @@ describe("GET /api/board", () => {
         updatedAt: "2026-11-06T10:00:00Z",
         closedAt: null,
         column: "Status/In Progress",
-        columnLabels: [{ id: inProgress.id, name: "Status/In Progress", exclusive: true }],
         plan: null,
         readOnlyReason: null,
       },
@@ -195,7 +218,16 @@ describe("GET /api/board", () => {
       }),
       expect.objectContaining({
         key: "acme/api#6",
-        labels: [{ id: 21, name: "Priority/High", color: "#b60205" }],
+        labels: [
+          {
+            id: 21,
+            name: "Priority/High",
+            color: "#b60205",
+            exclusive: true,
+            org: true,
+            column: false,
+          },
+        ],
         column: "todo",
       }),
       {
@@ -206,7 +238,16 @@ describe("GET /api/board", () => {
         title: "Dark mode toggle",
         url: "https://forgejo.example/acme/web/issues/9",
         state: "open",
-        labels: [],
+        labels: [
+          {
+            id: review.id,
+            name: "Status/Review",
+            color: "#5319e7",
+            exclusive: true,
+            org: true,
+            column: true,
+          },
+        ],
         assignees: [{ login: "grace", avatarUrl: "https://forgejo.example/avatars/grace" }],
         milestone: "1.0",
         author: { login: "grace", avatarUrl: "https://forgejo.example/avatars/grace" },
@@ -215,7 +256,6 @@ describe("GET /api/board", () => {
         updatedAt: "2026-11-01T08:00:00Z",
         closedAt: null,
         column: "Status/Review",
-        columnLabels: [{ id: review.id, name: "Status/Review", exclusive: true }],
         plan: null,
         readOnlyReason: null,
       },
@@ -711,7 +751,7 @@ describe("GET /api/board", () => {
     expect(closedListing?.query.get("type")).toBe("issues")
   })
 
-  it("treats any label named like a status column as that column, and other scope labels as chips", async () => {
+  it("treats any label named like a status column as that column, and other scope labels as chips, answering every label in Forgejo's order with whose it is and whether it names a column", async () => {
     const repoReview = repoLabel("api", 30, "Status/Review", "00aabb", true)
     const abandoned = repoLabel("api", 31, "Status/Abandoned", "999999", true)
     const org = boardOrg()
@@ -744,13 +784,39 @@ describe("GET /api/board", () => {
       .map((card) => ({
         key: card.key,
         column: card.column,
-        labels: card.labels.map((label) => label.name),
+        labels: card.labels.map(({ name, exclusive, org, column }) => ({
+          name,
+          exclusive,
+          org,
+          column,
+        })),
+        chips: chipLabels(card.labels).map((label) => label.name),
       }))
       .sort((a, b) => (a.key < b.key ? -1 : 1))
+    // The repository's Review names the organization's column by its name; its Abandoned names
+    // none, and the organization's archived Retired is no column's.
     expect(summary).toEqual([
-      { key: "acme/api#7", column: "Status/Review", labels: ["Kind/Bug"] },
-      { key: "acme/api#8", column: "todo", labels: ["Status/Abandoned"] },
-      { key: "acme/api#9", column: "todo", labels: ["Status/Retired"] },
+      {
+        key: "acme/api#7",
+        column: "Status/Review",
+        labels: [
+          { name: "Status/Review", exclusive: true, org: false, column: true },
+          { name: "Kind/Bug", exclusive: false, org: true, column: false },
+        ],
+        chips: ["Kind/Bug"],
+      },
+      {
+        key: "acme/api#8",
+        column: "todo",
+        labels: [{ name: "Status/Abandoned", exclusive: true, org: false, column: false }],
+        chips: ["Status/Abandoned"],
+      },
+      {
+        key: "acme/api#9",
+        column: "todo",
+        labels: [{ name: "Status/Retired", exclusive: true, org: true, column: false }],
+        chips: ["Status/Retired"],
+      },
     ])
   })
 
@@ -1178,8 +1244,9 @@ describe("POST /api/board/move", () => {
     expect(await response.json()).toMatchObject({
       card: {
         labels: [
-          { id: 20, name: "Kind/Bug", color: "#d73a4a" },
-          { id: 21, name: "Priority/High", color: "#b60205" },
+          { id: 20, name: "Kind/Bug", color: "#d73a4a", column: false },
+          { id: 21, name: "Priority/High", color: "#b60205", column: false },
+          { id: review.id, name: "Status/Review", column: true },
         ],
       },
     })
@@ -1204,7 +1271,10 @@ describe("POST /api/board/move", () => {
         column: "done",
         state: "closed",
         closedAt: "2026-11-07T09:00:00Z",
-        labels: [{ id: 20, name: "Kind/Bug", color: "#d73a4a" }],
+        labels: [
+          { id: inProgress.id, name: "Status/In Progress", column: true },
+          { id: 20, name: "Kind/Bug", color: "#d73a4a", column: false },
+        ],
       },
     })
   })
@@ -1319,8 +1389,36 @@ describe("POST /api/board/move", () => {
     if (api === undefined) throw new Error("fixture has no api repository")
     api.labels = [own]
     api.issues.push(boardIssue("api", 7, { labels: [inProgress, own, bug] }))
-    const { forgejo, move } = await boardSession({ orgs: [org] })
+    const { forgejo, move, board } = await boardSession({ orgs: [org] })
 
+    // The card answers both labels of the name, each with whose it is, so the page knows the
+    // repository's shadows the organization's.
+    expect((await board()).cards.find((card) => card.key === "acme/api#7")?.labels).toEqual([
+      {
+        id: inProgress.id,
+        name: "Status/In Progress",
+        color: "#fbca04",
+        exclusive: true,
+        org: true,
+        column: true,
+      },
+      {
+        id: own.id,
+        name: "Status/In Progress",
+        color: "#00aabb",
+        exclusive: false,
+        org: false,
+        column: true,
+      },
+      {
+        id: bug.id,
+        name: "Kind/Bug",
+        color: "#d73a4a",
+        exclusive: false,
+        org: true,
+        column: false,
+      },
+    ])
     const response = await move({ repo: "api", number: 7, toColumn: "todo" })
 
     expect(response.status).toBe(403)
@@ -2069,7 +2167,6 @@ describe("POST /api/board/issues", () => {
         updatedAt: "2026-11-07T09:00:00Z",
         closedAt: null,
         column: "todo",
-        columnLabels: [],
         plan: {
           rank: expect.any(String),
           sprint: null,
@@ -2092,7 +2189,11 @@ describe("POST /api/board/issues", () => {
     expect(ranks.indexOf(web1 ?? "") - ranks.indexOf(created.card.plan?.rank ?? "")).toBe(1)
     const fresh = (await inProgressColumn.json()) as CardResult
     expect(fresh).toMatchObject({
-      card: { key: "acme/web#4", column: "Status/In Progress", labels: [] },
+      card: {
+        key: "acme/web#4",
+        column: "Status/In Progress",
+        labels: [{ id: inProgress.id, name: "Status/In Progress", org: true, column: true }],
+      },
       orderSaved: true,
     })
     expect(ranks.at(-1)).toBe(fresh.card.plan?.rank)
@@ -2499,7 +2600,7 @@ describe("POST /api/board/labels", () => {
       },
     ])
     const body = (await response.json()) as CardResult
-    expect(body.card.labels.map((label) => label.name).sort()).toEqual([
+    expect(chipLabels(body.card.labels).map((label) => label.name)).toEqual([
       "Kind/Bug",
       "Priority/High",
     ])
@@ -2534,7 +2635,10 @@ describe("POST /api/board/labels", () => {
     ])
     expect(((await orgLabel.json()) as CardResult).card.labels).toEqual([])
     const body = (await ownLabel.json()) as CardResult
-    expect(body.card).toMatchObject({ labels: [], column: "Status/In Progress" })
+    expect(body.card).toMatchObject({
+      labels: [{ name: "Status/In Progress", org: true, column: true }],
+      column: "Status/In Progress",
+    })
     expect(labelNames(forgejo.issue("acme", "api", 7))).toEqual(["Status/In Progress"])
   })
 

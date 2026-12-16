@@ -8,7 +8,7 @@ import type {
   MoveCardResult,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
-import { leftoversAfterAdd, moveSteps } from "../shared/move-writes.ts"
+import { columnLabelsOf, leftoversAfterAdd, moveSteps } from "../shared/move-writes.ts"
 import {
   answersAs,
   type BoardLayout,
@@ -345,7 +345,7 @@ const columnWrites = (
   // Forgejo answers 204 even when a repository label of the same name shadows the organization's
   // and nothing is removed, so the issue is read back, and a label still there is a refusal.
   const removeColumnLabel =
-    (label: ForgejoLabel): IssueWrite =>
+    (label: LabelRef): IssueWrite =>
     (current) =>
       remove(current.number, label).pipe(
         Effect.andThen(afterApplied(readBack(current.number))),
@@ -390,8 +390,7 @@ const columnWrites = (
           ),
         ),
       )
-  const read = { state: issue.state, columnLabels: issue.labels.filter(layout.isColumnLabel) }
-  return moveSteps(read, target).map((step) =>
+  return moveSteps(layout.statusOf(issue), target).map((step) =>
     step._tag === "Close"
       ? setState("closed")
       : step._tag === "Reopen"
@@ -536,9 +535,7 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     // organization's, so removing the organization's status label would remove nothing, or the
     // repository's label instead. Such a move to Todo is refused before anything is written.
     if (target._tag === "Todo" && layout.columnOf(issue) !== target.key) {
-      const orgColumnLabels = issue.labels.filter(
-        (label) => layout.isColumnLabel(label) && orgLabels.some((org) => org.id === label.id),
-      )
+      const orgColumnLabels = columnLabelsOf(layout.statusOf(issue)).filter((label) => label.org)
       if (orgColumnLabels.length > 0) {
         const repoLabels = yield* forgejo.repoLabels(token, repoRef)
         const shadowed = orgColumnLabels.find((label) =>

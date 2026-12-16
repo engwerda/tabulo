@@ -288,7 +288,6 @@ describe("a saved move's notice", () => {
     updatedAt: "2026-11-09T12:00:00Z",
     closedAt: null,
     column: "todo",
-    columnLabels: [],
     plan: { rank: "a0", sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
     readOnlyReason: null,
   }

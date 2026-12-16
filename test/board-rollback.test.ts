@@ -54,7 +54,10 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,
   state: column === "done" ? "closed" : "open",
-  labels: [],
+  labels:
+    column === "todo" || column === "done"
+      ? []
+      : [{ id: 2, name: column, color: "#5319e7", exclusive: true, org: true, column: true }],
   assignees: [],
   milestone: null,
   author: { login: "ada", avatarUrl: "" },
@@ -63,8 +66,6 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
-  columnLabels:
-    column === "todo" || column === "done" ? [] : [{ id: 2, name: column, exclusive: true }],
   plan: { rank, sprint: null, points: null, epic: null, listChanges: 0, revision: 1 },
   readOnlyReason: null,
 })
@@ -781,7 +782,9 @@ describe("two reads that disagree on a card's plan", () => {
     const later = replaceCard(loaded, "acme/api#1", (each) => ({
       ...each,
       title: "Retitled",
-      labels: [{ id: 3, name: "Kind/Bug", color: "#ee0701" }],
+      labels: [
+        { id: 3, name: "Kind/Bug", color: "#ee0701", exclusive: false, org: true, column: false },
+      ],
     }))
     const plan: Plan = {
       org: "acme",
@@ -829,7 +832,10 @@ describe("two reads that disagree on a card's plan", () => {
     for (const each of moved) {
       expect(each).toMatchObject({
         title: "Retitled",
-        labels: [{ name: "Kind/Bug" }],
+        labels: [
+          { name: "Kind/Bug", column: false },
+          { name: "Status/Review", column: true },
+        ],
         column: "Status/Review",
       })
     }

@@ -103,17 +103,27 @@ export const BoardLabel = Schema.Struct({
 export type BoardLabel = typeof BoardLabel.Type
 
 /**
- * A label of an issue that names a status column (`BoardCard.columnLabels`): its Forgejo id, by
- * which Forgejo adds and removes it, an organization's and a repository's label of one name being
- * two; its name, by which a board finds the column; and whether it is exclusive, so that Forgejo
- * drops it on adding another label of its scope (`IssueStatus` in `src/shared/move-writes.ts`).
+ * A label of an issue as a card answers it (`BoardCard.labels`), with what the worker knew of it
+ * as it read the issue: its Forgejo id, by which Forgejo adds and removes it, an organization's
+ * and a repository's label of one name being two; its name; its color; whether it is exclusive,
+ * so that Forgejo drops it on adding another label of its scope; whether it is the
+ * organization's (`org`), else the issue's repository's, which Forgejo keeps for the label's id;
+ * and whether the board layout the worker read the issue by counts it as a status column's label
+ * (`column`, `boardLayout`'s `isColumnLabel`), which goes by its name alone.
  */
-export const ColumnLabel = Schema.Struct({
+export const CardLabel = Schema.Struct({
   id: Schema.Number,
   name: Schema.String,
+  color: Schema.String,
   exclusive: Schema.Boolean,
+  org: Schema.Boolean,
+  column: Schema.Boolean,
 })
-export type ColumnLabel = typeof ColumnLabel.Type
+export type CardLabel = typeof CardLabel.Type
+
+/** The labels a card shows: those that name no status column (`CardLabel.column`). */
+export const chipLabels = <L extends Pick<CardLabel, "column">>(labels: ReadonlyArray<L>) =>
+  labels.filter((label) => !label.column)
 
 /**
  * Todo holds open issues without a status label, a Status column the open issues with its
@@ -181,8 +191,12 @@ export const BoardCard = Schema.Struct({
   title: Schema.String,
   url: Schema.String,
   state: Schema.Literals(["open", "closed"]),
-  /** Every label except status labels. */
-  labels: Schema.Array(BoardLabel),
+  /**
+   * Every label of the issue once, in the order Forgejo answers them: with `state`, the issue's
+   * status (`IssueStatus` in `src/shared/move-writes.ts`), whose `statusColumn` is `column`. A card
+   * shows those that name no status column (`chipLabels`).
+   */
+  labels: Schema.Array(CardLabel),
   assignees: Schema.Array(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
   milestone: Schema.NullOr(Schema.String),
   /** The issue's poster. */
@@ -193,12 +207,6 @@ export const BoardCard = Schema.Struct({
   closedAt: Schema.NullOr(Schema.String),
   /** The key of the column the card is in. */
   column: Schema.String,
-  /**
-   * Each of the issue's labels that names a status column, in the order Forgejo answers them, an
-   * organization's and a repository's label of one name each: with `state`, the issue's status
-   * (`IssueStatus` in `src/shared/move-writes.ts`), whose `statusColumn` is `column`.
-   */
-  columnLabels: Schema.Array(ColumnLabel),
   /**
    * The issue's place in the organization's one order, or null for a New issue; a column sorts
    * its cards with compareCardOrder in card-order.ts.

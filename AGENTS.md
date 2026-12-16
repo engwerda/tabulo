@@ -415,10 +415,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     close counts no read since, as it read its issues before its answer came. A placement places only
     an issue it may have read open, and an issue someone closed since stays closed in its list, which
     a sprint lists by its window; a close finishes one it may have read closed (`endingSends`). A
-    card's status is `IssueStatus` in `src/shared/move-writes.ts`: the issue's state and the labels
-    that name a status column in Forgejo's order, each with its id, name, and exclusivity
-    (`BoardCard.columnLabels`, `ColumnLabel`, filled by `toBoardCard`); its column is
-    `statusColumn`, which `boardLayout`'s `columnOf` takes too. `moveSteps` there alone orders the
+    card's status is `IssueStatus` in `src/shared/move-writes.ts`: the issue's state and every
+    label of it once, in Forgejo's order, each with its id, name, color, exclusivity, whether it is
+    the organization's, and whether the layout the worker read it by counts it as a column's
+    (`BoardCard.labels`, `CardLabel`, `boardLayout`'s `statusOf`, filled by `toBoardCard`); its
+    column is `statusColumn` of its column labels (`columnLabelsOf`), which `columnOf` takes too,
+    and a card shows the rest as chips (`chipLabels`, also the worker's `cardLabels`). `moveSteps` there alone orders the
     Forgejo writes a move makes from its read, none within its column, and `leftoversAfterAdd` the
     removals after an addition by its answers: the worker writes by them (`columnWrites`), and
     `src/client/board/move-replay.ts` applies them to a status as Forgejo makes them, adding and
@@ -428,16 +430,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     (`lostMoveStatuses`, `lostMoveLeaves`). `src/client/board/label-facts.ts` alone says what the page knows of a label, by its id
     (`LabelFacts`, `labelFactsFrom` in `projection.ts`): each board's and plan's read's layout,
     every status label of the organization, hidden ones too, kept for the session
-    (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), in which a label left
-    out is no column as of that read; and each column label of each status a read or answer had
-    (`OrgReads.states`). A label a layout listed is the organization's for good (`isOrgLabel`). As
-    of a moment the newest fact of a label by then gives its name and whether it is a column; a
-    repository's label is one while its name keys a column. A write not sent yet or on its way takes
-    the newest facts: a card's labels and column (`namedNow`, `columnNow`), before a move's writes
+    (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), in which a name left out
+    keys no column and an organization label left out is none as of that read; and every label of
+    each status a read or answer had (`OrgReads.states`), with its name, whether that name keyed a
+    column then, and whose it is, which stays for its id (`org`, `repoOf`). As of a moment the
+    newest fact by then gives a label's name and whether a name keys a column (`keysAt`), and a
+    label is a column's while its name keys one, whoever's it is, so one renamed into the status
+    scope counts. A write not sent yet or on its way takes the newest facts: a card's labels and
+    column from all its labels (`namedNow`, `columnNow`), before a move's writes
     and after (`movedCard`), in every check the worker makes of a column as it reads the issue,
     the column a move goes from (`sentFrom`), its neighbours' and the end it goes to
     (`inColumnNow`), `takesIssue`, `unshownCards`, and `listedOn`, also for a copy no read shows;
-    and the organization's label a name stands for (`labelsNamed`), as the worker takes a column's
+    and the organization's label a name stands for (`labelsNamed`, of every organization label the
+    page knows, a layout's or a card's), as the worker takes a column's
     key when it lays the board out and Forgejo an organization label's removal by name when it
     comes (`labelIdentifier`): the one that has it now (`columnTarget`, `createdStatus`,
     `movedStatus`, and `MoveAsSent.label` by `columnLabelAsRead` in `board-sync.ts`), none when
@@ -660,7 +665,10 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `projectCreate`, `projectPlacement`, and `projectField` answer: a board's settings that do not
     name the repository, `namesRepo`, whatever its read did, or that hide a new issue's column, a
     new issue's column whose key no organization label has now, `columnTarget`, a card not in the
-    column the move goes from by its labels now, `sentFrom`, a placement that names none of the lists
+    column the move goes from by its labels now, `sentFrom`, a move to Todo of an issue whose
+    organization column label a label of its repository the page knows of has the name of now, as
+    the worker refuses it before any write, `shadowRefuses` by `shadowedNow`, which `takesIssue`
+    keeps too, a placement that names none of the lists
     its issue may be in, a repository the newest read or answer this session of any of its issues
     shows archived, by the write's repository id, also for an issue no read shows
     (`Projecting.archived` by `archivedRepos`, of the listings and `OrgReads.archived`), or a
@@ -878,7 +886,7 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),
   which no omission of that issue takes away, and every card of it shows so (`withRepoState`),
-  and each status, state and column labels, a read or answer had each issue at, with when the
+  and each status, state and labels, a read or answer had each issue at, with when the
   last such read was sent or answer came (`states`), which `mayHaveRead` and `lostMoveLeaves` take. `orgReads` answers them (`seen`, `dead`, `archived`,
   `states`), and `project` finds there each issue no read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
   or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).

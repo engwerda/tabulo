@@ -1129,9 +1129,9 @@ const learnSeen = (
     const status = statuses.find((each) => sameStatus(each, data))
     if ((status?.at ?? Number.NEGATIVE_INFINITY) < at.readAt) {
       states ??= new Map(kept.states)
-      const { state, columnLabels } = data
+      const { state, labels } = data
       const others = statuses.filter((each) => each !== status)
-      states.set(id, [...others, { state, columnLabels, at: at.readAt }])
+      states.set(id, [...others, { state, labels, at: at.readAt }])
     }
     const listing: Sighting = { data, ...at }
     const place = JSON.stringify(data)
@@ -2528,7 +2528,7 @@ const closedAsRead = (queryClient: QueryClient, org: string): ReadonlyMap<string
  */
 const statusAsRead = (queryClient: QueryClient, org: string, id: string) => {
   const data = resolveListings(orgReads(queryClient, org)).byIssue.get(id)?.data
-  return data === undefined ? null : { state: data.state, columnLabels: data.columnLabels }
+  return data === undefined ? null : { state: data.state, labels: data.labels }
 }
 
 /**

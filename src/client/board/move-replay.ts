@@ -1,19 +1,13 @@
-import type { ColumnLabel } from "../../shared/api.ts"
+import type { CardLabel } from "../../shared/api.ts"
 import {
+  columnLabelsOf,
   type IssueStatus,
   leftoversAfterAdd,
   type MoveStep,
   type MoveTarget,
   moveSteps,
 } from "../../shared/move-writes.ts"
-import {
-  isOrgLabel,
-  type LabelFacts,
-  labelsNamed,
-  namedNow,
-  namesSince,
-  newestName,
-} from "./label-facts.ts"
+import { type LabelFacts, labelsNamed, namedNow, namesSince, newestName } from "./label-facts.ts"
 
 /**
  * A move's Forgejo writes (`moveSteps`, `leftoversAfterAdd`) applied to an issue's status
@@ -34,11 +28,11 @@ const UNREAD_LABEL = -1
  * comes (`labelsNamed`), `label` itself among them while it had it.
  */
 const removedBy = (
-  label: ColumnLabel,
+  label: CardLabel,
   facts: LabelFacts,
   sentAt: number | undefined,
-): ReadonlyArray<ColumnLabel> => {
-  if (!isOrgLabel(facts, label.id)) return [label]
+): ReadonlyArray<CardLabel> => {
+  if (!label.org) return [label]
   if (sentAt === undefined) {
     const now = labelsNamed(newestName(facts, label.id) ?? label.name, facts)
     return now.length === 0 ? [label] : now
@@ -52,24 +46,29 @@ const removedBy = (
 }
 
 /** Whether two labels are one to Forgejo, which adds and removes a label by its id. */
-const sameId = (one: ColumnLabel, other: ColumnLabel) =>
-  one.id === other.id && one.id !== UNREAD_LABEL
+const sameId = (one: CardLabel, other: CardLabel) => one.id === other.id && one.id !== UNREAD_LABEL
 
-/** Whether two column labels are one as a status has them: the same label, name, and scope. */
-const sameLabel = (one: ColumnLabel, other: ColumnLabel) =>
-  one.id === other.id && one.name === other.name && one.exclusive === other.exclusive
+/**
+ * Whether two labels are one as a status has them: the same label, name, and scope, and a column's
+ * label alike.
+ */
+const sameLabel = (one: CardLabel, other: CardLabel) =>
+  one.id === other.id &&
+  one.name === other.name &&
+  one.exclusive === other.exclusive &&
+  one.column === other.column
 
-/** Whether two statuses are one: the same state, and the same column labels in the same order. */
+/** Whether two statuses are one: the same state, and the same labels in the same order. */
 export const sameStatus = (one: IssueStatus, other: IssueStatus) =>
   one.state === other.state &&
-  one.columnLabels.length === other.columnLabels.length &&
-  one.columnLabels.every((label, at) => {
-    const theirs = other.columnLabels[at]
+  one.labels.length === other.labels.length &&
+  one.labels.every((label, at) => {
+    const theirs = other.labels[at]
     return theirs !== undefined && sameLabel(label, theirs)
   })
 
 /** Forgejo's Label.ExclusiveScope: the name up to its last `/`, of an exclusive label only. */
-const exclusiveScope = ({ name, exclusive }: ColumnLabel) => {
+const exclusiveScope = ({ name, exclusive }: CardLabel) => {
   const slash = name.lastIndexOf("/")
   return exclusive && slash > 0 && slash < name.length - 1 ? name.slice(0, slash) : ""
 }
@@ -79,29 +78,29 @@ const exclusiveScope = ({ name, exclusive }: ColumnLabel) => {
  * of them is the label by its id, whatever its name; else without the others of its exclusive
  * scope, organization's and repository's alike, the rest in their order, and the label last.
  */
-const withLabelAdded = (labels: ReadonlyArray<ColumnLabel>, label: ColumnLabel) => {
+const withLabelAdded = (labels: ReadonlyArray<CardLabel>, label: CardLabel) => {
   if (labels.some((present) => sameId(present, label))) return labels
   const scope = exclusiveScope(label)
   return [...labels.filter((present) => scope === "" || exclusiveScope(present) !== scope), label]
 }
 
-type Step = MoveStep<ColumnLabel, ColumnLabel>
+type Step = MoveStep<CardLabel, CardLabel>
 
 /**
  * `status` once Forgejo makes `step`. A removal takes the label of its id where the issue has it,
  * and keeps the others in their order.
  */
-const applied = ({ state, columnLabels }: IssueStatus, step: Step): IssueStatus => {
+const applied = ({ state, labels }: IssueStatus, step: Step): IssueStatus => {
   switch (step._tag) {
     case "Close":
-      return { state: "closed", columnLabels }
+      return { state: "closed", labels }
     case "Reopen":
-      return { state: "open", columnLabels }
+      return { state: "open", labels }
     case "Add":
-      return { state, columnLabels: withLabelAdded(columnLabels, step.label) }
+      return { state, labels: withLabelAdded(labels, step.label) }
     case "Remove": {
-      const at = columnLabels.findIndex((present) => sameId(present, step.label))
-      return { state, columnLabels: at === -1 ? columnLabels : columnLabels.toSpliced(at, 1) }
+      const at = labels.findIndex((present) => sameId(present, step.label))
+      return { state, labels: at === -1 ? labels : labels.toSpliced(at, 1) }
     }
   }
 }
@@ -116,13 +115,20 @@ export const columnLabelsMaybe = (
   facts: LabelFacts,
   sentAt: number | undefined,
   statuses: ReadonlyArray<IssueStatus>,
-): ReadonlyArray<ColumnLabel> => {
+): ReadonlyArray<CardLabel> => {
   const read = labelsNamed(key, facts, sentAt)
   if (read.length > 0) return read
-  const had = statuses.flatMap(({ columnLabels }) =>
-    columnLabels.filter((label) => label.exclusive && label.name === key),
+  const had = statuses.flatMap((status) =>
+    columnLabelsOf(status).filter((label) => label.exclusive && label.name === key),
   )
-  const unread: ColumnLabel = { id: UNREAD_LABEL, name: key, exclusive: true }
+  const unread: CardLabel = {
+    id: UNREAD_LABEL,
+    name: key,
+    color: "",
+    exclusive: true,
+    org: true,
+    column: true,
+  }
   return [...had.filter((label, at) => had.findIndex((each) => sameId(each, label)) === at), unread]
 }
 
@@ -130,7 +136,7 @@ export const columnLabelsMaybe = (
  * The target of a move not sent yet or on its way into the column `key`, with the label that has
  * the name now (`labelsNamed`); none for a status column no label has, which the server has not.
  */
-export const columnTarget = (key: string, facts: LabelFacts): MoveTarget<ColumnLabel> | undefined =>
+export const columnTarget = (key: string, facts: LabelFacts): MoveTarget<CardLabel> | undefined =>
   moveTargets(key, labelsNamed(key, facts))[0]
 
 /**
@@ -140,7 +146,7 @@ export const columnTarget = (key: string, facts: LabelFacts): MoveTarget<ColumnL
  */
 export const createdStatus = (key: string, facts: LabelFacts): IssueStatus => ({
   state: "open",
-  columnLabels: key === "todo" || key === "done" ? [] : labelsNamed(key, facts).slice(0, 1),
+  labels: key === "todo" || key === "done" ? [] : labelsNamed(key, facts).slice(0, 1),
 })
 
 /**
@@ -149,8 +155,8 @@ export const createdStatus = (key: string, facts: LabelFacts): IssueStatus => ({
  */
 export const moveTargets = (
   key: string,
-  labels: ReadonlyArray<ColumnLabel>,
-): ReadonlyArray<MoveTarget<ColumnLabel>> =>
+  labels: ReadonlyArray<CardLabel>,
+): ReadonlyArray<MoveTarget<CardLabel>> =>
   key === "todo"
     ? [{ _tag: "Todo" }]
     : key === "done"
@@ -161,8 +167,8 @@ export const moveTargets = (
  * The removals a move makes after it adds `label`, should both Forgejo's answer and the issue read
  * back have it at `answer`: `leftoversAfterAdd`, by id and name as the worker compares them.
  */
-const removalsAfter = (label: ColumnLabel, answer: IssueStatus): ReadonlyArray<Step> =>
-  leftoversAfterAdd(label, answer.columnLabels, answer.columnLabels, sameId).map(
+const removalsAfter = (label: CardLabel, answer: IssueStatus): ReadonlyArray<Step> =>
+  leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(answer), sameId).map(
     (left): Step => ({ _tag: "Remove", label: left }),
   )
 
@@ -190,7 +196,7 @@ const appliedEach = (
  */
 export const movedStatus = (
   status: IssueStatus,
-  target: MoveTarget<ColumnLabel>,
+  target: MoveTarget<CardLabel>,
   facts: LabelFacts,
 ): IssueStatus => {
   const apply = (now: IssueStatus, step: Step) => appliedEach(now, step, facts, undefined)[0] ?? now
@@ -208,7 +214,7 @@ export const movedStatus = (
  */
 const writeSequences = (
   read: IssueStatus,
-  target: MoveTarget<ColumnLabel>,
+  target: MoveTarget<CardLabel>,
   moments: ReadonlyArray<IssueStatus>,
 ): Array<ReadonlyArray<Step>> => {
   const steps = moveSteps(read, target)
@@ -232,7 +238,7 @@ const writeSequences = (
  */
 export const lostMoveStatuses = (
   reads: ReadonlyArray<IssueStatus>,
-  targets: ReadonlyArray<MoveTarget<ColumnLabel>>,
+  targets: ReadonlyArray<MoveTarget<CardLabel>>,
   now: IssueStatus,
   moments: ReadonlyArray<IssueStatus>,
   facts: LabelFacts,

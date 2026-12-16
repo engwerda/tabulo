@@ -1,8 +1,8 @@
 import {
   type BacklogPlace,
   type BoardCard,
+  type CardLabel,
   type CloseSprintResult,
-  type ColumnLabel,
   type CreateCardRequest,
   type InList,
   type IssueIdentity,
@@ -177,7 +177,7 @@ export type CloseAsSent = {
  */
 export type MoveAsSent = {
   readonly status: IssueStatus | null
-  readonly label: ColumnLabel | null
+  readonly label: CardLabel | null
   readonly sentAt: number
 }
 

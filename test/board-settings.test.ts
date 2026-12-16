@@ -438,7 +438,19 @@ describe("a board once the server answers a save of its settings", () => {
     title: `Issue ${key}`,
     url: "",
     state: column === "done" ? "closed" : "open",
-    labels: [],
+    labels:
+      column === "todo" || column === "done"
+        ? []
+        : [
+            {
+              id: LABEL_IDS.indexOf(column) + 1,
+              name: column,
+              color: "#5319e7",
+              exclusive: true,
+              org: true,
+              column: true,
+            },
+          ],
     assignees: [],
     milestone: null,
     author: { login: "ada", avatarUrl: "" },
@@ -447,10 +459,6 @@ describe("a board once the server answers a save of its settings", () => {
     updatedAt: "2026-11-01T00:00:00Z",
     closedAt: column === "done" ? "2026-11-01T00:00:00Z" : null,
     column,
-    columnLabels:
-      column === "todo" || column === "done"
-        ? []
-        : [{ id: LABEL_IDS.indexOf(column) + 1, name: column, exclusive: true }],
     plan: null,
     readOnlyReason: null,
   })

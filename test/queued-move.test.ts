@@ -77,6 +77,7 @@ import {
   boardRepo,
   bug,
   inProgress,
+  label,
   repoLabel,
   review,
 } from "./fixtures.ts"
@@ -10898,6 +10899,119 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(forgejo.issue("acme", "api", 1)?.labels.map((label) => label.id)).toEqual(
         renames ? [review.id] : [],
       )
+    },
+  )
+
+  it.each([
+    ["Status/Triage, into the status scope, so the worker finds api#1 in Triage", "Status/Triage"],
+    ["Other/QA, within its old scope, so api#1 stays in Todo", "Other/QA"],
+  ] as const)(
+    "shows a move from Todo on its way only while the newest label names keep its card there, once another board read the label api#1 has renamed to %s",
+    async (_, renameTo) => {
+      // api#1 has the organization's exclusive Other/Review, which names no column. The page reads
+      // the default board, then Other's, which reads web alone, after the rename, and the member
+      // moves api#1 from Todo to Done on the default board, whose read still has it in Todo.
+      const otherReview = label(50, "Other/Review", "00aabb", true)
+      const refused = renameTo.startsWith("Status/")
+      const { client, forgejo, boardOver } = await session([
+        repo("api", API, [boardIssue("api", 1, { labels: [otherReview] }), issue("api", 2)]),
+        repo("web", WEB, [issue("web", 1)]),
+      ])
+      forgejo.addLabel("acme", otherReview)
+      const other = await boardOver("Other", ["web"])
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"))).toContain("api#1")
+      forgejo.renameLabel("acme", otherReview.id, renameTo)
+      await client.readBoard(other)
+      client.move("default", { key: "acme/api#1", toColumn: "done", target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), "done").includes("api#1")).toBe(!refused)
+
+      expect(await client.settle()).toMatchObject([refused ? { status: "rejected" } : fulfilled])
+      expect(forgejo.issue("acme", "api", 1)?.state).toBe(refused ? "open" : "closed")
+    },
+  )
+
+  it.each([
+    ["and the repository's own label of that name, which the worker refuses to move to Todo", true],
+    ["alone, which the worker moves to Todo", false],
+  ] as const)(
+    "shows a move to Todo of an issue with the organization's In progress label %s, and a drop beside it",
+    async (_, shadowed) => {
+      // api#7 is in In progress by the organization's label; with `shadowed`, its repository has a
+      // nonexclusive label of that name too, which api#7 carries and Forgejo would remove in the
+      // organization's place. The member moves api#7 to the bottom of Todo, then drops api#3 from
+      // Review directly below it.
+      const own = repoLabel("api", 40, inProgress.name, "00aabb", false)
+      const { client, forgejo, order } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: shadowed ? [own] : [],
+          issues: [
+            issue("api", 2),
+            issue("api", 3, REVIEW),
+            boardIssue("api", 7, { labels: shadowed ? [inProgress, own, bug] : [inProgress, bug] }),
+          ],
+        }),
+      ])
+      await order(["acme/api#2", "acme/api#7", "acme/api#3"])
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), inProgress.name)).toEqual(["api#7"])
+      client.move("default", { key: "acme/api#7", toColumn: "todo", target: BOTTOM_END })
+      client.move("default", {
+        key: "acme/api#3",
+        toColumn: "todo",
+        target: { _tag: "Between", afterKey: "acme/api#7", beforeKey: null },
+      })
+      const after = shadowed ? ["api#2"] : ["api#2", "api#7", "api#3"]
+      expect(column(client.views().boards.get("default"))).toEqual(after)
+
+      expect(await client.settle()).toMatchObject(
+        shadowed ? [{ status: "rejected" }, { status: "rejected" }] : [fulfilled, fulfilled],
+      )
+      expect(column(await client.fetchBoard("default"))).toEqual(after)
+      expect(forgejo.issue("acme", "api", 7)?.labels.map((each) => each.id)).toEqual(
+        shadowed ? [inProgress.id, own.id, bug.id] : [bug.id],
+      )
+    },
+  )
+
+  it.each([
+    [
+      "an edit's answer of api#2 shows the new label, so the page knows Review is a column again",
+      true,
+    ],
+    ["no answer shows the new label, so the page knows no Review", false],
+  ] as const)(
+    "shows a new issue on its way into Review, once Review was renamed to QA and a new label took its name, only while %s",
+    async (_, edits) => {
+      // The page reads the default board with Review, then Other's after Review became QA. Someone
+      // makes a new organization label Review and gives it to api#2. With `edits`, the member adds
+      // Bug to api#2 and its answer waits on its way; the member makes a new issue in Review on the
+      // default board, whose read still has Review's column.
+      const fresh = label(60, REVIEW, "00aabb", true)
+      const { client, forgejo, boardOver } = await session([
+        repo("api", API, [issue("api", 1), issue("api", 2)]),
+        repo("web", WEB, [issue("web", 1)]),
+      ])
+      const other = await boardOver("Other", ["web"])
+      await client.readBoard("default")
+      forgejo.renameLabel("acme", review.id, "Status/QA")
+      await client.readBoard(other)
+      forgejo.addLabel("acme", fresh)
+      Object.assign(forgejo.issue("acme", "api", 2) ?? {}, { labels: [fresh] })
+      const answer = deferred()
+      const apiTwo = { owner: "acme", repo: "api", repoId: API, number: 2 } as const
+      const edited = edits ? client.label(apiTwo, bug.id, true, () => answer.promise) : undefined
+      const created = client.create("default", { repo: "api", title: "Fresh", column: REVIEW })
+      const shows = () =>
+        column(client.views().boards.get("default"), REVIEW).includes(short(created.key))
+      expect(shows()).toBe(false)
+
+      answer.resolve()
+      await edited
+      expect(shows()).toBe(edits)
+      expect(await client.settle()).toMatchObject([fulfilled])
+      expect(forgejo.issue("acme", "api", 3)?.labels.map((each) => each.id)).toEqual([fresh.id])
     },
   )
 

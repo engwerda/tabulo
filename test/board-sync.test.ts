@@ -264,7 +264,6 @@ const issue = (number: number, rank: string | null): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
-  columnLabels: [],
   plan:
     rank === null
       ? null
@@ -288,6 +287,8 @@ const BLOCKED = {
   title: "Blocked",
   label: { id: 3, name: "Status/Blocked", color: "ef4444" },
 } as const
+/** Blocked's label as a card has it. */
+const BLOCKED_ON_CARD = { ...BLOCKED.label, exclusive: true, org: true, column: true }
 
 const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   org: "acme",
@@ -5343,7 +5344,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerR = deferred<Board>()
     const r = sentRead(() => answerR.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     const c = await sentRead(async () => boardOf([blocked]))
     queryClient.setQueryData(boardQueryKey("acme", "c"), c)
     answerR.resolve(boardOf([issue(1, "a1")]))
@@ -5365,7 +5366,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerR = deferred<Board>()
     const r = sentRead(() => answerR.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     queryClient.setQueryData(
       boardQueryKey("acme", "c"),
       await sentRead(async () => boardOf([blocked])),
@@ -5403,7 +5404,7 @@ describe("a confirmed card move or new issue", () => {
       keepBoardReads(queryClient)
       const answerR = deferred<Board>()
       const r = sentRead(() => answerR.promise)
-      const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+      const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
       queryClient.setQueryData(
         boardQueryKey("acme", "c"),
         await sentRead(async () => boardOf([blocked])),
@@ -5440,7 +5441,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerK = deferred<Board>()
     const k = sentRead(() => answerK.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     queryClient.setQueryData(
       boardQueryKey("acme", "c"),
       await sentRead(async () => boardOf([blocked])),
@@ -5726,7 +5727,7 @@ describe("a confirmed card move or new issue", () => {
       listChanges: 1,
       revision,
     })
-    const blocked = { ...issue(2, "a2"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(2, "a2"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     const board = (id: string, cards: ReadonlyArray<BoardCard>) => ({
       ...fullBoard(cards),
       board: { ...fullBoard([]).board, id },
@@ -5817,7 +5818,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     }
     const read = (first: BoardCard) => ({
       ...boardOf([first, web]),
@@ -5886,7 +5887,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     }
     const read = (cards: ReadonlyArray<BoardCard>, api: string, hidden: ReadonlyArray<string>) => ({
       ...boardOf(cards),
@@ -5964,7 +5965,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     })
     const web = webIssue(3, "a3")
     const read = (
@@ -6044,7 +6045,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column,
-      labels: column === BLOCKED.key ? [BLOCKED.label] : [],
+      labels: column === BLOCKED.key ? [BLOCKED_ON_CARD] : [],
     })
     const others = [
       webIssue(2, "a1", "todo"),
@@ -6126,7 +6127,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column,
-      labels: column === BLOCKED.key ? [BLOCKED.label] : [],
+      labels: column === BLOCKED.key ? [BLOCKED_ON_CARD] : [],
     })
     const read = (cards: ReadonlyArray<BoardCard>) => ({
       ...boardOf(cards),
@@ -6172,7 +6173,7 @@ describe("a confirmed card move or new issue", () => {
     const blocked = (number: number, rank: string) => ({
       ...issue(number, rank),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     })
     const others = [issue(2, "a1"), blocked(3, "a3"), blocked(4, "a4")]
     const key = boardQueryKey("acme", "default")
@@ -6252,7 +6253,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerR = deferred<Board>()
     const onItsWay = sentRead(() => answerR.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     const c = await sentRead(async () => boardOf([blocked]))
     queryClient.setQueryData(boardQueryKey("acme", "c"), c)
     const answerZ = deferred<Board>()
@@ -6294,7 +6295,7 @@ describe("a confirmed card move or new issue", () => {
     expect(columns()).toEqual(["acme/api#1 todo"])
 
     storeBoardCard(queryClient, "acme", {
-      card: { ...todo, column: BLOCKED.key, labels: [BLOCKED.label] },
+      card: { ...todo, column: BLOCKED.key, labels: [BLOCKED_ON_CARD] },
     })
 
     expect(columns()).toEqual(["acme/api#1 Status/Blocked"])
@@ -6334,7 +6335,7 @@ describe("a confirmed card move or new issue", () => {
 })
 
 const DONE = { _tag: "Done", key: "done", title: "Done" } as const
-const BLOCKED_LABEL = BLOCKED.label
+const BLOCKED_LABEL = BLOCKED_ON_CARD
 
 /** A board with Todo, Blocked, and Done. */
 const fullBoard = (cards: ReadonlyArray<BoardCard>): Board => ({

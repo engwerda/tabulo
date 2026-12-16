@@ -56,10 +56,10 @@ browser; a tab whose session changes to another user reloads.
 - **Columns.** An open issue belongs to the column of its exclusive status label. The default
   scope is `Status/`, so `Status/In Progress` maps to the "In Progress" column. An open issue
   without a status label is in "Todo". An issue closed within the last 14 days is in "Done".
-  An issue's status is its state and its labels that name a status column, in the order Forgejo
-  answers them, each a Forgejo label by its id: a repository's label with a status label's name
-  is another label than the organization's. A closed issue is in Done, and an open one in the
-  column its first such label names, else Todo.
+  An issue's status is its state and its labels, in the order Forgejo answers them, each a
+  Forgejo label by its id, with whose it is and whether it names a status column: a repository's
+  label with a status label's name is another label than the organization's. A closed issue is
+  in Done, and an open one in the column its first label that names a column names, else Todo.
 - **Order.** Forgejo has no rank field, so Tabulo keeps one order of the organization's planned
   issues. The board's columns, the backlog, and each sprint show their issues in that order:
   planned issues by rank, then issues without a plan, most recently created first. The order
@@ -665,18 +665,23 @@ the board.
     organization's label by the name its read of the issue had, which Forgejo takes as the removal
     comes, a repository's label of that name first, and a repository's label by its id.
     Forgejo renames a label in place and keeps its id, and a label renamed out of the status scope,
-    archived, or deleted names no column, so names change hands and labels stop being columns. The
-    page knows each label by its id, from dated facts: each board's and plan's read this session
-    lists every status label of the organization as a column under its name, hidden ones too, so
-    one it leaves out is no column as of that read; each status a read or answer had an issue at
-    names each of its column labels then; and a label a board's or plan's read listed is the
-    organization's for good. As of any moment, the newest fact of a label by then gives its name
-    and whether it is a column; a repository's label is a column label while its name keys a
-    column. A write not sent yet or on its way comes after every read, so the page checks it by the
+    archived, or deleted names no column, and one renamed into it names one, so names change hands
+    and labels start and stop being columns. The page knows each label by its id, from dated facts:
+    each board's and plan's read this session lists every status label of the organization as a
+    column under its name, hidden ones too, so a name it leaves out keys no column and an
+    organization label it leaves out is none as of that read; each status a read or answer had an
+    issue at names every label of it then, whether its name keyed a column then, and whose it is,
+    which stays for the label's id. As of any moment, the newest fact by then gives a label's name
+    and whether a name keys a column, and a label is a column's while its name keys one, whoever's
+    it is. A write not sent yet or on its way comes after every read, so the page checks it by the
     newest facts: the column the server reads its card in, which a move's request names, its
     neighbours' and the end it goes to, each card's labels before and after a move's writes, and a
     column's key, which the server takes for the organization's label that has that name as it lays
-    the board out, and which names no column when no label has it now. One whose answer was lost
+    the board out, of every organization label the page knows, and which names no column when no
+    label has it now. A move to Todo of an issue in another column whose organization column label
+    a label of its repository the page knows of, the issue's own or another card's, has the name
+    of now shows nowhere, and the writes that rest on it as they would on any refused one, since
+    the server refuses it before any write. One whose answer was lost
     may come at any moment since it went, so a name also stands for the label that had it as the
     move went and each one a read or answer since had under it; where the page knows none, for each
     label it cannot tell from it. The board the move was made on still decides whether it shows
@@ -1138,6 +1143,13 @@ the board.
 | `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
 | `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
+
+A card in an answer names its issue's labels in `labels`: every label once, in the order Forgejo
+answers them, each `{ id, name, color, exclusive, org, column }`, where `org` says whether it is
+the organization's, else the issue's repository's, and `column` whether the board layout the
+server read the issue by counts it as a status column's label, which goes by its name alone. With
+`state` they are the issue's status, and `column` names the column of the first label that is a
+column's, else Todo, or Done for a closed issue. A card shows the others as chips.
 
 A board in an answer is `{ id, name, repos, unreadableRepos, columns, hidden, version }`.
 `repos` holds only the repositories the user can read, and `unreadableRepos` counts the others

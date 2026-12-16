@@ -4,6 +4,7 @@ import {
   type BoardColumn,
   type CardPlan,
   type CountedPlan,
+  chipLabels,
   DEFAULT_BOARD_ID,
   type InList,
   type IssueIdentity,
@@ -26,7 +27,7 @@ import {
   planWindowStart,
   type WindowClock,
 } from "../../shared/closed-window.ts"
-import { type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
+import { columnLabelsOf, type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
 import { RequestFailed } from "../api.ts"
 import { nameRefused } from "../issue/panel-issue.ts"
 import {
@@ -71,6 +72,7 @@ import {
   layoutOf,
   namedNow,
   namesSince,
+  shadowedNow,
   withLayoutSeen,
 } from "./label-facts.ts"
 import {
@@ -2270,9 +2272,7 @@ const neighbourOf = (
  */
 const inColumnNow = <C extends ShownCard>({ labels }: Pick<Projecting, "labels">, card: C): C => {
   const status = namedNow(card, labels)
-  return status === card
-    ? card
-    : { ...card, columnLabels: status.columnLabels, column: statusColumn(status) }
+  return status === card ? card : { ...card, labels: status.labels, column: statusColumn(status) }
 }
 
 /** The repository id `target` names for its neighbour `key`, when it names one. */
@@ -2419,13 +2419,13 @@ const placeCard = (projecting: Projecting, card: ShownCard, write: OrgWrite, ran
  */
 const moveCopies = (
   kept: Projecting["kept"],
-  card: Pick<ShownCard, "column" | "state" | "columnLabels" | "closedAt"> & IssueIdentity,
+  card: Pick<ShownCard, "column" | "state" | "labels" | "closedAt"> & IssueIdentity,
 ) => {
   for (const each of kept.values()) {
     for (const [at, copy] of each) {
       if (!sameIssue(copy, card)) continue
-      const { column, state, columnLabels, closedAt } = card
-      each.set(at, { ...copy, column, state, columnLabels, closedAt })
+      const { column, state, labels, closedAt } = card
+      each.set(at, { ...copy, column, state, labels, closedAt })
     }
   }
 }
@@ -2455,7 +2455,9 @@ const closesAt = ({ closesFrom }: Pick<Projecting, "closesFrom">, madeAt: string
  * read of it has it, and a card it closes closed when the server takes the move (`closesAt`).
  * The server checks only that the board's settings name the card's repository and show the column
  * it goes to, that the repository is not archived as the newest read of the card says, that the
- * card is in the column the request names, and that each neighbour is in the column it goes to, so
+ * card is in the column the request names, that no label of its repository shadows an organization
+ * column label a move to Todo would remove (`shadowRefuses`), and that each neighbour is in the
+ * column it goes to, so
  * a move from a column the board hides since it was made goes too, and so does one beside an issue
  * of a repository the board no longer reads, which the move keeps when no read lists it
  * (`neighbourOf`), and one of a repository whose read on the page failed, which shows on every
@@ -2519,17 +2521,18 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   // read the views have, whichever label the board's read had under it (`labelsNamed`).
   const moveTarget = columnTarget(toColumn, projecting.labels)
   if (moveTarget === undefined) return "refused"
+  if (moving !== undefined && shadowRefuses(projecting, write, moving)) return "refused"
   const closing = closesAt(projecting, write.madeAt)
   if (card === undefined) {
     if (unseen === undefined) return "nowhere"
-    const { column, columnLabels, plan, state, closedAt } = movedCard(
+    const { column, labels, plan, state, closedAt } = movedCard(
       unseen,
       moveTarget,
       rank,
       closing,
       projecting.labels,
     )
-    const moved = { ...unseen, column, columnLabels, plan, state, closedAt }
+    const moved = { ...unseen, column, labels, plan, state, closedAt }
     plans.set(rankRef(moved), { key, plan })
     projecting.unseen.set(identityOf(unseen), moved)
     moveCopies(projecting.kept, moved)
@@ -2617,7 +2620,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
     title,
     url: "",
     state: "open",
-    labels: [],
+    labels: createdStatus(column, projecting.labels).labels,
     assignees: [],
     milestone: null,
     author: { login: "", avatarUrl: "" },
@@ -2626,7 +2629,6 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    columnLabels: createdStatus(column, projecting.labels).columnLabels,
     plan,
     readOnlyReason: null,
   }
@@ -3576,17 +3578,33 @@ const whereOf = ({ card, list }: Place) =>
     card.column,
     card.state,
     card.closedAt,
-    card.columnLabels.map(({ id }) => id),
+    columnLabelsOf(card).map(({ id }) => id),
     list.sprint,
     list.listChanges,
   ])
+
+/**
+ * Whether the worker refuses `write`, a move, for a label of the repository of `card`'s issue that
+ * has the name of an organization column label the issue has now, as the page knows the labels
+ * (`shadowedNow`): Forgejo would remove the repository's label by that name, so the worker refuses
+ * a move to Todo of an issue in another column before any write (403, `moveCard`).
+ */
+const shadowRefuses = (
+  { labels }: Pick<Projecting, "labels">,
+  write: MoveWrite,
+  card: IssueStatus & { readonly column: string },
+) =>
+  write.cardMove.toColumn === "todo" &&
+  columnNow(card, labels) !== "todo" &&
+  shadowedNow(card, write.repoId, labels) !== undefined
 
 /**
  * Whether the server's check of the issue passes for `write`, a move or a deletion or close of a
  * sprint, should the issue be as `place` has it when the write comes, the one rule every reader
  * that applies such a write to a place keeps, lost or on its way (`unsettledFrom`, `writtenPlaces`,
  * `afterChange`): a move's card is in the column its request names (`sentFrom`) by its labels as
- * the newest facts have them (`columnNow`), and a deletion's
+ * the newest facts have them (`columnNow`), and no label of its repository shadows one it would
+ * remove (`shadowRefuses`), and a deletion's
  * or close's issue is in its sprint, which it no longer is once an end of that sprint the page
  * knows moved it on, since a sprint ends once: a deletion takes no closed sprint
  * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an issue where `landsIn`
@@ -3600,7 +3618,9 @@ const takesIssue = (
   write: MoveWrite | SprintEnd,
   { card, list }: Place,
 ) =>
-  write._tag === "Move" ? columnNow(card, labels) === sentFrom(write) : list.sprint === write.sprint
+  write._tag === "Move"
+    ? columnNow(card, labels) === sentFrom(write) && !shadowRefuses({ labels }, write, card)
+    : list.sprint === write.sprint
 
 /**
  * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
@@ -3803,12 +3823,12 @@ const lostMoveLeaves = (
     known.length > 0
       ? known
       : from === "done"
-        ? [{ state: "closed", columnLabels: card.columnLabels }]
+        ? [{ state: "closed", labels: card.labels }]
         : from === "todo"
-          ? [{ state: "open", columnLabels: [] }]
+          ? [{ state: "open", labels: chipLabels(card.labels) }]
           : columnLabelsMaybe(from, projecting.labels, asSent?.sentAt, [card]).map((label) => ({
               state: "open",
-              columnLabels: [label, ...card.columnLabels.filter((each) => each.id !== label.id)],
+              labels: [label, ...card.labels.filter((each) => each.id !== label.id)],
             }))
   const labels = [
     ...(asSent?.label == null ? [] : [asSent.label]),
@@ -3842,7 +3862,9 @@ export const labelFactsFrom = ({
       ...[...boards.values()].map(({ data, readAt }) => layoutOf(data.allColumns, readAt)),
       ...[...plans.values()].map(({ data, readAt }) => layoutOf(data.columns, readAt)),
     ].reduce(withLayoutSeen, layouts),
-    [...states.values()].flat(),
+    [...states].flatMap(([id, seen]) =>
+      seen.map((status) => ({ ...status, repoId: repoIdOf(id) })),
+    ),
   )
 
 /**

@@ -1,8 +1,9 @@
 import {
   type Board,
   type BoardCard,
+  type CardLabel,
   type CardPlan,
-  type ColumnLabel,
+  chipLabels,
   type MovePlace,
   type OrgRepo,
   type Sprint,
@@ -157,8 +158,8 @@ const matchesAssignee = (card: ShownCard, assignee: string, viewer: string) => {
 
 const matchesLabel = (card: ShownCard, label: string) =>
   label === NONE
-    ? card.labels.length === 0
-    : card.labels.some((candidate) => candidate.name === label)
+    ? chipLabels(card.labels).length === 0
+    : chipLabels(card.labels).some((candidate) => candidate.name === label)
 
 const matchesText = (card: ShownCard, query: string) => {
   const text = query.trim().toLowerCase()
@@ -201,7 +202,7 @@ export const filterChoices = (cards: ReadonlyArray<ShownCard>) => {
   const colors = new Map<string, string>()
   for (const card of cards) {
     for (const { login, avatarUrl } of card.assignees) avatars.set(login, avatarUrl)
-    for (const { name, color } of card.labels) colors.set(name, color)
+    for (const { name, color } of chipLabels(card.labels)) colors.set(name, color)
   }
   return {
     assignees: sortedUnique([...avatars.keys()]).map((login) => ({
@@ -580,7 +581,7 @@ export const withStatus = <C extends ShownCard>(
 ): C => ({
   ...card,
   state: status.state,
-  columnLabels: status.columnLabels,
+  labels: status.labels,
   column: statusColumn(status),
   closedAt: status.state === "closed" ? (card.closedAt ?? closesAt) : null,
 })
@@ -592,7 +593,7 @@ export const withStatus = <C extends ShownCard>(
  */
 export const movedCard = (
   card: ShownCard,
-  target: MoveTarget<ColumnLabel>,
+  target: MoveTarget<CardLabel>,
   rank: string,
   closesAt: string,
   facts: LabelFacts,

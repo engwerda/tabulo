@@ -33,7 +33,6 @@ const card = (number: number, fields: Partial<BoardCard> = {}): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
-  columnLabels: [],
   plan: null,
   readOnlyReason: null,
   ...fields,
@@ -85,7 +84,9 @@ describe("board filters", () => {
     const choices = filterChoices([
       card(4, {
         assignees: [person("grace")],
-        labels: [{ id: 1, name: "Kind/Bug", color: "#d73a4a" }],
+        labels: [
+          { id: 1, name: "Kind/Bug", color: "#d73a4a", exclusive: false, org: true, column: false },
+        ],
       }),
       mine,
     ])
