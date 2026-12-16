@@ -444,8 +444,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     it refuses, takes the leftovers after an addition from each pair of an answer to it and a read
     back, each at any status the page knows since the move went with the label added, the answer
     also without the labels after the one added, which someone may have added since (`upToAdded`),
-    and ends a pair's sequence with its addition where one of its leftovers would hit another label
-    (`lostMoveStatuses`, `writeSequences`); the card label edit refuses a removal by
+    and takes every pair's leftovers, also where the worker would stop at one that hits another
+    label, since a pair stands for moments the page may not have seen (`lostMoveStatuses`,
+    `writeSequences`); the card label edit refuses a removal by
     `removedInstead` alike (`setLabel`). A lost move replays each other removal as any label it
     may stand for (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
     removing by id (`applied`), and every projected move takes its status from it, its column

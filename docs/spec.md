@@ -714,8 +714,10 @@ the board.
     move left the issue where it was. An addition's answer and the issue read back after it may
     each have had the issue at any status it had since the move went, with the label added, the
     answer also without the labels after that one, which someone may have added since; the move
-    then removes each other column label both have, and stops after the addition when the server
-    would refuse to remove one of them so, one the read lacked included. The page
+    then removes each other column label both have. The server stops after the addition when it
+    would refuse to remove one of them so, one the read lacked included, but the page takes every
+    removal of each such pair, since a pair stands for moments it may not have seen, so it may wait
+    on a status the server never left, and never misses one. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as

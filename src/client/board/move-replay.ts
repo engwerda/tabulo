@@ -7,7 +7,6 @@ import {
   type MoveTarget,
   misdirectedRemoval,
   moveSteps,
-  removedInstead,
   sameLabel,
   withLabelAdded,
 } from "../../shared/move-writes.ts"
@@ -215,17 +214,17 @@ export const movedStatus = (
  * removals `removalsAfter` takes from a pair of the addition's answer and the issue read back,
  * each with the label added: the answer at any of `moments`, or at one up to the label added
  * (`upToAdded`), as when someone gave the issue the labels after it since; and the read back at
- * any of them, since the page cannot order the moments it knows. Where Forgejo would remove another
- * label for one of a pair's removals (`removedInstead`) by the labels the page knows of the
- * repository `repoId` and the organization (`knownLabels`), the worker removes none of them and
- * fails, so that pair's sequence ends with the addition.
+ * any of them, since the page cannot order the moments it knows. The worker stops after the
+ * addition when Forgejo would remove another label for one of a pair's removals (`removedInstead`
+ * in `columnWrites`), which the runs that end at the addition cover, but the page still takes every
+ * pair's removals: a pair only stands for an answer and a read back at moments the page may not
+ * have seen, so a drop may rest on a status the worker never leaves the issue at, and never misses
+ * one it does.
  */
 const writeSequences = (
   read: IssueStatus,
   target: MoveTarget<CardLabel>,
   moments: ReadonlyArray<IssueStatus>,
-  repoId: number,
-  facts: LabelFacts,
 ): Array<ReadonlyArray<Step>> => {
   const steps = moveSteps(read, target)
   const at = steps.findIndex((step) => step._tag === "Add")
@@ -237,23 +236,11 @@ const writeSequences = (
   for (const answer of answers) {
     for (const after of backs) {
       const removed = removalsAfter(add.label, answer, after)
-      const labels = knownLabels(
-        { state: after.state, labels: [...answer.labels, ...after.labels] },
-        repoId,
-        facts,
-      )
-      const misdirected = removed.some((label) => removedInstead(label, labels) !== undefined)
-      const key = misdirected ? "" : JSON.stringify(removed.map(({ id, name }) => [id, name]))
+      const key = JSON.stringify(removed.map(({ id, name }) => [id, name]))
       if (sequences.has(key)) continue
       sequences.set(
         key,
-        misdirected
-          ? steps.slice(0, at + 1)
-          : steps.toSpliced(
-              at + 1,
-              0,
-              ...removed.map((label): Step => ({ _tag: "Remove", label })),
-            ),
+        steps.toSpliced(at + 1, 0, ...removed.map((label): Step => ({ _tag: "Remove", label }))),
       )
     }
   }
@@ -290,7 +277,7 @@ export const lostMoveStatuses = (
   for (const target of targets) {
     for (const read of reads.filter((each) => writesAt(each, target))) {
       const at = [read, ...moments, now]
-      for (const writes of writeSequences(read, target, at, repoId, facts)) {
+      for (const writes of writeSequences(read, target, at)) {
         for (const start of writes.keys()) {
           let statuses: ReadonlyArray<IssueStatus> = [now]
           for (const step of writes.slice(start)) {
