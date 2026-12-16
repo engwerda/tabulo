@@ -27,7 +27,12 @@ import {
   planWindowStart,
   type WindowClock,
 } from "../../shared/closed-window.ts"
-import { columnLabelsOf, type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
+import {
+  columnLabelsOf,
+  type IssueStatus,
+  shadowedRemoval,
+  statusColumn,
+} from "../../shared/move-writes.ts"
 import { RequestFailed } from "../api.ts"
 import { nameRefused } from "../issue/panel-issue.ts"
 import {
@@ -72,7 +77,7 @@ import {
   layoutOf,
   namedNow,
   namesSince,
-  shadowedNow,
+  repoLabelNames,
   withLayoutSeen,
 } from "./label-facts.ts"
 import {
@@ -2456,7 +2461,7 @@ const closesAt = ({ closesFrom }: Pick<Projecting, "closesFrom">, madeAt: string
  * The server checks only that the board's settings name the card's repository and show the column
  * it goes to, that the repository is not archived as the newest read of the card says, that the
  * card is in the column the request names, that no label of its repository shadows an organization
- * column label a move to Todo would remove (`shadowRefuses`), and that each neighbour is in the
+ * column label the move removes by name (`shadowRefuses`), and that each neighbour is in the
  * column it goes to, so
  * a move from a column the board hides since it was made goes too, and so does one beside an issue
  * of a repository the board no longer reads, which the move keeps when no read lists it
@@ -3584,19 +3589,22 @@ const whereOf = ({ card, list }: Place) =>
   ])
 
 /**
- * Whether the worker refuses `write`, a move, for a label of the repository of `card`'s issue that
- * has the name of an organization column label the issue has now, as the page knows the labels
- * (`shadowedNow`): Forgejo would remove the repository's label by that name, so the worker refuses
- * a move to Todo of an issue in another column before any write (403, `moveCard`).
+ * Whether the worker refuses `write`, a move, before any write since a label of the repository of
+ * `card`'s issue has the name of an organization column label the move removes by name, as the
+ * page knows the labels now (`shadowedRemoval` of `namedNow`, `columnTarget`, and
+ * `repoLabelNames`): Forgejo would remove the repository's label by that name, or nothing (403,
+ * `moveCard`).
  */
 const shadowRefuses = (
   { labels }: Pick<Projecting, "labels">,
   write: MoveWrite,
-  card: IssueStatus & { readonly column: string },
-) =>
-  write.cardMove.toColumn === "todo" &&
-  columnNow(card, labels) !== "todo" &&
-  shadowedNow(card, write.repoId, labels) !== undefined
+  card: IssueStatus,
+) => {
+  const target = columnTarget(write.cardMove.toColumn, labels)
+  if (target === undefined) return false
+  const now = namedNow(card, labels)
+  return shadowedRemoval(now, target, repoLabelNames(now, write.repoId, labels)) !== undefined
+}
 
 /**
  * Whether the server's check of the issue passes for `write`, a move or a deletion or close of a

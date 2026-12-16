@@ -6,6 +6,7 @@ import {
   type MoveStep,
   type MoveTarget,
   moveSteps,
+  withLabelAdded,
 } from "../../shared/move-writes.ts"
 import { type LabelFacts, labelsNamed, namedNow, namesSince, newestName } from "./label-facts.ts"
 
@@ -25,7 +26,11 @@ const UNREAD_LABEL = -1
  * The labels Forgejo may remove for a move's removal of `label`: a repository's by its id; an
  * organization's by the name the worker read it under, its newest for a move not sent yet or on its
  * way, else any it had since `sentAt` (`namesSince`), whichever label has that name as the removal
- * comes (`labelsNamed`), `label` itself among them while it had it.
+ * comes (`labelsNamed`), `label` itself among them while it had it. Never a repository's label of
+ * that name, which the worker refuses before any write once its read of the repository's labels
+ * shows one (`shadowedRemoval`); a lost move still replays each write, so it may rest a drop on a
+ * status the server never left, never miss one, but for a repository label made between that read
+ * and the removal.
  */
 const removedBy = (
   label: CardLabel,
@@ -67,23 +72,6 @@ export const sameStatus = (one: IssueStatus, other: IssueStatus) =>
     return theirs !== undefined && sameLabel(label, theirs)
   })
 
-/** Forgejo's Label.ExclusiveScope: the name up to its last `/`, of an exclusive label only. */
-const exclusiveScope = ({ name, exclusive }: CardLabel) => {
-  const slash = name.lastIndexOf("/")
-  return exclusive && slash > 0 && slash < name.length - 1 ? name.slice(0, slash) : ""
-}
-
-/**
- * `labels` once Forgejo adds `label`, as the fake Forgejo of the tests does: as they are when one
- * of them is the label by its id, whatever its name; else without the others of its exclusive
- * scope, organization's and repository's alike, the rest in their order, and the label last.
- */
-const withLabelAdded = (labels: ReadonlyArray<CardLabel>, label: CardLabel) => {
-  if (labels.some((present) => sameId(present, label))) return labels
-  const scope = exclusiveScope(label)
-  return [...labels.filter((present) => scope === "" || exclusiveScope(present) !== scope), label]
-}
-
 type Step = MoveStep<CardLabel, CardLabel>
 
 /**
@@ -97,7 +85,7 @@ const applied = ({ state, labels }: IssueStatus, step: Step): IssueStatus => {
     case "Reopen":
       return { state: "open", labels }
     case "Add":
-      return { state, labels: withLabelAdded(labels, step.label) }
+      return { state, labels: withLabelAdded(labels, step.label, sameId) }
     case "Remove": {
       const at = labels.findIndex((present) => sameId(present, step.label))
       return { state, labels: at === -1 ? labels : labels.toSpliced(at, 1) }

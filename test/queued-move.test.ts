@@ -11015,6 +11015,79 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each([
+    ["Status/Review, which shadows the organization's, so the worker refuses the move", REVIEW],
+    ["Status/Reviewed, which shadows none, so the worker removes Review", "Status/Reviewed"],
+  ] as const)(
+    "shows a move from Review into a column of another exclusive scope only while no known label of its repository shadows Review, once api#2 has the repository's own %s",
+    async (_, ownName) => {
+      // api#1 has the organization's Review, and api#2 the repository's own label `ownName`. Adding
+      // Status/Team/Ready drops no label of the scope Status, so the move then removes Review by
+      // its name, which Forgejo takes as the repository's label when it has one.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const own = repoLabel("api", 40, ownName, "00aabb", true)
+      const shadowed = ownName === REVIEW
+      const { client, forgejo } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: [own],
+          issues: [issue("api", 1, REVIEW), boardIssue("api", 2, { labels: [own] })],
+        }),
+      ])
+      forgejo.addLabel("acme", ready)
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), REVIEW)).toContain("api#1")
+      client.move("default", { key: "acme/api#1", toColumn: ready.name, target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), ready.name)).toEqual(
+        shadowed ? [] : ["api#1"],
+      )
+
+      expect(await client.settle()).toMatchObject([shadowed ? { status: "rejected" } : fulfilled])
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
+        shadowed ? [review.id] : [ready.id],
+      )
+    },
+  )
+
+  it.each([
+    ["no other label took Review, so the worker finds api#1 in Todo and refuses the move", false],
+    ["Other/Thing, renamed to Review and shown in api#3's answer, keeps Review a column", true],
+  ] as const)(
+    "shows a move of api#1, with the repository's own Review, from Review to Done, once an edit's answer shows the organization's Review renamed to QA, only while %s",
+    async (_, retaken) => {
+      // api#1 has the repository's own Status/Review, api#2 the organization's, and api#3 the
+      // organization's Other/Thing. The page reads the default board; then Review becomes QA, and
+      // with `retaken` Other/Thing becomes Review. The member adds Bug to api#2, whose answer shows
+      // QA, and with `retaken` to api#3, whose answer shows the new Review. No layout is read since.
+      const own = repoLabel("api", 40, REVIEW, "00aabb", true)
+      const thing = label(62, "Other/Thing", "00aabb", true)
+      const { client, forgejo } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: [own],
+          issues: [
+            boardIssue("api", 1, { labels: [own] }),
+            issue("api", 2, REVIEW),
+            boardIssue("api", 3, { labels: [thing] }),
+          ],
+        }),
+      ])
+      forgejo.addLabel("acme", thing)
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), REVIEW)).toEqual(["api#1", "api#2"])
+      forgejo.renameLabel("acme", review.id, "Status/QA")
+      if (retaken) forgejo.renameLabel("acme", thing.id, REVIEW)
+      const ref = (number: number) => ({ owner: "acme", repo: "api", repoId: API, number }) as const
+      await client.label(ref(2), bug.id, true)
+      if (retaken) await client.label(ref(3), bug.id, true)
+      client.move("default", { key: "acme/api#1", toColumn: "done", target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), "done").includes("api#1")).toBe(retaken)
+
+      expect(await client.settle()).toMatchObject([retaken ? fulfilled : { status: "rejected" }])
+      expect(forgejo.issue("acme", "api", 1)?.state).toBe(retaken ? "closed" : "open")
+    },
+  )
+
   /**
    * No read of a board, plan, history, or epics goes while a write's request is on its way
    * (`afterRequests`). Other's sprint `s` holds api#1, one list change on, and the default board's

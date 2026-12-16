@@ -422,21 +422,30 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     column is `statusColumn` of its column labels (`columnLabelsOf`), which `columnOf` takes too,
     and a card shows the rest as chips (`chipLabels`, also the worker's `cardLabels`). `moveSteps` there alone orders the
     Forgejo writes a move makes from its read, none within its column, and `leftoversAfterAdd` the
-    removals after an addition by its answers: the worker writes by them (`columnWrites`), and
-    `src/client/board/move-replay.ts` applies them to a status as Forgejo makes them, adding and
+    removals after an addition by its answers: the worker writes by them (`columnWrites`).
+    `removedByName` there alone decides, from a read and a target, the organization column labels
+    a move removes by name: into Todo each, into a status column each that Forgejo's addition
+    (`withLabelAdded`) leaves beside it under another name, as one of another exclusive scope; and
+    `shadowedRemoval` those whose name a label of the repository has, which the worker refuses
+    before any write (403, reading the repository's labels whenever a move removes one by name)
+    and the projection by the labels the page knows (`shadowRefuses`); a lost move replays its
+    removals whatever they are (`removedBy`), so it may rest a drop on a status the server never
+    left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
     removing by id (`applied`), and every projected move takes its status from it, its column
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them
     (`lostMoveStatuses`, `lostMoveLeaves`). `src/client/board/label-facts.ts` alone says what the page knows of a label, by its id
     (`LabelFacts`, `labelFactsFrom` in `projection.ts`): each board's and plan's read's layout,
     every status label of the organization, hidden ones too, kept for the session
-    (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), in which a name left out
-    keys no column and an organization label left out is none as of that read; and every label of
-    each status a read or answer had (`OrgReads.states`), with its name, whether that name keyed a
-    column then, and whose it is, which stays for its id (`org`, `repoOf`). As of a moment the
-    newest fact by then gives a label's name and whether a name keys a column (`keysAt`), and a
-    label is a column's while its name keys one, whoever's it is, so one renamed into the status
-    scope counts. A write not sent yet or on its way takes the newest facts: a card's labels and
+    (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), which gives a fact of
+    each organization label the page knows, a column's under its name for each it lists and none
+    for each it leaves out; and every label of each status a read or answer had
+    (`OrgReads.states`), a fact of each, with its name, whether that name keyed a column then, and
+    whose it is, which stays for its id (`org`, `repoOf`). As of a moment a label's newest fact by
+    then gives its name, a name keys a column while an organization label's newest fact by then
+    names it as a column's (`holderAt`), never as a whole layout or card has it, so a label's newer
+    facts take the name from it alone, and a label is a column's while its name keys one,
+    whoever's it is, so one renamed into the status scope counts. A write not sent yet or on its way takes the newest facts: a card's labels and
     column from all its labels (`namedNow`, `columnNow`), before a move's writes
     and after (`movedCard`), in every check the worker makes of a column as it reads the issue,
     the column a move goes from (`sentFrom`), its neighbours' and the end it goes to
@@ -665,10 +674,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `projectCreate`, `projectPlacement`, and `projectField` answer: a board's settings that do not
     name the repository, `namesRepo`, whatever its read did, or that hide a new issue's column, a
     new issue's column whose key no organization label has now, `columnTarget`, a card not in the
-    column the move goes from by its labels now, `sentFrom`, a move to Todo of an issue whose
-    organization column label a label of its repository the page knows of has the name of now, as
-    the worker refuses it before any write, `shadowRefuses` by `shadowedNow`, which `takesIssue`
-    keeps too, a placement that names none of the lists
+    column the move goes from by its labels now, `sentFrom`, a move `shadowedRemoval` refuses by
+    the labels now and every label of its repository the page knows of, `shadowRefuses` by
+    `repoLabelNames`, which `takesIssue` keeps too, a placement that names none of the lists
     its issue may be in, a repository the newest read or answer this session of any of its issues
     shows archived, by the write's repository id, also for an issue no read shows
     (`Projecting.archived` by `archivedRepos`, of the listings and `OrgReads.archived`), or a

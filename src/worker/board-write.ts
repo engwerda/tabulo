@@ -8,7 +8,12 @@ import type {
   MoveCardResult,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
-import { columnLabelsOf, leftoversAfterAdd, moveSteps } from "../shared/move-writes.ts"
+import {
+  leftoversAfterAdd,
+  moveSteps,
+  removedByName,
+  shadowedRemoval,
+} from "../shared/move-writes.ts"
 import {
   answersAs,
   type BoardLayout,
@@ -531,21 +536,17 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     })
     if (rank === undefined) return yield* new BoardChanged()
 
-    // Forgejo removes a label by name, and a repository label of the same name wins over the
-    // organization's, so removing the organization's status label would remove nothing, or the
-    // repository's label instead. Such a move to Todo is refused before anything is written.
-    if (target._tag === "Todo" && layout.columnOf(issue) !== target.key) {
-      const orgColumnLabels = columnLabelsOf(layout.statusOf(issue)).filter((label) => label.org)
-      if (orgColumnLabels.length > 0) {
-        const repoLabels = yield* forgejo.repoLabels(token, repoRef)
-        const shadowed = orgColumnLabels.find((label) =>
-          repoLabels.some((own) => own.name === label.name),
-        )
-        if (shadowed !== undefined) {
-          return yield* new BoardWriteForbidden({
-            message: `${repo.full_name} has its own label named ${shadowed.name}, which hides the organization's, so Tabulo cannot remove it. Rename one of them in Forgejo`,
-          })
-        }
+    // Forgejo removes an organization label by name, and a repository label of the same name wins
+    // over the organization's, so the removal would remove nothing, or the repository's label
+    // instead. Such a move is refused before anything is written (`shadowedRemoval`).
+    const status = layout.statusOf(issue)
+    if (removedByName(status, target).length > 0) {
+      const repoLabels = yield* forgejo.repoLabels(token, repoRef)
+      const shadowed = shadowedRemoval(status, target, new Set(repoLabels.map(({ name }) => name)))
+      if (shadowed !== undefined) {
+        return yield* new BoardWriteForbidden({
+          message: `${repo.full_name} has its own label named ${shadowed.name}, which hides the organization's, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+        })
       }
     }
 

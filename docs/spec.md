@@ -668,20 +668,21 @@ the board.
     archived, or deleted names no column, and one renamed into it names one, so names change hands
     and labels start and stop being columns. The page knows each label by its id, from dated facts:
     each board's and plan's read this session lists every status label of the organization as a
-    column under its name, hidden ones too, so a name it leaves out keys no column and an
-    organization label it leaves out is none as of that read; each status a read or answer had an
-    issue at names every label of it then, whether its name keyed a column then, and whose it is,
-    which stays for the label's id. As of any moment, the newest fact by then gives a label's name
-    and whether a name keys a column, and a label is a column's while its name keys one, whoever's
-    it is. A write not sent yet or on its way comes after every read, so the page checks it by the
+    column under its name, hidden ones too, so an organization label it leaves out is none as of
+    that read; each status a read or answer had an issue at names every label of it then, whether
+    its name keyed a column then, and whose it is, which stays for the label's id. As of any
+    moment, a label's newest fact by then gives its name, a name keys a column while some
+    organization label's newest fact by then names it as a column's, so a label renamed since
+    takes the name from it alone, and a label is a column's while its name keys one, whoever's it
+    is. A write not sent yet or on its way comes after every read, so the page checks it by the
     newest facts: the column the server reads its card in, which a move's request names, its
     neighbours' and the end it goes to, each card's labels before and after a move's writes, and a
     column's key, which the server takes for the organization's label that has that name as it lays
     the board out, of every organization label the page knows, and which names no column when no
-    label has it now. A move to Todo of an issue in another column whose organization column label
-    a label of its repository the page knows of, the issue's own or another card's, has the name
-    of now shows nowhere, and the writes that rest on it as they would on any refused one, since
-    the server refuses it before any write. One whose answer was lost
+    label has it now. A move that would remove by name an organization column label (step 5 of
+    `POST /api/board/move`) whose name a label of its repository the page knows of, the issue's own or
+    another card's, has now shows nowhere, and the writes that rest on it as they would on any
+    refused one, since the server refuses it before any write. One whose answer was lost
     may come at any moment since it went, so a name also stands for the label that had it as the
     move went and each one a read or answer since had under it; where the page knows none, for each
     label it cannot tell from it. The board the move was made on still decides whether it shows
@@ -1308,7 +1309,10 @@ The server makes every check before it writes anything:
    first, then reopens the issue. It never replaces the whole label set, so labels changed in
    Forgejo meanwhile survive. Forgejo 15 and later find the label to remove by name, then by the id
    of a repository label, so Tabulo removes an organization label by name; a repository label with
-   the same name shadows it, so Tabulo refuses such a move to Todo with 403 before writing anything.
+   the same name shadows it, so Tabulo refuses with 403 before writing anything a move that would
+   remove by name an organization column label whose name one of the repository's labels has: to
+   Todo, each it removes; to a status column, each the addition leaves, as one of another exclusive
+   scope.
    It also reads the issue back after each removal and treats a label still there as a refusal. A
    Forgejo refusal of the first write answers with its status and changes nothing; a failure after
    an earlier write answers 502 saying Forgejo applied part of the move. A move that leaves the

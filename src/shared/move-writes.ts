@@ -4,7 +4,7 @@
  * them to the status it has of the issue to show where a move puts it
  * (`src/client/board/move-replay.ts`).
  */
-import type { CardLabel } from "./api.ts"
+import type { BoardLabel, CardLabel } from "./api.ts"
 
 /**
  * A label as a status has it: its name, and whether it names a status column (`CardLabel.column`).
@@ -93,3 +93,58 @@ export const leftoversAfterAdd = <L extends { readonly name: string }>(
   const has = (one: L) => after.some((other) => same(one, other))
   return has(label) ? added.filter((other) => other.name !== label.name && has(other)) : []
 }
+
+/** Forgejo's Label.ExclusiveScope: the name up to its last `/`, of an exclusive label only. */
+const exclusiveScope = ({ name, exclusive }: Pick<CardLabel, "name" | "exclusive">) => {
+  const slash = name.lastIndexOf("/")
+  return exclusive && slash > 0 && slash < name.length - 1 ? name.slice(0, slash) : ""
+}
+
+/**
+ * `labels` once Forgejo adds `label`, as the fake Forgejo of the tests does: as they are when one
+ * of them is the label (`same`), whatever its name; else without the others of its exclusive
+ * scope, organization's and repository's alike, the rest in their order, and the label last.
+ */
+export const withLabelAdded = <L extends Pick<CardLabel, "name" | "exclusive">>(
+  labels: ReadonlyArray<L>,
+  label: L,
+  same: (one: L, other: L) => boolean,
+): ReadonlyArray<L> => {
+  if (labels.some((present) => same(present, label))) return labels
+  const scope = exclusiveScope(label)
+  return [...labels.filter((present) => scope === "" || exclusiveScope(present) !== scope), label]
+}
+
+const sameId = (one: CardLabel, other: CardLabel) => one.id === other.id
+
+/**
+ * The organization column labels of an issue read at `read` that a move to `target` removes, each
+ * by its name (`labelIdentifier` in `src/worker/board.ts`), should nobody write the issue
+ * meanwhile: into Todo, each `moveSteps` removes; into a status column, each Forgejo's answer to
+ * the addition of the column's label (`withLabelAdded`), the organization's and exclusive as
+ * `boardLayout` takes it, leaves beside it under another name (`leftoversAfterAdd`).
+ */
+export const removedByName = (
+  read: IssueStatus,
+  target: MoveTarget<BoardLabel>,
+): ReadonlyArray<CardLabel> =>
+  moveSteps(read, target).flatMap((step) => {
+    if (step._tag === "Remove") return step.label.org ? [step.label] : []
+    if (step._tag !== "Add") return []
+    const label: CardLabel = { ...step.label, exclusive: true, org: true, column: true }
+    const answer = withLabelAdded(columnLabelsOf(read), label, sameId)
+    return leftoversAfterAdd(label, answer, answer, sameId).filter((left) => left.org)
+  })
+
+/**
+ * The first organization column label a move to `target` of an issue read at `read` removes by
+ * name (`removedByName`) whose name one of the issue's repository's own labels has, of their names
+ * `repoNames`: Forgejo takes a name as the repository's label first, so it removes that label, or
+ * nothing, in the organization's place. The worker refuses such a move before any write (403,
+ * `moveCard`), and the page its projection (`shadowRefuses`).
+ */
+export const shadowedRemoval = (
+  read: IssueStatus,
+  target: MoveTarget<BoardLabel>,
+  repoNames: ReadonlySet<string>,
+) => removedByName(read, target).find((label) => repoNames.has(label.name))

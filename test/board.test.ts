@@ -1430,6 +1430,48 @@ describe("POST /api/board/move", () => {
     ])
   })
 
+  it.each([
+    ["refuses it before any write when the repository has its own label of that name", true],
+    ["removes it by name when the repository has no label of that name", false],
+  ] as const)(
+    "a move into a column of another exclusive scope leaves the organization's In progress beside it, and %s",
+    async (_, shadowed) => {
+      // Adding Status/Team/Ready drops no label of the scope Status, so the move then removes In
+      // progress by its name, which Forgejo takes as the repository's label when it has one.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const org = boardOrg()
+      org.labels = [...org.labels, ready]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      api.labels = shadowed ? [repoLabel("api", 40, "Status/In Progress", "00aabb", true)] : []
+      const { forgejo, move } = await boardSession({ orgs: [org] })
+
+      const response = await move({ repo: "api", number: 2, toColumn: ready.name })
+
+      expect(response.status).toBe(shadowed ? 403 : 200)
+      expect(writes(forgejo)).toEqual(
+        shadowed
+          ? []
+          : [
+              {
+                method: "POST",
+                path: "/api/v1/repos/acme/api/issues/2/labels",
+                body: { labels: [ready.id] },
+              },
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/2/labels/Status%2FIn%20Progress",
+                body: undefined,
+              },
+            ],
+      )
+      expect(labelNames(forgejo.issue("acme", "api", 2))?.sort()).toEqual(
+        shadowed ? ["Kind/Bug", "Status/In Progress"] : ["Kind/Bug", ready.name],
+      )
+      expect((await planRows()).map(({ number }) => number)).toEqual(shadowed ? [] : [2])
+    },
+  )
+
   it("refuses a move of a closed issue to Todo before reopening it when Forgejo keeps the status label", async () => {
     const org = boardOrg()
     const api = org.repos[0]

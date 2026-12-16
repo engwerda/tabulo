@@ -1,5 +1,5 @@
 import type { BoardColumn, BoardLabel, CardLabel } from "../../shared/api.ts"
-import { columnLabelsOf, type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
+import { type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
 
 /**
  * What the page knows of the organization's labels and its repositories', by Forgejo id, dated on
@@ -7,20 +7,21 @@ import { columnLabelsOf, type IssueStatus, statusColumn } from "../../shared/mov
  * by name, and a repository label's shadow takes.
  *
  * - A board's or plan's read lays its columns out from every status label of the organization
- *   (`boardLayout`, hidden ones included), so its layout is complete (`LayoutSeen`): each label it
- *   lists is a column under that name then, each name it does not list keys no column then, and
- *   each organization label it leaves out is none then, as once renamed out of the status scope,
- *   archived, or deleted.
+ *   (`boardLayout`, hidden ones included), so its layout is complete (`LayoutSeen`): it gives a
+ *   fact of each organization label the page knows, a column's under its name for each it lists,
+ *   and none for each it leaves out, as once renamed out of the status scope, archived, or deleted.
  * - Each card a read or answer had (`OrgReads.states`) has every label of its issue as the worker
- *   read it (`CardLabel`): its name then, whether that name keyed a status column then, and
- *   whether it is the organization's or the issue's repository's, which stays for its id: Forgejo
- *   keeps a label's owner and id, and renames it in place.
+ *   read it (`CardLabel`), a fact of each: its name then, whether that name keyed a status column
+ *   then, and whether it is the organization's or the issue's repository's, which stays for its
+ *   id: Forgejo keeps a label's owner and id, and renames it in place.
  *
- * A label is a column's while its name keys a column, whoever's it is (`boardLayout`'s
- * `isColumnLabel`). At a moment, the newest fact at or before it decides a label's name and
- * whether a name keys a column; a later read overrides an earlier one, a layout's absence among
- * them. The newest facts (no moment) answer a write not sent yet or on its way, which comes after
- * every read the views have; a lost write takes each moment since it was sent.
+ * At a moment, a label's newest fact at or before it decides its name then; a later read
+ * overrides an earlier one, a layout's absence among them. A name keys a status column then while
+ * an organization label's newest fact by then names it as a column's (`holderAt`), never as a
+ * whole layout or card has it, so a label's newer facts take the name from it alone; and a label
+ * is a column's while its name keys one, whoever's it is (`boardLayout`'s `isColumnLabel`). The
+ * newest facts (no moment) answer a write not sent yet or on its way, which comes after every
+ * read the views have; a lost write takes each moment since it was sent.
  */
 
 /** A board's or plan's layout: each status column's label by its id, as read at `at`. */
@@ -64,9 +65,6 @@ export const withLayoutSeen = (layouts: LayoutsSeen, seen: LayoutSeen): LayoutsS
  */
 type LabelFact = { readonly at: number; readonly name: string | null; readonly column: boolean }
 
-/** One fact of a name at `at`: whether it keyed a status column then. */
-type KeyFact = { readonly at: number; readonly keys: boolean }
-
 export type LabelFacts = {
   /** Each label's facts by its id, the newest first. */
   readonly byId: ReadonlyMap<number, ReadonlyArray<LabelFact>>
@@ -76,10 +74,6 @@ export type LabelFacts = {
   readonly org: ReadonlySet<number>
   /** Each repository label the page knows of: its repository's id by the label's. */
   readonly repoOf: ReadonlyMap<number, number>
-  /** Each name's facts from cards, the newest first. */
-  readonly keyed: ReadonlyMap<string, ReadonlyArray<KeyFact>>
-  /** The layouts, the oldest first. */
-  readonly layouts: LayoutsSeen
 }
 
 /** A status a read or answer had an issue of the repository `repoId` at, as of `at`. */
@@ -96,7 +90,6 @@ export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen
   const org = new Set(layouts.flatMap(({ columns }) => [...columns.keys()]))
   const repoOf = new Map<number, number>()
   const byId = new Map<number, Array<LabelFact>>()
-  const keyed = new Map<string, Array<KeyFact>>()
   const seenAt = new Map<number, { readonly at: number; readonly label: CardLabel }>()
   const learn = (id: number, fact: LabelFact) => {
     const each = byId.get(id)
@@ -118,9 +111,6 @@ export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen
       if (label.org) org.add(label.id)
       else repoOf.set(label.id, repoId)
       learn(label.id, { at, name: label.name, column: label.column })
-      const named = keyed.get(label.name)
-      if (named === undefined) keyed.set(label.name, [{ at, keys: label.column }])
-      else named.push({ at, keys: label.column })
       saw(label, at)
     }
   }
@@ -134,11 +124,8 @@ export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen
   for (const each of byId.values()) {
     each.sort((one, other) => other.at - one.at || rankAtMoment(one) - rankAtMoment(other))
   }
-  for (const each of keyed.values()) {
-    each.sort((one, other) => other.at - one.at || Number(other.keys) - Number(one.keys))
-  }
   const seen = new Map([...seenAt].map(([id, { label }]) => [id, label]))
-  return { byId, seen, org, repoOf, keyed, layouts }
+  return { byId, seen, org, repoOf }
 }
 
 const atOrBefore =
@@ -151,24 +138,9 @@ const factAt = (facts: LabelFacts, id: number, until: number | undefined) =>
   facts.byId.get(id)?.find(atOrBefore(until))
 
 /**
- * Whether `name` keyed a status column at `until`, or now when undefined: as the newest layout or
- * card by then has it, a card's of the layout's moment that keys it before the layout. Unknown
- * with neither.
- */
-const keysAt = (facts: LabelFacts, name: string, until: number | undefined) => {
-  const layout = facts.layouts.findLast(atOrBefore(until))
-  const card = facts.keyed.get(name)?.find(atOrBefore(until))
-  if (layout === undefined) return card?.keys
-  if (card !== undefined && (card.at > layout.at || (card.at === layout.at && card.keys))) {
-    return card.keys
-  }
-  return [...layout.columns.values()].some((label) => label.name === name)
-}
-
-/**
  * The organization's label that had `name` as a status column's at `until`, or now when
- * undefined: of those whose newest fact by then names it so, the one named so last, while the
- * name keys a column then.
+ * undefined: of those whose newest fact by then names it so, the one named so last. A name keys a
+ * status column then while one does, and none once each label's newer facts name it otherwise.
  */
 const holderAt = (facts: LabelFacts, name: string, until: number | undefined) => {
   let holder: { readonly id: number; readonly at: number } | undefined
@@ -177,19 +149,19 @@ const holderAt = (facts: LabelFacts, name: string, until: number | undefined) =>
     if (then?.name !== name || !then.column) continue
     if (holder === undefined || then.at > holder.at) holder = { id, at: then.at }
   }
-  return keysAt(facts, name, until) === false ? undefined : holder?.id
+  return holder?.id
 }
 
 /**
- * `label` as it is now, by its newest fact: under its newest name, a column's while that name keys
- * one now (`keysAt`), and none once a layout left the organization's label out; as it is when the
- * page knows nothing of it.
+ * `label` as it is now, by its newest fact: under its newest name, a column's while an
+ * organization label holds that name as a column's now (`holderAt`), and none once a layout left
+ * the organization's label out; as it is when the page knows nothing of it.
  */
 const labelNow = (facts: LabelFacts, label: CardLabel): CardLabel => {
   const fact = factAt(facts, label.id, undefined)
   if (fact === undefined) return label
   const name = fact.name ?? label.name
-  const column = fact.name !== null && (keysAt(facts, fact.name, undefined) ?? fact.column)
+  const column = fact.name !== null && holderAt(facts, fact.name, undefined) !== undefined
   return name === label.name && column === label.column ? label : { ...label, name, column }
 }
 
@@ -215,25 +187,25 @@ export const columnNow = (card: IssueStatus & { readonly column: string }, facts
 }
 
 /**
- * The name of an organization column label of `status`, an issue of the repository `repoId`, that
- * a label of that repository has now as the page knows them: the issue's own, or any a card of the
- * repository had. Forgejo removes a label by its name as the repository's, so the worker refuses a
- * move of such an issue to Todo before any write (403, `moveCard`).
+ * The names the labels of the repository `repoId` have now as the page knows them: those of
+ * `status`, an issue of it, that are the repository's, and each a card of the repository had, by
+ * their newest facts; the repository's labels a move's check takes (`shadowedRemoval`).
  */
-export const shadowedNow = (status: IssueStatus, repoId: number, facts: LabelFacts) => {
-  const now = namedNow(status, facts)
-  const own = new Set(
+export const repoLabelNames = (
+  status: IssueStatus,
+  repoId: number,
+  facts: LabelFacts,
+): ReadonlySet<string> =>
+  new Set(
     [
-      ...now.labels.filter((label) => !label.org).map((label) => label.id),
+      ...status.labels.filter((label) => !label.org).map((label) => label.id),
       ...[...facts.repoOf].flatMap(([id, repo]) => (repo === repoId ? [id] : [])),
     ].flatMap((id) => {
       const name =
-        factAt(facts, id, undefined)?.name ?? now.labels.find((label) => label.id === id)?.name
+        factAt(facts, id, undefined)?.name ?? status.labels.find((label) => label.id === id)?.name
       return name == null ? [] : [name]
     }),
   )
-  return columnLabelsOf(now).find((label) => label.org && own.has(label.name))?.name
-}
 
 /** The names of the label `id` as a column's the page has seen since `sentAt`, or all. */
 const namedSince = (facts: LabelFacts, id: number, sentAt: number | undefined) =>
