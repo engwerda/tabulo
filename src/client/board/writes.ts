@@ -168,8 +168,8 @@ export type CloseAsSent = {
 
 /**
  * What a move of the member's whose answer was lost had of its card as it was sent: the issue's
- * state and column labels as the newest read or answer had them then (`status`), null when none
- * had the issue, the organization's label of the column it goes to as the newest read that had
+ * state and labels as the newest read or answer had them then, each named as the page knew the
+ * labels then (`status`, `namedNow`), null when none had the issue, the organization's label of the column it goes to as the newest read that had
  * that column had it then (`label`), null for Todo, Done, or a column no read had, which Forgejo
  * adds by its id under whatever name it has since, and when its request was sent, on the clock
  * that dates reads (`sentAt`), since every read sent and answer that came after then had the issue

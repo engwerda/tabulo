@@ -115,7 +115,16 @@ export const withLabelAdded = <L extends Pick<CardLabel, "name" | "exclusive">>(
   return [...labels.filter((present) => scope === "" || exclusiveScope(present) !== scope), label]
 }
 
-const sameId = (one: CardLabel, other: CardLabel) => one.id === other.id
+/**
+ * Whether two labels are one to Forgejo, which adds and removes a label by its id: those of one
+ * id, and of a negative id, which Forgejo never answers and the page gives a label it knows only by
+ * its name (`UNREAD_LABEL` in `src/client/board/label-facts.ts`), those of one name too, as the
+ * worker takes a column's label by its name.
+ */
+export const sameLabel = (
+  one: Pick<CardLabel, "id" | "name">,
+  other: Pick<CardLabel, "id" | "name">,
+) => one.id === other.id && (one.id >= 0 || one.name === other.name)
 
 /**
  * The organization column labels of an issue read at `read` that a move to `target` removes, each
@@ -132,8 +141,8 @@ export const removedByName = (
     if (step._tag === "Remove") return step.label.org ? [step.label] : []
     if (step._tag !== "Add") return []
     const label: CardLabel = { ...step.label, org: true, column: true }
-    const answer = withLabelAdded(columnLabelsOf(read), label, sameId)
-    return leftoversAfterAdd(label, answer, answer, sameId).filter((left) => left.org)
+    const answer = withLabelAdded(columnLabelsOf(read), label, sameLabel)
+    return leftoversAfterAdd(label, answer, answer, sameLabel).filter((left) => left.org)
   })
 
 /**

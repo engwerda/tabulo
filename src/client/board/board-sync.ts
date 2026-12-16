@@ -100,7 +100,7 @@ import {
   withCardPlan,
   withSprintEnded,
 } from "./board-view.ts"
-import { type LayoutsSeen, labelsNamed, layoutOf, withLayoutSeen } from "./label-facts.ts"
+import { type LayoutsSeen, labelsNamed, layoutOf, namedNow, withLayoutSeen } from "./label-facts.ts"
 import { sameStatus } from "./move-replay.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
@@ -2522,13 +2522,18 @@ const closedAsRead = (queryClient: QueryClient, org: string): ReadonlyMap<string
   )
 
 /**
- * The state and column labels of the issue `id` as the newest read or answer of it has them now,
- * null while none has it: what a move sent now may read of it (`MoveAsSent.status`), as
- * `closedAsRead` tells a placement's.
+ * The state and labels of the issue `id` as the newest read or answer of it has them now, null
+ * while none has it, each label named as the page knows the labels now (`namedNow`), as
+ * `columnLabelAsRead` takes them: what a move sent now may read of it (`MoveAsSent.status`), as
+ * `closedAsRead` tells a placement's. A label renamed into the status scope since that read names a
+ * column, which the move removes.
  */
 const statusAsRead = (queryClient: QueryClient, org: string, id: string) => {
-  const data = resolveListings(orgReads(queryClient, org)).byIssue.get(id)?.data
-  return data === undefined ? null : { state: data.state, labels: data.labels }
+  const reads = orgReads(queryClient, org)
+  const data = resolveListings(reads).byIssue.get(id)?.data
+  return data === undefined
+    ? null
+    : namedNow({ state: data.state, labels: data.labels }, labelFactsFrom(reads))
 }
 
 /**

@@ -450,7 +450,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     the same moment named under it, its holder, while that label's newest fact still names it so,
     and none once each such label is renamed since; with no such label, as when only a
     repository's label said so, it keys one whose holder the page knows not (`unreadLabel`,
-    `UNREAD_LABEL`, which `sameId` in `move-replay.ts` takes as one label per name). A label is a
+    `UNREAD_LABEL`, negative; `sameLabel` in `src/shared/move-writes.ts` alone compares labels,
+    one by id and such a label by its name too, for `withLabelAdded`, `leftoversAfterAdd`,
+    `removedByName`, the replay, and each dedupe of labels). A label is a
     column's while its name keys one, whoever's it is, so one renamed into the status scope counts.
     A write not sent yet or on its way takes the newest facts: a card's labels and
     column from all its labels (`namedNow`, `columnNow`), before a move's writes
@@ -472,8 +474,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     made on still decides whether it shows the column; places compare labels by id (`whereOf`). A
     new issue's status is the column's label alone (`createdStatus`). A move whose answer was lost read its card once, in the column it
     names: at the status the page knew as it went (`MoveAsSent`, `statusAsRead` in
-    `board-sync.ts`) or one a read sent or answer that came since had (`OrgReads.states`,
-    `statusesSince`), or, where the page knows of none there, one with every column label the card
+    `board-sync.ts`, named by the facts then) or one a read sent or answer that came since had
+    (`OrgReads.states`, `statusesSince`), each also named by the newest facts (`namedNow`), so a
+    drop may rest on a status the server never left, or, where the page knows of none there, one with every column label the card
     has now after that column's; from the issue as the views have it, it may make any run of one
     read's writes in order, from any write to any later one, either branch after an addition, whose
     answers may have had the issue at any status it had since, each applied to the issue as it is

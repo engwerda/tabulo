@@ -30,6 +30,7 @@ import {
 import {
   columnLabelsOf,
   type IssueStatus,
+  sameLabel,
   shadowedRemoval,
   statusColumn,
 } from "../../shared/move-writes.ts"
@@ -3804,9 +3805,12 @@ const landsIn = (
  * column the request names (`sentFrom`) as it reads the issue, and then writes Forgejo by what that
  * read had, one write at a time, checking only the repository's name again. The request may have
  * read the issue at any moment since it was sent: at the status the page knew as it went
- * (`MoveAsSent.status`), or one a read sent or answer that came since had (`statusesSince`), where
- * that status is in that column (`statusColumn`), and its writes may find the issue at any of
- * them. Where the page knows of none there, as when an earlier move on its way showed the card
+ * (`MoveAsSent.status`), or one a read sent or answer that came since had (`statusesSince`), each
+ * as it had its labels and as the newest facts name them (`namedNow`), since a label may have been
+ * renamed into or out of the status scope before the request read it, where that status is in that
+ * column (`statusColumn`), and its writes may find the issue at any of them. Both namings may
+ * remove a label the worker did not read as a column's, so a drop may rest on a status the server
+ * never left, never miss one. Where the page knows of none there, as when an earlier move on its way showed the card
  * there, it takes the read that writes the most: one with every column label the card has now
  * after that column's. The organization's label of each column is each its key may stand for since
  * the move went (`labelsNamed`), or each the page cannot tell it from (`columnLabelsMaybe`). A move
@@ -3825,7 +3829,10 @@ const lostMoveLeaves = (
   const seen = [
     ...(asSent?.status == null ? [] : [asSent.status]),
     ...statusesSince(projecting.states, id, asSent?.sentAt),
-  ]
+  ].flatMap((status): ReadonlyArray<IssueStatus> => {
+    const now = namedNow(status, projecting.labels)
+    return now === status ? [status] : [status, now]
+  })
   const known = seen.filter((read) => statusColumn(read) === from)
   const reads: ReadonlyArray<IssueStatus> =
     known.length > 0
@@ -3836,7 +3843,7 @@ const lostMoveLeaves = (
           ? [{ state: "open", labels: chipLabels(card.labels) }]
           : columnLabelsMaybe(from, projecting.labels, asSent?.sentAt, [card]).map((label) => ({
               state: "open",
-              labels: [label, ...card.labels.filter((each) => each.id !== label.id)],
+              labels: [label, ...card.labels.filter((each) => !sameLabel(each, label))],
             }))
   const labels = [
     ...(asSent?.label == null ? [] : [asSent.label]),
@@ -3845,7 +3852,7 @@ const lostMoveLeaves = (
   const targets = moveTargets(
     toColumn,
     labels
-      .filter((label, at) => labels.findIndex((each) => each.id === label.id) === at)
+      .filter((label, at) => labels.findIndex((each) => sameLabel(each, label)) === at)
       .flatMap((label) => namesSince(label, projecting.labels, asSent?.sentAt)),
   )
   const closes = closesAt(projecting, move.madeAt)

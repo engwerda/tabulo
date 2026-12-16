@@ -10781,6 +10781,122 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each([
+    [
+      "Other/Ready, renamed into the status scope as a web-only board's read shows, remains for the worker to remove",
+      true,
+    ],
+    ["Other/Ready, left out of the status scope, stays, and someone gives api#1 Review", false],
+  ] as const)(
+    "rests a drop on a placement of an issue a lost move to Todo may still take out of a column once %s",
+    async (_, renamed) => {
+      // The plans rank api#2, api#3, api#1, api#4, and api#5, all in the backlog. api#1 has In
+      // progress's label and then the organization's Other/Ready, which `renamed` renames to
+      // Status/Team/Ready, a status column of a scope of its own, before the page reads a board of
+      // web alone. The member moves api#1 to Todo, and a gateway gives up once the worker removed
+      // In progress; without `renamed`, someone then gives api#1 Review. The page reads the board
+      // and plan. The member places api#1 at the top of the backlog, moves api#4 to the bottom of
+      // Todo, and drops api#5 between api#3 and api#4.
+      const ready = label(61, "Other/Ready", "0e8a16", true)
+      const READY = "Status/Team/Ready"
+      const reached = deferred()
+      const goOn = deferred()
+      let holding = false
+      let removed = false
+      const { client, order, forgejo, boardOver } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            issues: [
+              boardIssue("api", 1, { labels: [inProgress, ready] }),
+              ...[2, 3].map((n) => boardIssue("api", n)),
+              ...[4, 5].map((n) => boardIssue("api", n, { labels: [backlogLabel] })),
+            ],
+          }),
+          repo("web", WEB, []),
+        ],
+        async (method, path) => {
+          const at = decodeURIComponent(path)
+          if (holding && method === "DELETE" && at.includes("/issues/1/labels/")) removed = true
+          else if (removed && method === "GET" && at.endsWith("/issues/1")) {
+            holding = false
+            removed = false
+            reached.resolve()
+            await goOn.promise
+          }
+          return undefined
+        },
+      )
+      forgejo.addLabel("acme", ready)
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), inProgress.name)).toEqual(["api#1"])
+      if (renamed) forgejo.renameLabel("acme", ready.id, READY)
+      const web = await boardOver("web", ["web"])
+      await client.readBoard(web)
+      expect(
+        client
+          .views()
+          .boards.get(web)
+          ?.columns.some((each) => each.key === READY),
+      ).toBe(renamed)
+      holding = true
+      client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
+      expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      const moved = forgejo.issue("acme", "api", 1)
+      if (moved === undefined) throw new Error("acme/api#1 is not in the fake")
+      if (!renamed) moved.labels = [...moved.labels, review]
+      await client.readBoard("default")
+      await client.readPlan("default")
+      expect(column(client.views().boards.get("default"), renamed ? READY : REVIEW)).toEqual([
+        "api#1",
+      ])
+
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: "todo",
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: "todo",
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      expect(column(client.views().boards.get("default"))).toEqual([
+        "api#2",
+        "api#3",
+        "api#5",
+        "api#4",
+      ])
+      goOn.resolve()
+      const answers = await Promise.all(client.lateAnswers)
+      // Without `renamed`, the worker finds api#1 in Review after its writes, so not where it went.
+      expect(answers.map((each) => each.status)).toEqual([renamed ? 200 : 502])
+      // The worker removes Ready only when it read it a column's.
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
+        renamed ? [] : [ready.id, review.id],
+      )
+
+      expect(await client.fail()).toMatchObject(REJECTED)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = column(await client.fetchBoard("default"))
+      if (renamed) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(["api#2", "api#3", "api#5", "api#4"])
+    },
+  )
+
   /**
    * Labels someone renames in place before the member moves api#1 to Review on the default board,
    * whose read still has Review's label under that name, and the label the worker then takes for
@@ -11222,6 +11338,48 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
         !taken ? [review.id] : exclusive ? [inProgress.id] : [review.id, inProgress.id],
       )
+    },
+  )
+
+  it.each([
+    ["both Review and In progress, whose holders the page then knows not", true],
+    ["In progress alone, so the page knows not its holder alone", false],
+  ] as const)(
+    "shows api#1's moves from Todo to Review and on to In progress once edits' answers show the repository's own labels of %s",
+    async (_, both) => {
+      // api has its own Status/Review, on api#2, and Status/In Progress, on api#3. The page reads
+      // the default board, whose layout lays out the organization's Review and In progress. The
+      // member adds Bug to api#3, and with `both` to api#2, whose answers show their repository
+      // labels a column's, held by no organization label the same moment named so. The member then
+      // moves api#1 from Todo to Review, and on to In progress.
+      const ownReview = repoLabel("api", 40, REVIEW, "00aabb", true)
+      const ownDoing = repoLabel("api", 41, inProgress.name, "00aabb", true)
+      const { client, forgejo } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: [ownReview, ownDoing],
+          issues: [
+            boardIssue("api", 1),
+            boardIssue("api", 2, { labels: [ownReview] }),
+            boardIssue("api", 3, { labels: [ownDoing] }),
+          ],
+        }),
+      ])
+      await client.readBoard("default")
+      const ref = (number: number) => ({ owner: "acme", repo: "api", repoId: API, number }) as const
+      await client.label(ref(3), bug.id, true)
+      if (both) await client.label(ref(2), bug.id, true)
+      client.move("default", { key: "acme/api#1", toColumn: REVIEW, target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), REVIEW)).toContain("api#1")
+      client.move("default", { key: "acme/api#1", toColumn: inProgress.name, target: BOTTOM_END })
+      // Adding In progress displaces Review, of its exclusive scope, so no removal by name follows
+      // that the repository's own Review would shadow.
+      expect(column(client.views().boards.get("default"), inProgress.name)).toContain("api#1")
+
+      expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual([
+        inProgress.id,
+      ])
     },
   )
 

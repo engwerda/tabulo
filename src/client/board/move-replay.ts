@@ -6,6 +6,7 @@ import {
   type MoveStep,
   type MoveTarget,
   moveSteps,
+  sameLabel,
   withLabelAdded,
 } from "../../shared/move-writes.ts"
 import {
@@ -49,22 +50,15 @@ const removedBy = (
     labelsNamed(name, facts, sentAt),
   )
   return [label, ...named].filter(
-    (each, at, all) => all.findIndex((one) => one.id === each.id) === at,
+    (each, at, all) => all.findIndex((one) => sameLabel(one, each)) === at,
   )
 }
-
-/**
- * Whether two labels are one to Forgejo, which adds and removes a label by its id: of two the page
- * knows not (`UNREAD_LABEL`), those of one name, as the worker takes a column's label by its name.
- */
-const sameId = (one: CardLabel, other: CardLabel) =>
-  one.id === other.id && (one.id !== UNREAD_LABEL || one.name === other.name)
 
 /**
  * Whether two labels are one as a status has them: the same label, name, and scope, and a column's
  * label alike.
  */
-const sameLabel = (one: CardLabel, other: CardLabel) =>
+const sameStatusLabel = (one: CardLabel, other: CardLabel) =>
   one.id === other.id &&
   one.name === other.name &&
   one.exclusive === other.exclusive &&
@@ -76,7 +70,7 @@ export const sameStatus = (one: IssueStatus, other: IssueStatus) =>
   one.labels.length === other.labels.length &&
   one.labels.every((label, at) => {
     const theirs = other.labels[at]
-    return theirs !== undefined && sameLabel(label, theirs)
+    return theirs !== undefined && sameStatusLabel(label, theirs)
   })
 
 type Step = MoveStep<CardLabel, CardLabel>
@@ -92,9 +86,9 @@ const applied = ({ state, labels }: IssueStatus, step: Step): IssueStatus => {
     case "Reopen":
       return { state: "open", labels }
     case "Add":
-      return { state, labels: withLabelAdded(labels, step.label, sameId) }
+      return { state, labels: withLabelAdded(labels, step.label, sameLabel) }
     case "Remove": {
-      const at = labels.findIndex((present) => sameId(present, step.label))
+      const at = labels.findIndex((present) => sameLabel(present, step.label))
       return { state, labels: at === -1 ? labels : labels.toSpliced(at, 1) }
     }
   }
@@ -118,7 +112,7 @@ export const columnLabelsMaybe = (
     columnLabelsOf(status).filter((label) => label.exclusive && label.name === key),
   )
   const all = [...read, ...had, unreadLabel(key)]
-  return all.filter((label, at) => all.findIndex((each) => each.id === label.id) === at)
+  return all.filter((label, at) => all.findIndex((each) => sameLabel(each, label)) === at)
 }
 
 /**
@@ -157,7 +151,7 @@ export const moveTargets = (
  * back have it at `answer`: `leftoversAfterAdd`, by id and name as the worker compares them.
  */
 const removalsAfter = (label: CardLabel, answer: IssueStatus): ReadonlyArray<Step> =>
-  leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(answer), sameId).map(
+  leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(answer), sameLabel).map(
     (left): Step => ({ _tag: "Remove", label: left }),
   )
 

@@ -651,7 +651,10 @@ the board.
     Where a move of its card may still leave it, for the session: the move read the issue once, in
     the column it names, at its state and the labels that name a status column, in Forgejo's order,
     as the page had them as the move went or as a read sent or answer that came since had them
-    there, or, where the page knows of none there, with every such label the issue has now after
+    there, each named as the page knew the labels then and as it knows them now, since a label
+    may have been renamed into or out of the status scope before the request read it, so the page
+    may take a label for a column's that the server read otherwise; or, where the page knows of
+    none there, with every such label the issue has now after
     that column's; and it writes Forgejo by that read one write at a time: a move within its column
     writes only the plan, so the issue keeps every label; one into Done closes the issue; one to
     Todo removes each column label it read, in order; one into a status column adds the
