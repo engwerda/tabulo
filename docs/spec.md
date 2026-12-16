@@ -711,14 +711,12 @@ the board.
     issue in another column than the one the move names, answers that the move applied in part and
     leaves its plan as it was. A status the request may have read the issue at where the server
     refuses the move so, by the labels the page knows, writes nothing, so when every one is so, the
-    move left the issue where it was. An addition's answer and the issue read back after it may
-    each have had the issue at any status it had since the move went, with the label added, the
-    answer also without any of the last labels after that one, which someone may have added since,
-    as Forgejo keeps a label the issue has where it is; the move
-    then removes each other column label both have. The server stops after the addition when it
-    would refuse to remove one of them so, one the read lacked included, but the page takes every
-    removal of each such pair, since a pair stands for moments it may not have seen, so it may wait
-    on a status the server never left, and never misses one. The page
+    move left the issue where it was. After the addition the move removes each other column label
+    both its answer and the issue read back have, and the server stops when it would refuse to
+    remove one of them so, one the read lacked included. Either may be of a moment the page never
+    saw, so the page takes any set of the column labels the issue had beside the one added at any
+    status it knows since the move went: it may wait on a status the server never left, and misses
+    none the labels it has seen allow. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as

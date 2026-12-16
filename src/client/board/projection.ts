@@ -3833,8 +3833,8 @@ const landsIn = (
  * the move went (`labelsNamed`), or each the page cannot tell it from (`columnLabelsMaybe`). A
  * read where the worker refuses the move before any write, as Forgejo would remove another label
  * than one the move removes by the labels the page knows, writes nothing, so when every read is so,
- * the move left the issue where it was, and the removals after an addition stop where one would
- * (`lostMoveStatuses`). A move within its column writes only the plan, which changes no card.
+ * the move left the issue where it was (`lostMoveStatuses`). A move within its column writes only
+ * the plan, which changes no card.
  */
 const lostMoveLeaves = (
   projecting: Projecting,

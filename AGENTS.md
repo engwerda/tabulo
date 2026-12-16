@@ -441,12 +441,11 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     layout had it under (`LabelFacts.seen`), whatever a later layout leaves out, and those of each
     card panel's newest read of a repository's options, by whose each is (`IssueOptions`' `org`,
     `OrgReads.options`, `learnOptions` in `keepLastSeen`); a lost move's replay drops each read
-    it refuses, takes the leftovers after an addition from each pair of an answer to it and a read
-    back, each at any status the page knows since the move went with the label added, the answer
-    also without any of the last labels after the one added, which someone may have added since
-    (`answersAt`), and takes every pair's leftovers, also where the worker would stop at one that
-    hits another label, since a pair stands for moments the page may not have seen
-    (`lostMoveStatuses`, `writeSequences`); the card label edit refuses a removal by
+    it refuses, and after an addition removes any set of the leftovers it would have at any status
+    the page knows since the move went with the label added, since the answer and the read back the
+    worker takes them from may each be of a moment the page never saw, and removals by id leave the
+    same labels in any order (`lostMoveStatuses`, `writeSequences`); the card label edit refuses a
+    removal by
     `removedInstead` alike (`setLabel`). A lost move replays each other removal as any label it
     may stand for (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
     removing by id (`applied`), and every projected move takes its status from it, its column

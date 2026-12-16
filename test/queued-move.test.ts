@@ -11316,92 +11316,104 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     ])
   })
 
-  it("rests a drop on a reorder in Done of a closed issue a lost move to Ready may reopen in In progress, once another member took Ready off before the worker removed Review", async () => {
-    // As above, but someone closed api#1 once the plans ranked it, so it is in Done with no label,
-    // and the move reopens it once it removed Review; the member then moves api#1 to the top of Done
-    // in place of placing it.
-    const ready = label(61, "Status/Team/Ready", "0e8a16", true)
-    const own = repoLabel("api", 40, inProgress.name, "00aabb", false)
-    const ownReview = repoLabel("api", 42, REVIEW, "5319e7", false)
-    const reached = deferred()
-    const goOn = deferred()
-    let moving = false
-    let added = false
-    const { client, order, forgejo } = await session(
-      [
-        boardRepo("api", {
-          id: API,
-          labels: [own, ownReview],
-          issues: [
-            ...[2, 3].map((n) => issue("api", n, inProgress.name)),
-            ...[1, 4, 5].map((n) => issue("api", n)),
-          ],
-        }),
-      ],
-      async (method, path) => {
-        if (moving && method === "POST" && path === "/api/v1/repos/acme/api/issues/1/labels") {
-          moving = false
-          added = true
-          forgejo.issue("acme", "api", 1)?.labels.push(ready, ownReview)
-        } else if (added && method === "GET" && path === "/api/v1/repos/acme/api/issues/1") {
-          added = false
-          forgejo.issue("acme", "api", 1)?.labels.push(own)
-        } else if (method === "DELETE" && path === "/api/v1/repos/acme/api/issues/1/labels/42") {
-          reached.resolve()
-          await goOn.promise
-        }
-        return undefined
-      },
-    )
-    forgejo.addLabel("acme", ready)
-    await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
-    const closed = forgejo.issue("acme", "api", 1)
-    if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
-    closed.state = "closed"
-    closed.closed_at = "2026-11-07T08:00:00Z"
-    closed.updated_at = "2026-11-07T08:00:00Z"
-    await client.readBoard("default")
-    expect(column(client.views().boards.get("default"), "done")).toEqual(["api#1"])
-    moving = true
-    client.move("default", { key: "acme/api#1", toColumn: ready.name, target: BOTTOM_END })
-    expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
-    await client.readBoard("default")
-    await client.readPlan("default")
-    const taken = forgejo.issue("acme", "api", 1)
-    if (taken !== undefined) taken.labels = taken.labels.filter((each) => each.id !== ready.id)
-    await client.readBoard("default")
-    await client.readPlan("default")
+  it.each([
+    ["after the page read the issue with Ready", false],
+    ["before the page read the issue again, as the timeout has it read", true],
+  ] as const)(
+    "rests a drop on a reorder in Done of a closed issue a lost move to Ready may reopen in In progress, once another member took Ready off, %s, before the worker removed Review",
+    async (_, early) => {
+      // As above, but someone closed api#1 once the plans ranked it, so it is in Done with no label,
+      // and the move reopens it once it removed Review; the member then moves api#1 to the top of Done
+      // in place of placing it. With `early`, Ready leaves while the worker removes Review, before the
+      // page reads the board again once the move timed out, so no read the page has shows api#1 with
+      // Ready.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const own = repoLabel("api", 40, inProgress.name, "00aabb", false)
+      const ownReview = repoLabel("api", 42, REVIEW, "5319e7", false)
+      const reached = deferred()
+      const goOn = deferred()
+      let moving = false
+      let added = false
+      const takeReady = () => {
+        const taken = forgejo.issue("acme", "api", 1)
+        if (taken !== undefined) taken.labels = taken.labels.filter((each) => each.id !== ready.id)
+      }
+      const { client, order, forgejo } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            labels: [own, ownReview],
+            issues: [
+              ...[2, 3].map((n) => issue("api", n, inProgress.name)),
+              ...[1, 4, 5].map((n) => issue("api", n)),
+            ],
+          }),
+        ],
+        async (method, path) => {
+          if (moving && method === "POST" && path === "/api/v1/repos/acme/api/issues/1/labels") {
+            moving = false
+            added = true
+            forgejo.issue("acme", "api", 1)?.labels.push(ready, ownReview)
+          } else if (added && method === "GET" && path === "/api/v1/repos/acme/api/issues/1") {
+            added = false
+            forgejo.issue("acme", "api", 1)?.labels.push(own)
+          } else if (method === "DELETE" && path === "/api/v1/repos/acme/api/issues/1/labels/42") {
+            if (early) takeReady()
+            reached.resolve()
+            await goOn.promise
+          }
+          return undefined
+        },
+      )
+      forgejo.addLabel("acme", ready)
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      const closed = forgejo.issue("acme", "api", 1)
+      if (closed === undefined) throw new Error("acme/api#1 is not in the fake")
+      closed.state = "closed"
+      closed.closed_at = "2026-11-07T08:00:00Z"
+      closed.updated_at = "2026-11-07T08:00:00Z"
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), "done")).toEqual(["api#1"])
+      moving = true
+      client.move("default", { key: "acme/api#1", toColumn: ready.name, target: BOTTOM_END })
+      expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      await client.readBoard("default")
+      await client.readPlan("default")
+      if (!early) takeReady()
+      await client.readBoard("default")
+      await client.readPlan("default")
 
-    const first = client.move("default", toTop("acme/api#1", "done"))
-    const toEnd = client.move("default", {
-      key: "acme/api#4",
-      toColumn: inProgress.name,
-      target: BOTTOM_END,
-    })
-    client.drop("default", {
-      key: "acme/api#5",
-      toColumn: inProgress.name,
-      afterKey: "acme/api#3",
-      beforeKey: "acme/api#4",
-    })
-    goOn.resolve()
-    await Promise.all(client.lateAnswers)
-    const moved = forgejo.issue("acme", "api", 1)
-    expect([moved?.state, moved?.labels.map((each) => each.id)]).toEqual(["open", [own.id]])
+      const first = client.move("default", toTop("acme/api#1", "done"))
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: inProgress.name,
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: inProgress.name,
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      goOn.resolve()
+      await Promise.all(client.lateAnswers)
+      const moved = forgejo.issue("acme", "api", 1)
+      expect([moved?.state, moved?.labels.map((each) => each.id)]).toEqual(["open", [own.id]])
 
-    expect(await client.fail()).toMatchObject(REJECTED)
-    expect(await client.step()).toMatchObject(fulfilled)
-    expect(await client.step()).toMatchObject({
-      status: "rejected",
-      reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
-    })
-    expect(column(await client.fetchBoard("default"), inProgress.name)).toEqual([
-      "api#2",
-      "api#3",
-      "api#1",
-      "api#4",
-    ])
-  })
+      expect(await client.fail()).toMatchObject(REJECTED)
+      expect(await client.step()).toMatchObject(fulfilled)
+      expect(await client.step()).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+      })
+      expect(column(await client.fetchBoard("default"), inProgress.name)).toEqual([
+        "api#2",
+        "api#3",
+        "api#1",
+        "api#4",
+      ])
+    },
+  )
 
   /**
    * Labels someone renames in place before the member moves api#1 to Review on the default board,

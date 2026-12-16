@@ -163,19 +163,6 @@ const removalsAfter = (
   leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(after), sameLabel)
 
 /**
- * Each status Forgejo may have answered the addition of `label` with, the issue at `status` now,
- * which has it: `status` up to `label` or any label after it, should the labels after that have come
- * since, as Forgejo adds a label last, and keeps one the issue has where it is.
- */
-const answersAt = (status: IssueStatus, label: CardLabel): ReadonlyArray<IssueStatus> => {
-  const at = status.labels.findIndex((each) => sameLabel(each, label))
-  if (at === -1) return [status]
-  return status.labels
-    .slice(at)
-    .map((_, more) => ({ state: status.state, labels: status.labels.slice(0, at + more + 1) }))
-}
-
-/**
  * Each status Forgejo may leave `status` at once it makes `step`: a removal takes one of the labels
  * it may stand for (`removedBy`), each the issue has by its id, of a move sent at `sentAt`.
  */
@@ -214,17 +201,14 @@ export const movedStatus = (
 
 /**
  * Each sequence of writes a move to `target` that read the issue at `read` may make: `moveSteps`,
- * and after an addition either no removal, as when the issue read back lacks the label, or the
- * removals `removalsAfter` takes from a pair of the addition's answer and the issue read back,
- * each with the label added: the answer at any of `moments`, or at one up to the label added or
- * any label after it (`answersAt`), as when someone gave the issue the labels after that since;
- * and the read back at
- * any of them, since the page cannot order the moments it knows. The worker stops after the
- * addition when Forgejo would remove another label for one of a pair's removals (`removedInstead`
- * in `columnWrites`), which the runs that end at the addition cover, but the page still takes every
- * pair's removals: a pair only stands for an answer and a read back at moments the page may not
- * have seen, so a drop may rest on a status the worker never leaves the issue at, and never misses
- * one it does.
+ * and after an addition the removals the worker takes from its answer and the issue read back
+ * (`removalsAfter`), which may each have had the issue at a moment the page never saw, in an order
+ * it cannot tell: so any set of the labels a removal after the addition takes at any of `moments`,
+ * each with the label added. Removals by id leave the same labels in any order, so one order of each
+ * set stands for all; the worker's stop where Forgejo would remove another label for one of them
+ * (`removedInstead` in `columnWrites`) is a run that ends at the addition. A drop may so rest on a
+ * status the worker never leaves the issue at, and never misses one it does from the labels the page
+ * has seen.
  */
 const writeSequences = (
   read: IssueStatus,
@@ -235,21 +219,18 @@ const writeSequences = (
   const at = steps.findIndex((step) => step._tag === "Add")
   const add = steps[at]
   if (add?._tag !== "Add") return [steps]
-  const backs = moments.map((moment) => applied(moment, add))
-  const answers = backs.flatMap((back) => answersAt(back, add.label))
-  const sequences = new Map<string, ReadonlyArray<Step>>()
-  for (const answer of answers) {
-    for (const after of backs) {
-      const removed = removalsAfter(add.label, answer, after)
-      const key = JSON.stringify(removed.map(({ id, name }) => [id, name]))
-      if (sequences.has(key)) continue
-      sequences.set(
-        key,
-        steps.toSpliced(at + 1, 0, ...removed.map((label): Step => ({ _tag: "Remove", label }))),
-      )
+  const leftovers: Array<CardLabel> = []
+  for (const moment of moments) {
+    const back = applied(moment, add)
+    for (const label of removalsAfter(add.label, back, back)) {
+      if (!leftovers.some((each) => sameLabel(each, label))) leftovers.push(label)
     }
   }
-  return [steps, ...sequences.values()]
+  const sets: Array<ReadonlyArray<CardLabel>> = [[]]
+  for (const label of leftovers) sets.push(...sets.map((set) => [...set, label]))
+  return sets.map((removed) =>
+    steps.toSpliced(at + 1, 0, ...removed.map((label): Step => ({ _tag: "Remove", label }))),
+  )
 }
 
 /**
