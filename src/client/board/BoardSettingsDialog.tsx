@@ -30,7 +30,7 @@ import {
   toCreateRequest,
   toUpdateRequest,
 } from "./board-settings.ts"
-import { requestsSettled } from "./board-sync.ts"
+import { readAfterRequests } from "./board-sync.ts"
 import { boardListQueryKey, type ShownBoard } from "./board-view.ts"
 import { ColumnSettings } from "./ColumnSettings.tsx"
 import { useBoardWrites } from "./use-board-writes.ts"
@@ -102,8 +102,11 @@ export const BoardSettingsDialog = ({
     else (repoSearch.current ?? reposSection.current)?.focus()
   }, [focusRequest])
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  // The reload after a refusal as changed is on its way (`settingsBusy`).
+  // The reload after a refusal as changed is on its way (`settingsBusy`), and what stops it as the
+  // dialog closes.
   const [reloading, setReloading] = useState(false)
+  const reload = useRef<AbortController | null>(null)
+  useEffect(() => () => reload.current?.abort(), [])
   const confirmShown = useRef(false)
   useEffect(() => {
     if (confirmingDelete) keepButton.current?.focus()
@@ -171,12 +174,18 @@ export const BoardSettingsDialog = ({
     const title = `Could not ${during} ${current.board.name}`
     if (!isOpen()) return fail(title, "Someone else changed it meanwhile")
     setReloading(true)
+    const stop = new AbortController()
+    reload.current = stop
     try {
       // Not through the board's cache: a card move may still be pending, and the boards are read
-      // again once the organization's writes end. Sent while no write's request is on its way
-      // (`requestsSettled`), as every board read is.
-      await requestsSettled(queryClient, org)
-      const theirs = await fetchBoard(queryClient, org, current.board.id)
+      // again once the organization's writes end. Through the gate every board read goes through
+      // (`readAfterRequests`), so a write's request sent meanwhile stops it, and it goes again.
+      const theirs = await readAfterRequests(
+        queryClient,
+        org,
+        (signal) => fetchBoard(queryClient, org, current.board.id, signal),
+        stop.signal,
+      )
       if (!isOpen()) return fail(title, "Someone else changed it meanwhile")
       setClash({ theirChanges: rebaseDraft(current, theirs, draft).theirChanges, during })
       setDraft((mine) => rebaseDraft(current, theirs, mine).draft)
@@ -184,12 +193,14 @@ export const BoardSettingsDialog = ({
       body.current?.scrollTo({ top: 0 })
     } catch (error) {
       if (isCode(error, "board_not_found")) boardGone(current)
+      else if (!isOpen()) fail(title, "Someone else changed it meanwhile")
       else
         fail(
           title,
           `Someone else changed this board, and it could not be loaded again: ${error instanceof Error ? error.message : String(error)}`,
         )
     } finally {
+      if (reload.current === stop) reload.current = null
       setReloading(false)
     }
   }
@@ -305,6 +316,7 @@ export const BoardSettingsDialog = ({
         }
       }}
       onClose={() => {
+        reload.current?.abort()
         onClose()
         // The browser gives focus back to what had it, or leaves it on <body> when that is gone,
         // such as the button of an empty board that now has repositories.

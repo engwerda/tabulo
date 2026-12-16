@@ -386,8 +386,10 @@ the board.
     when the member made it, so a wrong picture lasts only until the next read, or the server
     refuses the write. The page sends no read of the organization's boards, plans, History, or
     epics while the request of one of these writes, or of an epic's record, is on its way: a read
-    waits until its answer came or was lost, and the request stops every such read in flight, so
-    every read the page has was sent before the request went or after its answer came. No answer
+    waits until its answer came or was lost, and the request stops every such read in flight, the
+    settings dialog's reload after a refused save among them, which then goes again: the page takes
+    in nothing a stopped read answers, so every read the page has was answered before the request
+    went or sent after its answer came. No answer
     the boards and plans show comes meanwhile either, since every write whose answer they show is
     one of these, and they take which repository has each name as the page knew it when the first
     request on its way was sent, whatever another read, as a preview's, says meanwhile, until its

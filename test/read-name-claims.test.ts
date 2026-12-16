@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { fetchBoard, fetchCardPullRequests } from "../src/client/api.ts"
-import { subscribeNameClaims } from "../src/client/board/board-sync.ts"
+import {
+  orgQueue,
+  orgReads,
+  readAfterRequests,
+  subscribeNameClaims,
+} from "../src/client/board/board-sync.ts"
 import { boardQueryKey } from "../src/client/board/board-view.ts"
+import { nextOrgViews } from "../src/client/board/org-views.ts"
 import { findPreview, type Preview } from "../src/client/dashboard-preview.ts"
 import { type EpicPreview, findEpicPreview } from "../src/client/epics/epics-view.ts"
 import {
@@ -22,7 +28,7 @@ import { createFakeClock } from "./fake-clock.ts"
 import { createFakeForgejo, type FakeIssue } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
 import { postJson, signIn, tabulo } from "./harness.ts"
-import { deferred, type OrgClient, orgClient } from "./org-client.ts"
+import { deferred, type OrgClient, orgClient, type TurnHooks } from "./org-client.ts"
 import { clearPlanTables } from "./plan-session.ts"
 
 // Which repository every page takes a name for, and links to Forgejo by it, once a read of any page
@@ -73,12 +79,13 @@ const pullNine = () => {
  * only once service has that name (`replaceApi`). The member's assigned issues and notifications
  * are `assigned` and `notes`, which a test changes between reads, each fixture by the name its
  * repository had at the start. Forgejo answers `intercept` first, which may hold a request, and
- * runs `answered` once it answered one.
+ * runs `answered` once it answered one. The member's writes go as `hooks` say.
  */
 const setUp = async (
   setting: {
     readonly intercept?: (forgejo: FakeForgejo, path: string) => unknown
     readonly answered?: (path: string, query: URLSearchParams) => void
+    readonly hooks?: TurnHooks
   } = {},
 ) => {
   const assigned: Array<FakeIssue> = [boardIssue("api", 7)]
@@ -128,7 +135,7 @@ const setUp = async (
   })
   expect(created.status).toBe(200)
   const board = ((await created.json()) as SavedBoardResult).board.id
-  const client = orgClient(call, cookie)
+  const client = orgClient(call, cookie, "acme", setting.hooks)
   const post = async <A>(path: string, body: unknown) => {
     const response = await postJson(call, cookie, path, body)
     expect(response.status, path).toBe(200)
@@ -144,11 +151,16 @@ const setUp = async (
     forgejo.renameRepo("acme", "api", "service")
     forgejo.renameRepo("acme", "legacy", "api")
   }
-  /** Lets the page's own reads (`src/client/api.ts`) reach Tabulo as the member, as a browser does. */
-  const browse = () =>
-    vi.stubGlobal("fetch", (path: string, init?: RequestInit) =>
-      call(path, { ...init, headers: { ...init?.headers, cookie } }),
-    )
+  /**
+   * Lets the page's own reads (`src/client/api.ts`) reach Tabulo as the member, as a browser does,
+   * each answer held until what `held` returns for it settles, as a slow network brings it late.
+   */
+  const browse = (held: () => Promise<void> = async () => {}) =>
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      const response = await call(path, { ...init, headers: { ...init?.headers, cookie } })
+      await held()
+      return response
+    })
   return { forgejo, client, board, assigned, notes, post, replaceApi, restoreApi, browse }
 }
 
@@ -537,6 +549,175 @@ describe("a board read the page does not keep, as the settings dialog's after a 
     expect((await theirs).readRepos).toEqual([{ repo: "api", repoId: SERVICE }])
     expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
     expect(apiSeven(client, SERVICE)).toBeNull()
+  })
+})
+
+describe("the settings dialog's reload after a conflict, through the gate of every board read", () => {
+  /**
+   * The member's session with the board read under api's first name, after which api takes the
+   * name legacy and service the name api. `reload` reads the board again as the settings dialog
+   * does after a 409 (`readAfterRequests` of `fetchBoard`), its first read's answer held until
+   * `land`, and `attempts` are its reads; `holdMove` lets the member's move of api's #7 go and holds
+   * its answer, its request on its way, until `answer`. `told` counts the claims the session told.
+   */
+  const reloading = async () => {
+    const moveReached = deferred()
+    const moveAnswer = deferred()
+    let holdingMove = false
+    const all = await setUp({
+      hooks: {
+        answered: async () => {
+          if (!holdingMove) return
+          holdingMove = false
+          moveReached.resolve()
+          await moveAnswer.promise
+        },
+      },
+    })
+    const { client, board, replaceApi, browse } = all
+    const read = await client.readBoard(board)
+    replaceApi()
+    const reloadAnswered = deferred()
+    const reloadLands = deferred()
+    let reads = 0
+    browse(async () => {
+      reads += 1
+      if (reads > 1) return
+      reloadAnswered.resolve()
+      await reloadLands.promise
+    })
+    const told = { count: 0 }
+    const stop = subscribeNameClaims(client.queryClient, () => {
+      told.count += 1
+    })
+    const attempts: Array<Promise<Board>> = []
+    const queryClient = client.queryClient
+    const reload = (signal?: AbortSignal) =>
+      readAfterRequests(
+        queryClient,
+        "acme",
+        (stopped) => {
+          const attempt = fetchBoard(queryClient, "acme", board, stopped)
+          attempts.push(attempt)
+          return attempt
+        },
+        signal,
+      )
+    const column = read.columns.find(
+      (each) => each.key !== read.cards.find((card) => card.number === 7)?.column,
+    )?.key
+    return {
+      ...all,
+      told,
+      stop,
+      attempts,
+      reload,
+      reloadAnswered: reloadAnswered.promise,
+      land: reloadLands.resolve,
+      holdMove: async () => {
+        client.move(board, {
+          key: "acme/api#7",
+          toColumn: String(column),
+          target: { _tag: "End", end: "top" },
+        })
+        holdingMove = true
+        const ended = client.step()
+        await moveReached.promise
+        return { ended }
+      },
+      answer: moveAnswer.resolve,
+    }
+  }
+
+  it("hears no answer that comes while a move's request is on its way, and reads again once its answer came", async () => {
+    const { client, told, stop, attempts, reload, reloadAnswered, land, holdMove, answer } =
+      await reloading()
+    const theirs = reload()
+    await reloadAnswered
+    const { ended } = await holdMove()
+    const queue = orgQueue(client.queryClient, "acme")
+    const views = nextOrgViews(null, orgReads(client.queryClient, "acme"), queue)
+
+    land()
+
+    await expect(attempts[0]).rejects.toThrow()
+    expect(told.count).toBe(0)
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(apiSeven(client, SERVICE)).toBeNull()
+    expect(nextOrgViews(views, orgReads(client.queryClient, "acme"), queue)).toBe(views)
+    expect(attempts).toHaveLength(1)
+
+    answer()
+    await ended
+    const read = await theirs
+    stop()
+    expect(attempts).toHaveLength(2)
+    expect(read.readRepos).toEqual([{ repo: "api", repoId: SERVICE }])
+    expect(told.count).toBeGreaterThan(0)
+    expect(apiSeven(client, SERVICE)).toBe(`${FORGEJO}/acme/api/issues/7`)
+  })
+
+  it("hears its answer as it comes when no write's request goes meanwhile, which the dialog rebases onto", async () => {
+    const { client, told, stop, attempts, reload, reloadAnswered, land } = await reloading()
+    const theirs = reload()
+    await reloadAnswered
+
+    land()
+
+    const read = await theirs
+    stop()
+    expect(attempts).toHaveLength(1)
+    expect(read.readRepos).toEqual([{ repo: "api", repoId: SERVICE }])
+    expect(told.count).toBeGreaterThan(0)
+    expect(apiSeven(client)).toBeNull()
+    expect(apiSeven(client, SERVICE)).toBe(`${FORGEJO}/acme/api/issues/7`)
+  })
+
+  it("hears no read of the board's cache that a move's request stops, nor sends it again", async () => {
+    const { client, board, told, stop, reloadAnswered, land, holdMove, answer } = await reloading()
+    const queryClient = client.queryClient
+    const before = queryClient.getQueryData(boardQueryKey("acme", board))
+    const attempts: Array<Promise<Board>> = []
+    const cached = queryClient.fetchQuery({
+      queryKey: boardQueryKey("acme", board),
+      queryFn: ({ client: cache, signal }) => {
+        const attempt = fetchBoard(cache, "acme", board, signal)
+        attempts.push(attempt)
+        return attempt
+      },
+    })
+    await reloadAnswered
+    const { ended } = await holdMove()
+
+    land()
+
+    // The cache keeps the read it had, as a stopped read's query does.
+    expect(await cached).toBe(before)
+    await expect(attempts[0]).rejects.toThrow()
+    expect(told.count).toBe(0)
+    expect(apiSeven(client)).toBe(`${FORGEJO}/acme/api/issues/7`)
+    expect(queryClient.getQueryData(boardQueryKey("acme", board))).toBe(before)
+    answer()
+    await ended
+    stop()
+    expect(attempts).toHaveLength(1)
+  })
+
+  it("sends nothing once the dialog closes while a move's request is on its way", async () => {
+    const { told, stop, attempts, reload, holdMove, answer } = await reloading()
+    const { ended } = await holdMove()
+    const closing = new AbortController()
+    const theirs = reload(closing.signal)
+
+    closing.abort()
+
+    await expect(theirs).rejects.toThrow()
+    expect(attempts).toEqual([])
+    expect(told.count).toBe(0)
+    answer()
+    await ended
+    stop()
+    expect(attempts).toEqual([])
   })
 })
 

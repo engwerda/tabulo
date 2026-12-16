@@ -92,12 +92,19 @@ export const planPageReads = <P, H>(
   org: string,
   board: string,
   settled: boolean,
-  read: { readonly plan: () => Promise<P>; readonly history: () => Promise<H> },
+  read: {
+    readonly plan: (signal: AbortSignal) => Promise<P>
+    readonly history: (signal: AbortSignal) => Promise<H>
+  },
 ) => ({
-  plan: { queryKey: planQueryKey(org, board), queryFn: read.plan, ...planPageRefresh(settled) },
+  plan: {
+    queryKey: planQueryKey(org, board),
+    queryFn: ({ signal }: { readonly signal: AbortSignal }) => read.plan(signal),
+    ...planPageRefresh(settled),
+  },
   history: {
     queryKey: historyQueryKey(org, board),
-    queryFn: read.history,
+    queryFn: ({ signal }: { readonly signal: AbortSignal }) => read.history(signal),
     ...planPageRefresh(settled),
   },
 })
@@ -109,9 +116,13 @@ export const planPageReads = <P, H>(
  * organization is pending (`settled` false), not even a first read, but waits for the write's end
  * (`enabled`).
  */
-export const openEpicsRead = <E>(org: string, settled: boolean, read: () => Promise<E>) => ({
+export const openEpicsRead = <E>(
+  org: string,
+  settled: boolean,
+  read: (signal: AbortSignal) => Promise<E>,
+) => ({
   queryKey: openEpicsQueryKey(org),
-  queryFn: read,
+  queryFn: ({ signal }: { readonly signal: AbortSignal }) => read(signal),
   enabled: settled,
   ...planPageRefresh(settled),
 })

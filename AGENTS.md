@@ -764,15 +764,18 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   whose answer feeds the views is in the queue (`placeScope`), card edits (`cardEdits`) and comments
   (`commentWrite`) among them, and each request goes through `onItsWay` (`sendTo`,
   `readAgainUnlessNotSaved`, an epic record's, a card edit's, a comment's), which stops those reads
-  in flight; each read goes through the `afterRequests` persister of `keepBoardReads`, which waits
-  until no request is on its way (`requestsSettled`), with `networkMode: "online"`, since a
-  persister would otherwise send it offline; and the views take names as the session had them when
-  the first request on its way was sent (`NamesAsSent`), since any other read's word of names, a
+  in flight; each read, the cache's through the `afterRequests` persister of `keepBoardReads` (with
+  `networkMode: "online"`, since a persister would otherwise send it offline) and the settings
+  dialog's 409 reload past the cache (`readAfterRequests`, which sends it again once a request
+  stopped it) alike, goes through `sendAfterRequests`, which sends it only while no request is on
+  its way, with a signal the next request aborts and each read hands to its fetch, so the session
+  never hears a stopped read (`heardRead`); `readBoardsAgain` reads past the cache within a
+  write's turn in the queue, when no request can go; and the views take names as the session had
+  them when the first request on its way was sent (`NamesAsSent`), since any other read's word of names, a
   panel's, the dashboard's, or the palette's, may come meanwhile. So the projection takes every
   write on its way to come after every read and answer. While
-  `writingBoards` is true, a refresh of a loaded board or plan does nothing, and the settings
-  dialog's 409 reload reads past the cache once `requestsSettled`. `test/org-client.ts`'s reads
-  wait alike.
+  `writingBoards` is true, a refresh of a loaded board or plan does nothing. `test/org-client.ts`'s
+  reads wait alike (`requestsSettled`).
 - The caches hold only what the server answered, each store run in `onSuccess` before the next write
   starts: `storeBoardCard`, `storePlan`, `storeComment`, `storeSprint`, `storeSprintEnded`,
   `storeEpic`, and `storeSavedBoard`, which keeps a save's answer apart from the board's read

@@ -191,12 +191,15 @@ export const writingBoards = (queryClient: QueryClient, org: string) =>
   queryClient.isMutating({ mutationKey: boardWriteKey(org) }) > 0
 
 /**
- * How many requests of an organization's board writes are on their way, who waits them out, and,
- * while any is, the session's word of names as the first of them was sent (`NamesAsSent`).
+ * How many requests of an organization's board writes are on their way, who waits them out, the
+ * reads of its boards, plans, histories, and epics on their way, which the next request stops
+ * (`sendAfterRequests`), and, while any request is on its way, the session's word of names as the
+ * first of them was sent (`NamesAsSent`).
  */
 type Requests = {
   count: number
   readonly waiting: Set<() => void>
+  readonly reads: Set<AbortController>
   names: NamesAsSent | undefined
 }
 
@@ -217,7 +220,12 @@ const requestsOnTheirWay = new WeakMap<QueryClient, Map<string, Requests>>()
 const requestsOf = (queryClient: QueryClient, org: string) => {
   const byOrg = requestsOnTheirWay.get(queryClient) ?? new Map<string, Requests>()
   requestsOnTheirWay.set(queryClient, byOrg)
-  const requests = byOrg.get(orgKey(org)) ?? { count: 0, waiting: new Set(), names: undefined }
+  const requests = byOrg.get(orgKey(org)) ?? {
+    count: 0,
+    waiting: new Set(),
+    reads: new Set(),
+    names: undefined,
+  }
   byOrg.set(orgKey(org), requests)
   return requests
 }
@@ -225,8 +233,9 @@ const requestsOf = (queryClient: QueryClient, org: string) => {
 /**
  * Sends a board write's request with `send` (`sendTo`, `readAgainUnlessNotSaved`, `cardEdits`,
  * `commentWrite`): while it is on its way, until its answer comes or is lost, no read of the
- * organization's boards, plans, histories, or epics is sent (`afterRequests`), it stops those on
- * their way as it goes, whose answers may or may not show it, and the views take names as the
+ * organization's boards, plans, histories, or epics is sent (`sendAfterRequests`), it stops those
+ * on their way as it goes, whose answers may or may not show it, so the session never hears them,
+ * past the cache or not, and the views take names as the
  * session had them when the first request on its way was sent (`NamesAsSent`). Every write whose
  * answer the views show goes in the organization's queue (`placeScope`) and sends through here, so
  * no answer comes while another request is on its way, and the views take each write on its way
@@ -245,6 +254,7 @@ export const onItsWay = async <A>(
     }
   }
   requests.count += 1
+  for (const read of requests.reads) read.abort()
   void queryClient.cancelQueries({ queryKey: everyBoardQueryKey(org) })
   try {
     return await send()
@@ -281,26 +291,98 @@ export const requestsSettled = (queryClient: QueryClient, org: string, signal?: 
   })
 
 /**
- * The gate every read of an organization's boards, plans, histories, and epics goes through
- * (`keepBoardReads`): it sends the read only while no request of the organization's board writes
- * is on its way (`onItsWay`). A read that waits is stopped as any read on its way is, and then
- * never sent.
+ * The gate every read of `org`'s boards, plans, histories, and epics goes through, the cache's
+ * (`afterRequests`) and the settings dialog's past it (`readAfterRequests`) alike: `read` is sent
+ * only while no request of the organization's board writes is on its way (`onItsWay`), waiting with
+ * `waiting`'s signal, and with a signal the next such request aborts as it is sent, which `read`
+ * hands to its fetch, so the session never hears its answer (`heardRead`). `signal` aborts it too,
+ * and rejects first when it aborted.
+ */
+const sendAfterRequests = async <A>(
+  queryClient: QueryClient,
+  org: string,
+  read: (signal: AbortSignal) => Promise<A>,
+  signal: AbortSignal | undefined,
+  waiting: () => AbortSignal | undefined = () => signal,
+): Promise<A> => {
+  signal?.throwIfAborted()
+  const requests = requestsOf(queryClient, org)
+  while (requests.count > 0) await requestsSettled(queryClient, org, waiting())
+  const stop = new AbortController()
+  const stopped = () => stop.abort(signal?.reason)
+  signal?.addEventListener("abort", stopped, { once: true })
+  requests.reads.add(stop)
+  try {
+    return await read(stop.signal)
+  } finally {
+    requests.reads.delete(stop)
+    signal?.removeEventListener("abort", stopped)
+  }
+}
+
+/**
+ * `read`'s answer, a read of `org`'s boards past the cache, as the settings dialog's reload after
+ * a 409, through the gate (`sendAfterRequests`): a read a write's request stopped goes again once
+ * no request is on its way, until one is answered with none sent meanwhile. Rejects when `signal`
+ * aborts first, also while it waits.
+ */
+export const readAfterRequests = async <A>(
+  queryClient: QueryClient,
+  org: string,
+  read: (signal: AbortSignal) => Promise<A>,
+  signal?: AbortSignal,
+): Promise<A> => {
+  for (;;) {
+    const sent: { stop?: AbortSignal } = {}
+    try {
+      return await sendAfterRequests(
+        queryClient,
+        org,
+        (stop) => {
+          sent.stop = stop
+          return read(stop)
+        },
+        signal,
+      )
+    } catch (error) {
+      if (sent.stop?.aborted !== true || signal?.aborted === true) throw error
+    }
+  }
+}
+
+/**
+ * The cache's gate for every read of an organization's boards, plans, histories, and epics
+ * (`keepBoardReads`, `sendAfterRequests`), whose query function hands the context's signal, the
+ * gate's, to its fetch. A write's request stops a cached read on its way so, as `onItsWay` stops
+ * the cache's reads too, which the cache does not send again; its end reads the views again
+ * (`syncBoardsWithWrites`).
  */
 const afterRequests =
   (queryClient: QueryClient) =>
-  async <T>(
+  <T>(
     queryFn: (context: QueryFunctionContext<QueryKey>) => T | Promise<T>,
     context: QueryFunctionContext<QueryKey>,
     query: Query,
-  ): Promise<T> => {
-    const org = String(query.queryKey[1])
-    // The signal is taken only to wait: TanStack Query stops a read whose signal was taken once
-    // no page shows it, which it lets go on otherwise.
-    while (requestsOf(queryClient, org).count > 0) {
-      await requestsSettled(queryClient, org, context.signal)
-    }
-    return queryFn(context)
-  }
+  ): Promise<T> =>
+    sendAfterRequests(
+      queryClient,
+      String(query.queryKey[1]),
+      async (signal) => queryFn(withSignal(context, signal)),
+      undefined,
+      // TanStack Query's signal is taken only to wait: TanStack Query stops a read whose signal
+      // was taken once no page shows it, which it lets go on otherwise.
+      () => context.signal,
+    )
+
+/** `context` with `signal` in place of its own, which it leaves untaken (`afterRequests`). */
+const withSignal = (
+  context: QueryFunctionContext<QueryKey>,
+  signal: AbortSignal,
+): QueryFunctionContext<QueryKey> =>
+  Object.create(Object.getPrototypeOf(context), {
+    ...Object.getOwnPropertyDescriptors(context),
+    signal: { value: signal, enumerable: true },
+  })
 
 /** A view a drag holds still (`holdForDrag`), and whether it is to be read again as the drag ends. */
 type DragHold = { readonly queryKey: QueryKey; readAgain: boolean }
@@ -448,7 +530,7 @@ export const refreshPlanPage = (queryClient: QueryClient, org: string, board: st
 export const enterOpenEpics = <E>(
   queryClient: QueryClient,
   org: string,
-  read: () => Promise<E>,
+  read: (signal: AbortSignal) => Promise<E>,
 ) => {
   const options = openEpicsRead(org, !writingBoards(queryClient, org), read)
   if (options.enabled) void queryClient.prefetchQuery(options)
@@ -2868,9 +2950,10 @@ const READS_AT_ONCE = 4
  * on, as they are when the reads begin, go first, all at once, then the rest `READS_AT_ONCE` at a
  * time. A read that answered 404 is not read again, and a board whose read answers that it is gone
  * has its reads dropped (`dropBoardReads`), so it costs one 404 and not one for each write that may
- * have been saved. The reads go past the query cache, so a write that starts meanwhile, which stops
- * the organization's reads, does not stop these. A read that fails leaves its board or plan as it
- * was.
+ * have been saved. The reads go past the query cache, which a drag's hold or a write's start would
+ * stop, and past the gate (`sendAfterRequests`): they run in a write's turn in the organization's
+ * queue, so no other write's request goes meanwhile. A read that fails leaves its board or plan as
+ * it was.
  */
 const readBoardsAgain = async (
   queryClient: QueryClient,

@@ -305,7 +305,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const settled = !dragging && !moving
   const board = useQuery({
     queryKey: boardKey,
-    queryFn: ({ client }) => fetchBoard(client, org, boardId),
+    queryFn: ({ client, signal }) => fetchBoard(client, org, boardId, signal),
     refetchInterval: settled ? REFRESH_MS : false,
     refetchOnWindowFocus: settled,
     refetchOnReconnect: settled,
@@ -412,8 +412,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // the Plan page does, which the page reads while a card's panel is open.
   useQuery({
     ...planPageReads(org, boardId, settled, {
-      plan: () => fetchPlan(queryClient, org, boardId),
-      history: () => fetchSprints(org, boardId),
+      plan: (signal) => fetchPlan(queryClient, org, boardId, signal),
+      history: (signal) => fetchSprints(org, boardId, signal),
     }).plan,
     enabled: selectedRef !== null,
   })

@@ -131,7 +131,7 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
     failed: async (
       queryClient: QueryClient,
       write: SprintEnd,
-      readHistory: (org: string, board: string) => Promise<BoardSprintList>,
+      readHistory: (org: string, board: string, signal: AbortSignal) => Promise<BoardSprintList>,
       notice: () => N,
       tell: Tell,
     ) => {
@@ -140,7 +140,7 @@ export const lostSprintEnds = <N>(dismiss: (notice: N) => void) => {
         await queryClient
           .fetchQuery({
             queryKey: historyQueryKey(write.org, write.board),
-            queryFn: () => readHistory(write.org, write.board),
+            queryFn: ({ signal }) => readHistory(write.org, write.board, signal),
             staleTime: 0,
           })
           .catch(() => undefined)
