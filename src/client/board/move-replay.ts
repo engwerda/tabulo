@@ -152,13 +152,25 @@ export const moveTargets = (
       : labels.map((label) => ({ _tag: "Status", key, label }))
 
 /**
- * The removals a move makes after it adds `label`, should both Forgejo's answer and the issue read
- * back have it at `answer`: `leftoversAfterAdd`, by id and name as the worker compares them.
+ * The labels a move removes after it adds `label`, should Forgejo answer the addition with the
+ * issue at `answer` and read it back at `after`: `leftoversAfterAdd`, by id and name as the worker
+ * compares them.
  */
-const removalsAfter = (label: CardLabel, answer: IssueStatus): ReadonlyArray<Step> =>
-  leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(answer), sameLabel).map(
-    (left): Step => ({ _tag: "Remove", label: left }),
-  )
+const removalsAfter = (
+  label: CardLabel,
+  answer: IssueStatus,
+  after: IssueStatus,
+): ReadonlyArray<CardLabel> =>
+  leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(after), sameLabel)
+
+/**
+ * `status`, which has `label`, as Forgejo answered the addition of `label` should every label that
+ * follows it there have come since: those up to `label`, as Forgejo adds a label last.
+ */
+const upToAdded = (status: IssueStatus, label: CardLabel): IssueStatus => {
+  const at = status.labels.findIndex((each) => sameLabel(each, label))
+  return at === -1 ? status : { state: status.state, labels: status.labels.slice(0, at + 1) }
+}
 
 /**
  * Each status Forgejo may leave `status` at once it makes `step`: a removal takes one of the labels
@@ -190,18 +202,23 @@ export const movedStatus = (
   const apply = (now: IssueStatus, step: Step) => appliedEach(now, step, facts, undefined)[0] ?? now
   return moveSteps(status, target).reduce((now, step) => {
     const after = apply(now, step)
-    return step._tag === "Add" ? removalsAfter(step.label, after).reduce(apply, after) : after
+    if (step._tag !== "Add") return after
+    return removalsAfter(step.label, after, after)
+      .map((label): Step => ({ _tag: "Remove", label }))
+      .reduce(apply, after)
   }, status)
 }
 
 /**
  * Each sequence of writes a move to `target` that read the issue at `read` may make: `moveSteps`,
  * and after an addition either no removal, as when the issue read back lacks the label, or the
- * removals `removalsAfter` takes from the answers, which have the issue as it was at any of
- * `moments` with the label added. Where Forgejo would remove another label for one of those
- * removals (`removedInstead`) by the labels the page knows of the repository `repoId` and the
- * organization (`knownLabels`), the worker removes none of them and fails, so the sequence ends
- * with the addition.
+ * removals `removalsAfter` takes from a pair of the addition's answer and the issue read back,
+ * each with the label added: the answer at any of `moments`, or at one up to the label added
+ * (`upToAdded`), as when someone gave the issue the labels after it since; and the read back at
+ * any of them, since the page cannot order the moments it knows. Where Forgejo would remove another
+ * label for one of a pair's removals (`removedInstead`) by the labels the page knows of the
+ * repository `repoId` and the organization (`knownLabels`), the worker removes none of them and
+ * fails, so that pair's sequence ends with the addition.
  */
 const writeSequences = (
   read: IssueStatus,
@@ -214,17 +231,33 @@ const writeSequences = (
   const at = steps.findIndex((step) => step._tag === "Add")
   const add = steps[at]
   if (add?._tag !== "Add") return [steps]
-  const removals = moments.map((moment) => {
-    const answer = applied(moment, add)
-    const removed = removalsAfter(add.label, answer)
-    const labels = knownLabels(answer, repoId, facts)
-    return removed.some(
-      (step) => step._tag === "Remove" && removedInstead(step.label, labels) !== undefined,
-    )
-      ? steps.slice(0, at + 1)
-      : steps.toSpliced(at + 1, 0, ...removed)
-  })
-  return [steps, ...removals]
+  const backs = moments.map((moment) => applied(moment, add))
+  const answers = backs.flatMap((back) => [back, upToAdded(back, add.label)])
+  const sequences = new Map<string, ReadonlyArray<Step>>()
+  for (const answer of answers) {
+    for (const after of backs) {
+      const removed = removalsAfter(add.label, answer, after)
+      const labels = knownLabels(
+        { state: after.state, labels: [...answer.labels, ...after.labels] },
+        repoId,
+        facts,
+      )
+      const misdirected = removed.some((label) => removedInstead(label, labels) !== undefined)
+      const key = misdirected ? "" : JSON.stringify(removed.map(({ id, name }) => [id, name]))
+      if (sequences.has(key)) continue
+      sequences.set(
+        key,
+        misdirected
+          ? steps.slice(0, at + 1)
+          : steps.toSpliced(
+              at + 1,
+              0,
+              ...removed.map((label): Step => ({ _tag: "Remove", label })),
+            ),
+      )
+    }
+  }
+  return [steps, ...sequences.values()]
 }
 
 /**
@@ -237,7 +270,8 @@ const writeSequences = (
  * got, nor where it stops, as a write fails, stalls, or finds the repository renamed: so from
  * `now`, any contiguous run of them, each write applied to the issue as it is then, a removal by
  * each label it may stand for since the move was sent at `sentAt` (`appliedEach`). `moments` are
- * statuses the issue had since the move went, at which an addition may find it. Each status is
+ * statuses the issue had since the move went, at which an addition's answer and the issue read back
+ * after it may each find it. Each status is
  * named now (`namedNow`), since Forgejo adds a label by its id, whatever name it had when the
  * worker took it.
  */

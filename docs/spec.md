@@ -708,13 +708,15 @@ the board.
     issue in another column than the one the move names, answers that the move applied in part and
     leaves its plan as it was. A status the request may have read the issue at where the server
     refuses the move so, by the labels the page knows, writes nothing, so when every one is so, the
-    move left the issue where it was; and one whose addition leaves a label the server would refuse
-    to remove so, one the read lacked included, stops after the addition. The page
+    move left the issue where it was. An addition's answer and the issue read back after it may
+    each have had the issue at any status it had since the move went, with the label added, the
+    answer also without the labels after that one, which someone may have added since; the move
+    then removes each other column label both have, and stops after the addition when the server
+    would refuse to remove one of them so, one the read lacked included. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as
-    it is then, and an addition's answer may have had the issue at any status it had since the move
-    went; and when the move closes the open issue, in Done and each
+    it is then; and when the move closes the open issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a
     placement of it, while the placement may have read the issue open and the issue is in one of the
