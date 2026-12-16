@@ -127,33 +127,81 @@ export const sameLabel = (
 ) => one.id === other.id && (one.id >= 0 || one.name === other.name)
 
 /**
- * The organization column labels of an issue read at `read` that a move to `target` removes, each
- * by its name (`labelIdentifier` in `src/worker/board.ts`), should nobody write the issue
- * meanwhile: into Todo, each `moveSteps` removes; into a status column, each Forgejo's answer to
- * the addition of the column's label (`withLabelAdded`), the organization's and as exclusive as
- * the target has it, leaves beside it under another name (`leftoversAfterAdd`).
+ * The organization's or the repository's label a removal names: its id, its name, and whether it
+ * is the organization's.
  */
-export const removedByName = (
+export type RemovableLabel = Pick<CardLabel, "id" | "name" | "org">
+
+/**
+ * The identifier the worker removes `label` from an issue by (`removeIssueLabel`): an
+ * organization label's name, a repository label's id.
+ */
+export const removalIdentifier = (label: RemovableLabel) =>
+  label.org ? label.name : String(label.id)
+
+/** The labels of an issue's repository and of its organization, by id and name. */
+export type LabelsOf = {
+  readonly repo: ReadonlyArray<Pick<CardLabel, "id" | "name">>
+  readonly org: ReadonlyArray<Pick<CardLabel, "id" | "name">>
+}
+
+/**
+ * The label Forgejo 15+ removes in `label`'s place for its identifier (`removalIdentifier`), of
+ * `labels`, or none when it removes `label` itself: DeleteIssueLabel takes the identifier as the
+ * name of one of the repository's labels, then of the organization's, and only then as a
+ * repository label's id. So a repository label of an organization label's name, or a label of
+ * either named a repository label's id, takes the removal.
+ */
+export const removedInstead = (
+  label: RemovableLabel,
+  labels: LabelsOf,
+): RemovableLabel | undefined => {
+  const identifier = removalIdentifier(label)
+  const named = (among: LabelsOf["repo"], org: boolean) => {
+    const found = among.find((each) => each.name === identifier)
+    return found === undefined || (found.id === label.id && org === label.org)
+      ? undefined
+      : { id: found.id, name: found.name, org }
+  }
+  if (label.org) return named(labels.repo, false)
+  if (label.name === identifier) return undefined
+  return named(labels.repo, false) ?? named(labels.org, true)
+}
+
+/**
+ * The labels of an issue read at `read` that a move to `target` removes, each by its identifier
+ * (`removalIdentifier`), should nobody write the issue meanwhile: into Todo, each `moveSteps`
+ * removes; into a status column, each Forgejo's answer to the addition of the column's label
+ * (`withLabelAdded`), the organization's and as exclusive as the target has it, leaves beside it
+ * under another name (`leftoversAfterAdd`).
+ */
+export const moveRemovals = (
   read: IssueStatus,
   target: MoveTarget<ColumnLabel>,
 ): ReadonlyArray<CardLabel> =>
   moveSteps(read, target).flatMap((step) => {
-    if (step._tag === "Remove") return step.label.org ? [step.label] : []
+    if (step._tag === "Remove") return [step.label]
     if (step._tag !== "Add") return []
     const label: CardLabel = { ...step.label, org: true, column: true }
     const answer = withLabelAdded(columnLabelsOf(read), label, sameLabel)
-    return leftoversAfterAdd(label, answer, answer, sameLabel).filter((left) => left.org)
+    return leftoversAfterAdd(label, answer, answer, sameLabel)
   })
 
 /**
- * The first organization column label a move to `target` of an issue read at `read` removes by
- * name (`removedByName`) whose name one of the issue's repository's own labels has, of their names
- * `repoNames`: Forgejo takes a name as the repository's label first, so it removes that label, or
- * nothing, in the organization's place. The worker refuses such a move before any write (403,
- * `moveCard`), and the page its projection (`shadowRefuses`).
+ * The first label a move to `target` of an issue read at `read` removes (`moveRemovals`) that
+ * Forgejo would not remove, removing the label of `labels` its identifier finds first in its place
+ * (`removedInstead`), or nothing. The worker refuses such a move before any write (403,
+ * `moveCard`), the page its projection (`removalRefuses`), and a lost move's replay the read
+ * (`lostMoveLeaves`).
  */
-export const shadowedRemoval = (
+export const misdirectedRemoval = (
   read: IssueStatus,
   target: MoveTarget<ColumnLabel>,
-  repoNames: ReadonlySet<string>,
-) => removedByName(read, target).find((label) => repoNames.has(label.name))
+  labels: LabelsOf,
+) => {
+  for (const label of moveRemovals(read, target)) {
+    const instead = removedInstead(label, labels)
+    if (instead !== undefined) return { label, instead }
+  }
+  return undefined
+}

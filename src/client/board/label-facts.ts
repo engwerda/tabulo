@@ -1,10 +1,11 @@
 import type { BoardColumn, CardLabel, ColumnLabel } from "../../shared/api.ts"
-import { type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
+import { type IssueStatus, type LabelsOf, statusColumn } from "../../shared/move-writes.ts"
 
 /**
  * What the page knows of the organization's labels and its repositories', by Forgejo id, and of
  * the names that key a status column, dated on the clock that dates reads: the one model every
- * check of a column, a move's target, a removal by name, and a repository label's shadow takes.
+ * check of a column, a move's target, a removal by name, and the label a removal's identifier
+ * finds (`knownLabels`) takes.
  *
  * - A board's or plan's read lays its columns out from every status label of the organization
  *   (`boardLayout`, hidden ones included), so its layout is complete (`LayoutSeen`): it keys
@@ -272,25 +273,27 @@ export const columnNow = (card: IssueStatus & { readonly column: string }, facts
 }
 
 /**
- * The names the labels of the repository `repoId` have now as the page knows them: those of
- * `status`, an issue of it, that are the repository's, and each a card of the repository had, by
- * their newest facts; the repository's labels a move's check takes (`shadowedRemoval`).
+ * The labels of the repository `repoId` and of the organization as the page knows them now, each
+ * under its newest name: of `status`, an issue of it, and each a card or layout had, the
+ * repository's of a card of that repository; those a removal's check takes (`removedInstead`).
  */
-export const repoLabelNames = (
-  status: IssueStatus,
-  repoId: number,
-  facts: LabelFacts,
-): ReadonlySet<string> =>
-  new Set(
-    [
-      ...status.labels.filter((label) => !label.org).map((label) => label.id),
-      ...[...facts.repoOf].flatMap(([id, repo]) => (repo === repoId ? [id] : [])),
-    ].flatMap((id) => {
+export const knownLabels = (status: IssueStatus, repoId: number, facts: LabelFacts): LabelsOf => {
+  const named = (ids: Iterable<number>) =>
+    [...new Set(ids)].flatMap((id) => {
       const name =
         factAt(facts, id, undefined)?.name ?? status.labels.find((label) => label.id === id)?.name
-      return name == null ? [] : [name]
-    }),
-  )
+      return name == null ? [] : [{ id, name }]
+    })
+  const of = (org: boolean) =>
+    status.labels.filter((label) => label.org === org).map((label) => label.id)
+  return {
+    repo: named([
+      ...of(false),
+      ...[...facts.repoOf].flatMap(([id, repo]) => (repo === repoId ? [id] : [])),
+    ]),
+    org: named([...of(true), ...facts.org]),
+  }
+}
 
 /** The names of the label `id` as a column's the page has seen since `sentAt`, or all. */
 const namedSince = (facts: LabelFacts, id: number, sentAt: number | undefined) =>

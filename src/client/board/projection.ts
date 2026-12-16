@@ -2,6 +2,7 @@ import {
   type Board,
   type BoardCard,
   type BoardColumn,
+  type CardLabel,
   type CardPlan,
   type CountedPlan,
   chipLabels,
@@ -30,8 +31,9 @@ import {
 import {
   columnLabelsOf,
   type IssueStatus,
+  type MoveTarget,
+  misdirectedRemoval,
   sameLabel,
-  shadowedRemoval,
   statusColumn,
 } from "../../shared/move-writes.ts"
 import { RequestFailed } from "../api.ts"
@@ -72,13 +74,13 @@ import {
 } from "./board-view.ts"
 import {
   columnNow,
+  knownLabels,
   type LabelFacts,
   type LayoutsSeen,
   labelFactsOf,
   layoutOf,
   namedNow,
   namesSince,
-  repoLabelNames,
   withLayoutSeen,
 } from "./label-facts.ts"
 import {
@@ -2461,9 +2463,9 @@ const closesAt = ({ closesFrom }: Pick<Projecting, "closesFrom">, madeAt: string
  * read of it has it, and a card it closes closed when the server takes the move (`closesAt`).
  * The server checks only that the board's settings name the card's repository and show the column
  * it goes to, that the repository is not archived as the newest read of the card says, that the
- * card is in the column the request names, that no label of its repository shadows an organization
- * column label the move removes by name (`shadowRefuses`), and that each neighbour is in the
- * column it goes to, so
+ * card is in the column the request names, that Forgejo would remove each label the move removes
+ * by its identifier, no other label (`removalRefuses`), and that each neighbour is in the column it
+ * goes to, so
  * a move from a column the board hides since it was made goes too, and so does one beside an issue
  * of a repository the board no longer reads, which the move keeps when no read lists it
  * (`neighbourOf`), and one of a repository whose read on the page failed, which shows on every
@@ -2527,7 +2529,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   // read the views have, whichever label the board's read had under it (`labelsNamed`).
   const moveTarget = columnTarget(toColumn, projecting.labels)
   if (moveTarget === undefined) return "refused"
-  if (moving !== undefined && shadowRefuses(projecting, write, moving)) return "refused"
+  if (moving !== undefined && removalRefuses(projecting, write, moving)) return "refused"
   const closing = closesAt(projecting, write.madeAt)
   if (card === undefined) {
     if (unseen === undefined) return "nowhere"
@@ -3590,21 +3592,30 @@ const whereOf = ({ card, list }: Place) =>
   ])
 
 /**
- * Whether the worker refuses `write`, a move, before any write since a label of the repository of
- * `card`'s issue has the name of an organization column label the move removes by name, as the
- * page knows the labels now (`shadowedRemoval` of `namedNow`, `columnTarget`, and
- * `repoLabelNames`): Forgejo would remove the repository's label by that name, or nothing (403,
- * `moveCard`).
+ * Whether the worker refuses a move into `target` of an issue of the repository `repoId` that it
+ * reads at `read` before any write, since Forgejo would remove another label than one the move
+ * removes, the one its identifier finds first among the labels the page knows now
+ * (`misdirectedRemoval` of `knownLabels`; 403, `moveCard`). Labels the page knows not may take a
+ * removal too, so the worker may refuse a move this takes.
  */
-const shadowRefuses = (
+const misdirects = (
+  facts: LabelFacts,
+  repoId: number,
+  read: IssueStatus,
+  target: MoveTarget<CardLabel>,
+) => misdirectedRemoval(read, target, knownLabels(read, repoId, facts)) !== undefined
+
+/**
+ * Whether the worker refuses `write`, a move, before any write, should it read `card`'s issue as
+ * the page knows its labels now (`namedNow`, `columnTarget`, `misdirects`).
+ */
+const removalRefuses = (
   { labels }: Pick<Projecting, "labels">,
   write: MoveWrite,
   card: IssueStatus,
 ) => {
   const target = columnTarget(write.cardMove.toColumn, labels)
-  if (target === undefined) return false
-  const now = namedNow(card, labels)
-  return shadowedRemoval(now, target, repoLabelNames(now, write.repoId, labels)) !== undefined
+  return target !== undefined && misdirects(labels, write.repoId, namedNow(card, labels), target)
 }
 
 /**
@@ -3612,8 +3623,8 @@ const shadowRefuses = (
  * sprint, should the issue be as `place` has it when the write comes, the one rule every reader
  * that applies such a write to a place keeps, lost or on its way (`unsettledFrom`, `writtenPlaces`,
  * `afterChange`): a move's card is in the column its request names (`sentFrom`) by its labels as
- * the newest facts have them (`columnNow`), and no label of its repository shadows one it would
- * remove (`shadowRefuses`), and a deletion's
+ * the newest facts have them (`columnNow`), and Forgejo would remove no other label than one it
+ * removes (`removalRefuses`), and a deletion's
  * or close's issue is in its sprint, which it no longer is once an end of that sprint the page
  * knows moved it on, since a sprint ends once: a deletion takes no closed sprint
  * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an issue where `landsIn`
@@ -3628,7 +3639,7 @@ const takesIssue = (
   { card, list }: Place,
 ) =>
   write._tag === "Move"
-    ? columnNow(card, labels) === sentFrom(write) && !shadowRefuses({ labels }, write, card)
+    ? columnNow(card, labels) === sentFrom(write) && !removalRefuses({ labels }, write, card)
     : list.sprint === write.sprint
 
 /**
@@ -3813,8 +3824,11 @@ const landsIn = (
  * never left, never miss one. Where the page knows of none there, as when an earlier move on its way showed the card
  * there, it takes the read that writes the most: one with every column label the card has now
  * after that column's. The organization's label of each column is each its key may stand for since
- * the move went (`labelsNamed`), or each the page cannot tell it from (`columnLabelsMaybe`). A move
- * within its column writes only the plan, which changes no card.
+ * the move went (`labelsNamed`), or each the page cannot tell it from (`columnLabelsMaybe`). A
+ * read where the worker refuses the move before any write, as Forgejo would remove another label
+ * than one the move removes by the labels the page knows (`misdirects`), writes nothing, so when
+ * every read is so, the move left the issue where it was. A move within its column writes only the
+ * plan, which changes no card.
  */
 const lostMoveLeaves = (
   projecting: Projecting,
@@ -3856,9 +3870,17 @@ const lostMoveLeaves = (
       .flatMap((label) => namesSince(label, projecting.labels, asSent?.sentAt)),
   )
   const closes = closesAt(projecting, move.madeAt)
-  return lostMoveStatuses(reads, targets, card, seen, projecting.labels, asSent?.sentAt).map(
-    (status) => withStatus(card, status, closes),
-  )
+  const writesAt = (read: IssueStatus, target: MoveTarget<CardLabel>) =>
+    !misdirects(projecting.labels, move.repoId, read, target)
+  return lostMoveStatuses(
+    reads,
+    targets,
+    card,
+    seen,
+    projecting.labels,
+    asSent?.sentAt,
+    writesAt,
+  ).map((status) => withStatus(card, status, closes))
 }
 
 /**

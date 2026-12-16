@@ -688,10 +688,12 @@ the board.
     move's writes, and a column's key, which the server takes for the organization's label that
     holds that name as it lays the board out, of every organization label the page knows, or one
     it does not know, which it adds and removes by the name, and which names no column when the
-    name keys none now. A move that would remove by name an organization column label (step 5 of
-    `POST /api/board/move`) whose name a label of its repository the page knows of, the issue's own or
-    another card's, has now shows nowhere, and the writes that rest on it as they would on any
-    refused one, since the server refuses it before any write. One whose answer was lost
+    name keys none now. A move that would remove a label that Forgejo finds another label for (step 5
+    of `POST /api/board/move`), a label of its repository or organization the page knows of, the
+    issue's own or another card's or layout's, with the name the removal names, shows nowhere, and
+    the writes that rest on it as they would on any refused one, since the server refuses it before
+    any write. Labels the page knows not may take the removal too, so the server may refuse a move
+    the page shows. One whose answer was lost
     may come at any moment since it went, so a name also stands for the label that held it as the
     move went and each one a read or answer since had under it; where the page knows none, or
     knows not which, for each label it cannot tell from it. The board the move was made on still decides whether it shows
@@ -699,7 +701,9 @@ the board.
     since the server refuses it. A lost move's addition may find its label under any name it had
     since the move went, or the one it had then, since the server may have laid the board out before the rename, and then, finding the
     issue in another column than the one the move names, answers that the move applied in part and
-    leaves its plan as it was. The page
+    leaves its plan as it was. A status the request may have read the issue at where the server
+    refuses the move so, by the labels the page knows, writes nothing, so when every one is so, the
+    move left the issue where it was. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as
@@ -1321,12 +1325,18 @@ The server makes every check before it writes anything:
    other label named like a column that is left, such as a repository's non-exclusive one. To Todo
    it removes each status column label. To Done it closes the issue. From Done it changes the labels
    first, then reopens the issue. It never replaces the whole label set, so labels changed in
-   Forgejo meanwhile survive. Forgejo 15 and later find the label to remove by name, then by the id
-   of a repository label, so Tabulo removes an organization label by name; a repository label with
-   the same name shadows it, so Tabulo refuses with 403 before writing anything a move that would
-   remove by name an organization column label whose name one of the repository's labels has: to
-   Todo, each it removes; to a status column, each the addition leaves, as one of another exclusive
-   scope.
+   Forgejo meanwhile survive. Tabulo removes an organization label by its name and a repository
+   label by its id. Forgejo 15 and later find the label a removal names as a name among the
+   repository's labels, then among the organization's, and only then as a repository label's id,
+   so a repository label of an organization label's name, or a label of either named a repository
+   label's id, takes the removal. Tabulo reads the repository's labels whenever a move removes one,
+   and refuses with 403 before writing anything a move that would remove a label Forgejo finds
+   another label for: to Todo, each column label it removes; to a status column, each the addition
+   leaves, as one of another exclusive scope. The refusal says `<owner/repo> has its own label named
+   <name>`, or `<org> has a label named <name>` for the organization's, `which Forgejo removes in
+   place of the organization's` for a removal by name, or `in place of <label>, whose id is <id>`
+   for one by id, `so Tabulo cannot remove it. Rename one of them in Forgejo`. The `labels` card
+   edit refuses a removal so too.
    It also reads the issue back after each removal and treats a label still there as a refusal. A
    Forgejo refusal of the first write answers with its status and changes nothing; a failure after
    an earlier write answers 502 saying Forgejo applied part of the move. A move that leaves the
@@ -1440,7 +1450,8 @@ answered, never by an answer that came later with an older one.
   Forgejo ignores the list when the user cannot write the repository's issues.
 - `labels` takes `{ labelId, present }` and adds or removes that one label, never the set. A
   status column label answers 400, because a card changes column only through a move. Forgejo
-  ignores a label id it does not know.
+  ignores a label id it does not know. A removal that Forgejo would find another label for answers
+  403 before any write, as a move's does (step 5 of `POST /api/board/move`).
 - `milestone` takes `{ milestoneId }`, a milestone id or null. Null sends `milestone: 0`,
   which clears it. Forgejo answers 403 when the user cannot write the repository's issues and
   500 (Tabulo answers 502) for a milestone the repository does not have.

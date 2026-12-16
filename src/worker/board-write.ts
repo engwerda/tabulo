@@ -10,9 +10,9 @@ import type {
 import { compareRanks } from "../shared/card-order.ts"
 import {
   leftoversAfterAdd,
+  misdirectedRemoval,
+  moveRemovals,
   moveSteps,
-  removedByName,
-  shadowedRemoval,
 } from "../shared/move-writes.ts"
 import {
   answersAs,
@@ -29,6 +29,7 @@ import {
   readBoardCards,
   readBoardRecord,
   readShownIssue,
+  removalRefused,
   type ShownIssue,
   shownSince,
   toAnsweredCard,
@@ -347,8 +348,9 @@ const columnWrites = (
         ),
       ),
     )
-  // Forgejo answers 204 even when a repository label of the same name shadows the organization's
-  // and nothing is removed, so the issue is read back, and a label still there is a refusal.
+  // Forgejo answers 204 even when the identifier finds another label than the one named, as one
+  // made since the check in `moveCard`, so the issue is read back, and a label still there is a
+  // refusal.
   const removeColumnLabel =
     (label: LabelRef): IssueWrite =>
     (current) =>
@@ -536,18 +538,14 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     })
     if (rank === undefined) return yield* new BoardChanged()
 
-    // Forgejo removes an organization label by name, and a repository label of the same name wins
-    // over the organization's, so the removal would remove nothing, or the repository's label
-    // instead. Such a move is refused before anything is written (`shadowedRemoval`).
+    // Forgejo finds the label a removal names by name before id, the repository's before the
+    // organization's, so a removal may remove another label, or nothing. Such a move is refused
+    // before anything is written (`misdirectedRemoval`).
     const status = layout.statusOf(issue)
-    if (removedByName(status, target).length > 0) {
+    if (moveRemovals(status, target).length > 0) {
       const repoLabels = yield* forgejo.repoLabels(token, repoRef)
-      const shadowed = shadowedRemoval(status, target, new Set(repoLabels.map(({ name }) => name)))
-      if (shadowed !== undefined) {
-        return yield* new BoardWriteForbidden({
-          message: `${repo.full_name} has its own label named ${shadowed.name}, which hides the organization's, so Tabulo cannot remove it. Rename one of them in Forgejo`,
-        })
-      }
+      const misdirected = misdirectedRemoval(status, target, { repo: repoLabels, org: orgLabels })
+      if (misdirected !== undefined) return yield* removalRefused(repo.full_name, misdirected)
     }
 
     // Each write reads the repository first (`stillNamed`): another repository may have taken the

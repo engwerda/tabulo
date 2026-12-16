@@ -30,7 +30,13 @@ import {
   sprintListedSince,
 } from "../shared/closed-window.ts"
 import { issuePageBase } from "../shared/forgejo-address.ts"
-import { type IssueStatus, statusColumn } from "../shared/move-writes.ts"
+import {
+  type IssueStatus,
+  type RemovableLabel,
+  removalIdentifier,
+  removedInstead,
+  statusColumn,
+} from "../shared/move-writes.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -816,14 +822,26 @@ export const loadBoard = (
   })
 
 /**
- * The identifier that removes `label` from an issue: an organization label's name, a
- * repository label's id. A repository label with the same name shadows an organization label,
- * and Forgejo then removes nothing.
+ * The identifier that removes `label` from an issue (`removalIdentifier`), whose it is by
+ * `orgLabels`, the organization's.
  */
 export const labelIdentifier = (
   orgLabels: ReadonlyArray<ForgejoLabel>,
   label: Pick<ForgejoLabel, "id" | "name">,
-) => (orgLabels.some((orgLabel) => orgLabel.id === label.id) ? label.name : String(label.id))
+) => removalIdentifier({ ...label, org: orgLabels.some((orgLabel) => orgLabel.id === label.id) })
+
+/**
+ * The refusal of a write that would remove `label` from an issue of the repository `fullName`,
+ * for which Forgejo would remove `instead`, the label its identifier finds first
+ * (`removedInstead`): a move's (`moveCard`) or a card label edit's (`setLabel`), before any write.
+ */
+export const removalRefused = (
+  fullName: string,
+  { label, instead }: { readonly label: RemovableLabel; readonly instead: RemovableLabel },
+) =>
+  new BoardWriteForbidden({
+    message: `${instead.org ? `${fullName.split("/")[0]} has a` : `${fullName} has its own`} label named ${instead.name}, which Forgejo removes in place of ${label.org ? "the organization's" : `${label.name}, whose id is ${label.id}`}, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+  })
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -980,7 +998,8 @@ export const setAssignee = (token: AccessToken, _login: string, request: SetAssi
 /**
  * Adds or removes one label and leaves the others alone. A status column label is refused:
  * the card's column changes only through a move. A label id Forgejo does not know is left to
- * Forgejo, which ignores it without an error.
+ * Forgejo, which ignores it without an error. A removal Forgejo would make of another label, the
+ * one its identifier finds first (`removedInstead`), is refused before any write.
  */
 export const setLabel = (token: AccessToken, _login: string, request: SetLabelRequest) =>
   editCard(token, request, ({ repoRef, issue, layout, orgLabels }) =>
@@ -995,6 +1014,15 @@ export const setLabel = (token: AccessToken, _login: string, request: SetLabelRe
         return yield* new BoardRequestInvalid({
           message: `${label.name} is a board column; move the card to change its column`,
         })
+      }
+      const removing = request.present ? undefined : issue.labels.find(byId)
+      if (removing !== undefined) {
+        const removed = { ...removing, org: orgLabels.some(byId) }
+        const repoLabels = yield* forgejo.repoLabels(token, repoRef)
+        const instead = removedInstead(removed, { repo: repoLabels, org: orgLabels })
+        if (instead !== undefined) {
+          return yield* removalRefused(issue.repository.full_name, { label: removed, instead })
+        }
       }
       return {
         isApplied: (current) => current.labels.some(byId) === request.present,

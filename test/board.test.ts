@@ -1455,6 +1455,59 @@ describe("POST /api/board/move", () => {
   })
 
   it.each([
+    ["another label of the repository", "repo"],
+    ["a label of the organization", "org"],
+    ["no label", undefined],
+  ] as const)(
+    "a move to Todo of an issue in In progress by the repository's own label of id 40 is refused before any write only while %s is named 40",
+    async (_, named) => {
+      // Forgejo 15+ finds the label a removal names first by name, the repository's and then the
+      // organization's, and only then by id, so the removal of the repository's label by its id 40
+      // removes the label named 40 instead.
+      const own = repoLabel("api", 40, "Status/In Progress", "00aabb", false)
+      const forty =
+        named === "org"
+          ? label(41, "40", "0075ca", false)
+          : repoLabel("api", 41, "40", "0075ca", false)
+      const org = boardOrg()
+      if (named === "org") org.labels = [...org.labels, forty]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      api.labels = named === "repo" ? [own, forty] : [own]
+      api.issues.push(boardIssue("api", 7, { labels: named === undefined ? [own] : [own, forty] }))
+      const { forgejo, move } = await boardSession({ orgs: [org] })
+
+      const response = await move({
+        repo: "api",
+        number: 7,
+        fromColumn: own.name,
+        toColumn: "todo",
+      })
+
+      expect(response.status).toBe(named === undefined ? 200 : 403)
+      if (named !== undefined) {
+        expect(((await response.json()) as { error: string }).error).toBe(
+          `${named === "org" ? "acme has a" : "acme/api has its own"} label named 40, which Forgejo removes in place of Status/In Progress, whose id is 40, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+        )
+      }
+      expect(writes(forgejo)).toEqual(
+        named === undefined
+          ? [
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/7/labels/40",
+                body: undefined,
+              },
+            ]
+          : [],
+      )
+      expect(forgejo.issue("acme", "api", 7)?.labels.map((each) => each.id)).toEqual(
+        named === undefined ? [] : [own.id, forty.id],
+      )
+    },
+  )
+
+  it.each([
     ["refuses it before any write when the repository has its own label of that name", true],
     ["removes it by name when the repository has no label of that name", false],
   ] as const)(
@@ -2706,6 +2759,74 @@ describe("POST /api/board/labels", () => {
       column: "Status/In Progress",
     })
     expect(labelNames(forgejo.issue("acme", "api", 7))).toEqual(["Status/In Progress"])
+  })
+
+  it.each([
+    ["another label of the repository", "repo"],
+    ["a label of the organization", "org"],
+    ["no label", undefined],
+  ] as const)(
+    "removes the repository's label of id 31 by its id, and refuses before any write while %s is named 31",
+    async (_, named) => {
+      // Forgejo 15+ finds the label a removal names by name first, so the removal by id 31 would
+      // remove the label named 31 instead.
+      const docs = repoLabel("api", 31, "Area/Docs", "0075ca", false)
+      const thirtyOne =
+        named === "org"
+          ? label(41, "31", "c5def5", false)
+          : repoLabel("api", 41, "31", "c5def5", false)
+      const org = labelOrg()
+      if (named === "org") org.labels = [...org.labels, thirtyOne]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      if (named === "repo") api.labels = [...api.labels, thirtyOne]
+      api.issues.push(
+        boardIssue("api", 8, { labels: named === undefined ? [docs] : [docs, thirtyOne] }),
+      )
+      const { forgejo, post } = await boardSession({ orgs: [org] })
+
+      const response = await setLabel(post, 8, docs.id, false)
+
+      expect(response.status).toBe(named === undefined ? 200 : 403)
+      if (named !== undefined) {
+        expect(((await response.json()) as { error: string }).error).toBe(
+          `${named === "org" ? "acme has a" : "acme/api has its own"} label named 31, which Forgejo removes in place of Area/Docs, whose id is 31, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+        )
+      }
+      expect(writes(forgejo)).toEqual(
+        named === undefined
+          ? [
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/8/labels/31",
+                body: undefined,
+              },
+            ]
+          : [],
+      )
+      expect(forgejo.issue("acme", "api", 8)?.labels.map((each) => each.id)).toEqual(
+        named === undefined ? [] : [docs.id, thirtyOne.id],
+      )
+    },
+  )
+
+  it("refuses before any write to remove the organization's Kind/Bug by its name while the repository has its own Kind/Bug", async () => {
+    const own = repoLabel("api", 42, bug.name, "00aabb", false)
+    const org = labelOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("fixture has no api repository")
+    api.labels = [...api.labels, own]
+    api.issues.push(boardIssue("api", 8, { labels: [bug, own] }))
+    const { forgejo, post } = await boardSession({ orgs: [org] })
+
+    const response = await setLabel(post, 8, bug.id, false)
+
+    expect(response.status).toBe(403)
+    expect(((await response.json()) as { error: string }).error).toBe(
+      "acme/api has its own label named Kind/Bug, which Forgejo removes in place of the organization's, so Tabulo cannot remove it. Rename one of them in Forgejo",
+    )
+    expect(writes(forgejo)).toEqual([])
+    expect(forgejo.issue("acme", "api", 8)?.labels.map((each) => each.id)).toEqual([bug.id, own.id])
   })
 
   it.each([

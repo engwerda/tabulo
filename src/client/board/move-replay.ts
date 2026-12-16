@@ -30,10 +30,11 @@ import {
  * organization's by the name the worker read it under, its newest for a move not sent yet or on its
  * way, else any it had since `sentAt` (`namesSince`), whichever label has that name as the removal
  * comes (`labelsNamed`), `label` itself among them while it had it, and in place of one the page
- * knows not (`unreadLabel`) for a move on its way. Never a repository's label of
- * that name, which the worker refuses before any write once its read of the repository's labels
- * shows one (`shadowedRemoval`); a lost move still replays each write, so it may rest a drop on a
- * status the server never left, never miss one, but for a repository label made between that read
+ * knows not (`unreadLabel`) for a move on its way. Never another label the identifier finds first,
+ * as a repository's label of that name, which the worker refuses before any write once its read of
+ * the repository's labels shows one (`misdirectedRemoval`); a lost move replays no read the page
+ * knows the worker refused so (`lostMoveLeaves`), and every other one's writes, so it may rest a
+ * drop on a status the server never left, never miss one, but for a label made between that read
  * and the removal.
  */
 const removedBy = (
@@ -211,7 +212,8 @@ const writeSequences = (
 /**
  * The statuses other than `now` that a move into one of `targets` whose answer was lost may leave
  * an issue at, which the views have at `now`. Should the move have read the issue at any of
- * `reads`, it makes the writes `writeSequences` gives, one at a time, and the page cannot tell how far it
+ * `reads` where it `writesAt` the target, as the worker writes nothing into one it refuses
+ * before any write, it makes the writes `writeSequences` gives, one at a time, and the page cannot tell how far it
  * got, nor where it stops, as a write fails, stalls, or finds the repository renamed: so from
  * `now`, any contiguous run of them, each write applied to the issue as it is then, a removal by
  * each label it may stand for since the move was sent at `sentAt` (`appliedEach`). `moments` are
@@ -226,10 +228,11 @@ export const lostMoveStatuses = (
   moments: ReadonlyArray<IssueStatus>,
   facts: LabelFacts,
   sentAt: number | undefined,
+  writesAt: (read: IssueStatus, target: MoveTarget<CardLabel>) => boolean,
 ): Array<IssueStatus> => {
   const left: Array<IssueStatus> = [namedNow(now, facts)]
   for (const target of targets) {
-    for (const read of reads) {
+    for (const read of reads.filter((each) => writesAt(each, target))) {
       for (const writes of writeSequences(read, target, [read, ...moments, now])) {
         for (const start of writes.keys()) {
           let statuses: ReadonlyArray<IssueStatus> = [now]

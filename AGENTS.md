@@ -423,14 +423,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and a card shows the rest as chips (`chipLabels`, also the worker's `cardLabels`). `moveSteps` there alone orders the
     Forgejo writes a move makes from its read, none within its column, and `leftoversAfterAdd` the
     removals after an addition by its answers: the worker writes by them (`columnWrites`).
-    `removedByName` there alone decides, from a read and a target, the organization column labels
-    a move removes by name: into Todo each, into a status column each that Forgejo's addition
-    (`withLabelAdded`) leaves beside it under another name, as one of another exclusive scope; and
-    `shadowedRemoval` those whose name a label of the repository has, which the worker refuses
-    before any write (403, reading the repository's labels whenever a move removes one by name)
-    and the projection by the labels the page knows (`shadowRefuses`); a lost move replays its
-    removals whatever they are (`removedBy`), so it may rest a drop on a status the server never
-    left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
+    `moveRemovals` there alone decides, from a read and a target, the labels a move removes: into
+    Todo each column label, into a status column each that Forgejo's addition (`withLabelAdded`)
+    leaves beside it under another name, as one of another exclusive scope. `removedInstead` alone
+    decides whether Forgejo removes another label for a removal's identifier
+    (`removalIdentifier`: an organization label's name, a repository label's id; the worker's
+    `labelIdentifier`), as Forgejo 15+ finds it: a name among the repository's labels, then the
+    organization's, then a repository label's id. `misdirectedRemoval` takes the first removal of a
+    move it says so of, which the worker refuses before any write (403, `removalRefused`, reading
+    the repository's labels whenever a move removes one), the projection by the labels the page
+    knows (`removalRefuses`, `misdirects` of `knownLabels`), and a lost move's replay by dropping
+    each read it refuses (`lostMoveLeaves`); the card label edit refuses a removal by
+    `removedInstead` alike (`setLabel`). A lost move replays the other reads' removals whatever
+    they are (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
     removing by id (`applied`), and every projected move takes its status from it, its column
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them
@@ -686,9 +691,9 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `projectCreate`, `projectPlacement`, and `projectField` answer: a board's settings that do not
     name the repository, `namesRepo`, whatever its read did, or that hide a new issue's column, a
     new issue's column whose key no organization label has now, `columnTarget`, a card not in the
-    column the move goes from by its labels now, `sentFrom`, a move `shadowedRemoval` refuses by
-    the labels now and every label of its repository the page knows of, `shadowRefuses` by
-    `repoLabelNames`, which `takesIssue` keeps too, a placement that names none of the lists
+    column the move goes from by its labels now, `sentFrom`, a move `misdirectedRemoval` refuses
+    by the labels now and every label of its repository and organization the page knows of,
+    `removalRefuses`, which `takesIssue` keeps too, a placement that names none of the lists
     its issue may be in, a repository the newest read or answer this session of any of its issues
     shows archived, by the write's repository id, also for an issue no read shows
     (`Projecting.archived` by `archivedRepos`, of the listings and `OrgReads.archived`), or a
