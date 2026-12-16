@@ -717,8 +717,8 @@ the board.
     saw, so the page takes any set of the column labels the issue had beside the one added at any
     status it knows since the move went: it may wait on a status the server never left, and misses
     no column the labels it has seen allow. Of those sets, exponentially many, it keeps for each
-    column one may leave the issue in the status with the fewest and the one with the most of them
-    removed. The page
+    column one may leave the issue in the status with the fewest of them removed, and so for a move
+    to Todo's removals. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as

@@ -168,6 +168,25 @@ export const labelFactsOf = (
   return { byId, byName, keyed, seen, org, repoOf, options }
 }
 
+/**
+ * What each `LabelFacts` answered, by the question's key: it never changes, and the views ask the
+ * same of many labels and statuses.
+ */
+const answered = new WeakMap<LabelFacts, Map<string, unknown>>()
+
+/** `answer()` for `facts`, once per `key`. */
+const once = <T>(facts: LabelFacts, key: string, answer: () => T): T => {
+  let known = answered.get(facts)
+  if (known === undefined) {
+    known = new Map()
+    answered.set(facts, known)
+  }
+  if (known.has(key)) return known.get(key) as T
+  const value = answer()
+  known.set(key, value)
+  return value
+}
+
 const atOrBefore =
   (until: number | undefined) =>
   ({ at }: { readonly at: number }) =>
@@ -254,17 +273,18 @@ export const unreadLabel = (name: string): CardLabel => ({
  * repository's label of the name said it keys one again, it keys one whose holder the page knows
  * not.
  */
-const keyedAt = (facts: LabelFacts, name: string, until: number | undefined) => {
-  const newest = nameFactAt(facts, name, until)
-  if (newest === undefined || !newest.keys) return undefined
-  const held = holdersAt(facts, name, newest.at)
-  if (held.length === 0) return { holder: UNREAD_LABEL }
-  const still = held.find(({ id }) => {
-    const then = factAt(facts, id, until)
-    return then?.name === name && then.column
+const keyedAt = (facts: LabelFacts, name: string, until: number | undefined) =>
+  once(facts, `keyed ${until} ${name}`, () => {
+    const newest = nameFactAt(facts, name, until)
+    if (newest === undefined || !newest.keys) return undefined
+    const held = holdersAt(facts, name, newest.at)
+    if (held.length === 0) return { holder: UNREAD_LABEL }
+    const still = held.find(({ id }) => {
+      const then = factAt(facts, id, until)
+      return then?.name === name && then.column
+    })
+    return still && { holder: still.id }
   })
-  return still && { holder: still.id }
-}
 
 /**
  * `label` as it is now: under its newest name, none once a layout left the organization's label
@@ -272,14 +292,20 @@ const keyedAt = (facts: LabelFacts, name: string, until: number | undefined) => 
  * nothing of the name; and as exclusive as the newest layout or card that had it had it.
  */
 const labelNow = (facts: LabelFacts, label: CardLabel): CardLabel => {
-  const fact = factAt(facts, label.id, undefined)
-  const name = fact?.name ?? label.name
-  const column =
-    fact?.name !== null &&
-    (nameFactAt(facts, name, undefined) === undefined
-      ? label.column
-      : keyedAt(facts, name, undefined) !== undefined)
-  const exclusive = facts.seen.get(label.id)?.exclusive ?? label.exclusive
+  const { name, column, exclusive } = once(
+    facts,
+    `now ${label.id} ${label.column} ${label.exclusive} ${label.name}`,
+    () => {
+      const fact = factAt(facts, label.id, undefined)
+      const name = fact?.name ?? label.name
+      const column =
+        fact?.name !== null &&
+        (nameFactAt(facts, name, undefined) === undefined
+          ? label.column
+          : keyedAt(facts, name, undefined) !== undefined)
+      return { name, column, exclusive: facts.seen.get(label.id)?.exclusive ?? label.exclusive }
+    },
+  )
   return name === label.name && column === label.column && exclusive === label.exclusive
     ? label
     : { ...label, name, column, exclusive }
@@ -359,6 +385,18 @@ export const namesSince = (
   return [...new Set([...all, label.name])].map((name) => ({ ...label, name }))
 }
 
+/** The organization's labels by each name they had as a column's since `sentAt` (`namedSince`). */
+const orgNamedSince = (facts: LabelFacts, sentAt: number) =>
+  once(facts, `since ${sentAt}`, () => {
+    const ids = new Map<string, Array<number>>()
+    for (const id of facts.org) {
+      for (const name of new Set(namedSince(facts, id, sentAt))) {
+        ids.set(name, [...(ids.get(name) ?? []), id])
+      }
+    }
+    return ids
+  })
+
 /**
  * The organization's labels `name` may stand for to the server, which takes a status column's key
  * when the worker reads the board's layout (`moveCard`, `createCard`), and an organization label's
@@ -379,9 +417,7 @@ export const labelsNamed = (
   const ids = [keyedAt(facts, name, undefined)?.holder]
   if (sentAt !== undefined) {
     ids.push(keyedAt(facts, name, sentAt)?.holder)
-    for (const id of facts.org) {
-      if (namedSince(facts, id, sentAt).includes(name)) ids.push(id)
-    }
+    ids.push(...(orgNamedSince(facts, sentAt).get(name) ?? []))
   }
   return [...new Set(ids)].flatMap((id) => {
     if (id === UNREAD_LABEL) return [unreadLabel(name)]

@@ -3936,18 +3936,21 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
   const { card, list, needs } = place
   const { elsewhere, ended } = projecting
   const ref = isAnswered(card) ? identityOf(card) : undefined
+  const applying = (write: UnsettledWrite, sent: Maybe = ALWAYS): Maybe => {
+    const before = needs.flatMap((term) =>
+      term.some(({ change, saved }) => change === write && saved)
+        ? []
+        : [term.filter(({ change }) => change !== write)],
+    )
+    return both(both(before, elsewhere.applies.get(write) ?? onceChange(write, true)), sent)
+  }
   const by = (
     write: UnsettledWrite,
     moved: ShownCard,
     to: InList,
     sent: Maybe = ALWAYS,
   ): Array<Place> => {
-    const before = needs.flatMap((term) =>
-      term.some(({ change, saved }) => change === write && saved)
-        ? []
-        : [term.filter(({ change }) => change !== write)],
-    )
-    const after = both(both(before, elsewhere.applies.get(write) ?? onceChange(write, true)), sent)
+    const after = applying(write, sent)
     return after.length === 0 ? [] : [{ card: moved, list: to, needs: after }]
   }
   const moves = (ref === undefined ? undefined : elsewhere.moves.get(ref)) ?? []
@@ -3955,9 +3958,16 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
   const endings = (list.sprint === null ? undefined : elsewhere.endings.get(list.sprint)) ?? []
   const endedAs = list.sprint === null ? undefined : ended.get(list.sprint)
   return [
-    ...moves.flatMap((move) =>
-      lostMoveLeaves(projecting, move, place).flatMap((moved) => by(move, moved, list)),
-    ),
+    ...moves.flatMap((move) => {
+      const after = applying(move)
+      return after.length === 0
+        ? []
+        : lostMoveLeaves(projecting, move, place).map((moved) => ({
+            card: moved,
+            list,
+            needs: after,
+          }))
+    }),
     ...placements.flatMap((placement) =>
       landsIn(projecting, placement.sent, placement.placement.toSprint, place, placement).map(
         (to) => ({ card, list: to, needs }),

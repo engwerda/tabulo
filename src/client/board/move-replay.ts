@@ -199,28 +199,39 @@ export const movedStatus = (
   }, status)
 }
 
+/** A key that tells labels apart as `sameLabel` does. */
+const labelKey = ({ id, name }: Pick<CardLabel, "id" | "name">) =>
+  id >= 0 ? `${id}` : `${id}:${name}`
+
+/** A key that tells statuses apart as `sameStatus` does. */
+const statusKey = ({ state, labels }: IssueStatus) =>
+  JSON.stringify([
+    state,
+    labels.map(({ id, name, exclusive, column }) => [id, name, exclusive, column]),
+  ])
+
 /**
- * The labels a move that adds `add` may remove after it, should the worker take them from its answer
- * and the issue read back (`removalsAfter`), each of which may have had the issue at a moment the
- * page never saw: every one either takes at any of `moments` with the label added, as any label it
- * may stand for since `sentAt` (`removedBy`).
+ * The keys (`labelKey`) of the labels a move that adds `add` may remove after it, should the worker
+ * take them from its answer and the issue read back (`removalsAfter`), each of which may have had
+ * the issue at a moment the page never saw: each column label of another name than the label's at
+ * any of `moments` with the label added, which `leftoversAfterAdd` takes of a status against
+ * itself, as any label it may stand for since `sentAt` (`removedBy`).
  */
 const removableAfter = (
   add: CardLabel,
   moments: ReadonlyArray<IssueStatus>,
   facts: LabelFacts,
   sentAt: number | undefined,
-): ReadonlyArray<CardLabel> => {
-  const removable: Array<CardLabel> = []
+): ReadonlySet<string> => {
+  const keys = new Set<string>()
   for (const moment of moments) {
     const back = applied(moment, { _tag: "Add", label: add })
-    for (const label of removalsAfter(add, back, back).flatMap((each) =>
-      removedBy(each, facts, sentAt),
-    )) {
-      if (!removable.some((each) => sameLabel(each, label))) removable.push(label)
+    for (const label of columnLabelsOf(back)) {
+      if (label.name === add.name) continue
+      for (const each of removedBy(label, facts, sentAt)) keys.add(labelKey(each))
     }
   }
-  return removable
+  return keys
 }
 
 /** `status` without each label `gone` takes. */
@@ -230,36 +241,38 @@ const without = (status: IssueStatus, gone: (label: CardLabel) => boolean): Issu
 })
 
 /**
- * The statuses a move that adds `add` and then removes any set of `removable`, one write each, and
- * reopens the issue where `reopens`, may leave it at from `now`, stopping anywhere: `now` or `now`
- * with the label added, without any set of `removable`, reopened or not. A status's column is its
- * first column label (`statusColumn`), so of the sets, exponentially many, it takes for each column
- * one may leave first the status without the fewest and without the most of them.
+ * The statuses a lost move's `steps` may leave the issue at from `now`, stopping anywhere, its
+ * removals in any order: `now`, or `now` with the label added where the steps add one, without any
+ * set of the labels `removable` keys, and closed or reopened where they close or reopen it. A
+ * status's column is its first column label (`statusColumn`), so of those sets, exponentially many,
+ * it takes for each column one may leave first the status without the fewest of them: linear in the
+ * labels, each status a copy of them.
  */
-const afterAddition = (
+const reachable = (
   now: IssueStatus,
-  add: CardLabel,
-  removable: ReadonlyArray<CardLabel>,
-  reopens: boolean,
+  steps: ReadonlyArray<Step>,
+  removable: ReadonlySet<string>,
 ): ReadonlyArray<IssueStatus> => {
-  const takes = (label: CardLabel) => removable.some((each) => sameLabel(each, label))
-  const statuses = [now, applied(now, { _tag: "Add", label: add })].flatMap((base) => {
-    const columns = columnLabelsOf(base)
-    const among = (labels: ReadonlyArray<CardLabel>) => (label: CardLabel) =>
-      labels.some((each) => sameLabel(each, label))
-    const each: Array<IssueStatus> = [base, without(base, takes)]
-    for (const [at, column] of columns.entries()) {
-      const before = columns.slice(0, at)
-      if (!before.every(takes)) return each
-      each.push(without(base, among(before)))
-      each.push(without(base, (label) => takes(label) && !sameLabel(label, column)))
+  const bases = [now, ...steps.flatMap((step) => (step._tag === "Add" ? [applied(now, step)] : []))]
+  const statuses = bases.flatMap((base) => {
+    const each: Array<IssueStatus> = [base]
+    const before = new Set<string>()
+    for (const column of columnLabelsOf(base)) {
+      const key = labelKey(column)
+      if (!removable.has(key)) return each
+      before.add(key)
+      each.push(without(base, (label) => before.has(labelKey(label))))
     }
-    if (columns.every(takes)) each.push(without(base, among(columns)))
     return each
   })
-  return reopens
-    ? statuses.flatMap((status) => [status, { state: "open" as const, labels: status.labels }])
-    : statuses
+  const states = steps.flatMap(
+    (step): ReadonlyArray<IssueStatus["state"]> =>
+      step._tag === "Close" ? ["closed"] : step._tag === "Reopen" ? ["open"] : [],
+  )
+  return statuses.flatMap((status) => [
+    status,
+    ...states.map((state) => ({ state, labels: status.labels })),
+  ])
 }
 
 /**
@@ -269,15 +282,15 @@ const afterAddition = (
  * label for one it removes by the labels the page knows of the repository `repoId` and the
  * organization (`misdirectedRemoval` of `knownLabels`; 403, `moveCard`), it makes the writes
  * `moveSteps` gives, one at a time, and the page cannot tell how far it got, nor where it stops,
- * as a write fails, stalls, or finds the repository renamed: so from `now`, any contiguous run of
- * them, each write applied to the issue as it is then, a removal by each label it may stand for
- * since the move was sent at `sentAt` (`appliedEach`). After an addition it removes any set of the
- * labels `removableAfter` gives of `moments`, the statuses the issue had since the move went, in
- * any order, the worker stopping before one Forgejo would remove another label for
- * (`removedInstead` in `columnWrites`), and `afterAddition` gives where those leave it. A drop may
- * so rest on a status the worker never leaves the issue at, and never misses a column it may from
- * the labels the page has seen. Each status is named now (`namedNow`), since Forgejo adds a label by
- * its id, whatever name it had when the worker took it.
+ * as a write fails, stalls, or finds the repository renamed: each write applied to the issue as it
+ * is then, from `now`, a removal by each label it may stand for since the move was sent at `sentAt`
+ * (`removedBy`). After an addition it removes any of the labels `removableAfter` gives of
+ * `moments`, the statuses the issue had since the move went, in any order, the worker stopping
+ * before one Forgejo would remove another label for (`removedInstead` in `columnWrites`), and
+ * `reachable` gives where those writes leave it. A drop may so rest on a status the worker never
+ * leaves the issue at, and never misses a column it may from the labels the page has seen. Each
+ * status is named now (`namedNow`), since Forgejo adds a label by its id, whatever name it had when
+ * the worker took it.
  */
 export const lostMoveStatuses = (
   reads: ReadonlyArray<IssueStatus>,
@@ -288,34 +301,29 @@ export const lostMoveStatuses = (
   sentAt: number | undefined,
   repoId: number,
 ): Array<IssueStatus> => {
-  const left: Array<IssueStatus> = [namedNow(now, facts)]
-  const leave = (status: IssueStatus) => {
-    const named = namedNow(status, facts)
-    if (!left.some((each) => sameStatus(each, named))) left.push(named)
-  }
+  const named = namedNow(now, facts)
+  const left = new Map([[statusKey(named), named]])
   const writesAt = (read: IssueStatus, target: MoveTarget<CardLabel>) =>
     misdirectedRemoval(read, target, knownLabels(read, repoId, facts)) === undefined
   for (const target of targets) {
     for (const read of reads.filter((each) => writesAt(each, target))) {
-      const writes = moveSteps(read, target)
-      const add = writes.find((step) => step._tag === "Add")
-      if (add?._tag === "Add") {
-        const removable = removableAfter(add.label, [read, ...moments, now], facts, sentAt)
-        const reopens = writes.some((step) => step._tag === "Reopen")
-        afterAddition(now, add.label, removable, reopens).forEach(leave)
-        continue
+      const steps = moveSteps(read, target)
+      const removable = new Set<string>()
+      for (const step of steps) {
+        const labels =
+          step._tag === "Remove"
+            ? removedBy(step.label, facts, sentAt).map(labelKey)
+            : step._tag === "Add"
+              ? removableAfter(step.label, [read, ...moments, now], facts, sentAt)
+              : []
+        for (const key of labels) removable.add(key)
       }
-      for (const start of writes.keys()) {
-        let statuses: ReadonlyArray<IssueStatus> = [now]
-        for (const step of writes.slice(start)) {
-          const after = statuses.flatMap((status) => appliedEach(status, step, facts, sentAt))
-          statuses = after.filter(
-            (one, at) => after.findIndex((other) => sameStatus(other, one)) === at,
-          )
-          statuses.forEach(leave)
-        }
+      for (const status of reachable(now, steps, removable)) {
+        const each = namedNow(status, facts)
+        const key = statusKey(each)
+        if (!left.has(key)) left.set(key, each)
       }
     }
   }
-  return left.slice(1)
+  return [...left.values()].slice(1)
 }
