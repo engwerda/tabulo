@@ -713,7 +713,8 @@ the board.
     refuses the move so, by the labels the page knows, writes nothing, so when every one is so, the
     move left the issue where it was. An addition's answer and the issue read back after it may
     each have had the issue at any status it had since the move went, with the label added, the
-    answer also without the labels after that one, which someone may have added since; the move
+    answer also without any of the last labels after that one, which someone may have added since,
+    as Forgejo keeps a label the issue has where it is; the move
     then removes each other column label both have. The server stops after the addition when it
     would refuse to remove one of them so, one the read lacked included, but the page takes every
     removal of each such pair, since a pair stands for moments it may not have seen, so it may wait

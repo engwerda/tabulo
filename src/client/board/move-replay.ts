@@ -163,12 +163,16 @@ const removalsAfter = (
   leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(after), sameLabel)
 
 /**
- * `status`, which has `label`, as Forgejo answered the addition of `label` should every label that
- * follows it there have come since: those up to `label`, as Forgejo adds a label last.
+ * Each status Forgejo may have answered the addition of `label` with, the issue at `status` now,
+ * which has it: `status` up to `label` or any label after it, should the labels after that have come
+ * since, as Forgejo adds a label last, and keeps one the issue has where it is.
  */
-const upToAdded = (status: IssueStatus, label: CardLabel): IssueStatus => {
+const answersAt = (status: IssueStatus, label: CardLabel): ReadonlyArray<IssueStatus> => {
   const at = status.labels.findIndex((each) => sameLabel(each, label))
-  return at === -1 ? status : { state: status.state, labels: status.labels.slice(0, at + 1) }
+  if (at === -1) return [status]
+  return status.labels
+    .slice(at)
+    .map((_, more) => ({ state: status.state, labels: status.labels.slice(0, at + more + 1) }))
 }
 
 /**
@@ -212,8 +216,9 @@ export const movedStatus = (
  * Each sequence of writes a move to `target` that read the issue at `read` may make: `moveSteps`,
  * and after an addition either no removal, as when the issue read back lacks the label, or the
  * removals `removalsAfter` takes from a pair of the addition's answer and the issue read back,
- * each with the label added: the answer at any of `moments`, or at one up to the label added
- * (`upToAdded`), as when someone gave the issue the labels after it since; and the read back at
+ * each with the label added: the answer at any of `moments`, or at one up to the label added or
+ * any label after it (`answersAt`), as when someone gave the issue the labels after that since;
+ * and the read back at
  * any of them, since the page cannot order the moments it knows. The worker stops after the
  * addition when Forgejo would remove another label for one of a pair's removals (`removedInstead`
  * in `columnWrites`), which the runs that end at the addition cover, but the page still takes every
@@ -231,7 +236,7 @@ const writeSequences = (
   const add = steps[at]
   if (add?._tag !== "Add") return [steps]
   const backs = moments.map((moment) => applied(moment, add))
-  const answers = backs.flatMap((back) => [back, upToAdded(back, add.label)])
+  const answers = backs.flatMap((back) => answersAt(back, add.label))
   const sequences = new Map<string, ReadonlyArray<Step>>()
   for (const answer of answers) {
     for (const after of backs) {
