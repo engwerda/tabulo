@@ -10801,6 +10801,34 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each([
+    ["Review renamed to QA", true],
+    ["the key keeping its label", false],
+  ] as const)(
+    "shows a new issue on its way into Review only while a label has that name, as the worker takes the column by its key, once another board read %s",
+    async (_, renames) => {
+      // The page reads the default board, then Other's after the rename, and the member makes a
+      // new issue in Review on the default board, whose read still has Review's label.
+      const { client, forgejo, boardOver } = await session([
+        repo(
+          "api",
+          API,
+          [1].map((n) => issue("api", n)),
+        ),
+      ])
+      const other = await boardOver("Other", ["api"])
+      await client.readBoard("default")
+      if (renames) forgejo.renameLabel("acme", review.id, "Status/QA")
+      await client.readBoard(other)
+      const created = client.create("default", { repo: "api", title: "Fresh", column: REVIEW })
+      const shown = client.views().boards.get("default")?.cards ?? []
+      expect(shown.some((card) => card.key === created.key)).toBe(!renames)
+
+      expect(await client.settle()).toMatchObject([renames ? { status: "rejected" } : fulfilled])
+      expect(forgejo.issue("acme", "api", 2) === undefined).toBe(renames)
+    },
+  )
+
   /**
    * No read of a board, plan, history, or epics goes while a write's request is on its way
    * (`afterRequests`). Other's sprint `s` holds api#1, one list change on, and the default board's

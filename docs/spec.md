@@ -669,7 +669,9 @@ the board.
     which comes after every read, and for one whose answer was lost also for the label that had it
     as the move went and each one a read or answer since had under it; where it knows none, for
     each label it cannot tell from it. An organization's label is one a read of a board or plan
-    has as a column; the board the move was made on still decides whether it shows the column.
+    has as a column; the board the move was made on still decides whether it shows the column. A
+    new issue on its way into a column whose key no label has now shows nowhere, since the server
+    takes the column by its key as it lays the board out and refuses it.
     Forgejo renames a label in place and keeps its id, so
     the page takes each label by its id, in the column of the newest name it has seen it at; a lost
     move's addition may find its label under any name it had since the move went, or the one it had

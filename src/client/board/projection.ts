@@ -2527,6 +2527,10 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
   if (madeOn === undefined) return "nowhere"
   const into = shownColumn(madeOn, column)
   if (!namesRepo(madeOn.board, repo) || into === undefined) return "refused"
+  // The worker takes the column by its key as it reads the board's layout, after every read the
+  // views have, and refuses one no label has the name of then (409 board_changed), as for a move
+  // (`columnTarget`).
+  if (columnTarget(column, projecting.labelNames) === undefined) return "refused"
   if (projecting.archived({ repoId: write.repoId, readOnlyReason: null })) return "refused"
   // The server puts it in the sprint the board showed while that sprint is not closed, and in the
   // backlog once it was closed or deleted. The board showed it active when the member made it, so

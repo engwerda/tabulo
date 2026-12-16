@@ -650,7 +650,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     projection shows nowhere because the server refuses it (`Shown`, which `projectMove`,
     `projectCreate`, `projectPlacement`, and `projectField` answer: a board's settings that do not
     name the repository, `namesRepo`, whatever its read did, or that hide a new issue's column, a
-    card not in the column the move goes from, `sentFrom`, a placement that names none of the lists
+    new issue's column whose key no organization label has as the newest read or answer has the
+    labels, `columnTarget`, a card not in the column the move goes from, `sentFrom`, a placement that names none of the lists
     its issue may be in, a repository the newest read or answer this session of any of its issues
     shows archived, by the write's repository id, also for an issue no read shows
     (`Projecting.archived` by `archivedRepos`, of the listings and `OrgReads.archived`), or a
