@@ -10461,6 +10461,8 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   const QA = "Status/QA"
   /** In progress's new name, which Forgejo gives its label in place, keeping its id. */
   const DOING = "Status/Doing"
+  /** In progress's new name outside the status scope, so its label names no column any more. */
+  const OTHER_DOING = "Other/Doing"
 
   /**
    * How a row of `RENAMED_LABEL` goes. api#2 and api#3 are in Review, and api#1, api#4, and api#5
@@ -10620,12 +10622,13 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   /**
    * How a row of `LOST_REMOVAL` goes. api#2 and api#3 are in Todo, api#4 and api#5 in Backlog, and
    * the closed api#1 has In progress's label. While the lost move of api#1 to Todo waits to remove
-   * that label, someone renames it to Doing, renames Review to `reviewTo`, and reopens api#1 with
-   * Review's label alone. The worker removes the label by the name it read, In progress, which
-   * Forgejo finds as the removal comes. Its answer is `late`; then whether the placement fails, and
-   * whether the drop rests on it.
+   * that label, someone renames it to `inProgressTo`, renames Review to `reviewTo`, and reopens
+   * api#1 with Review's label alone. The worker removes the label by the name it read, In progress,
+   * which Forgejo finds as the removal comes. Its answer is `late`; then whether the placement
+   * fails, and whether the drop rests on it.
    */
   type LostRemoval = {
+    readonly inProgressTo: string
     readonly reviewTo: string
     readonly late: number
     readonly placementFails: boolean
@@ -10633,11 +10636,39 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   }
   const LOST_REMOVAL: Record<string, LostRemoval> = {
     "Review took In progress's name, so the removal takes Review's label and a failed reopen leaves api#1 in Todo, and the placement fails":
-      { reviewTo: inProgress.name, late: 502, placementFails: true, rests: true },
+      {
+        inProgressTo: DOING,
+        reviewTo: inProgress.name,
+        late: 502,
+        placementFails: true,
+        rests: true,
+      },
     "Review took In progress's name, so the removal takes Review's label and a failed reopen leaves api#1 in Todo, and the placement is saved":
-      { reviewTo: inProgress.name, late: 502, placementFails: false, rests: false },
+      {
+        inProgressTo: DOING,
+        reviewTo: inProgress.name,
+        late: 502,
+        placementFails: false,
+        rests: false,
+      },
     "no label took In progress's name, so the removal finds none and api#1 stays in Review, and the placement fails":
-      { reviewTo: REVIEW, late: 502, placementFails: true, rests: false },
+      { inProgressTo: DOING, reviewTo: REVIEW, late: 502, placementFails: true, rests: false },
+    "In progress left the status scope and Review took its name, so the removal of the organization's label by name takes Review's and a failed reopen leaves api#1 in Todo, and the placement fails":
+      {
+        inProgressTo: OTHER_DOING,
+        reviewTo: inProgress.name,
+        late: 502,
+        placementFails: true,
+        rests: true,
+      },
+    "In progress left the status scope and Review took its name, so the removal of the organization's label by name takes Review's and a failed reopen leaves api#1 in Todo, and the placement is saved":
+      {
+        inProgressTo: OTHER_DOING,
+        reviewTo: inProgress.name,
+        late: 502,
+        placementFails: false,
+        rests: false,
+      },
   }
 
   it.each(Object.keys(LOST_REMOVAL))(
@@ -10650,7 +10681,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       // api#5 between api#3 and api#4.
       const lost = LOST_REMOVAL[row]
       if (lost === undefined) throw new Error(row)
-      const { reviewTo, late, placementFails, rests } = lost
+      const { inProgressTo, reviewTo, late, placementFails, rests } = lost
       const reached = deferred()
       const goOn = deferred()
       let holding = false
@@ -10688,7 +10719,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       holding = true
       client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
       expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
-      forgejo.renameLabel("acme", inProgress.id, "Status/Doing")
+      forgejo.renameLabel("acme", inProgress.id, inProgressTo)
       forgejo.renameLabel("acme", review.id, reviewTo)
       Object.assign(moved, {
         state: "open",
@@ -10801,14 +10832,27 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
-  it.each([
-    ["Review renamed to QA", true],
-    ["the key keeping its label", false],
-  ] as const)(
+  /**
+   * What someone does to Review's label between the page's read of the default board and its read
+   * of Other's: renames it, in the status scope or out of it, archives it, or leaves it. Other's
+   * layout lists every status label of the organization, so one it leaves out is no column now.
+   */
+  const REVIEW_CHANGE: Record<string, { readonly renameTo?: string; readonly archive?: boolean }> =
+    {
+      "Review renamed to QA": { renameTo: QA },
+      "Review renamed out of the status scope": { renameTo: "Other/Review" },
+      "Review archived": { archive: true },
+      "the key keeping its label": {},
+    }
+
+  it.each(Object.keys(REVIEW_CHANGE))(
     "shows a new issue on its way into Review only while a label has that name, as the worker takes the column by its key, once another board read %s",
-    async (_, renames) => {
-      // The page reads the default board, then Other's after the rename, and the member makes a
+    async (row) => {
+      // The page reads the default board, then Other's after the change, and the member makes a
       // new issue in Review on the default board, whose read still has Review's label.
+      const change = REVIEW_CHANGE[row]
+      if (change === undefined) throw new Error(row)
+      const leaves = change.renameTo !== undefined || change.archive === true
       const { client, forgejo, boardOver } = await session([
         repo(
           "api",
@@ -10818,14 +10862,42 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       ])
       const other = await boardOver("Other", ["api"])
       await client.readBoard("default")
-      if (renames) forgejo.renameLabel("acme", review.id, "Status/QA")
+      if (change.renameTo !== undefined) forgejo.renameLabel("acme", review.id, change.renameTo)
+      if (change.archive === true) forgejo.archiveLabel("acme", review.id)
       await client.readBoard(other)
       const created = client.create("default", { repo: "api", title: "Fresh", column: REVIEW })
       const shown = client.views().boards.get("default")?.cards ?? []
-      expect(shown.some((card) => card.key === created.key)).toBe(!renames)
+      expect(shown.some((card) => card.key === created.key)).toBe(!leaves)
+
+      expect(await client.settle()).toMatchObject([leaves ? { status: "rejected" } : fulfilled])
+      expect(forgejo.issue("acme", "api", 2) === undefined).toBe(leaves)
+    },
+  )
+
+  it.each([
+    ["Review renamed to QA, so the worker finds api#1 in QA", true],
+    ["the key keeping its label", false],
+  ] as const)(
+    "shows a move from Review on its way only while the newest label names keep its card there, as the worker checks the column it reads the issue in, once another board read %s",
+    async (_, renames) => {
+      // The page reads the default board with api#1 in Review, then Other's, which reads web alone,
+      // after the rename, and the member moves api#1 from Review to the bottom of Todo on the
+      // default board, whose read still has it in Review.
+      const { client, forgejo, boardOver } = await session([
+        repo("api", API, [issue("api", 1, REVIEW), issue("api", 2)]),
+        repo("web", WEB, [issue("web", 1)]),
+      ])
+      const other = await boardOver("Other", ["web"])
+      await client.readBoard("default")
+      if (renames) forgejo.renameLabel("acme", review.id, QA)
+      await client.readBoard(other)
+      client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
+      expect(column(client.views().boards.get("default")).includes("api#1")).toBe(!renames)
 
       expect(await client.settle()).toMatchObject([renames ? { status: "rejected" } : fulfilled])
-      expect(forgejo.issue("acme", "api", 2) === undefined).toBe(renames)
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((label) => label.id)).toEqual(
+        renames ? [review.id] : [],
+      )
     },
   )
 

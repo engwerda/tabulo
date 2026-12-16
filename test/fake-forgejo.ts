@@ -1172,6 +1172,20 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
         for (const issue of repo.issues) issue.labels = issue.labels.map(renamed)
       }
     },
+    /**
+     * Archives the organization `owner`'s label `id`, as an admin's edit does: it keeps its id and
+     * name, and every issue that has it keeps it, archived.
+     */
+    archiveLabel: (owner: string, id: number) => {
+      const org = findOrg(owner)
+      if (org === undefined) throw new Error(`no organization ${owner}`)
+      const archived = (label: FakeLabel) =>
+        label.id === id ? { ...label, is_archived: true } : label
+      org.labels = org.labels.map(archived)
+      for (const repo of org.repos) {
+        for (const issue of repo.issues) issue.labels = issue.labels.map(archived)
+      }
+    },
     renameUser: (from: string, to: string) => {
       const index = users.findIndex((user) => user.login === from)
       const user = users[index]

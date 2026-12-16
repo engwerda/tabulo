@@ -60,6 +60,7 @@ const SAME_READS: {
   dead: Object.is,
   archived: Object.is,
   states: Object.is,
+  layouts: Object.is,
   owners: Object.is,
   replaced: Object.is,
   madeFrom: Object.is,

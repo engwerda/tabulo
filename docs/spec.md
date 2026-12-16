@@ -663,19 +663,26 @@ the board.
     request names the column by its key, a label's name, which the server takes for the
     organization's label of that name as it lays the board out, and adds by its id; it removes an
     organization's label by the name its read of the issue had, which Forgejo takes as the removal
-    comes, a repository's label of that name first, and a repository's label by its id. Names
-    change hands as labels are renamed, so the page takes a name for the organization's label that
-    has it as the newest read or answer has the labels, for a move not sent yet or on its way,
-    which comes after every read, and for one whose answer was lost also for the label that had it
-    as the move went and each one a read or answer since had under it; where it knows none, for
-    each label it cannot tell from it. An organization's label is one a read of a board or plan
-    has as a column; the board the move was made on still decides whether it shows the column. A
-    new issue on its way into a column whose key no label has now shows nowhere, since the server
-    takes the column by its key as it lays the board out and refuses it.
-    Forgejo renames a label in place and keeps its id, so
-    the page takes each label by its id, in the column of the newest name it has seen it at; a lost
-    move's addition may find its label under any name it had since the move went, or the one it had
-    then, since the server may have laid the board out before the rename, and then, finding the
+    comes, a repository's label of that name first, and a repository's label by its id.
+    Forgejo renames a label in place and keeps its id, and a label renamed out of the status scope,
+    archived, or deleted names no column, so names change hands and labels stop being columns. The
+    page knows each label by its id, from dated facts: each board's and plan's read this session
+    lists every status label of the organization as a column under its name, hidden ones too, so
+    one it leaves out is no column as of that read; each status a read or answer had an issue at
+    names each of its column labels then; and a label a board's or plan's read listed is the
+    organization's for good. As of any moment, the newest fact of a label by then gives its name
+    and whether it is a column; a repository's label is a column label while its name keys a
+    column. A write not sent yet or on its way comes after every read, so the page checks it by the
+    newest facts: the column the server reads its card in, which a move's request names, its
+    neighbours' and the end it goes to, each card's labels before and after a move's writes, and a
+    column's key, which the server takes for the organization's label that has that name as it lays
+    the board out, and which names no column when no label has it now. One whose answer was lost
+    may come at any moment since it went, so a name also stands for the label that had it as the
+    move went and each one a read or answer since had under it; where the page knows none, for each
+    label it cannot tell from it. The board the move was made on still decides whether it shows
+    the column. A new issue on its way into a column whose key no label has now shows nowhere,
+    since the server refuses it. A lost move's addition may find its label under any name it had
+    since the move went, or the one it had then, since the server may have laid the board out before the rename, and then, finding the
     issue in another column than the one the move names, answers that the move applied in part and
     leaves its plan as it was. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
@@ -884,7 +891,7 @@ the board.
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
     While any move waits, an Undo or Retry among them, the boards and plans show it only when they
     have the card in the column it goes from (`fromColumn` of `POST /api/board/move`), as the newest
-    read and the member's earlier writes leave it; otherwise, as once a newer read shows that
+    read and the member's earlier writes leave it, its labels as the page knows them now; otherwise, as once a newer read shows that
     someone moved or closed the card since, the card stays where it is until the server answers,
     which refuses the move, and so does a drop beside the card that rests on it.
     A new issue whose answer was lost, offline or of 500 and above, whatever its code, may have

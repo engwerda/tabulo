@@ -17,7 +17,8 @@ import {
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
 import { type IssueStatus, type MoveTarget, statusColumn } from "../../shared/move-writes.ts"
 import { onceListed } from "../issue/repo-ids.ts"
-import { type LabelNames, movedStatus, namedNow } from "./move-replay.ts"
+import { type LabelFacts, namedNow } from "./label-facts.ts"
+import { movedStatus } from "./move-replay.ts"
 import type { NameOwners } from "./projection.ts"
 
 /**
@@ -587,17 +588,16 @@ export const withStatus = <C extends ShownCard>(
 /**
  * `card` as the server answers a move into `target` that puts it at `rank`: at the status the
  * move's writes leave it at (`movedStatus`), which a move within its column leaves as it is, each
- * label taken by its id under the newest name the page has seen it at (`namedNow`), before the
- * writes and after.
+ * label as the newest facts have it (`namedNow`), before the writes and after.
  */
 export const movedCard = (
   card: ShownCard,
   target: MoveTarget<ColumnLabel>,
   rank: string,
   closesAt: string,
-  names: LabelNames,
+  facts: LabelFacts,
 ): ShownCard & { readonly plan: CardPlan } => ({
-  ...withStatus(card, namedNow(movedStatus(namedNow(card, names), target, names), names), closesAt),
+  ...withStatus(card, namedNow(movedStatus(namedNow(card, facts), target, facts), facts), closesAt),
   plan: rankedPlan(card.plan, rank),
 })
 

@@ -425,20 +425,29 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     removing by id (`applied`), and every projected move takes its status from it, its column
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them
-    (`lostMoveStatuses`, `lostMoveLeaves`). `labelsNamed` alone takes a name to the organization's
-    labels it may stand for, as the worker takes a column's key when it lays the board out and
-    Forgejo an organization label's removal by name when it comes (`labelIdentifier`): the one that
-    has it now for a write not sent yet or on its way (`columnTarget`, `createdStatus`,
-    `movedStatus`, and `MoveAsSent.label` by `columnLabelAsRead` in `board-sync.ts`), and for a lost
-    move also the one that had it as it went and each a read since had under it (`removedBy`, and
-    `columnLabelsMaybe`, which takes each label the page cannot tell from it where it knows none);
-    the board the move was made on still decides whether it shows the column. Forgejo renames a label in place, keeping its id, so the page
-    takes each label by its id and its column by the newest name it has seen that id at
-    (`LabelNames`, `labelNamesFrom`, `namedNow`): every projected move's status, before its writes
-    and after, and a lost move's addition under each name its label had since it went and the one
-    it had then (`namesSince`), since the worker may have laid out the board before the rename and
-    then refuse the result, leaving the plan; places compare labels by id (`whereOf`). A new issue's status is the column's label
-    alone (`createdStatus`). A move whose answer was lost read its card once, in the column it
+    (`lostMoveStatuses`, `lostMoveLeaves`). `src/client/board/label-facts.ts` alone says what the page knows of a label, by its id
+    (`LabelFacts`, `labelFactsFrom` in `projection.ts`): each board's and plan's read's layout,
+    every status label of the organization, hidden ones too, kept for the session
+    (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), in which a label left
+    out is no column as of that read; and each column label of each status a read or answer had
+    (`OrgReads.states`). A label a layout listed is the organization's for good (`isOrgLabel`). As
+    of a moment the newest fact of a label by then gives its name and whether it is a column; a
+    repository's label is one while its name keys a column. A write not sent yet or on its way takes
+    the newest facts: a card's labels and column (`namedNow`, `columnNow`), before a move's writes
+    and after (`movedCard`), in every check the worker makes of a column as it reads the issue,
+    the column a move goes from (`sentFrom`), its neighbours' and the end it goes to
+    (`inColumnNow`), `takesIssue`, `unshownCards`, and `listedOn`, also for a copy no read shows;
+    and the organization's label a name stands for (`labelsNamed`), as the worker takes a column's
+    key when it lays the board out and Forgejo an organization label's removal by name when it
+    comes (`labelIdentifier`): the one that has it now (`columnTarget`, `createdStatus`,
+    `movedStatus`, and `MoveAsSent.label` by `columnLabelAsRead` in `board-sync.ts`), none when
+    the newest facts give it to none. A lost move also takes the one that had it as it went and
+    each a read since had under it (`removedBy`, and `columnLabelsMaybe`, which takes each label
+    the page cannot tell from it where it knows none), and its addition under each name its label
+    had since it went and the one it had then (`namesSince`), since the worker may have laid out the
+    board before the rename and then refuse the result, leaving the plan. The board the move was
+    made on still decides whether it shows the column; places compare labels by id (`whereOf`). A
+    new issue's status is the column's label alone (`createdStatus`). A move whose answer was lost read its card once, in the column it
     names: at the status the page knew as it went (`MoveAsSent`, `statusAsRead` in
     `board-sync.ts`) or one a read sent or answer that came since had (`OrgReads.states`,
     `statusesSince`), or, where the page knows of none there, one with every column label the card
@@ -650,8 +659,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     projection shows nowhere because the server refuses it (`Shown`, which `projectMove`,
     `projectCreate`, `projectPlacement`, and `projectField` answer: a board's settings that do not
     name the repository, `namesRepo`, whatever its read did, or that hide a new issue's column, a
-    new issue's column whose key no organization label has as the newest read or answer has the
-    labels, `columnTarget`, a card not in the column the move goes from, `sentFrom`, a placement that names none of the lists
+    new issue's column whose key no organization label has now, `columnTarget`, a card not in the
+    column the move goes from by its labels now, `sentFrom`, a placement that names none of the lists
     its issue may be in, a repository the newest read or answer this session of any of its issues
     shows archived, by the write's repository id, also for an issue no read shows
     (`Projecting.archived` by `archivedRepos`, of the listings and `OrgReads.archived`), or a

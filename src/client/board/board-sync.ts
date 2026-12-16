@@ -10,6 +10,7 @@ import {
 import type {
   Board,
   BoardCard,
+  BoardColumn,
   BoardSprintList,
   CardPlan,
   CardUpdateResult,
@@ -99,7 +100,8 @@ import {
   withCardPlan,
   withSprintEnded,
 } from "./board-view.ts"
-import { labelsNamed, sameStatus } from "./move-replay.ts"
+import { type LayoutsSeen, labelsNamed, layoutOf, withLayoutSeen } from "./label-facts.ts"
+import { sameStatus } from "./move-replay.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
   type ArchivedAsSeen,
@@ -113,7 +115,7 @@ import {
   knownSprintRefusal,
   type LeftOut,
   type ListedAt,
-  labelNamesFrom,
+  labelFactsFrom,
   madeAmong,
   type NameOwners,
   NO_NAME_CLAIMS,
@@ -981,9 +983,9 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * left out where it would show it, when that listing's read and the one that left it out were
  * sent, so that every listing sent no later and answered before says no more of where it is
  * (`dead`); whether each repository is archived, by its id, as the newest read or answer that
- * had any issue of it had it (`archived`), which no omission takes away; and each status a read or
- * answer had each issue at, with when the last such read was sent or answer came (`states`)
- * (`keepLastSeen`).
+ * had any issue of it had it (`archived`), which no omission takes away; each status a read or
+ * answer had each issue at, with when the last such read was sent or answer came (`states`); and
+ * the layout of each board's and plan's read (`layouts`, `LayoutsSeen`) (`keepLastSeen`).
  */
 type Sightings = {
   readonly cards: ReadonlyMap<string, ReadonlyArray<Sighting>>
@@ -991,6 +993,7 @@ type Sightings = {
   readonly dead: ReadonlyMap<string, ReadonlyArray<LeftOut>>
   readonly archived: ReadonlyMap<number, ArchivedAsSeen>
   readonly states: ReadonlyMap<string, StatesSeen>
+  readonly layouts: LayoutsSeen
 }
 
 /**
@@ -1014,6 +1017,7 @@ const NOTHING_SEEN: Sightings = {
   dead: new Map(),
   archived: new Map(),
   states: new Map(),
+  layouts: [],
 }
 
 const listedAt = ({ readAt, landedAt = readAt }: Sighting): ListedAt => ({ readAt, landedAt })
@@ -1192,6 +1196,7 @@ const learnSeen = (
       dead: dead ?? kept.dead,
       archived: archived ?? kept.archived,
       states: states ?? kept.states,
+      layouts: kept.layouts,
     })
   }
 }
@@ -1216,6 +1221,24 @@ const countSeenComment = (queryClient: QueryClient, org: string, issue: IssueIde
   orgs.set(name, { ...kept, cards: new Map(kept.cards).set(id, counted) })
 }
 
+/**
+ * Keeps the layout of a board's or plan's read of `org` sent at `readAt`, every column of the
+ * organization's status labels, hidden ones too (`LayoutsSeen`).
+ */
+const learnLayout = (
+  queryClient: QueryClient,
+  org: string,
+  columns: ReadonlyArray<BoardColumn>,
+  readAt: number,
+) => {
+  const orgs = lastSeen.get(queryClient)
+  if (orgs === undefined) return
+  const name = orgKey(org)
+  const kept = orgs.get(name) ?? NOTHING_SEEN
+  const layouts = withLayoutSeen(kept.layouts, layoutOf(columns, readAt))
+  if (layouts !== kept.layouts) orgs.set(name, { ...kept, layouts })
+}
+
 /** What the session's reads and answers said of each issue of `org` (`keepLastSeen`). */
 const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
   lastSeen.get(queryClient)?.get(orgKey(org)) ?? NOTHING_SEEN
@@ -1229,8 +1252,9 @@ const seenIssues = (queryClient: QueryClient, org: string): Sightings =>
  * the server has it (`OrgReads.seen`); only a read sent after a listing's answer came that leaves
  * the issue out where it would show it does, and with it every listing of the issue sent no later
  * and answered before that read was sent, which the session keeps too (`dead`), so a read that
- * replaces that one, as once its repository's listing failed, does not bring it back. It lives as
- * long as `queryClient`.
+ * replaces that one, as once its repository's listing failed, does not bring it back. It also
+ * keeps each read's layout (`learnLayout`), whatever later reads show. It lives as long as
+ * `queryClient`.
  */
 export const keepLastSeen = (queryClient: QueryClient) => {
   if (!lastSeen.has(queryClient)) lastSeen.set(queryClient, new Map())
@@ -1248,6 +1272,7 @@ export const keepLastSeen = (queryClient: QueryClient) => {
     if (queryHash === hashKey(boardQueryKey(org, id))) {
       const board = state.data as Board
       const from = { kind: "board", board: id } as const
+      learnLayout(queryClient, org, board.allColumns, at.readAt)
       learnSeen(
         queryClient,
         org,
@@ -1261,6 +1286,7 @@ export const keepLastSeen = (queryClient: QueryClient) => {
     } else if (queryHash === hashKey(planQueryKey(org, id))) {
       const plan = state.data as CachedPlan
       const from = { kind: "plan", board: id } as const
+      learnLayout(queryClient, org, plan.columns, at.readAt)
       learnSeen(
         queryClient,
         org,
@@ -2398,6 +2424,7 @@ export const orgReads = (queryClient: QueryClient, org: string): OrgReads => {
     dead: sightings.dead,
     archived: sightings.archived,
     states: sightings.states,
+    layouts: sightings.layouts,
     owners: names?.owners ?? knownOwners(queryClient, org),
     knownSprints: knownSprints(queryClient, org),
     replaced: names?.replaced ?? refusalsOf(queryClient).names,
@@ -2512,7 +2539,7 @@ const statusAsRead = (queryClient: QueryClient, org: string, id: string) => {
 const columnLabelAsRead = (queryClient: QueryClient, org: string, key: string) =>
   key === "todo" || key === "done"
     ? null
-    : (labelsNamed(key, labelNamesFrom(orgReads(queryClient, org)))[0] ?? null)
+    : (labelsNamed(key, labelFactsFrom(orgReads(queryClient, org)))[0] ?? null)
 
 /**
  * What `statusAsRead` and `columnLabelAsRead` answered as each move whose answer was lost was

@@ -64,14 +64,21 @@ import {
   withStatus,
 } from "./board-view.ts"
 import {
+  columnNow,
+  type LabelFacts,
+  type LayoutsSeen,
+  labelFactsOf,
+  layoutOf,
+  namedNow,
+  namesSince,
+  withLayoutSeen,
+} from "./label-facts.ts"
+import {
   columnLabelsMaybe,
   columnTarget,
   createdStatus,
-  type LabelNames,
-  labelNamesOf,
   lostMoveStatuses,
   moveTargets,
-  namesSince,
 } from "./move-replay.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
@@ -312,6 +319,11 @@ export type OrgReads = {
   readonly archived: ReadonlyMap<number, ArchivedAsSeen>
   /** Each status a read or answer this session had each issue at, by identity (`StatesSeen`). */
   readonly states: ReadonlyMap<string, StatesSeen>
+  /**
+   * The layout of each board's and plan's read this session (`LayoutsSeen`, `keepLastSeen`),
+   * besides those of `boards` and `plans`.
+   */
+  readonly layouts?: LayoutsSeen
   readonly owners: NameOwners
   /**
    * The names the server answered are another repository's than the one a write or panel read
@@ -2209,8 +2221,8 @@ type Projecting = {
   readonly movesAsSent: OrgQueue["movesAsSent"]
   /** Each status a read or answer had each issue at (`OrgReads.states`, `statusesSince`). */
   readonly states: OrgReads["states"]
-  /** Each name the page has seen each label at, by its id (`labelNamesFrom`). */
-  readonly labelNames: LabelNames
+  /** What the page knows of each label, by its id (`LabelFacts`, `labelFactsFrom`). */
+  readonly labels: LabelFacts
   /**
    * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
    * issue in when its request comes, should the views have the issue in `list` (`foundIn`).
@@ -2249,6 +2261,18 @@ const neighbourOf = (
   if (seen !== undefined && seen !== card.repoId) return undefined
   const plan = plans.get(rankRef(card))?.plan ?? null
   return plan === card.plan ? card : { ...card, plan }
+}
+
+/**
+ * `card` in the column the worker finds its issue in now, by its labels as the newest facts have
+ * them (`namedNow`), as every check of a column the worker makes as it reads the issue: the column a
+ * move goes from, a neighbour's, and an end's.
+ */
+const inColumnNow = <C extends ShownCard>({ labels }: Pick<Projecting, "labels">, card: C): C => {
+  const status = namedNow(card, labels)
+  return status === card
+    ? card
+    : { ...card, columnLabels: status.columnLabels, column: statusColumn(status) }
 }
 
 /** The repository id `target` names for its neighbour `key`, when it names one. */
@@ -2464,16 +2488,23 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   if (card !== undefined && isAnswered(card) && card.repoId !== write.repoId) return "refused"
   const unseen = card === undefined ? projecting.hidden(write) : undefined
   const moving = card ?? unseen
-  if (moving !== undefined && sentFrom(write) !== moving.column) return "refused"
+  // The worker finds the issue's column by its labels' names as it reads it, after every read the
+  // views have (`columnNow`), whichever column the read the card came from had it in.
+  if (moving !== undefined && sentFrom(write) !== columnNow(moving, projecting.labels)) {
+    return "refused"
+  }
   // The server finds an end of the column among every issue it lists there, one the board does not
   // show too.
   const hidden = projecting.unshownCards(madeOn)
   const place = moveNeighbours(
-    hidden.length === 0 ? madeOn.cards : [...madeOn.cards, ...hidden],
+    [...madeOn.cards, ...hidden].map((each) => inColumnNow(projecting, each)),
     write.cardMove,
-    (neighbour) =>
-      neighbourOf(projecting, made, target, neighbour) ??
-      (target._tag === "End" ? hidden.find((each) => each.key === neighbour) : undefined),
+    (neighbour) => {
+      const found =
+        neighbourOf(projecting, made, target, neighbour) ??
+        (target._tag === "End" ? hidden.find((each) => each.key === neighbour) : undefined)
+      return found === undefined ? undefined : inColumnNow(projecting, found)
+    },
   )
   const rank =
     place === undefined
@@ -2486,7 +2517,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   if (place === undefined || rank === undefined) return "refused"
   // The worker takes the column's label by its key as it reads the board's layout, after every
   // read the views have, whichever label the board's read had under it (`labelsNamed`).
-  const moveTarget = columnTarget(toColumn, projecting.labelNames)
+  const moveTarget = columnTarget(toColumn, projecting.labels)
   if (moveTarget === undefined) return "refused"
   const closing = closesAt(projecting, write.madeAt)
   if (card === undefined) {
@@ -2496,7 +2527,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
       moveTarget,
       rank,
       closing,
-      projecting.labelNames,
+      projecting.labels,
     )
     const moved = { ...unseen, column, columnLabels, plan, state, closedAt }
     plans.set(rankRef(moved), { key, plan })
@@ -2505,7 +2536,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
     return "nowhere"
   }
   const fields = { ...card, plan: plans.get(rankRef(card))?.plan ?? null }
-  const moved = movedCard(fields, moveTarget, rank, closing, projecting.labelNames)
+  const moved = movedCard(fields, moveTarget, rank, closing, projecting.labels)
   placeCard(projecting, moved, made, givesRank(projecting, card, place))
   return "shows"
 }
@@ -2530,7 +2561,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
   // The worker takes the column by its key as it reads the board's layout, after every read the
   // views have, and refuses one no label has the name of then (409 board_changed), as for a move
   // (`columnTarget`).
-  if (columnTarget(column, projecting.labelNames) === undefined) return "refused"
+  if (columnTarget(column, projecting.labels) === undefined) return "refused"
   if (projecting.archived({ repoId: write.repoId, readOnlyReason: null })) return "refused"
   // The server puts it in the sprint the board showed while that sprint is not closed, and in the
   // backlog once it was closed or deleted. The board showed it active when the member made it, so
@@ -2551,7 +2582,11 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
   // The server finds the top of the column among every issue it lists there, one the board does not
   // show too.
   const hidden = projecting.unshownCards(madeOn)
-  const top = plannedEnd([...madeOn.cards, ...hidden], column, "top")
+  const top = plannedEnd(
+    [...madeOn.cards, ...hidden].map((each) => inColumnNow(projecting, each)),
+    column,
+    "top",
+  )
   const hiddenTop = hidden.find((each) => each.key === top)
   const before =
     hiddenTop?.plan == null
@@ -2591,7 +2626,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    columnLabels: createdStatus(column, projecting.labelNames).columnLabels,
+    columnLabels: createdStatus(column, projecting.labels).columnLabels,
     plan,
     readOnlyReason: null,
   }
@@ -3550,7 +3585,8 @@ const whereOf = ({ card, list }: Place) =>
  * Whether the server's check of the issue passes for `write`, a move or a deletion or close of a
  * sprint, should the issue be as `place` has it when the write comes, the one rule every reader
  * that applies such a write to a place keeps, lost or on its way (`unsettledFrom`, `writtenPlaces`,
- * `afterChange`): a move's card is in the column its request names (`sentFrom`), and a deletion's
+ * `afterChange`): a move's card is in the column its request names (`sentFrom`) by its labels as
+ * the newest facts have them (`columnNow`), and a deletion's
  * or close's issue is in its sprint, which it no longer is once an end of that sprint the page
  * knows moved it on, since a sprint ends once: a deletion takes no closed sprint
  * (`sprint-delete-1.sql`), and a close no ended one. A placement takes an issue where `landsIn`
@@ -3559,8 +3595,12 @@ const whereOf = ({ card, list }: Place) =>
  * in only by applying where its check failed. What the write checks of the board's sprints is
  * `boardChecks`'.
  */
-const takesIssue = (write: MoveWrite | SprintEnd, { card, list }: Place) =>
-  write._tag === "Move" ? card.column === sentFrom(write) : list.sprint === write.sprint
+const takesIssue = (
+  { labels }: Pick<Projecting, "labels">,
+  write: MoveWrite | SprintEnd,
+  { card, list }: Place,
+) =>
+  write._tag === "Move" ? columnNow(card, labels) === sentFrom(write) : list.sprint === write.sprint
 
 /**
  * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
@@ -3766,52 +3806,44 @@ const lostMoveLeaves = (
         ? [{ state: "closed", columnLabels: card.columnLabels }]
         : from === "todo"
           ? [{ state: "open", columnLabels: [] }]
-          : columnLabelsMaybe(from, projecting.labelNames, asSent?.sentAt, [card]).map((label) => ({
+          : columnLabelsMaybe(from, projecting.labels, asSent?.sentAt, [card]).map((label) => ({
               state: "open",
               columnLabels: [label, ...card.columnLabels.filter((each) => each.id !== label.id)],
             }))
   const labels = [
     ...(asSent?.label == null ? [] : [asSent.label]),
-    ...columnLabelsMaybe(toColumn, projecting.labelNames, asSent?.sentAt, [card, ...seen]),
+    ...columnLabelsMaybe(toColumn, projecting.labels, asSent?.sentAt, [card, ...seen]),
   ]
   const targets = moveTargets(
     toColumn,
     labels
       .filter((label, at) => labels.findIndex((each) => each.id === label.id) === at)
-      .flatMap((label) => namesSince(label, projecting.labelNames, asSent?.sentAt)),
+      .flatMap((label) => namesSince(label, projecting.labels, asSent?.sentAt)),
   )
   const closes = closesAt(projecting, move.madeAt)
-  return lostMoveStatuses(reads, targets, card, seen, projecting.labelNames, asSent?.sentAt).map(
+  return lostMoveStatuses(reads, targets, card, seen, projecting.labels, asSent?.sentAt).map(
     (status) => withStatus(card, status, closes),
   )
 }
 
 /**
- * Each name the page has seen each label at (`LabelNames`): a status column's in each board's and
- * plan's read, by when it was sent, as the organization's, and each column label's in each status a
+ * What the page knows of each label (`LabelFacts`): the layout of every board's and plan's read
+ * this session (`OrgReads.layouts`) and of those cached, and each column label of each status a
  * read or answer had an issue at (`OrgReads.states`).
  */
-export const labelNamesFrom = ({
+export const labelFactsFrom = ({
+  layouts = [],
   boards,
   plans,
   states,
-}: Pick<OrgReads, "boards" | "plans" | "states">) => {
-  const columnsAt = (columns: ReadonlyArray<BoardColumn>, at: number) =>
-    columns.flatMap((column) =>
-      column._tag === "Status"
-        ? [{ label: { id: column.label.id, name: column.key }, at, column: true }]
-        : [],
-    )
-  return labelNamesOf([
-    ...[...boards.values()].flatMap(({ data, readAt }) => columnsAt(data.allColumns, readAt)),
-    ...[...plans.values()].flatMap(({ data, readAt }) => columnsAt(data.columns, readAt)),
-    ...[...states.values()].flatMap((seen) =>
-      seen.flatMap(({ columnLabels, at }) =>
-        columnLabels.map((label) => ({ label, at, column: false })),
-      ),
-    ),
-  ])
-}
+}: Pick<OrgReads, "layouts" | "boards" | "plans" | "states">) =>
+  labelFactsOf(
+    [
+      ...[...boards.values()].map(({ data, readAt }) => layoutOf(data.allColumns, readAt)),
+      ...[...plans.values()].map(({ data, readAt }) => layoutOf(data.columns, readAt)),
+    ].reduce(withLayoutSeen, layouts),
+    [...states.values()].flat(),
+  )
 
 /**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,
@@ -3866,7 +3898,7 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
       ),
     ),
     ...endings.flatMap((ending) =>
-      takesIssue(ending, place)
+      takesIssue(projecting, ending, place)
         ? endingSends(
             endingOf(ending, MAY_READ_ANY),
             card,
@@ -3930,7 +3962,7 @@ const afterChange = (projecting: Projecting, places: ReadonlyArray<Place>, chang
   return withUnsettled(
     projecting,
     places.flatMap((place) =>
-      !takesIssue(ending, place)
+      !takesIssue(projecting, ending, place)
         ? [place]
         : [
             { ...place, needs: both(place.needs, onceChange(ending, false)) },
@@ -4019,7 +4051,9 @@ const writtenPlaces = (
   return write._tag === "Move"
     ? withUnsettled(
         projecting,
-        before.flatMap((place) => (takesIssue(write, place) ? [{ ...place, card: after }] : [])),
+        before.flatMap((place) =>
+          takesIssue(projecting, write, place) ? [{ ...place, card: after }] : [],
+        ),
       )
     : before
 }
@@ -4093,7 +4127,7 @@ const listedOn = (projecting: Projecting, places: ReadonlyArray<Place>): ListedI
     const board = windows.get(id) ?? UNREAD
     for (const { card, list, needs } of places) {
       const { sprint } = list
-      const column = listOn(id, { column: card.column })
+      const column = listOn(id, { column: columnNow(card, projecting.labels) })
       if (card.state !== "closed") {
         add(column, onBoard)
         add(listOn(id, { sprint }), both<Outcome>(onBoard, needs))
@@ -6353,6 +6387,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       ...[...cards.values()].filter((card) => card.plan !== null && !readsRepo(view, card.repo)),
     ].filter((issue) => namesRepo(view.board, issue.repo) && !keys.has(issue.key) && lists(issue))
   }
+  const labels = labelFactsFrom(reads)
   const projecting: Projecting = {
     plans,
     cards,
@@ -6414,7 +6449,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
       unshownOn(
         board,
         board.cards,
-        (issue) => showsColumn(board, issue.column) && inBoardWindow(issue, board),
+        (issue) => showsColumn(board, columnNow(issue, labels)) && inBoardWindow(issue, board),
       ),
     unshownItems: (plan) => unshownOn(plan, plan.items, (issue) => listsInWindow(plan, issue)),
     endsAs: (earlier, issue) => {
@@ -6432,7 +6467,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     closedWhenSent: queue.closedWhenSent,
     movesAsSent: queue.movesAsSent,
     states: reads.states,
-    labelNames: labelNamesFrom(reads),
+    labels,
     foundIn: foundInBy(endedLists, endedAt, (id) => {
       const known = ownPlaces.get(id)
       if (known !== undefined) return known
