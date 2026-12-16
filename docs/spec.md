@@ -647,14 +647,17 @@ the board.
     the column it names, at its state and the labels that name a status column, in Forgejo's order,
     as the page had them as the move went or as a read sent or answer that came since had them
     there, or, where the page knows of none there, with every such label the issue has now after
-    that column's; and it writes Forgejo by that read one write at a time, so a read between two of
-    them has the issue on the move's way, and the writes still to come go on from wherever the
-    issue is: a move within its column writes only the plan, so it moves no card; one into Done
-    closes the issue; one to Todo removes each column label it read, in order; one into a status
-    column adds that column's label, and then removes the other column labels, any of which it may
-    have removed already once the issue has that label, and none when its read had that label
-    first; and either opens an issue it read in Done, last; and when the move closes the open
-    issue, in Done and each
+    that column's; and it writes Forgejo by that read one write at a time: a move within its column
+    writes only the plan, so it moves no card; one into Done closes the issue; one to Todo removes
+    each column label it read, in order; one into a status column adds that column's label, and
+    none when its read had that label first, which Forgejo answers by dropping the others of its
+    exclusive scope, and then, unless the issue read back right after lacks that label, removes each
+    other column label the answer had; and either opens an issue it read in Done, last. The page
+    cannot tell how far the move got, nor where it stops, and a request may reach the server
+    between two of its writes, so from the issue as the views have it, the move may still make any
+    run of those writes in order, from any of them to any later one, each applied to the issue as
+    it is then, and an addition's answer may have had the issue at any status it had since the move
+    went; and when the move closes the open issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a
     placement of it, while the placement may have read the issue open and the issue is in one of the

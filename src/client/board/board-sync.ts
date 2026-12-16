@@ -99,6 +99,7 @@ import {
   withCardPlan,
   withSprintEnded,
 } from "./board-view.ts"
+import { sameStatus } from "./move-replay.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
   type ArchivedAsSeen,
@@ -137,7 +138,6 @@ import {
   type SprintsSeen,
   type StatesSeen,
   saidAtOnce,
-  sameStatus,
   stillUnsettled,
   UNKNOWN_BOARD,
   withNameClaims,

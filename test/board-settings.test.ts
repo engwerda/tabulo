@@ -446,7 +446,7 @@ describe("a board once the server answers a save of its settings", () => {
     updatedAt: "2026-11-01T00:00:00Z",
     closedAt: column === "done" ? "2026-11-01T00:00:00Z" : null,
     column,
-    columnLabels: column === "todo" || column === "done" ? [] : [column],
+    columnLabels: column === "todo" || column === "done" ? [] : [{ name: column, exclusive: true }],
     plan: null,
     readOnlyReason: null,
   })

@@ -62,6 +62,7 @@ import {
   withCardPlan,
   withCards,
 } from "./board-view.ts"
+import { type IssueStatus, lostMoveStatuses, statusColumn } from "./move-replay.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   ALWAYS,
@@ -160,18 +161,6 @@ export const refutedBy = (listing: ListedAt, death: LeftOut) =>
  * that read was sent or that answer came (`OrgReads.archived`).
  */
 export type ArchivedAsSeen = { readonly archived: boolean; readonly readAt: number }
-
-/**
- * An issue's state and its labels that name a status column, in Forgejo's order
- * (`BoardCard.columnLabels`): what a move reads of it and writes from (`lostMoveLeaves`).
- */
-export type IssueStatus = Pick<BoardCard, "state" | "columnLabels">
-
-/** Whether two statuses are one: the same state, and the same column labels in the same order. */
-export const sameStatus = (one: IssueStatus, other: IssueStatus) =>
-  one.state === other.state &&
-  one.columnLabels.length === other.columnLabels.length &&
-  one.columnLabels.every((name, at) => other.columnLabels[at] === name)
 
 /**
  * Each status a read this session had an issue at, or an answer had it at, once, with when the
@@ -3709,68 +3698,18 @@ const landsIn = (
     .map((each) => listMoved(each, toSprint))
 }
 
-/** The column an issue at `status` is in, as `boardLayout`'s `columnOf` puts it. */
-const statusColumn = ({ state, columnLabels }: IssueStatus) =>
-  state === "closed" ? "done" : (columnLabels[0] ?? "todo")
-
-/** `labels` without one of each name in `removed`, as Forgejo removes a label at a time. */
-const withoutLabels = (labels: ReadonlyArray<string>, removed: ReadonlyArray<string>) =>
-  removed.reduce((left, name) => {
-    const at = left.indexOf(name)
-    return at === -1 ? left : left.toSpliced(at, 1)
-  }, labels)
-
-/**
- * The statuses a move of the member's into `toColumn` writes its issue to, should it have read
- * the issue at `read` and its writes still to come find it at `now`, from each write it may not
- * have made yet: the one rule of what a move does, as `columnWrites` writes by its read, one write
- * at a time. A move into Done closes the issue. One into Todo removes each column label it read,
- * in the read's order, so the rest of them from any one on. One into a status column adds that
- * column's label, which Forgejo answers by dropping the others of its exclusive scope, and then
- * removes each other column label the issue has, so once the issue has the label it may have
- * removed any of them; none when its read had that label first. Either then opens an issue it
- * read closed.
- */
-const lostMoveWrites = (
-  read: IssueStatus,
-  toColumn: string,
-  now: IssueStatus,
-): Array<IssueStatus> => {
-  if (toColumn === "done") return [{ ...now, state: "closed" }]
-  const remaining = (from: number) => read.columnLabels.slice(from)
-  const labels: Array<ReadonlyArray<string>> =
-    toColumn === "todo"
-      ? read.columnLabels.map((_, from) => withoutLabels(now.columnLabels, remaining(from)))
-      : read.columnLabels[0] === toColumn
-        ? []
-        : [
-            [toColumn],
-            ...(now.columnLabels.includes(toColumn)
-              ? now.columnLabels.map((_, from) =>
-                  now.columnLabels.filter((name, at) => at >= from || name === toColumn),
-                )
-              : []),
-          ]
-  const opens = read.state === "closed"
-  return [...labels, ...(opens ? [now.columnLabels] : [])].map((columnLabels) => ({
-    state: opens ? "open" : now.state,
-    columnLabels,
-  }))
-}
-
 /**
  * The cards a move of the member's whose answer was lost may leave `place`'s card as, besides as
- * it is, should it come when the views have the issue there: at each status it writes the issue
- * to (`lostMoveWrites`) from a status it may have read. The server checks that the card is in the
+ * it is, should it come when the views have the issue there: at each status `lostMoveStatuses`
+ * says it may still write the issue to from there. The server checks that the card is in the
  * column the request names (`sentFrom`) as it reads the issue, and then writes Forgejo by what that
- * read had, one write at a time, checking only the repository's name again, so a read between two
- * of them has the issue at a status the move passes on its way. The request may have read the
- * issue at any moment since it was sent: at the status the page knew as it went
+ * read had, one write at a time, checking only the repository's name again. The request may have
+ * read the issue at any moment since it was sent: at the status the page knew as it went
  * (`MoveAsSent.status`), or one a read sent or answer that came since had (`statusesSince`), where
- * that status is in that column (`statusColumn`). Where the page knows of none, as when an earlier
- * move on its way showed the card there, it takes the read that writes the most: one with every
- * column label the card has now after that column's. A move within its column writes only the
- * plan, which changes no card.
+ * that status is in that column (`statusColumn`), and its writes may find the issue at any of
+ * them. Where the page knows of none there, as when an earlier move on its way showed the card
+ * there, it takes the read that writes the most: one with every column label the card has now
+ * after that column's. A move within its column writes only the plan, which changes no card.
  */
 const lostMoveLeaves = (
   projecting: Projecting,
@@ -3782,24 +3721,26 @@ const lostMoveLeaves = (
   if (from === toColumn) return []
   const asSent = projecting.movesAsSent.get(move)
   const id = isAnswered(card) ? identityOf(card) : undefined
-  const known = [
+  const seen = [
     ...(asSent?.status == null ? [] : [asSent.status]),
     ...statusesSince(projecting.states, id, asSent?.sentAt),
-  ].filter((read) => statusColumn(read) === from)
+  ]
+  const known = seen.filter((read) => statusColumn(read) === from)
   const reads: ReadonlyArray<IssueStatus> =
     known.length > 0
       ? known
       : [
           from === "done"
             ? { state: "closed", columnLabels: card.columnLabels }
-            : { state: "open", columnLabels: from === "todo" ? [] : [from, ...card.columnLabels] },
+            : {
+                state: "open",
+                columnLabels:
+                  from === "todo" ? [] : [{ name: from, exclusive: true }, ...card.columnLabels],
+              },
         ]
-  const left: Array<IssueStatus> = [card]
-  for (const status of reads.flatMap((read) => lostMoveWrites(read, toColumn, card))) {
-    if (!left.some((each) => sameStatus(each, status))) left.push(status)
-  }
+  const left = lostMoveStatuses(reads, toColumn, card, seen)
   const closes = closesAt(projecting, move.madeAt)
-  return left.slice(1).map(({ state, columnLabels }) => ({
+  return left.map(({ state, columnLabels }) => ({
     ...card,
     state,
     columnLabels,

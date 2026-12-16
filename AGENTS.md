@@ -416,18 +416,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     an issue it may have read open, and an issue someone closed since stays closed in its list, which
     a sprint lists by its window; a close finishes one it may have read closed (`endingSends`). A
     move whose answer was lost read its card once, in the column it names, at a status, the issue's
-    state and the labels that name a status column in Forgejo's order (`BoardCard.columnLabels`,
-    `IssueStatus`): the one the page knew as it went (`MoveAsSent`, `statusAsRead` in
-    `board-sync.ts`) or one a read sent or answer that came since had (`OrgReads.states`,
-    `statusesSince`), or, where the page knows of none there, one with every column label the card
-    has now after that column's. It writes Forgejo by that read one write at a time, as
-    `columnWrites` does, so a read between two writes has the issue on the move's way. One rule,
-    `lostMoveWrites`, says what its writes still to come make of the issue as the views have it, and
-    `lostMoveLeaves` the cards a lost move may leave: within its column it writes only the plan, and
-    moves no card; into Done it closes the issue; to Todo it removes each column label it read, in
-    order; into a status column it adds that label, and then removes the other column labels, any
-    of which it may have removed already once the issue has that label; and either opens an issue
-    it read closed, last. One rule, `foundIn` in `projection.ts`, says
+    state and the labels that name a status column in Forgejo's order, each with whether it is
+    exclusive (`BoardCard.columnLabels`, `ColumnLabel`, `IssueStatus`): the one the page knew as it
+    went (`MoveAsSent`, `statusAsRead` in `board-sync.ts`) or one a read sent or answer that came
+    since had (`OrgReads.states`, `statusesSince`), or, where the page knows of none there, one with
+    every column label the card has now after that column's. `moveSteps` in
+    `src/shared/move-writes.ts` alone orders the Forgejo writes a move makes from its read, and
+    `leftoversAfterAdd` the removals after an addition by its answers: the worker writes by them
+    (`columnWrites`), and `lostMoveStatuses` in `src/client/board/move-replay.ts` replays them, from
+    the issue as the views have it, as any run of one read's writes in order, from any write to any
+    later one, either branch after an addition, whose answers may have had the issue at any status
+    it had since, each write applied to the issue as it is then. `lostMoveLeaves` gives those
+    cards; within its column a move writes only the plan, and moves no card. One rule, `foundIn` in
+    `projection.ts`, says
     which lists a placement of the member's, unsettled or on its way, finds the issue in at a
     place the views have it in, and `landsIn` where it puts it (`unsettledFrom`, `writtenPlaces`,
     `projectPlacement`): an issue's places are its newest read's or answer's own and each one a

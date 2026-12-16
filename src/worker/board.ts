@@ -273,7 +273,9 @@ export const toBoardCard = (
   updatedAt: issue.updated_at,
   closedAt: issue.closed_at,
   column: layout.columnOf(issue),
-  columnLabels: issue.labels.filter(layout.isColumnLabel).map((label) => label.name),
+  columnLabels: issue.labels
+    .filter(layout.isColumnLabel)
+    .map(({ name, exclusive }) => ({ name, exclusive })),
   readOnlyReason: repo.archived ? "archived" : null,
 })
 
@@ -800,8 +802,10 @@ export const loadBoard = (
  * repository label's id. A repository label with the same name shadows an organization label,
  * and Forgejo then removes nothing.
  */
-export const labelIdentifier = (orgLabels: ReadonlyArray<ForgejoLabel>, label: ForgejoLabel) =>
-  orgLabels.some((orgLabel) => orgLabel.id === label.id) ? label.name : String(label.id)
+export const labelIdentifier = (
+  orgLabels: ReadonlyArray<ForgejoLabel>,
+  label: Pick<ForgejoLabel, "id" | "name">,
+) => (orgLabels.some((orgLabel) => orgLabel.id === label.id) ? label.name : String(label.id))
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 

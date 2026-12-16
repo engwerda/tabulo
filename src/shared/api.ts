@@ -103,6 +103,14 @@ export const BoardLabel = Schema.Struct({
 export type BoardLabel = typeof BoardLabel.Type
 
 /**
+ * A label of an issue that names a status column (`BoardCard.columnLabels`): its name, by which a
+ * board finds the column, and whether it is exclusive, so that Forgejo drops it on adding another
+ * label of its scope (`withLabelAdded` in `src/shared/move-writes.ts`).
+ */
+export const ColumnLabel = Schema.Struct({ name: Schema.String, exclusive: Schema.Boolean })
+export type ColumnLabel = typeof ColumnLabel.Type
+
+/**
  * Todo holds open issues without a status label, a Status column the open issues with its
  * label, and Done the issues closed within the configured window.
  */
@@ -181,12 +189,12 @@ export const BoardCard = Schema.Struct({
   /** The key of the column the card is in. */
   column: Schema.String,
   /**
-   * The name of each of the issue's labels that names a status column, in the order Forgejo
-   * answers them, an organization's and a repository's label of one name each: `column` is the
-   * first while the issue is open, Todo when there is none. A move removes them, or adds one, one
-   * write at a time (`lostMoveLeaves` in `src/client/board/projection.ts`).
+   * Each of the issue's labels that names a status column, in the order Forgejo answers them, an
+   * organization's and a repository's label of one name each: `column` is the first's name while
+   * the issue is open, Todo when there is none. A move removes them, or adds one, one write at a
+   * time (`moveSteps` in `src/shared/move-writes.ts`).
    */
-  columnLabels: Schema.Array(Schema.String),
+  columnLabels: Schema.Array(ColumnLabel),
   /**
    * The issue's place in the organization's one order, or null for a New issue; a column sorts
    * its cards with compareCardOrder in card-order.ts.

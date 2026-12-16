@@ -2,6 +2,7 @@ import {
   type Board,
   type BoardCard,
   type CardPlan,
+  type ColumnLabel,
   type MovePlace,
   type OrgRepo,
   type Sprint,
@@ -570,8 +571,15 @@ export const moveNeighbours = (
  * `toColumn` leaves it with, as `columnWrites` writes them: none in Todo, its own in Done, and
  * that column's alone in a status column.
  */
-export const columnLabelsIn = (columnLabels: ReadonlyArray<string>, toColumn: string) =>
-  toColumn === "todo" ? [] : toColumn === "done" ? columnLabels : [toColumn]
+export const columnLabelsIn = (
+  columnLabels: ReadonlyArray<ColumnLabel>,
+  toColumn: string,
+): ReadonlyArray<ColumnLabel> =>
+  toColumn === "todo"
+    ? []
+    : toColumn === "done"
+      ? columnLabels
+      : [{ name: toColumn, exclusive: true }]
 
 /**
  * `card` in `toColumn` as a move puts it there: closed in Done, since `closesAt`, when the server

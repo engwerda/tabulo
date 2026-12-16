@@ -8,6 +8,7 @@ import type {
   MoveCardResult,
 } from "../shared/api.ts"
 import { compareRanks } from "../shared/card-order.ts"
+import { leftoversAfterAdd, moveSteps } from "../shared/move-writes.ts"
 import {
   answersAs,
   type BoardLayout,
@@ -230,6 +231,9 @@ const rankedIn = (
   return plan === undefined ? undefined : { key: shown.key, issue: shown.named, rank: plan.rank }
 }
 
+/** A label as a move tells it apart, the one it adds among them. */
+type LabelRef = Pick<ForgejoLabel, "id" | "name">
+
 /** One Forgejo write of a move, given the issue as the previous write left it. */
 type IssueWrite = (
   issue: ForgejoRepoIssue,
@@ -290,7 +294,9 @@ const chosenRepo = (token: AccessToken, ref: RepoRef, repoId: number) =>
   })
 
 /**
- * The Forgejo writes that put the issue in `target`. Labels are added or removed one at a time,
+ * The Forgejo writes that put the issue in `target`, as `moveSteps` orders them from the read
+ * `issue`, and after an addition the removals `leftoversAfterAdd` decides by its answers, which a
+ * move whose answer was lost replays on the client. Labels are added or removed one at a time,
  * never replaced as a set, so labels changed in Forgejo since Tabulo read the issue survive.
  * Forgejo writes an issue by its repository's name, so each write first reads the repository and
  * refuses one whose name another repository took since (`IssueReplaced`), and each answer of the
@@ -328,7 +334,7 @@ const columnWrites = (
       )
   const readBack = (number: number) =>
     ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number)).pipe(Effect.flatMap(ofMoved))
-  const remove = (number: number, label: ForgejoLabel) =>
+  const remove = (number: number, label: LabelRef) =>
     guard.pipe(
       Effect.andThen(
         ForgejoClient.use((forgejo) =>
@@ -367,14 +373,12 @@ const columnWrites = (
         Effect.flatMap((added) =>
           afterApplied(readBack(current.number)).pipe(
             Effect.flatMap((after) => {
-              const has = ({ id, name }: { readonly id: number; readonly name: string }) =>
-                after.labels.some((other) => other.id === id && other.name === name)
-              const leftovers = has(label)
-                ? added.filter(
-                    (other) =>
-                      layout.isColumnLabel(other) && other.name !== label.name && has(other),
-                  )
-                : []
+              const leftovers = leftoversAfterAdd<LabelRef>(
+                label,
+                added.filter(layout.isColumnLabel),
+                after.labels.filter(layout.isColumnLabel),
+                (one, other) => one.id === other.id && one.name === other.name,
+              )
               return leftovers.length === 0
                 ? Effect.succeed(after)
                 : afterApplied(
@@ -386,14 +390,16 @@ const columnWrites = (
           ),
         ),
       )
-  if (target._tag === "Done") return [setState("closed")]
-  const labelWrites: ReadonlyArray<IssueWrite> =
-    layout.labelColumnOf(issue) === target.key
-      ? []
-      : target._tag === "Status"
-        ? [addColumnLabel(target.label)]
-        : issue.labels.filter(layout.isColumnLabel).map(removeColumnLabel)
-  return issue.state === "closed" ? [...labelWrites, setState("open")] : labelWrites
+  const read = { state: issue.state, columnLabels: issue.labels.filter(layout.isColumnLabel) }
+  return moveSteps(read, target).map((step) =>
+    step._tag === "Close"
+      ? setState("closed")
+      : step._tag === "Reopen"
+        ? setState("open")
+        : step._tag === "Remove"
+          ? removeColumnLabel(step.label)
+          : addColumnLabel(step.label),
+  )
 }
 
 /**
