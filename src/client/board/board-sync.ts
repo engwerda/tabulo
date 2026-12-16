@@ -99,7 +99,7 @@ import {
   withCardPlan,
   withSprintEnded,
 } from "./board-view.ts"
-import { orgLabelOf, sameStatus } from "./move-replay.ts"
+import { labelsNamed, sameStatus } from "./move-replay.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
   type ArchivedAsSeen,
@@ -113,6 +113,7 @@ import {
   knownSprintRefusal,
   type LeftOut,
   type ListedAt,
+  labelNamesFrom,
   madeAmong,
   type NameOwners,
   NO_NAME_CLAIMS,
@@ -2504,21 +2505,14 @@ const statusAsRead = (queryClient: QueryClient, org: string, id: string) => {
 }
 
 /**
- * The organization's label of the status column `key` as the newest board or plan read that has
- * that column has it, null for Todo, Done, or a column no read has: the label a move sent now into
+ * The organization's label that has the name `key` as the page knows the labels now
+ * (`labelsNamed`), null for Todo, Done, or a column no label has: the label a move sent now into
  * `key` adds, by its id (`MoveAsSent.label`).
  */
-const columnLabelAsRead = (queryClient: QueryClient, org: string, key: string) => {
-  const { boards, plans } = orgReads(queryClient, org)
-  const column = [
-    ...[...boards.values()].map(({ data, readAt }) => ({ columns: data.allColumns, readAt })),
-    ...[...plans.values()].map(({ data, readAt }) => ({ columns: data.columns, readAt })),
-  ]
-    .sort((one, other) => other.readAt - one.readAt)
-    .flatMap(({ columns }) => columns)
-    .find((each) => each.key === key)
-  return column?._tag === "Status" ? orgLabelOf(column) : null
-}
+const columnLabelAsRead = (queryClient: QueryClient, org: string, key: string) =>
+  key === "todo" || key === "done"
+    ? null
+    : (labelsNamed(key, labelNamesFrom(orgReads(queryClient, org)))[0] ?? null)
 
 /**
  * What `statusAsRead` and `columnLabelAsRead` answered as each move whose answer was lost was

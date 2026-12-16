@@ -425,11 +425,14 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     removing by id (`applied`), and every projected move takes its status from it, its column
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them
-    (`lostMoveStatuses`, `lostMoveLeaves`). A move goes to the organization's label of its column
-    as each board's or plan's read has it, each label once by its id (`columnTarget`, `orgColumn`),
-    a lost one also to the label the newest read had as it went (`MoveAsSent.label`,
-    `columnLabelAsRead` in `board-sync.ts`); where no read does, each label the page cannot tell
-    from it (`columnLabelsMaybe`). Forgejo renames a label in place, keeping its id, so the page
+    (`lostMoveStatuses`, `lostMoveLeaves`). `labelsNamed` alone takes a name to the organization's
+    labels it may stand for, as the worker takes a column's key when it lays the board out and
+    Forgejo an organization label's removal by name when it comes (`labelIdentifier`): the one that
+    has it now for a write not sent yet or on its way (`columnTarget`, `createdStatus`,
+    `movedStatus`, and `MoveAsSent.label` by `columnLabelAsRead` in `board-sync.ts`), and for a lost
+    move also the one that had it as it went and each a read since had under it (`removedBy`, and
+    `columnLabelsMaybe`, which takes each label the page cannot tell from it where it knows none);
+    the board the move was made on still decides whether it shows the column. Forgejo renames a label in place, keeping its id, so the page
     takes each label by its id and its column by the newest name it has seen that id at
     (`LabelNames`, `labelNamesFrom`, `namedNow`): every projected move's status, before its writes
     and after, and a lost move's addition under each name its label had since it went and the one

@@ -72,7 +72,6 @@ import {
   lostMoveStatuses,
   moveTargets,
   namesSince,
-  orgLabelOf,
 } from "./move-replay.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
@@ -2485,12 +2484,16 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
           place,
         )
   if (place === undefined || rank === undefined) return "refused"
+  // The worker takes the column's label by its key as it reads the board's layout, after every
+  // read the views have, whichever label the board's read had under it (`labelsNamed`).
+  const moveTarget = columnTarget(toColumn, projecting.labelNames)
+  if (moveTarget === undefined) return "refused"
   const closing = closesAt(projecting, write.madeAt)
   if (card === undefined) {
     if (unseen === undefined) return "nowhere"
     const { column, columnLabels, plan, state, closedAt } = movedCard(
       unseen,
-      columnTarget(into),
+      moveTarget,
       rank,
       closing,
       projecting.labelNames,
@@ -2502,7 +2505,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
     return "nowhere"
   }
   const fields = { ...card, plan: plans.get(rankRef(card))?.plan ?? null }
-  const moved = movedCard(fields, columnTarget(into), rank, closing, projecting.labelNames)
+  const moved = movedCard(fields, moveTarget, rank, closing, projecting.labelNames)
   placeCard(projecting, moved, made, givesRank(projecting, card, place))
   return "shows"
 }
@@ -2584,7 +2587,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    columnLabels: createdStatus(into).columnLabels,
+    columnLabels: createdStatus(column, projecting.labelNames).columnLabels,
     plan,
     readOnlyReason: null,
   }
@@ -3733,9 +3736,9 @@ const landsIn = (
  * that status is in that column (`statusColumn`), and its writes may find the issue at any of
  * them. Where the page knows of none there, as when an earlier move on its way showed the card
  * there, it takes the read that writes the most: one with every column label the card has now
- * after that column's. The organization's label of each column is a read's (`orgColumn`), or each
- * the page cannot tell it from (`columnLabelsMaybe`). A move within its column writes only the
- * plan, which changes no card.
+ * after that column's. The organization's label of each column is each its key may stand for since
+ * the move went (`labelsNamed`), or each the page cannot tell it from (`columnLabelsMaybe`). A move
+ * within its column writes only the plan, which changes no card.
  */
 const lostMoveLeaves = (
   projecting: Projecting,
@@ -3759,13 +3762,13 @@ const lostMoveLeaves = (
         ? [{ state: "closed", columnLabels: card.columnLabels }]
         : from === "todo"
           ? [{ state: "open", columnLabels: [] }]
-          : columnLabelsMaybe(from, orgColumn(projecting, from), [card]).map((label) => ({
+          : columnLabelsMaybe(from, projecting.labelNames, asSent?.sentAt, [card]).map((label) => ({
               state: "open",
               columnLabels: [label, ...card.columnLabels.filter((each) => each.id !== label.id)],
             }))
   const labels = [
     ...(asSent?.label == null ? [] : [asSent.label]),
-    ...columnLabelsMaybe(toColumn, orgColumn(projecting, toColumn), [card, ...seen]),
+    ...columnLabelsMaybe(toColumn, projecting.labelNames, asSent?.sentAt, [card, ...seen]),
   ]
   const targets = moveTargets(
     toColumn,
@@ -3774,47 +3777,36 @@ const lostMoveLeaves = (
       .flatMap((label) => namesSince(label, projecting.labelNames, asSent?.sentAt)),
   )
   const closes = closesAt(projecting, move.madeAt)
-  return lostMoveStatuses(reads, targets, card, seen, projecting.labelNames).map((status) =>
-    withStatus(card, status, closes),
+  return lostMoveStatuses(reads, targets, card, seen, projecting.labelNames, asSent?.sentAt).map(
+    (status) => withStatus(card, status, closes),
   )
 }
 
 /**
  * Each name the page has seen each label at (`LabelNames`): a status column's in each board's and
- * plan's read, by when it was sent, and each column label's in each status a read or answer had an
- * issue at (`OrgReads.states`).
+ * plan's read, by when it was sent, as the organization's, and each column label's in each status a
+ * read or answer had an issue at (`OrgReads.states`).
  */
-const labelNamesFrom = ({
+export const labelNamesFrom = ({
   boards,
   plans,
   states,
 }: Pick<OrgReads, "boards" | "plans" | "states">) => {
   const columnsAt = (columns: ReadonlyArray<BoardColumn>, at: number) =>
     columns.flatMap((column) =>
-      column._tag === "Status" ? [{ label: { id: column.label.id, name: column.key }, at }] : [],
+      column._tag === "Status"
+        ? [{ label: { id: column.label.id, name: column.key }, at, column: true }]
+        : [],
     )
   return labelNamesOf([
     ...[...boards.values()].flatMap(({ data, readAt }) => columnsAt(data.allColumns, readAt)),
     ...[...plans.values()].flatMap(({ data, readAt }) => columnsAt(data.columns, readAt)),
     ...[...states.values()].flatMap((seen) =>
-      seen.flatMap(({ columnLabels, at }) => columnLabels.map((label) => ({ label, at }))),
+      seen.flatMap(({ columnLabels, at }) =>
+        columnLabels.map((label) => ({ label, at, column: false })),
+      ),
     ),
   ])
-}
-
-/**
- * The organization's label of the status column `key` as each board's or plan's read has it,
- * hidden or not, which is the organization's whichever board reads it, each label once by its id:
- * reads made on either side of a rename may give the name to two labels. None where no read does.
- */
-const orgColumn = ({ boards, lists }: Pick<Projecting, "boards" | "lists">, key: string) => {
-  const labels = [...boards.values()]
-    .flatMap((board) => board.allColumns)
-    .concat([...lists.values()].flatMap((plan) => plan.columns))
-    .flatMap((column) =>
-      column._tag === "Status" && column.key === key ? [orgLabelOf(column)] : [],
-    )
-  return labels.filter((label, at) => labels.findIndex((each) => each.id === label.id) === at)
 }
 
 /**

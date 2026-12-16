@@ -597,7 +597,7 @@ export const movedCard = (
   closesAt: string,
   names: LabelNames,
 ): ShownCard & { readonly plan: CardPlan } => ({
-  ...withStatus(card, namedNow(movedStatus(namedNow(card, names), target), names), closesAt),
+  ...withStatus(card, namedNow(movedStatus(namedNow(card, names), target, names), names), closesAt),
   plan: rankedPlan(card.plan, rank),
 })
 

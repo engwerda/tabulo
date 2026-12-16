@@ -659,10 +659,18 @@ the board.
     unless the issue read back right after lacks that label, removes each other column label the
     answer had; and either opens an issue it read in Done, last. Forgejo adds a label by its id:
     nothing when the issue has that label, else it drops the issue's other labels of its exclusive
-    scope and puts it last; and it removes the label the move names, keeping the rest in order. The page
-    knows the organization's label of a column by every read of a board or plan, and the label a
-    lost move adds as the newest read had it as the move went, and where none has the column,
-    takes each label it cannot tell from it. Forgejo renames a label in place and keeps its id, so
+    scope and puts it last; and it removes the label it finds, keeping the rest in order. The
+    request names the column by its key, a label's name, which the server takes for the
+    organization's label of that name as it lays the board out, and adds by its id; it removes an
+    organization's label by the name its read of the issue had, which Forgejo takes as the removal
+    comes, a repository's label of that name first, and a repository's label by its id. Names
+    change hands as labels are renamed, so the page takes a name for the organization's label that
+    has it as the newest read or answer has the labels, for a move not sent yet or on its way,
+    which comes after every read, and for one whose answer was lost also for the label that had it
+    as the move went and each one a read or answer since had under it; where it knows none, for
+    each label it cannot tell from it. An organization's label is one a read of a board or plan
+    has as a column; the board the move was made on still decides whether it shows the column.
+    Forgejo renames a label in place and keeps its id, so
     the page takes each label by its id, in the column of the newest name it has seen it at; a lost
     move's addition may find its label under any name it had since the move went, or the one it had
     then, since the server may have laid the board out before the rename, and then, finding the

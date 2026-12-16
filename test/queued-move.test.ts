@@ -10618,6 +10618,190 @@ describe("a write dropped beside an issue that a write on its way put at an end 
   )
 
   /**
+   * How a row of `LOST_REMOVAL` goes. api#2 and api#3 are in Todo, api#4 and api#5 in Backlog, and
+   * the closed api#1 has In progress's label. While the lost move of api#1 to Todo waits to remove
+   * that label, someone renames it to Doing, renames Review to `reviewTo`, and reopens api#1 with
+   * Review's label alone. The worker removes the label by the name it read, In progress, which
+   * Forgejo finds as the removal comes. Its answer is `late`; then whether the placement fails, and
+   * whether the drop rests on it.
+   */
+  type LostRemoval = {
+    readonly reviewTo: string
+    readonly late: number
+    readonly placementFails: boolean
+    readonly rests: boolean
+  }
+  const LOST_REMOVAL: Record<string, LostRemoval> = {
+    "Review took In progress's name, so the removal takes Review's label and a failed reopen leaves api#1 in Todo, and the placement fails":
+      { reviewTo: inProgress.name, late: 502, placementFails: true, rests: true },
+    "Review took In progress's name, so the removal takes Review's label and a failed reopen leaves api#1 in Todo, and the placement is saved":
+      { reviewTo: inProgress.name, late: 502, placementFails: false, rests: false },
+    "no label took In progress's name, so the removal finds none and api#1 stays in Review, and the placement fails":
+      { reviewTo: REVIEW, late: 502, placementFails: true, rests: false },
+  }
+
+  it.each(Object.keys(LOST_REMOVAL))(
+    "rests a drop on a placement of an issue a lost move's removal by name may put beside it once %s",
+    async (row) => {
+      // The plans rank api#2, api#3, api#1, api#4, and api#5, all in the backlog. The member moves
+      // the closed api#1 to the bottom of Todo, and a gateway gives up while the worker waits to
+      // remove its label; Forgejo then refuses the reopen. The page reads the board and plan. The
+      // member places api#1 at the top of the backlog, moves api#4 to the bottom of Todo, and drops
+      // api#5 between api#3 and api#4.
+      const lost = LOST_REMOVAL[row]
+      if (lost === undefined) throw new Error(row)
+      const { reviewTo, late, placementFails, rests } = lost
+      const reached = deferred()
+      const goOn = deferred()
+      let holding = false
+      let refuseReopen = false
+      const { client, order, forgejo } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            issues: [
+              boardIssue("api", 1, { labels: [inProgress] }),
+              ...[2, 3].map((n) => boardIssue("api", n)),
+              ...[4, 5].map((n) => boardIssue("api", n, { labels: [backlogLabel] })),
+            ],
+          }),
+        ],
+        async (method, path) => {
+          const at = decodeURIComponent(path)
+          if (holding && method === "DELETE" && at.includes("/issues/1/labels/")) {
+            holding = false
+            refuseReopen = true
+            reached.resolve()
+            await goOn.promise
+          }
+          if (refuseReopen && method === "PATCH" && at.endsWith("/issues/1")) {
+            return Response.json({ message: "unavailable" }, { status: 503 })
+          }
+          return undefined
+        },
+      )
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      const moved = forgejo.issue("acme", "api", 1)
+      if (moved === undefined) throw new Error("acme/api#1 is not in the fake")
+      Object.assign(moved, { state: "closed", closed_at: "2026-11-05T00:00:00Z" })
+      await client.readBoard("default")
+      holding = true
+      client.move("default", { key: "acme/api#1", toColumn: "todo", target: BOTTOM_END })
+      expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      forgejo.renameLabel("acme", inProgress.id, "Status/Doing")
+      forgejo.renameLabel("acme", review.id, reviewTo)
+      Object.assign(moved, {
+        state: "open",
+        closed_at: null,
+        labels: [{ ...review, name: reviewTo }],
+      })
+      await client.readBoard("default")
+      await client.readPlan("default")
+      expect(column(client.views().boards.get("default"), reviewTo)).toEqual(["api#1"])
+
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: "todo",
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: "todo",
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      expect(column(client.views().boards.get("default"))).toEqual([
+        "api#2",
+        "api#3",
+        "api#5",
+        "api#4",
+      ])
+      goOn.resolve()
+      const answers = await Promise.all(client.lateAnswers)
+      expect(answers.map((each) => each.status)).toEqual([late])
+      // Forgejo removed the label that had the name as the removal came, if any.
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((label) => label.id)).toEqual(
+        reviewTo === inProgress.name ? [] : [review.id],
+      )
+
+      expect(await (placementFails ? client.fail() : client.step())).toMatchObject(
+        placementFails ? REJECTED : fulfilled,
+      )
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = column(await client.fetchBoard("default"))
+      if (rests) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(
+        reviewTo === inProgress.name
+          ? ["api#1", "api#2", "api#3", "api#5", "api#4"]
+          : ["api#2", "api#3", "api#5", "api#4"],
+      )
+    },
+  )
+
+  /**
+   * Labels someone renames in place before the member moves api#1 to Review on the default board,
+   * whose read still has Review's label under that name, and the label the worker then takes for
+   * Review by its key.
+   */
+  const TARGET_KEY: Record<string, { readonly renames: boolean; readonly takes: number }> = {
+    "Review renamed to QA and Backlog to Review, which the worker takes": {
+      renames: true,
+      takes: backlogLabel.id,
+    },
+    "the key keeping its label": { renames: false, takes: review.id },
+  }
+
+  it.each(Object.keys(TARGET_KEY))(
+    "shows a move on its way, and a drop beside it, in the column its key names once another board read %s",
+    async (row) => {
+      // The page reads the default board, then Other's after the renames, and the member moves
+      // api#1 to the bottom of Review on the default board and drops api#2 below it.
+      const target = TARGET_KEY[row]
+      if (target === undefined) throw new Error(row)
+      const { client, forgejo, boardOver } = await session([
+        repo(
+          "api",
+          API,
+          [1, 2].map((n) => issue("api", n)),
+        ),
+      ])
+      const other = await boardOver("Other", ["api"])
+      await client.readBoard("default")
+      if (target.renames) {
+        forgejo.renameLabel("acme", review.id, "Status/QA")
+        forgejo.renameLabel("acme", backlogLabel.id, REVIEW)
+      }
+      await client.readBoard(other)
+      client.move("default", { key: "acme/api#1", toColumn: REVIEW, target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), REVIEW)).toEqual(["api#1"])
+      client.drop("default", {
+        key: "acme/api#2",
+        toColumn: REVIEW,
+        afterKey: "acme/api#1",
+        beforeKey: null,
+      })
+      expect(column(client.views().boards.get("default"), REVIEW)).toEqual(["api#1", "api#2"])
+
+      expect(await client.settle()).toMatchObject([fulfilled, fulfilled])
+      expect(column(await client.fetchBoard("default"), REVIEW)).toEqual(["api#1", "api#2"])
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((label) => label.id)).toEqual([
+        target.takes,
+      ])
+    },
+  )
+
+  /**
    * No read of a board, plan, history, or epics goes while a write's request is on its way
    * (`afterRequests`). Other's sprint `s` holds api#1, one list change on, and the default board's
    * planned `u` holds api#2, with api#3, api#4, api#2, and api#1 in that order; a third board,
