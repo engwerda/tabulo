@@ -26,6 +26,7 @@ import {
   planWindowStart,
   type WindowClock,
 } from "../../shared/closed-window.ts"
+import { type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
 import { RequestFailed } from "../api.ts"
 import { nameRefused } from "../issue/panel-issue.ts"
 import {
@@ -45,7 +46,6 @@ import {
 } from "../plan/plan-view.ts"
 import { columnsInOrder } from "./board-settings.ts"
 import {
-  columnLabelsIn,
   isAnswered,
   type MovePlacement,
   movedCard,
@@ -61,8 +61,15 @@ import {
   withCard,
   withCardPlan,
   withCards,
+  withStatus,
 } from "./board-view.ts"
-import { type IssueStatus, lostMoveStatuses, statusColumn } from "./move-replay.ts"
+import {
+  columnLabelsMaybe,
+  columnTarget,
+  createdStatus,
+  lostMoveStatuses,
+  moveTargets,
+} from "./move-replay.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
   ALWAYS,
@@ -2377,18 +2384,19 @@ const placeCard = (projecting: Projecting, card: ShownCard, write: OrgWrite, ran
 }
 
 /**
- * Every write's copies of `card`'s issue (`Projecting.kept`), in `card`'s column and state, but not
- * another repository's issue a copy has under its key. A copy's plan is the issue's one plan
+ * Every write's copies of `card`'s issue (`Projecting.kept`), at `card`'s status, in its column,
+ * but not another repository's issue a copy has under its key. A copy's plan is the issue's one plan
  * (`neighbourOf`).
  */
 const moveCopies = (
   kept: Projecting["kept"],
-  card: Pick<ShownCard, "column" | "state" | "closedAt"> & IssueIdentity,
+  card: Pick<ShownCard, "column" | "state" | "columnLabels" | "closedAt"> & IssueIdentity,
 ) => {
   for (const each of kept.values()) {
     for (const [at, copy] of each) {
       if (!sameIssue(copy, card)) continue
-      each.set(at, { ...copy, column: card.column, state: card.state, closedAt: card.closedAt })
+      const { column, state, columnLabels, closedAt } = card
+      each.set(at, { ...copy, column, state, columnLabels, closedAt })
     }
   }
 }
@@ -2398,8 +2406,10 @@ const moveCopies = (
  * it names hides (409 column_hidden), so one that its board's settings no longer take shows nowhere
  * until the server answers, as one in a repository the board no longer reads does.
  */
-const showsColumn = (board: ShownBoard, column: string) =>
-  board.columns.some((each) => each.key === column)
+const shownColumn = (board: ShownBoard, column: string) =>
+  board.columns.find((each) => each.key === column)
+
+const showsColumn = (board: ShownBoard, column: string) => shownColumn(board, column) !== undefined
 
 /**
  * When the server closes an open card that a move of the member's to Done closes, as the projection
@@ -2440,7 +2450,8 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   const card = cards.get(key)
   if (madeOn === undefined) return "nowhere"
   if (!namesRepo(madeOn.board, write.repo)) return "refused"
-  if (!showsColumn(madeOn, toColumn)) return "refused"
+  const into = shownColumn(madeOn, toColumn)
+  if (into === undefined) return "refused"
   // The server moves no issue of an archived repository (403), also one no read shows.
   const readOnlyReason = card?.readOnlyReason ?? null
   if (projecting.archived({ repoId: write.repoId, readOnlyReason })) return "refused"
@@ -2471,15 +2482,20 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
   const closing = closesAt(projecting, write.madeAt)
   if (card === undefined) {
     if (unseen === undefined) return "nowhere"
-    const { column, plan, state, closedAt } = movedCard(unseen, toColumn, rank, closing)
-    const moved = { ...unseen, column, plan, state, closedAt }
+    const { column, columnLabels, plan, state, closedAt } = movedCard(
+      unseen,
+      columnTarget(into),
+      rank,
+      closing,
+    )
+    const moved = { ...unseen, column, columnLabels, plan, state, closedAt }
     plans.set(rankRef(moved), { key, plan })
     projecting.unseen.set(identityOf(unseen), moved)
     moveCopies(projecting.kept, moved)
     return "nowhere"
   }
   const fields = { ...card, plan: plans.get(rankRef(card))?.plan ?? null }
-  const moved = movedCard(fields, toColumn, rank, closing)
+  const moved = movedCard(fields, columnTarget(into), rank, closing)
   placeCard(projecting, moved, made, givesRank(projecting, card, place))
   return "shows"
 }
@@ -2499,7 +2515,8 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
   const madeOn = projecting.boards.get(write.board)
   const { column, repo, title } = write
   if (madeOn === undefined) return "nowhere"
-  if (!namesRepo(madeOn.board, repo) || !showsColumn(madeOn, column)) return "refused"
+  const into = shownColumn(madeOn, column)
+  if (!namesRepo(madeOn.board, repo) || into === undefined) return "refused"
   if (projecting.archived({ repoId: write.repoId, readOnlyReason: null })) return "refused"
   // The server puts it in the sprint the board showed while that sprint is not closed, and in the
   // backlog once it was closed or deleted. The board showed it active when the member made it, so
@@ -2560,7 +2577,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
-    columnLabels: columnLabelsIn([], column),
+    columnLabels: createdStatus(into).columnLabels,
     plan,
     readOnlyReason: null,
   }
@@ -3709,7 +3726,9 @@ const landsIn = (
  * that status is in that column (`statusColumn`), and its writes may find the issue at any of
  * them. Where the page knows of none there, as when an earlier move on its way showed the card
  * there, it takes the read that writes the most: one with every column label the card has now
- * after that column's. A move within its column writes only the plan, which changes no card.
+ * after that column's. The organization's label of each column is a read's (`orgColumn`), or each
+ * the page cannot tell it from (`columnLabelsMaybe`). A move within its column writes only the
+ * plan, which changes no card.
  */
 const lostMoveLeaves = (
   projecting: Projecting,
@@ -3729,25 +3748,30 @@ const lostMoveLeaves = (
   const reads: ReadonlyArray<IssueStatus> =
     known.length > 0
       ? known
-      : [
-          from === "done"
-            ? { state: "closed", columnLabels: card.columnLabels }
-            : {
-                state: "open",
-                columnLabels:
-                  from === "todo" ? [] : [{ name: from, exclusive: true }, ...card.columnLabels],
-              },
-        ]
-  const left = lostMoveStatuses(reads, toColumn, card, seen)
+      : from === "done"
+        ? [{ state: "closed", columnLabels: card.columnLabels }]
+        : from === "todo"
+          ? [{ state: "open", columnLabels: [] }]
+          : columnLabelsMaybe(from, orgColumn(projecting, from), [card]).map((label) => ({
+              state: "open",
+              columnLabels: [label, ...card.columnLabels.filter((each) => each.id !== label.id)],
+            }))
+  const targets = moveTargets(toColumn, orgColumn(projecting, toColumn), [card, ...seen])
   const closes = closesAt(projecting, move.madeAt)
-  return left.map(({ state, columnLabels }) => ({
-    ...card,
-    state,
-    columnLabels,
-    column: statusColumn({ state, columnLabels }),
-    closedAt: state === "closed" ? (card.closedAt ?? closes) : null,
-  }))
+  return lostMoveStatuses(reads, targets, card, seen).map((status) =>
+    withStatus(card, status, closes),
+  )
 }
+
+/**
+ * The organization's column `key` as a board's or plan's read has it, hidden or not, with its
+ * status label, which is the organization's whichever board reads it; undefined where none does.
+ */
+const orgColumn = ({ boards, lists }: Pick<Projecting, "boards" | "lists">, key: string) =>
+  [...boards.values()]
+    .flatMap((board) => board.allColumns)
+    .concat([...lists.values()].flatMap((plan) => plan.columns))
+    .find((column) => column.key === key)
 
 /**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,

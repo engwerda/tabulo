@@ -804,7 +804,7 @@ describe("a created issue's notice", () => {
       updatedAt: "2026-11-09T12:00:00Z",
       closedAt: null,
       column: "Status/Blocked",
-      columnLabels: [{ name: "Status/Blocked", exclusive: true }],
+      columnLabels: [{ id: 7, name: "Status/Blocked", exclusive: true }],
       plan: null,
       readOnlyReason: null,
     },

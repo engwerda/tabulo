@@ -22,6 +22,7 @@ import {
   sameIssue,
   type UpdateBoardRequest,
 } from "../../shared/api.ts"
+import type { IssueStatus } from "../../shared/move-writes.ts"
 import { mayHaveSaved, NotSent } from "../api.ts"
 import {
   type BacklogEnd,
@@ -172,7 +173,7 @@ export type CloseAsSent = {
  * may have read it (`OrgReads.states`).
  */
 export type MoveAsSent = {
-  readonly status: Pick<BoardCard, "state" | "columnLabels"> | null
+  readonly status: IssueStatus | null
   readonly sentAt: number
 }
 

@@ -30,6 +30,7 @@ import {
   sprintListedSince,
 } from "../shared/closed-window.ts"
 import { issuePageBase } from "../shared/forgejo-address.ts"
+import { statusColumn } from "../shared/move-writes.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -181,7 +182,8 @@ export const boardLayout = (
     hidden: new Set(plan.hidden.filter((key) => byKey.has(key))),
     column: (key) => byKey.get(key),
     isColumnLabel,
-    columnOf: (issue) => (issue.state === "closed" ? DONE.key : labelColumnOf(issue)),
+    columnOf: (issue) =>
+      statusColumn({ state: issue.state, columnLabels: issue.labels.filter(isColumnLabel) }),
     labelColumnOf,
   }
 }
@@ -275,7 +277,7 @@ export const toBoardCard = (
   column: layout.columnOf(issue),
   columnLabels: issue.labels
     .filter(layout.isColumnLabel)
-    .map(({ name, exclusive }) => ({ name, exclusive })),
+    .map(({ id, name, exclusive }) => ({ id, name, exclusive })),
   readOnlyReason: repo.archived ? "archived" : null,
 })
 

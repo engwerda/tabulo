@@ -56,6 +56,10 @@ browser; a tab whose session changes to another user reloads.
 - **Columns.** An open issue belongs to the column of its exclusive status label. The default
   scope is `Status/`, so `Status/In Progress` maps to the "In Progress" column. An open issue
   without a status label is in "Todo". An issue closed within the last 14 days is in "Done".
+  An issue's status is its state and its labels that name a status column, in the order Forgejo
+  answers them, each a Forgejo label by its id: a repository's label with a status label's name
+  is another label than the organization's. A closed issue is in Done, and an open one in the
+  column its first such label names, else Todo.
 - **Order.** Forgejo has no rank field, so Tabulo keeps one order of the organization's planned
   issues. The board's columns, the backlog, and each sprint show their issues in that order:
   planned issues by rank, then issues without a plan, most recently created first. The order
@@ -355,8 +359,9 @@ the board.
     writes made before it, its controls or comment box showing it as being sent, and Forgejo
     applies it after them. Until the server answers, every board
     and plan of the organization that the page holds shows them as it will show the answers, in the
-    same order on every board and plan: a moved card in its column on a board that shows that column
-    and its repository, also one that did not show the card before, and off a board that hides the
+    same order on every board and plan: a moved card at the status all its move's writes leave it
+    at, as below, and in that status's column, on a board that shows that column and its
+    repository, also one that did not show the card before, and off a board that hides the
     column. A move into Done closes an open issue when the server takes it, after every read the
     page has, so the page shows it closed since no earlier than the start of any window of closed
     issues a read's clock gives, whatever earlier time the page's clock gave the move: in Done, and
@@ -648,11 +653,15 @@ the board.
     as the page had them as the move went or as a read sent or answer that came since had them
     there, or, where the page knows of none there, with every such label the issue has now after
     that column's; and it writes Forgejo by that read one write at a time: a move within its column
-    writes only the plan, so it moves no card; one into Done closes the issue; one to Todo removes
-    each column label it read, in order; one into a status column adds that column's label, and
-    none when its read had that label first, which Forgejo answers by dropping the others of its
-    exclusive scope, and then, unless the issue read back right after lacks that label, removes each
-    other column label the answer had; and either opens an issue it read in Done, last. The page
+    writes only the plan, so the issue keeps every label; one into Done closes the issue; one to
+    Todo removes each column label it read, in order; one into a status column adds the
+    organization's label of that column, and none when its read had that label first, and then,
+    unless the issue read back right after lacks that label, removes each other column label the
+    answer had; and either opens an issue it read in Done, last. Forgejo adds a label by its id:
+    nothing when the issue has that label, else it drops the issue's other labels of its exclusive
+    scope and puts it last; and it removes the label the move names, keeping the rest in order. The page
+    knows the organization's label of a column by any read of a board or plan, and where none has
+    the column, takes each label it cannot tell from it. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as

@@ -10070,7 +10070,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * it removes `waitsAt`'s label, so a read shows api#1 between the move's writes, or with none,
    * the move ends before the read; its removal of Review fails with `failsAt`. Someone gives api#1
    * the labels `meanwhile` before the read, which shows it in `shown`; the move then ends in `to`,
-   * or not (`partly`). Then whether the placement fails, and whether the drop rests on it.
+   * or not (`partly`). With `reorder`, the member first moves api#1 to the bottom of `shown`, which
+   * the worker saves before the move goes on, writing only its plan. Then whether the placement
+   * fails, and whether the drop rests on it.
    */
   type PausedMove = {
     readonly to: string
@@ -10081,6 +10083,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     readonly meanwhile?: FakeIssue["labels"]
     readonly shown: string
     readonly partly?: true
+    readonly reorder?: true
     readonly placementFails: boolean
     readonly rests: boolean
   }
@@ -10176,6 +10179,41 @@ describe("a write dropped beside an issue that a write on its way put at an end 
         placementFails: false,
         rests: false,
       },
+    "to Todo, paused before it removes In progress, failing to remove Review, after a reorder of api#1 in In progress, with the drops in Review, and the placement fails":
+      {
+        to: "todo",
+        column: REVIEW,
+        waitsAt: "inProgress",
+        failsAt: "review",
+        shown: inProgress.name,
+        partly: true,
+        reorder: true,
+        placementFails: true,
+        rests: true,
+      },
+    "to Todo, paused before it removes In progress, failing to remove Review, after a reorder of api#1 in In progress, with the drops in Review, and the placement is saved":
+      {
+        to: "todo",
+        column: REVIEW,
+        waitsAt: "inProgress",
+        failsAt: "review",
+        shown: inProgress.name,
+        partly: true,
+        reorder: true,
+        placementFails: false,
+        rests: false,
+      },
+    "to Todo, paused before it removes In progress, after a reorder of api#1 with In progress's label alone, with the drops in Review, and the placement fails":
+      {
+        to: "todo",
+        column: REVIEW,
+        alone: true,
+        waitsAt: "inProgress",
+        shown: inProgress.name,
+        reorder: true,
+        placementFails: true,
+        rests: false,
+      },
     "to Todo, which ended before the read, with the drops in Review, and the placement fails": {
       to: "todo",
       column: REVIEW,
@@ -10246,6 +10284,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       await client.readBoard("default")
       await client.readPlan("default")
       expect(column(client.views().boards.get("default"), shown)).toContain("api#1")
+      if (paused.reorder) {
+        client.move("default", { key: "acme/api#1", toColumn: shown, target: BOTTOM_END })
+      }
       const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
       const toEnd = client.move("default", {
         key: "acme/api#4",
@@ -10260,6 +10301,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       })
       const before = column(client.views().boards.get("default"), dropsIn)
       expect(before.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3", "api#5", "api#4"])
+      if (paused.reorder) expect(await client.step()).toMatchObject(fulfilled)
       goOn.resolve()
       const late = await Promise.all(client.lateAnswers)
       expect(late.map((each) => each.status)).toEqual(
@@ -10273,6 +10315,130 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       const dropped = await client.step()
 
       const saved = column(await client.fetchBoard("default"), dropsIn)
+      if (rests) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(
+        placementFails
+          ? ["api#2", "api#3", "api#5", "api#4"]
+          : ["api#1", "api#2", "api#3", "api#5", "api#4"],
+      )
+    },
+  )
+
+  /** api's own exclusive label named Review, which the organization's Review displaces. */
+  const ownExclusiveReview = repoLabel("api", 41, review.name, "5319e7", true)
+  /** api's own label named Backlog, not exclusive, so adding Review's leaves it. */
+  const ownBacklog = repoLabel("api", 42, backlogLabel.name, "c5def5", false)
+
+  /**
+   * How a row of `PAUSED_ADDITION` goes. api#2 and api#3 are in Backlog, and api#1, api#4, and
+   * api#5 in In progress. The lost move of api#1 to Review waits before Forgejo adds Review's
+   * label, while someone gives api#1 the labels `meanwhile`, a Review first, which a read shows
+   * in Review. Forgejo then adds the organization's Review by its id, and the worker's removal of
+   * api's Backlog fails. Then whether the placement fails, and whether the drop rests on it.
+   */
+  type PausedAddition = {
+    readonly meanwhile: FakeIssue["labels"]
+    readonly placementFails: boolean
+    readonly rests: boolean
+  }
+  const PAUSED_ADDITION: Record<string, PausedAddition> = {
+    "api's own exclusive Review, which the addition displaces, leaving api#1 in Backlog, and the placement fails":
+      { meanwhile: [ownExclusiveReview, ownBacklog], placementFails: true, rests: true },
+    "api's own exclusive Review, which the addition displaces, leaving api#1 in Backlog, and the placement is saved":
+      { meanwhile: [ownExclusiveReview, ownBacklog], placementFails: false, rests: false },
+    "the organization's Review, which the addition finds there, leaving api#1 in Review, and the placement fails":
+      { meanwhile: [review, ownBacklog], placementFails: true, rests: false },
+  }
+
+  it.each(Object.keys(PAUSED_ADDITION))(
+    "rests a drop in Backlog on a placement of an issue a lost move to Review may leave there by its addition once someone gave it %s",
+    async (row) => {
+      // The plans rank api#2, api#3, api#1, api#4, and api#5, all in the backlog. The member moves
+      // api#1 to the bottom of Review, and a gateway gives up while the worker waits to add
+      // Review's label. Someone gives api#1 `meanwhile`, and the page reads it in Review. The member
+      // places api#1 at the top of the backlog, moves api#4 to the bottom of Backlog, and drops
+      // api#5 between api#3 and api#4. Forgejo adds Review's label by its id, dropping the other
+      // labels of its exclusive scope only when api#1 lacks that very label.
+      const paused = PAUSED_ADDITION[row]
+      if (paused === undefined) throw new Error(row)
+      const { meanwhile, placementFails, rests } = paused
+      const reached = deferred()
+      const goOn = deferred()
+      let holding = false
+      const labelled = (n: number, labels: FakeIssue["labels"]) => boardIssue("api", n, { labels })
+      const { client, order, forgejo } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            labels: [ownExclusiveReview, ownBacklog],
+            issues: [
+              ...[2, 3].map((n) => labelled(n, [backlogLabel])),
+              ...[1, 4, 5].map((n) => labelled(n, [inProgress])),
+            ],
+          }),
+        ],
+        async (method, path) => {
+          const at = decodeURIComponent(path)
+          if (holding && method === "POST" && at.endsWith("/issues/1/labels")) {
+            holding = false
+            reached.resolve()
+            await goOn.promise
+          }
+          if (method === "DELETE" && at.endsWith(`/issues/1/labels/${ownBacklog.id}`)) {
+            return new Response(JSON.stringify({ message: "boom" }), { status: 500 })
+          }
+          return undefined
+        },
+      )
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      await client.readBoard("default")
+      const backlog = backlogLabel.name
+      expect(column(client.views().boards.get("default"), backlog)).toEqual(["api#2", "api#3"])
+      holding = true
+      client.move("default", { key: "acme/api#1", toColumn: REVIEW, target: BOTTOM_END })
+      expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { labels: meanwhile })
+      await client.readBoard("default")
+      await client.readPlan("default")
+      expect(column(client.views().boards.get("default"), REVIEW)).toContain("api#1")
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: backlog,
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: backlog,
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      const before = column(client.views().boards.get("default"), backlog)
+      expect(before.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3", "api#5", "api#4"])
+      goOn.resolve()
+      const late = await Promise.all(client.lateAnswers)
+      expect(late.map((each) => each.status)).toEqual([502])
+      // Forgejo appends a label it adds, and keeps the order of the rest.
+      const displaced = meanwhile.includes(ownExclusiveReview)
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((label) => label.id)).toEqual(
+        displaced ? [ownBacklog.id, review.id] : [review.id, ownBacklog.id],
+      )
+
+      expect(await (placementFails ? client.fail() : client.step())).toMatchObject(
+        placementFails ? REJECTED : fulfilled,
+      )
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = column(await client.fetchBoard("default"), backlog)
       if (rests) {
         expect(dropped).toMatchObject({
           status: "rejected",

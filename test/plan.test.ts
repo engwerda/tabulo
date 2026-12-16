@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Board, Plan } from "../src/shared/api.ts"
 import type { FakeForgejoFixtures } from "./fake-forgejo.ts"
-import { boardIssue, boardRepo } from "./fixtures.ts"
+import { boardIssue, boardRepo, inProgress } from "./fixtures.ts"
 import {
   addSprint,
   backlogPlacement,
@@ -47,7 +47,7 @@ describe("GET /api/plan", () => {
       updatedAt: "2026-11-01T08:00:00Z",
       closedAt: null,
       column: "Status/In Progress",
-      columnLabels: [{ name: "Status/In Progress", exclusive: true }],
+      columnLabels: [{ id: inProgress.id, name: "Status/In Progress", exclusive: true }],
       readOnlyReason: null,
       plan: null,
     })

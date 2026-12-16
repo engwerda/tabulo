@@ -15,7 +15,9 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import { type IssueStatus, type MoveTarget, statusColumn } from "../../shared/move-writes.ts"
 import { onceListed } from "../issue/repo-ids.ts"
+import { movedStatus } from "./move-replay.ts"
 import type { NameOwners } from "./projection.ts"
 
 /**
@@ -567,44 +569,32 @@ export const moveNeighbours = (
 }
 
 /**
- * The column labels (`BoardCard.columnLabels`) a write that puts an issue with `columnLabels` in
- * `toColumn` leaves it with, as `columnWrites` writes them: none in Todo, its own in Done, and
- * that column's alone in a status column.
+ * `card` at `status`: in the column the status puts it in (`statusColumn`), and closed since
+ * `closesAt` when the status closes it, unless it was closed already.
  */
-export const columnLabelsIn = (
-  columnLabels: ReadonlyArray<ColumnLabel>,
-  toColumn: string,
-): ReadonlyArray<ColumnLabel> =>
-  toColumn === "todo"
-    ? []
-    : toColumn === "done"
-      ? columnLabels
-      : [{ name: toColumn, exclusive: true }]
+export const withStatus = <C extends ShownCard>(
+  card: C,
+  status: IssueStatus,
+  closesAt: string,
+): C => ({
+  ...card,
+  state: status.state,
+  columnLabels: status.columnLabels,
+  column: statusColumn(status),
+  closedAt: status.state === "closed" ? (card.closedAt ?? closesAt) : null,
+})
 
 /**
- * `card` in `toColumn` as a move puts it there: closed in Done, since `closesAt`, when the server
- * closes it, unless it was closed already, and open elsewhere, with the column labels it writes
- * (`columnLabelsIn`).
+ * `card` as the server answers a move into `target` that puts it at `rank`: at the status the
+ * move's writes leave it at (`movedStatus`), which a move within its column leaves as it is.
  */
-export const inColumn = <C extends ShownCard>(card: C, toColumn: string, closesAt: string): C => {
-  const closed = toColumn === "done"
-  return {
-    ...card,
-    column: toColumn,
-    columnLabels: columnLabelsIn(card.columnLabels, toColumn),
-    state: closed ? "closed" : "open",
-    closedAt: closed ? (card.closedAt ?? closesAt) : null,
-  }
-}
-
-/** `card` as the server answers a move that puts it in `toColumn` at `rank` (`inColumn`). */
 export const movedCard = (
   card: ShownCard,
-  toColumn: string,
+  target: MoveTarget<ColumnLabel>,
   rank: string,
   closesAt: string,
 ): ShownCard & { readonly plan: CardPlan } => ({
-  ...inColumn(card, toColumn, closesAt),
+  ...withStatus(card, movedStatus(card, target), closesAt),
   plan: rankedPlan(card.plan, rank),
 })
 

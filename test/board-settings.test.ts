@@ -34,6 +34,7 @@ const status = (title: string, id: number): BoardColumn => ({
 const PROGRESS = status("In Progress", 1)
 const REVIEW = status("Review", 2)
 const BLOCKED = status("Blocked", 3)
+const LABEL_IDS = [PROGRESS.key, REVIEW.key, BLOCKED.key]
 
 const saved = (fields: Partial<SavedBoard> = {}): SavedBoard => ({
   id: "k3x9q2m7",
@@ -446,7 +447,10 @@ describe("a board once the server answers a save of its settings", () => {
     updatedAt: "2026-11-01T00:00:00Z",
     closedAt: column === "done" ? "2026-11-01T00:00:00Z" : null,
     column,
-    columnLabels: column === "todo" || column === "done" ? [] : [{ name: column, exclusive: true }],
+    columnLabels:
+      column === "todo" || column === "done"
+        ? []
+        : [{ id: LABEL_IDS.indexOf(column) + 1, name: column, exclusive: true }],
     plan: null,
     readOnlyReason: null,
   })
