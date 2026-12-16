@@ -222,20 +222,19 @@ const statusKey = ({ state, labels }: IssueStatus) =>
  * take them from its answer and the issue read back (`removalsAfter`), each of which may have had
  * the issue at a moment the page never saw: each column label of another name than the label's at
  * any of `moments` with the label added, which `leftoversAfterAdd` takes of a status against
- * itself, as any label it may stand for since `sentAt` (`removedBy`).
+ * itself, as the keys of any label it may stand for (`removed`).
  */
 const removableAfter = (
   add: CardLabel,
   moments: ReadonlyArray<IssueStatus>,
-  facts: LabelFacts,
-  sentAt: number | undefined,
-): ReadonlySet<string> => {
+  removed: (label: CardLabel) => ReadonlyArray<string>,
+): Set<string> => {
   const keys = new Set<string>()
   for (const moment of moments) {
     const back = applied(moment, { _tag: "Add", label: add })
     for (const label of columnLabelsOf(back)) {
       if (label.name === add.name) continue
-      for (const each of removedBy(label, facts, sentAt)) keys.add(labelKey(each))
+      for (const key of removed(label)) keys.add(key)
     }
   }
   return keys
@@ -297,7 +296,8 @@ const reachable = (
  * `reachable` gives where those writes leave it. A drop may so rest on a status the worker never
  * leaves the issue at, and never misses a column it may from the labels the page has seen. Each
  * status is named now (`namedNow`), since Forgejo adds a label by its id, whatever name it had when
- * the worker took it.
+ * the worker took it. Each label's `removedBy`, each addition's labels of `moments`, and each set of
+ * writes and labels it may remove are taken once, however many reads have them.
  */
 export const lostMoveStatuses = (
   reads: ReadonlyArray<IssueStatus>,
@@ -312,19 +312,45 @@ export const lostMoveStatuses = (
   const left = new Map([[statusKey(named), named]])
   const writesAt = (read: IssueStatus, target: MoveTarget<CardLabel>) =>
     misdirectedRemoval(read, target, knownLabels(read, repoId, facts)) === undefined
+  const removedOnce = new Map<string, ReadonlyArray<string>>()
+  const removed = (label: CardLabel) => {
+    const key = `${label.org} ${labelKey(label)} ${label.name}`
+    const known = removedOnce.get(key)
+    if (known !== undefined) return known
+    const keys = removedBy(label, facts, sentAt).map(labelKey)
+    removedOnce.set(key, keys)
+    return keys
+  }
+  const addedOnce = new Map<string, ReadonlySet<string>>()
+  const afterAdding = (label: CardLabel) => {
+    const key = `${labelKey(label)} ${label.exclusive} ${label.name}`
+    const known = addedOnce.get(key)
+    if (known !== undefined) return known
+    const keys = removableAfter(label, [...moments, now], removed)
+    addedOnce.set(key, keys)
+    return keys
+  }
+  const replayed = new Set<string>()
   for (const target of targets) {
     for (const read of reads.filter((each) => writesAt(each, target))) {
       const steps = moveSteps(read, target)
       const removable = new Set<string>()
       for (const step of steps) {
-        const labels =
-          step._tag === "Remove"
-            ? removedBy(step.label, facts, sentAt).map(labelKey)
-            : step._tag === "Add"
-              ? removableAfter(step.label, [read, ...moments, now], facts, sentAt)
-              : []
-        for (const key of labels) removable.add(key)
+        if (step._tag === "Remove") for (const key of removed(step.label)) removable.add(key)
+        if (step._tag !== "Add") continue
+        for (const key of afterAdding(step.label)) removable.add(key)
+        for (const key of removableAfter(step.label, [read], removed)) removable.add(key)
       }
+      const once = JSON.stringify([
+        steps.map((step) =>
+          "label" in step
+            ? [step._tag, step.label.id, step.label.name, step.label.exclusive, step.label.column]
+            : [step._tag],
+        ),
+        [...removable].sort(),
+      ])
+      if (replayed.has(once)) continue
+      replayed.add(once)
       for (const status of reachable(now, steps, removable)) {
         const each = namedNow(status, facts)
         const key = statusKey(each)
