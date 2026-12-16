@@ -6858,6 +6858,23 @@ describe("two reads on their way together that both list an issue", () => {
       ),
     ).toEqual([])
   })
+
+  it.each([
+    ["the repository's label in place of the organization's", { id: 77, org: false }],
+    ["the label made nonexclusive", { exclusive: false }],
+  ])("overlap when one lists %s, of one name and color", (_, changed) => {
+    const atOrg = { ...blocked, labels: [BLOCKED_ON_CARD] }
+    const changedLabel = { ...atOrg, labels: [{ ...BLOCKED_ON_CARD, ...changed }] }
+    expect(
+      overlapping([["default", boardOf([changedLabel])]], [["default", planOf([atOrg])]]),
+    ).toEqual([
+      {
+        key: "acme/api#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "default" },
+      },
+    ])
+  })
 })
 
 describe("two reads on their way together that read a repository's name otherwise", () => {

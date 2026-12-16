@@ -489,8 +489,9 @@ the board.
     pages show the issue as the listing read has it, and the page reads the views of both again,
     once, the leaving one's first and then the other's, so it settles on reads that overlap neither.
     It reads both again the same way when both list an issue and differ in what Forgejo says of it:
-    whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
-    and its own plan, its column. Two reads list the same issue by its repository id and number,
+    whether it is open, its title, labels (each by which label it is, the organization's or the
+    repository's, and its name, color, and exclusivity), assignees, milestone, or comments, or,
+    between a board and its own plan, its column. Two reads list the same issue by its repository id and number,
     whatever name each lists it under, so two on either side of a rename of its repository differ
     in its name, though neither reads the other's, also once a newer read gave the issue's newer
     name to another repository's issue; and one that lists another repository's issue under the

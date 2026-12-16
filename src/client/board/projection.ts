@@ -1652,9 +1652,24 @@ const accessLost = (
 /** Whether `a` and `b` are reads of one view. */
 const sameRead = (a: ReadRef, b: ReadRef) => a.kind === b.kind && a.board === b.board
 
+/**
+ * Whether two reads list the same labels, each by what Forgejo decides of it: which label it is, of
+ * the organization or the repository, and its name, color, and exclusivity. Whether it names a
+ * column is the board's (`sameFacts`' `columns`), and a move removes a label by its id.
+ */
 const sameLabels = (a: BoardCard["labels"], b: BoardCard["labels"]) =>
   a.length === b.length &&
-  a.every((label, index) => label.name === b[index]?.name && label.color === b[index]?.color)
+  a.every((label, index) => {
+    const other = b[index]
+    return (
+      other !== undefined &&
+      label.id === other.id &&
+      label.org === other.org &&
+      label.name === other.name &&
+      label.color === other.color &&
+      label.exclusive === other.exclusive
+    )
+  })
 
 const sameAssignees = (a: BoardCard["assignees"], b: BoardCard["assignees"]) =>
   a.length === b.length && a.every((person, index) => person.login === b[index]?.login)
