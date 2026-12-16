@@ -446,7 +446,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     worker takes them from may each be of a moment the page never saw (`removableAfter`); of those
     sets, exponentially many, a move to Todo's removals among them, it takes for each column one
     may leave first the status without the fewest of them (`reachable`, `lostMoveStatuses`), each
-    label as it is now once per `LabelFacts` (`once` in `label-facts.ts`); the card label edit
+    label as it is now once per `LabelFacts`, from the labels that had its name (`once`,
+    `columnNamedBy`, and `orgNamedSince` in `label-facts.ts`); the card label edit
     refuses a removal by
     `removedInstead` alike (`setLabel`). A lost move replays each other removal as any label it
     may stand for (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and

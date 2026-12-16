@@ -227,13 +227,31 @@ const unkeyedAt = (facts: LabelFacts, name: string, until: number) => {
 }
 
 /**
+ * The organization's labels by each name a fact of theirs gave them as a column's, the only ones
+ * that may have held the name (`holdersAt`).
+ */
+const columnNamedBy = (facts: LabelFacts) =>
+  once(facts, "column names", () => {
+    const ids = new Map<string, Array<number>>()
+    for (const id of facts.org) {
+      const names = new Set(
+        (facts.byId.get(id) ?? []).flatMap(({ name, column }) =>
+          column && name !== null ? [name] : [],
+        ),
+      )
+      for (const name of names) ids.set(name, [...(ids.get(name) ?? []), id])
+    }
+    return ids
+  })
+
+/**
  * The organization's labels that held `name` at `at`, the newest first: each whose newest fact by
  * then names it so, a status column's, since when no fact of the name said it keyed none. A fact
  * that the name keyed one, a repository label's or a card's without that label, leaves it so.
  */
 const holdersAt = (facts: LabelFacts, name: string, at: number) => {
   const unkeyed = unkeyedAt(facts, name, at)
-  return [...facts.org]
+  return (columnNamedBy(facts).get(name) ?? [])
     .flatMap((id) => {
       const fact = factAt(facts, id, at)
       return fact?.name === name && fact.column && (unkeyed === undefined || fact.at > unkeyed)

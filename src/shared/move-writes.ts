@@ -82,7 +82,7 @@ export const moveSteps = <L extends StatusLabel, A>(
  * The column labels a move removes after it adds `label`, one write each: those of Forgejo's
  * answer to the addition (`added`) with another name than the label's that the issue read back
  * right after still has (`after`, by `same`); none once the read back lacks the label, so a change
- * someone made between the two stays.
+ * someone made between the two stays. One array as both has every label it has.
  */
 export const leftoversAfterAdd = <L extends { readonly name: string }>(
   label: L,
@@ -91,7 +91,8 @@ export const leftoversAfterAdd = <L extends { readonly name: string }>(
   same: (one: L, other: L) => boolean,
 ): ReadonlyArray<L> => {
   const has = (one: L) => after.some((other) => same(one, other))
-  return has(label) ? added.filter((other) => other.name !== label.name && has(other)) : []
+  if (!has(label)) return []
+  return added.filter((other) => other.name !== label.name && (added === after || has(other)))
 }
 
 /** Forgejo's Label.ExclusiveScope: the name up to its last `/`, of an exclusive label only. */

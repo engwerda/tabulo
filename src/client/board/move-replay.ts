@@ -159,8 +159,15 @@ const removalsAfter = (
   label: CardLabel,
   answer: IssueStatus,
   after: IssueStatus,
-): ReadonlyArray<CardLabel> =>
-  leftoversAfterAdd(label, columnLabelsOf(answer), columnLabelsOf(after), sameLabel)
+): ReadonlyArray<CardLabel> => {
+  const added = columnLabelsOf(answer)
+  return leftoversAfterAdd(
+    label,
+    added,
+    answer === after ? added : columnLabelsOf(after),
+    sameLabel,
+  )
+}
 
 /**
  * Each status Forgejo may leave `status` at once it makes `step`: a removal takes one of the labels
