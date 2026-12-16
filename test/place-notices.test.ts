@@ -3,7 +3,8 @@ import { failedRequestAs, RequestFailed } from "../src/client/api.ts"
 import { NEW_ISSUE_PREFIX } from "../src/client/board/board-view.ts"
 import { type Ended, namedLists, placedFrom } from "../src/client/board/placed-from.ts"
 import {
-  placementOutcome,
+  type FailedPlacement,
+  placementOutcome as outcomeAsSent,
   retryWithheld,
   type SprintNow,
 } from "../src/client/board/placement-outcome.ts"
@@ -15,9 +16,14 @@ import {
   type OrgQueue,
   type OrgWrite,
   type PlaceWrite,
+  type PointsWrite,
+  type SprintClose,
   type SprintDelete,
   type SprintEnd,
+  type SprintEnded,
   sentPlacement,
+  type UnsettledPlacement,
+  type WriteOfIssue,
 } from "../src/client/board/writes.ts"
 import {
   placedAsRead,
@@ -139,13 +145,14 @@ const placing = (
   )
 
 /**
- * The organization's writes once those of `failed` ended as it says, and `saved` were saved, each
- * answered with its issue at the stay it names.
+ * The organization's writes once those of `failed` ended as it says, `saved` were saved, each
+ * answered with its issue at the stay it names, and the deletions and closes of `ends` ended as
+ * they say.
  */
 const queueWith = (
   failed: ReadonlyArray<readonly [OrgWrite, Error]> = [],
   saved: ReadonlyArray<readonly [PlaceWrite, InList]> = [],
-  deletions: ReadonlyArray<readonly [SprintDelete, Error | SprintDeleted]> = [],
+  ends: ReadonlyArray<readonly [SprintEnd, Error | SprintEnded]> = [],
 ): OrgQueue => ({
   ...NO_WRITES,
   failed: new Map(failed),
@@ -158,8 +165,27 @@ const queueWith = (
       },
     ]),
   ),
-  endings: new Map(deletions),
+  endings: new Map(ends),
 })
+
+/**
+ * How `failure` ended, its request built at its turn with the writes as `queue` has them, which
+ * kept the lists it named (`OrgQueue.sentFrom`), as `placeWrites` does; none when its request
+ * could not be built, which then went nowhere.
+ */
+const placementOutcome = (failure: FailedPlacement, queue: OrgQueue) => {
+  const sent = (() => {
+    try {
+      return sentPlacement(failure.write, queue).from
+    } catch {
+      return undefined
+    }
+  })()
+  return outcomeAsSent(
+    failure,
+    sent === undefined ? queue : { ...queue, sentFrom: new Map([[failure.write, sent]]) },
+  )
+}
 
 const offline = new TypeError("Failed to fetch")
 // A refusal below 500 says the placement was not saved; Tabulo's own 502 may follow a save.
@@ -231,9 +257,9 @@ describe("placedFrom", () => {
   // The newest read had api#2 in the backlog; the member moved it to Sprint 1, then to Sprint 2.
   const first = placing(null, 1)
   const second = placing(1, 2, [first])
-  const ends = (how: ReadonlyArray<readonly [PlaceWrite | SprintEnd, Ended]>) => {
+  const ends = (how: ReadonlyArray<readonly [WriteOfIssue | SprintEnd, Ended]>) => {
     const ended = new Map(how)
-    return (earlier: PlaceWrite | SprintEnd) => ended.get(earlier) ?? UNKNOWN
+    return (earlier: WriteOfIssue | SprintEnd) => ended.get(earlier) ?? UNKNOWN
   }
 
   it("names the list and count the page showed the issue at when no write of the member's that may move it was on its way", () => {
@@ -345,6 +371,84 @@ describe("placedFrom", () => {
     expect(placedFrom(fromNewerRead(null, 2), ends([[first, savedAt(1, 1)]]))).toEqual([
       stay(null, 2),
     ])
+  })
+
+  it("takes where a saved write of the issue had it over every count the ends the page knew of may have left it at, past the ends of that write's sprint the page knew of when the member made the placement", () => {
+    // The newest read had api#2 in Sprint 5 at one list change. The page knew Sprint 5 ended, and
+    // that it may have rolled the issue over through Sprints 6 and 7, which ended too, to the
+    // backlog at two to four list changes: each of those ends sends the issue to the backlog, at one
+    // list change more for each sprint a chain from it may have taken the issue through.
+    const chains = new Map([
+      [5, 3],
+      [6, 2],
+      [7, 1],
+    ])
+    const pastEnds = (_: unknown, list: InList) => {
+      const links = list.sprint === null ? undefined : chains.get(list.sprint)
+      return links === undefined
+        ? [list]
+        : Array.from({ length: links }, (_, more) => stay(null, list.listChanges + 1 + more))
+    }
+    const counted = {
+      rank: "a0",
+      sprint: null,
+      points: null,
+      epic: null,
+      revision: 2,
+      listChanges: 2,
+      listChangesUpTo: 4,
+    }
+    const estimate: PointsWrite = {
+      _tag: "Points",
+      org: "acme",
+      key: KEY,
+      repo: "api",
+      number: 2,
+      repoId: testRepoId("api"),
+      points: 3,
+      fromNew: false,
+    }
+    const made = (ahead: ReadonlyArray<OrgWrite>) =>
+      madePlacement(
+        {
+          org: "acme",
+          board: "default",
+          shown: shownIn(null, 2),
+          sprints: SPRINTS,
+          from: [stay(null, 2)],
+          placement: second.placement,
+        },
+        {
+          ...NOTHING_AHEAD,
+          writes: ahead,
+          read: new Map([[KEY, { data: { ...shownIn(null, 2), plan: counted }, readAt: 1 }]]),
+          pastEnds,
+        },
+      )
+    const read = [stay(null, 2), stay(null, 3), stay(null, 4)]
+    const onward = made([first, estimate])
+    expect([onward.from, onward.before]).toEqual([read, [first, estimate]])
+    const from = (one: Ended, two: Ended = UNKNOWN) =>
+      placedFrom(
+        onward,
+        ends([
+          [first, one],
+          [estimate, two],
+        ]),
+      )
+    // The server had the issue in Sprint 1 at the first's turn, past every end the page knew of.
+    expect(from(savedAt(1, 3))).toEqual([stay(1, 3)])
+    // Or in Sprint 6 or 7, which the page knew ended: that end moved it on from there, as far as a
+    // chain from that sprint goes, whatever counts the read's chain from Sprint 5 left.
+    expect(from(savedAt(6, 2))).toEqual([stay(null, 3), stay(null, 4)])
+    expect(from(savedAt(7, 2))).toEqual([stay(null, 3)])
+    expect(from(savedAt(6, 4))).toEqual([stay(null, 5), stay(null, 6)])
+    // An estimate changes no list, and its answer says where the issue is all the same.
+    expect(from(NOT_SAVED, savedAt(null, 4))).toEqual([stay(null, 4)])
+    // The first named the backlog at no list change, where the issue may not be.
+    expect(from(UNKNOWN, UNKNOWN)).toEqual(read)
+    // An answer counting fewer list changes than every list the read names is older.
+    expect(from(NOT_SAVED, savedAt(null, 0))).toEqual(read)
   })
 
   it("follows a chain of placements by how each ended", () => {
@@ -480,14 +584,25 @@ describe("placedFrom", () => {
     expect(placing(null, 2, [first], [gone]).before).toEqual([gone, first])
   })
 
-  it("takes a Retry from the lists it names, whatever writes are on their way", () => {
-    const retry = madePlacement(
-      { ...second, from: [stay(3, 1), stay(null, 2)] },
-      { ...NOTHING_AHEAD, writes: [first] },
-      "retry",
-    )
+  it("takes a Retry from the lists it names, whatever writes are on their way or were lost", () => {
+    // The member's placement into Sprint 1 whose answer was lost, which may still land on api#2
+    // in the backlog at two list changes.
+    const lost: UnsettledPlacement = {
+      ...first,
+      sent: [stay(null, 2)],
+      made: first,
+      sentAt: 0,
+      closedWhenSent: null,
+    }
+    const ahead = { ...NOTHING_AHEAD, writes: [first], lost: [lost] }
+    const failed = { ...second, from: [stay(3, 1), stay(null, 2)] }
+    const retry = madePlacement(failed, ahead, "retry")
     expect(retry.before).toEqual([])
     expect(placedFrom(retry, ends([[first, savedAt(1, 1)]]))).toEqual([stay(3, 1), stay(null, 2)])
+    // A placement the member makes on the plan names where that one may still put it.
+    expect(placedFrom(madePlacement(failed, ahead), ends([[first, savedAt(1, 1)]]))).toContainEqual(
+      stay(1, 3),
+    )
   })
 
   it("reads how a write ended from the queue", () => {
@@ -530,13 +645,38 @@ describe("placedFrom", () => {
     expect(endedAs(queueWith([], [], [[gone, renamed]]))(gone, ISSUE)).toEqual(deletedAt(2))
     const other = { returned: [{ ...entry, repoId: entry.repoId + 1 }] }
     expect(endedAs(queueWith([], [], [[gone, other]]))(gone, ISSUE)).toEqual(UNKNOWN)
-    // A saved deletion names only the issues the member can read that the server checked, so it
-    // may have moved one it does not name.
+    // A saved deletion names every issue it returned of each repository whose issues the server
+    // read, so it never held api#7, and may have moved an issue of a repository it names none of.
     const saved = endedAs(queueWith([], [], [[gone, returned]]))
-    expect([saved(gone, ISSUE), saved(gone, { ...ISSUE, number: 7 })]).toEqual([
-      deletedAt(2),
-      UNKNOWN,
-    ])
+    expect([
+      saved(gone, ISSUE),
+      saved(gone, { ...ISSUE, number: 7 }),
+      saved(gone, { repoId: testRepoId("web"), number: 2 }),
+    ]).toEqual([deletedAt(2), NOT_SAVED, UNKNOWN])
+    // A saved close counts every issue it moved, so one that names as many as it moved never held
+    // an issue it does not name, and one that names fewer may have moved any.
+    const close: SprintClose = { ...deleting(1), _tag: "SprintClose", rollover: 2 }
+    const closedAs = (moved: SprintDeleted["returned"], rolledOver: number, kept: number) =>
+      endedAs(
+        queueWith(
+          [],
+          [],
+          [
+            [
+              close,
+              { sprint: { ...(SPRINTS[0] as Sprint), state: "closed" }, rolledOver, kept, moved },
+            ],
+          ],
+        ),
+      )
+    const other7 = { ...entry, repoId: testRepoId("web"), number: 7 }
+    expect([
+      closedAs([], 0, 0)(close, ISSUE),
+      closedAs([other7], 1, 0)(close, ISSUE),
+      closedAs([other7], 1, 1)(close, ISSUE),
+      closedAs([], 0, 1)(close, ISSUE),
+      closedAs(returned.returned, 1, 0)(close, ISSUE),
+    ]).toEqual([NOT_SAVED, NOT_SAVED, UNKNOWN, UNKNOWN, deletedAt(2)])
     expect(endedAs(queueWith([], [], [[gone, planChanged]]))(gone, ISSUE)).toEqual(NOT_SAVED)
     expect(endedAs(queueWith([], [], [[gone, gateway]]))(gone, ISSUE)).toEqual(UNKNOWN)
     // A placement the server refused, whatever for, changed nothing.
@@ -608,6 +748,15 @@ describe("placementOutcome", () => {
       placementOutcome({ write: failing, error: refused }, queueWith([], [[first, stay(1, 1)]]))
         .retry?.from,
     ).toEqual([stay(1, 1)])
+  })
+
+  it("retries from the lists the failed request named, kept as it went, whatever the page learned since, and not one whose request it did not keep", () => {
+    const sent = [stay(1, 1), stay(null, 2)]
+    const failure = { write: failing, error: full }
+    expect(
+      outcomeAsSent(failure, { ...queueWith(), sentFrom: new Map([[failing, sent]]) }).retry?.from,
+    ).toEqual(sent)
+    expect(outcomeAsSent(failure, queueWith()).retry).toBeUndefined()
   })
 
   it("tells the failure of the member's placement that put the issue in the list the page showed, and whether it was refused below 500", () => {
@@ -714,21 +863,20 @@ describe("placementFailedNotice", () => {
     const gone = deleting(1)
     const after: PlaceWrite = { ...placing(null, 2, [first]), before: [first, gone] }
     // It named every list those writes may have left the issue in, so someone else moved it.
-    const refusedAfter = (deleted: Error, firstError?: Error) =>
-      noticeFor(
-        placementOutcome(
-          { write: after, error: planChanged },
-          {
-            ...queueWith(
-              firstError === undefined ? [] : [[first, firstError]],
-              firstError === undefined ? [[first, stay(1, 1)]] : [],
-            ),
-            endings: new Map([[gone, deleted]]),
-          },
+    const refusedAfter = (deleted: Error, firstError?: Error) => {
+      const queue: OrgQueue = {
+        ...queueWith(
+          firstError === undefined ? [] : [[first, firstError]],
+          firstError === undefined ? [[first, stay(1, 1)]] : [],
         ),
+        endings: new Map([[gone, deleted]]),
+      }
+      return noticeFor(
+        placementOutcome({ write: after, error: planChanged }, queue),
         SPRINTS,
         listed,
       )
+    }
     for (const deleted of [forgejo, gateway, planChanged]) {
       expect(refusedAfter(deleted)).toEqual({
         tone: "warning",
@@ -1248,6 +1396,8 @@ const readOf = (items: ReadonlyArray<PlanItem>, board = "default"): Plan => ({
   failedRepos: [],
   readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
+  doneSince: "2026-10-24T09:00:00.000Z",
+  sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
 /** api#`number` in the list `sprint` at `rank`, its plan written `revision` times. */

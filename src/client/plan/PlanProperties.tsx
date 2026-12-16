@@ -411,7 +411,7 @@ const EpicValue = ({ epic }: { epic: ChosenEpic | null }) =>
 
 /** The open epics a picker offers (`openEpicsRead`), settled while no write is pending. */
 const openEpicsQuery = (org: string, settled: boolean) =>
-  openEpicsRead(org, settled, () => fetchOpenEpics(org))
+  openEpicsRead(org, settled, (signal) => fetchOpenEpics(org, signal))
 
 /**
  * The epic the issue is in, as a picker that reads as its value: none, or one of the
@@ -452,7 +452,7 @@ const EpicPicker = ({
       <Popover
         open={open}
         onOpenChange={(next) => {
-          if (next) enterOpenEpics(queryClient, org, () => fetchOpenEpics(org))
+          if (next) enterOpenEpics(queryClient, org, (signal) => fetchOpenEpics(org, signal))
           setOpen(next)
           if (!next) setSearch("")
         }}

@@ -1,4 +1,10 @@
-import { MutationObserver, QueryClient, QueryObserver } from "@tanstack/react-query"
+import {
+  MutationObserver,
+  QueryClient,
+  type QueryKey,
+  QueryObserver,
+  type QueryPersister,
+} from "@tanstack/react-query"
 import { describe, expect, expectTypeOf, it, vi } from "vitest"
 import { RequestFailed, readClock, sentRead, sentWrite } from "../src/client/api.ts"
 import {
@@ -279,8 +285,10 @@ const BLOCKED = {
   _tag: "Status",
   key: "Status/Blocked",
   title: "Blocked",
-  label: { id: 3, name: "Status/Blocked", color: "ef4444" },
+  label: { id: 3, name: "Status/Blocked", color: "ef4444", exclusive: true },
 } as const
+/** Blocked's label as a card has it. */
+const BLOCKED_ON_CARD = { ...BLOCKED.label, exclusive: true, org: true, column: true }
 
 const boardOf = (cards: ReadonlyArray<BoardCard>): Board => ({
   org: "acme",
@@ -309,6 +317,8 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   failedRepos: [],
   readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
+  doneSince: "2026-10-24T09:00:00.000Z",
+  sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
 const rankIn = (cards: ReadonlyArray<ShownCard> | undefined, number: number) =>
@@ -448,7 +458,10 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     },
     { ...NO_WRITES, pending: writes },
@@ -2023,6 +2036,16 @@ describe("a confirmed card move or new issue", () => {
   })
 
   /**
+   * A read past the gate (`afterRequests`), which sends no read while a write's request is on its
+   * way: the reads below stand for reads the server answered while the close's request was, which
+   * the rules of reads on their way with a close (`keepBatch`, `closeOrder`, `mostHeld`) still take.
+   */
+  const pastTheGate =
+    <T, K extends QueryKey>(): QueryPersister<T, K> =>
+    (queryFn, context) =>
+      queryFn(context)
+
+  /**
    * Closes Sprint 5 of the board into Sprint 6 through `sprintWrites`, which rolls `rolledOver`
    * issues over, naming only `moved`, while the reads `meanwhile` makes land, on their way with it.
    */
@@ -2070,6 +2093,7 @@ describe("a confirmed card move or new issue", () => {
   /** A read of `board`, as `sentRead` dates it, that the cache takes as its own answer. */
   const readBoard = (queryClient: QueryClient, board: Board) =>
     queryClient.fetchQuery({
+      persister: pastTheGate(),
       queryKey: boardQueryKey("acme", board.board.id),
       queryFn: () => sentRead(async () => board),
     })
@@ -2077,30 +2101,32 @@ describe("a confirmed card move or new issue", () => {
   /** A read of `plan`, as `sentRead` dates it, that the cache takes as its own answer. */
   const readPlan = (queryClient: QueryClient, plan: Plan) =>
     queryClient.fetchQuery({
+      persister: pastTheGate(),
       queryKey: planQueryKey("acme", plan.board.id),
       queryFn: () => sentRead(async () => plan),
     })
 
   /**
    * A read of `read`, a board or a plan, sent now, as `readBoard` and `readPlan` make it, whose
-   * answer comes once the function it answers is called.
+   * answer comes once the function it answers is called. The cache takes it in only then, past the
+   * gate, since a write's request stops a read in flight (`onItsWay`).
    */
   const sendRead = (queryClient: QueryClient, read: Board | Plan) => {
     let answer = () => {}
     const answered = new Promise<void>((resolve) => {
       answer = resolve
     })
-    const sent = queryClient.fetchQuery<Board | Plan>({
-      queryKey: ("cards" in read ? boardQueryKey : planQueryKey)("acme", read.board.id),
-      queryFn: () =>
-        sentRead(async () => {
-          await answered
-          return read
-        }),
+    const sent = sentRead(async () => {
+      await answered
+      return read
     })
     return () => {
       answer()
-      return sent
+      return queryClient.fetchQuery<Board | Plan>({
+        persister: pastTheGate(),
+        queryKey: ("cards" in read ? boardQueryKey : planQueryKey)("acme", read.board.id),
+        queryFn: () => sent,
+      })
     }
   }
 
@@ -5318,7 +5344,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerR = deferred<Board>()
     const r = sentRead(() => answerR.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     const c = await sentRead(async () => boardOf([blocked]))
     queryClient.setQueryData(boardQueryKey("acme", "c"), c)
     answerR.resolve(boardOf([issue(1, "a1")]))
@@ -5340,7 +5366,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerR = deferred<Board>()
     const r = sentRead(() => answerR.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     queryClient.setQueryData(
       boardQueryKey("acme", "c"),
       await sentRead(async () => boardOf([blocked])),
@@ -5378,7 +5404,7 @@ describe("a confirmed card move or new issue", () => {
       keepBoardReads(queryClient)
       const answerR = deferred<Board>()
       const r = sentRead(() => answerR.promise)
-      const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+      const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
       queryClient.setQueryData(
         boardQueryKey("acme", "c"),
         await sentRead(async () => boardOf([blocked])),
@@ -5415,7 +5441,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerK = deferred<Board>()
     const k = sentRead(() => answerK.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     queryClient.setQueryData(
       boardQueryKey("acme", "c"),
       await sentRead(async () => boardOf([blocked])),
@@ -5701,7 +5727,7 @@ describe("a confirmed card move or new issue", () => {
       listChanges: 1,
       revision,
     })
-    const blocked = { ...issue(2, "a2"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(2, "a2"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     const board = (id: string, cards: ReadonlyArray<BoardCard>) => ({
       ...fullBoard(cards),
       board: { ...fullBoard([]).board, id },
@@ -5792,7 +5818,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     }
     const read = (first: BoardCard) => ({
       ...boardOf([first, web]),
@@ -5861,7 +5887,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     }
     const read = (cards: ReadonlyArray<BoardCard>, api: string, hidden: ReadonlyArray<string>) => ({
       ...boardOf(cards),
@@ -5939,7 +5965,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     })
     const web = webIssue(3, "a3")
     const read = (
@@ -6019,7 +6045,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column,
-      labels: column === BLOCKED.key ? [BLOCKED.label] : [],
+      labels: column === BLOCKED.key ? [BLOCKED_ON_CARD] : [],
     })
     const others = [
       webIssue(2, "a1", "todo"),
@@ -6101,7 +6127,7 @@ describe("a confirmed card move or new issue", () => {
       repo: "web",
       repoId: testRepoId("web"),
       column,
-      labels: column === BLOCKED.key ? [BLOCKED.label] : [],
+      labels: column === BLOCKED.key ? [BLOCKED_ON_CARD] : [],
     })
     const read = (cards: ReadonlyArray<BoardCard>) => ({
       ...boardOf(cards),
@@ -6147,7 +6173,7 @@ describe("a confirmed card move or new issue", () => {
     const blocked = (number: number, rank: string) => ({
       ...issue(number, rank),
       column: BLOCKED.key,
-      labels: [BLOCKED.label],
+      labels: [BLOCKED_ON_CARD],
     })
     const others = [issue(2, "a1"), blocked(3, "a3"), blocked(4, "a4")]
     const key = boardQueryKey("acme", "default")
@@ -6227,7 +6253,7 @@ describe("a confirmed card move or new issue", () => {
     keepBoardReads(queryClient)
     const answerR = deferred<Board>()
     const onItsWay = sentRead(() => answerR.promise)
-    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED.label] }
+    const blocked = { ...issue(1, "a1"), column: BLOCKED.key, labels: [BLOCKED_ON_CARD] }
     const c = await sentRead(async () => boardOf([blocked]))
     queryClient.setQueryData(boardQueryKey("acme", "c"), c)
     const answerZ = deferred<Board>()
@@ -6269,7 +6295,7 @@ describe("a confirmed card move or new issue", () => {
     expect(columns()).toEqual(["acme/api#1 todo"])
 
     storeBoardCard(queryClient, "acme", {
-      card: { ...todo, column: BLOCKED.key, labels: [BLOCKED.label] },
+      card: { ...todo, column: BLOCKED.key, labels: [BLOCKED_ON_CARD] },
     })
 
     expect(columns()).toEqual(["acme/api#1 Status/Blocked"])
@@ -6309,7 +6335,7 @@ describe("a confirmed card move or new issue", () => {
 })
 
 const DONE = { _tag: "Done", key: "done", title: "Done" } as const
-const BLOCKED_LABEL = BLOCKED.label
+const BLOCKED_LABEL = BLOCKED_ON_CARD
 
 /** A board with Todo, Blocked, and Done. */
 const fullBoard = (cards: ReadonlyArray<BoardCard>): Board => ({
@@ -6733,7 +6759,7 @@ describe("what a write sends", () => {
     expectTypeOf(sentMove).parameters.toEqualTypeOf<[MoveWrite, Created]>()
     expectTypeOf(sentCreate).parameters.toEqualTypeOf<[CreateWrite]>()
     expectTypeOf(sentPlacement).parameters.toEqualTypeOf<
-      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings">]
+      [PlaceWrite, Pick<OrgQueue, "created" | "answers" | "failed" | "endings" | "unsettled">]
     >()
     expectTypeOf(sentEstimate).parameters.toEqualTypeOf<[PointsWrite]>()
   })
@@ -6756,7 +6782,10 @@ describe("two reads on their way together that both list an issue", () => {
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     })
   const other = { ...SAVED, id: "other" }
@@ -6829,6 +6858,23 @@ describe("two reads on their way together that both list an issue", () => {
       ),
     ).toEqual([])
   })
+
+  it.each([
+    ["the repository's label in place of the organization's", { id: 77, org: false }],
+    ["the label made nonexclusive", { exclusive: false }],
+  ])("overlap when one lists %s, of one name and color", (_, changed) => {
+    const atOrg = { ...blocked, labels: [BLOCKED_ON_CARD] }
+    const changedLabel = { ...atOrg, labels: [{ ...BLOCKED_ON_CARD, ...changed }] }
+    expect(
+      overlapping([["default", boardOf([changedLabel])]], [["default", planOf([atOrg])]]),
+    ).toEqual([
+      {
+        key: "acme/api#1",
+        other: { kind: "board", board: "default" },
+        newest: { kind: "plan", board: "default" },
+      },
+    ])
+  })
 })
 
 describe("two reads on their way together that read a repository's name otherwise", () => {
@@ -6855,7 +6901,10 @@ describe("two reads on their way together that read a repository's name otherwis
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     })
   const pair = {

@@ -38,7 +38,8 @@ const sameQueue = (a: OrgQueue, b: OrgQueue) =>
   }) &&
   sameItems([...a.failed].flat(), [...b.failed].flat()) &&
   sameItems(a.unplaced, b.unplaced) &&
-  sameItems([...a.created].flat(), [...b.created].flat())
+  sameItems([...a.created].flat(), [...b.created].flat()) &&
+  a.unsettled === b.unsettled
 
 /**
  * Whether each part of the reads is as before: a cached read by its answer and when it was sent,
@@ -58,9 +59,14 @@ const SAME_READS: {
   seen: Object.is,
   dead: Object.is,
   archived: Object.is,
+  states: Object.is,
+  layouts: Object.is,
+  options: Object.is,
   owners: Object.is,
   replaced: Object.is,
   madeFrom: Object.is,
+  knownSprints: Object.is,
+  listed: Object.is,
 }
 
 const samePart = <K extends keyof OrgReads>(key: K, a: OrgReads, b: OrgReads) =>

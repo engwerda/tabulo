@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { Link } from "wouter"
 import {
   type BoardColumn,
+  chipLabels,
   identityKey,
   type PlanItem,
   type SavedBoard,
@@ -277,10 +278,10 @@ export const PlanPanel = ({
             )}
           </Property>
           <Property name="Labels">
-            {item.labels.length === 0 ? (
+            {chipLabels(item.labels).length === 0 ? (
               <span className={`${plain} ${muted}`}>None</span>
             ) : (
-              <LabelList labels={item.labels} size="md" className="px-1.5 py-1" />
+              <LabelList labels={chipLabels(item.labels)} size="md" className="px-1.5 py-1" />
             )}
           </Property>
           {item.milestone !== null && (

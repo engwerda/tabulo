@@ -1,11 +1,10 @@
 import type { MoveCardRequest } from "../../shared/api.ts"
-import { failedRequestAs, RequestFailed } from "../api.ts"
+import { failedRequestAs, mayHaveSaved, RequestFailed } from "../api.ts"
 import { sentence } from "../format.ts"
 import type { ShownCard } from "./board-view.ts"
 import {
   MoveSkipped,
   type MoveWrite,
-  mayHaveSaved,
   NeighbourNotSaved,
   NeighbourUnknown,
   notSavedBeside,

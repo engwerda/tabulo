@@ -345,7 +345,10 @@ export const closeSprint = (
 /**
  * The board's planned and active sprints and its latest closed ones with their totals, for anyone
  * who can see the organization. Forgejo must show the organization before an unknown board
- * answers BoardNotFound.
+ * answers BoardNotFound. The answer is the board at one moment: its sprints are read first, then
+ * the board, which answers BoardNotFound once it is gone. The server deletes a closed sprint only
+ * with its board and gives a deleted board's id to no other, so a board there after its sprints
+ * were read was there when they were, and the answer lists every closed sprint it had then.
  */
 export const listSprints = (
   token: AccessToken,
@@ -355,13 +358,13 @@ export const listSprints = (
     yield* requireOrgVisible(token, query.org)
     const id = query.board
     if (id === null) return yield* new BoardNotFound()
+    const { open, closed } = yield* PlanStore.use((store) =>
+      store.boardSprints(query.org, id, MAX_SPRINT_HISTORY),
+    )
     if (id !== DEFAULT_BOARD) {
       const stored = yield* BoardStore.use((boards) => boards.find(query.org, id))
       if (stored === undefined) return yield* new BoardNotFound()
     }
-    const { open, closed } = yield* PlanStore.use((store) =>
-      store.boardSprints(query.org, id, MAX_SPRINT_HISTORY),
-    )
     return {
       sprints: open.map((sprint) => toSprint(sprint)),
       closed: closed.map((sprint) => toSprint(sprint, sprint.done)),

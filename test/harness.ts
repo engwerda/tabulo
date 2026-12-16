@@ -2,6 +2,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { env } from "cloudflare:workers"
 import type { Clock } from "effect"
 import { createApp } from "../src/worker/app.ts"
+import { PLAN_SQL } from "../src/worker/plan-store.ts"
 
 export const APP_URL = "https://tabulo.example"
 
@@ -130,5 +131,58 @@ export const refusingD1 = (db: D1Database) => {
     disarm: () => {
       armed = false
     },
+  }
+}
+
+/**
+ * A D1 database through which, once `race` arms it, the next batch that runs the statement
+ * `statement` runs `between` just `before` or `after` it, as another member's write that lands
+ * meanwhile: by default a History read's batch that reads the board's sprints (`listSprints`).
+ * `raced` says whether it ran.
+ */
+export const historyRaceD1 = (db: D1Database) => {
+  let armed: {
+    readonly when: "before" | "after"
+    readonly between: () => Promise<void>
+    readonly statement: keyof typeof PLAN_SQL
+  } | null = null
+  let reading = false
+  let ran = false
+  const proxy = new Proxy(db, {
+    get: (target, name) => {
+      if (name === "prepare") {
+        return (sql: string) => {
+          if (armed !== null && sql === PLAN_SQL[armed.statement]) reading = true
+          return target.prepare(sql)
+        }
+      }
+      if (name === "batch") {
+        return async (statements: Array<D1PreparedStatement>) => {
+          const race = reading ? armed : null
+          if (race === null) return target.batch(statements)
+          armed = null
+          reading = false
+          if (race.when === "before") await race.between()
+          const read = await target.batch(statements)
+          if (race.when === "after") await race.between()
+          ran = true
+          return read
+        }
+      }
+      const value: unknown = Reflect.get(target, name)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
+  return {
+    db: proxy,
+    race: (
+      when: "before" | "after",
+      between: () => Promise<void>,
+      statement: keyof typeof PLAN_SQL = "read-open-sprints",
+    ) => {
+      armed = { when, between, statement }
+      ran = false
+    },
+    raced: () => ran,
   }
 }

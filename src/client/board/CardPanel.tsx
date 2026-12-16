@@ -1,6 +1,11 @@
 import { type QueryKey, useQuery, useQueryClient } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
-import type { BoardCard, BoardColumn, IssueOptions } from "../../shared/api.ts"
+import {
+  type BoardCard,
+  type BoardColumn,
+  chipLabels,
+  type IssueOptions,
+} from "../../shared/api.ts"
 import { Avatar } from "../Avatar.tsx"
 import { fetchIssueOptions, setAssignee, setLabel, setMilestone } from "../api.ts"
 import { absoluteTime, relativeTime } from "../format.ts"
@@ -301,6 +306,7 @@ export const CardPanel = ({
       icon: <Avatar url={person.avatarUrl} name={person.login} size="xs" />,
     })),
   )
+  const chips = chipLabels(card.labels)
   const labelChoices = choicesFrom((data) =>
     data.labels.map((label) => ({
       value: String(label.id),
@@ -509,14 +515,14 @@ export const CardPanel = ({
             {editable ? (
               <Picker
                 name="Labels"
-                valueText={card.labels.map((label) => label.name).join(", ") || "none"}
+                valueText={chips.map((label) => label.name).join(", ") || "none"}
                 searchName="labels"
                 multiple
                 disabled={updating}
                 choices={labelChoices}
-                picked={new Set(card.labels.map((label) => String(label.id)))}
+                picked={new Set(chips.map((label) => String(label.id)))}
                 onPick={(id) => {
-                  const on = card.labels.some((label) => String(label.id) === id)
+                  const on = chips.some((label) => String(label.id) === id)
                   const labelName =
                     offered?.labels.find((label) => String(label.id) === id)?.name ?? "label"
                   const set = (to: boolean) => () =>
@@ -536,19 +542,19 @@ export const CardPanel = ({
                   })
                 }}
                 trigger={
-                  card.labels.length === 0
+                  chips.length === 0
                     ? [
                         <span key="none" className="text-zinc-500 dark:text-zinc-400">
                           None
                         </span>,
                       ]
-                    : card.labels.map((label) => (
+                    : chips.map((label) => (
                         <LabelChip key={label.id} name={label.name} color={label.color} size="md" />
                       ))
                 }
               />
             ) : (
-              <LabelList labels={card.labels} size="md" className="px-1.5 py-1" />
+              <LabelList labels={chips} size="md" className="px-1.5 py-1" />
             )}
           </Property>
 

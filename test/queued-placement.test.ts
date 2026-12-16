@@ -529,7 +529,7 @@ describe("a placement's Retry after placements of its issue made before it faile
     })
   }
 
-  it("goes as made from the backlog once the placement before it went there from the backlog, since the one into a sprint Tabulo failed was not saved, which the server takes", async () => {
+  it("goes from the backlog, and from where the one into a sprint Tabulo failed may still put the issue once the placement before it went there, which the server takes from the backlog", async () => {
     const { post, cookies, forgejo } = await session()
     const a = await addSprint(post, { name: "Sprint A" })
     const c = await addSprint(post, { name: "Sprint C" })
@@ -550,9 +550,14 @@ describe("a placement's Retry after placements of its issue made before it faile
     })
     expect(await client.refuse()).toMatchObject({ reason: { code: "proxy_refusal" } })
 
-    expect((client.retry(last) as PlaceWrite).from).toEqual([stay(null, 0)])
+    // Tabulo's 502 may be a gateway's while the worker goes on with the first, which may still
+    // land after the second's answer, so the Retry names A too, as the failed request did.
+    expect((client.retry(last) as PlaceWrite).from).toEqual([stay(null, 0), stay(a.id, 1)])
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
-    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)], toSprint: c.id })
+    expect(client.sent.at(-1)?.body).toMatchObject({
+      from: [stay(null, 0), stay(a.id, 1)],
+      toSprint: c.id,
+    })
     expect(await storedList(2)).toBe(c.id)
     await showsServer(client)
   })
@@ -1849,10 +1854,10 @@ describe("a placement made after the member's deletion of its sprint", () => {
 
 describe("a drop beside an issue whose placement on its way was not saved, or whose answer was lost", () => {
   for (const how of ["lose", "fail", "failAtGateway"] as const) {
-    // A placement at an end of an empty sprint keeps the issue's rank, so the drop rests on no
-    // write and goes: the server takes it when the first placement was saved, and refuses it when
-    // the issue it was dropped beside is still in the backlog.
-    it(`is sent between two issues placed into an empty sprint after the first one's ${how}`, async () => {
+    // The second placement goes to the end of the sprint, which the first decides: the server
+    // finds it when the second comes, so after the first one's failure api#3 may not be directly
+    // below api#1, and the drop is not sent.
+    it(`is not sent between two issues placed into an empty sprint after the first one's ${how}`, async () => {
       const { client, sprint } = await setUp()
       const into = (number: number) =>
         client.place("default", {
@@ -1860,8 +1865,8 @@ describe("a drop beside an issue whose placement on its way was not saved, or wh
           toSprint: sprint.id,
           target: { _tag: "End", end: "bottom" },
         })
-      into(1)
-      into(3)
+      const first = into(1)
+      const second = into(3)
       const drop = client.place("default", {
         key: "acme/api#2",
         toSprint: sprint.id,
@@ -1870,12 +1875,18 @@ describe("a drop beside an issue whose placement on its way was not saved, or wh
 
       expect(await client[how]()).toMatchObject({ status: "rejected" })
       expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      if (how === "lose") {
-        expect(await client.step()).toMatchObject({ status: "fulfilled" })
-      } else {
-        await refusedOnce(client, "neighbour_moved")
-        expect(client.retry(drop)).toBeNull()
-      }
+      const sent = client.sent.length
+      const settled = await client.step()
+      expect(settled).toMatchObject({
+        status: "rejected",
+        reason: { neighbour: first, outcome: "unconfirmed", end: second },
+      })
+      expect(settled.status === "rejected" && settled.reason).toBeInstanceOf(NeighbourNotSaved)
+      expect(client.sent).toHaveLength(sent)
+      expect(client.notice(drop)?.detail).toBe(
+        "It was placed next to api#3, whose place at the end of its list depended on the move of api#1, which could not be confirmed.",
+      )
+      expect(client.retry(drop)).toBeNull()
       await showsServer(client)
     })
 
@@ -1945,8 +1956,9 @@ describe("a placement after the member's placement of its issue was saved, made 
   /**
    * ada moves api#2 from the backlog into Sprint A on the Delivery board's plan. The server saves
    * it and holds its answer back. Meanwhile `between` runs, with grace's moves of api#2 at hand,
-   * and then ada opens the default board's plan, which she had not loaded: its first read lands,
-   * and she moves api#2 on to Sprint C from the list it shows, before the first answer arrives.
+   * and then ada opens the default board's plan, which she had not loaded: its first read waits
+   * until the first answer arrives, as no read goes while a write's request is on its way, then
+   * lands, and she moves api#2 on to Sprint C from the list it shows.
    */
   const heldSave = async (
     between: (
@@ -1992,16 +2004,16 @@ describe("a placement after the member's placement of its issue was saved, made 
     const first = client.step()
     await saved
     const view = { kind: "plan", board: "default" } as const
-    let onward: PlaceWrite | undefined
     try {
       await between({ a: a.id, b: b.id }, move)
       await client.open(view)
-      await client.land(view)
-      onward = client.place("default", { key, toSprint: c.id, target: BOTTOM })
+      expect(client.reading()).toEqual([])
     } finally {
       deliver()
     }
     expect(await first).toMatchObject({ status: "fulfilled" })
+    await client.landAll()
+    const onward = client.place("default", { key, toSprint: c.id, target: BOTTOM })
     return { client, move, a: a.id, b: b.id, c: c.id, key, onward }
   }
 
@@ -2010,7 +2022,7 @@ describe("a placement after the member's placement of its issue was saved, made 
       move(sprints.a, sprints.b),
     )
     // The read counts two changes of list, more than the saved one's answer, so it is newer.
-    expect([onward && shownIn(onward), onward?.from]).toEqual([b, [stay(b, 2)]])
+    expect([shownIn(onward), onward.from]).toEqual([b, [stay(b, 2)]])
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(b, 2)], toSprint: c })
     expect(await storedList(2)).toBe(c)
@@ -2028,7 +2040,7 @@ describe("a placement after the member's placement of its issue was saved, made 
 
   it("goes on from the list the saved one put the issue in when that read shows it there", async () => {
     const { client, a, c, onward } = await heldSave()
-    expect(onward?.from).toEqual([stay(a, 1)])
+    expect(onward.from).toEqual([stay(a, 1)])
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(a, 1)], toSprint: c })
     expect(await storedList(2)).toBe(c)
@@ -2290,13 +2302,17 @@ describe("an issue whose repository took the name of one renamed away", () => {
     const saved = deferred()
     const release = deferred()
     let holding = true
-    // The server saves the first placement, and its answer waits.
+    let answerHeld = false
+    // The server saves the first placement, and its answer waits; no read of a plan goes meanwhile.
     const client = orgClient(async (path, init) => {
+      if (path.startsWith("/api/plan?")) expect(answerHeld).toBe(false)
       const answer = await worker(path, init)
       if (holding && path === "/api/plan/place") {
         holding = false
+        answerHeld = true
         saved.resolve()
         await release.promise
+        answerHeld = false
       }
       return answer
     }, cookies.ada)
@@ -2304,15 +2320,18 @@ describe("an issue whose repository took the name of one renamed away", () => {
     client.place("default", { key: "acme/web#9", toSprint: a.id, target: BOTTOM })
     const first = client.step()
     await saved.promise
-    // Meanwhile next takes web's name, and Ada opens the side board's plan, which shows it New.
+    // Meanwhile next takes web's name, and Ada opens the side board's plan, which shows it New: its
+    // read waits until the first answer arrives, as no read goes while a write's request is on its
+    // way.
     forgejo.renameRepo("acme", "web", "legacy")
     forgejo.renameRepo("acme", "next", "web")
-    const newer = await client.readPlan(sideId)
+    const reading = client.readPlan(sideId)
+    release.resolve()
+    expect(await first).toMatchObject({ status: "fulfilled" })
+    const newer = await reading
     const replacement = newer.items.find((item) => item.key === "acme/web#9")
     expect(replacement).toMatchObject({ title: "Replacement", plan: null })
     client.place(sideId, { key: "acme/web#9", toSprint: b.id, target: BOTTOM })
-    release.resolve()
-    expect(await first).toMatchObject({ status: "fulfilled" })
 
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     expect(client.sent.at(-1)?.body).toMatchObject({

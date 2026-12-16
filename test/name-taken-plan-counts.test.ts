@@ -411,3 +411,80 @@ describe("a close on its way beside a drop that kept an issue no read lists unde
     ])
   })
 })
+
+describe("a plan whose active sprint someone closed, read before by the plan alone", () => {
+  /**
+   * The default board, which reads api, with api's issue #7 alone in its active sprint and a
+   * planned sprint to roll over into, neither leaving out an issue, and its plan read. Then
+   * `meanwhile` runs, and someone closes the active sprint into the planned one, which takes api's
+   * #7, open, whatever name the board reads it under, or none.
+   */
+  const closedSincePlanRead = async (
+    meanwhile: (setting: Awaited<ReturnType<typeof setUp>>) => Promise<void>,
+  ) => {
+    const setting = await setUp({
+      other: "service",
+      apiIssues: [boardIssue("api", 7)],
+      otherIssues: [],
+      repos: ["api"],
+      otherRepos: ["service"],
+    })
+    const { ok, client, sprint, place, start, counted } = setting
+    const active = await sprint("Sprint 1", "2026-11-02", "2026-11-13")
+    const rollover = await sprint("Sprint 2", "2026-11-16", "2026-11-27")
+    await place("api", API, 7, active.id)
+    await start(active)
+    const read = await client.readPlan("default")
+    expect([read.unlisted[active.id], read.unlisted[rollover.id]]).toEqual([0, 0])
+    expect(counted("default", active.id)).toBe(1)
+    expect(counted("default", rollover.id)).toBe(0)
+    await meanwhile(setting)
+    await ok("/api/sprints/close", {
+      org: "acme",
+      sprint: active.id,
+      version: active.version + 1,
+      rollover: rollover.id,
+    })
+    return { ...setting, active, rollover }
+  }
+
+  it("counts no issue of the rollover once a newer read of the board shows it ended, though the sprint's only issue shows under no name since another repository took its repository's", async () => {
+    const { client, counted, rollover } = await closedSincePlanRead(async ({ forgejo }) => {
+      forgejo.renameRepo("acme", "api", "core")
+      forgejo.renameRepo("acme", "service", "api")
+    })
+
+    // The board's read shows no active sprint, and claims api for service, which has no #7.
+    expect((await client.readBoard("default")).sprint).toBeNull()
+
+    expect(sevens(client.views().plans.get("default")?.items)).toEqual([])
+    expect(counted("default", rollover.id)).toBeNull()
+    expect((await client.fetchPlan("default")).unlisted[rollover.id]).toBe(1)
+  })
+
+  it("counts no issue of the rollover once a newer read of the board shows it ended, though an answer took the sprint's only issue off the plan's read", async () => {
+    const { client, counted, rollover } = await closedSincePlanRead(
+      async ({ forgejo, client, other }) => {
+        // api takes the name service, which the board Other reads, and the member moves its #7 there,
+        // whose answer takes it off the default plan's read under api.
+        forgejo.renameRepo("acme", "service", "legacy")
+        forgejo.renameRepo("acme", "api", "service")
+        await client.readBoard(other)
+        client.move(other, {
+          key: "acme/service#7",
+          toColumn: "Status/In Progress",
+          target: { _tag: "End", end: "top" },
+        })
+        expect(await client.step()).toMatchObject({ status: "fulfilled" })
+        const read = client.queryClient.getQueryData<Plan>(planQueryKey("acme", "default"))
+        expect(read?.items).toEqual([])
+      },
+    )
+
+    expect((await client.readBoard("default")).sprint).toBeNull()
+
+    expect(sevens(client.views().plans.get("default")?.items)).toEqual([])
+    expect(counted("default", rollover.id)).toBeNull()
+    expect((await client.fetchPlan("default")).unlisted[rollover.id]).toBe(1)
+  })
+})

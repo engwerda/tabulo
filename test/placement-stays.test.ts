@@ -36,9 +36,11 @@ describe("a placement from a read newer than the member's drop of its issue on i
   /**
    * ada's board Delivery, which reads api and web, has Sprint A, and the default board Sprint C.
    * api#2 is in the backlog, and api#1 and web#9 in A. ada drops api#2 into A between them on
-   * Delivery's plan, and the drop waits: after the server saved it, with its answer held back, or
-   * before it reaches the server (`saved`), until the test lets it go (`release`). Meanwhile ada
-   * opens the default board's plan, which she had not loaded, and moves api#2 on to C (`onward`).
+   * Delivery's plan, and the drop waits until the test lets it go (`release`): after the server
+   * saved it, with its answer held back, or before it reaches the server, its turn not come yet
+   * (`saved`). Meanwhile ada opens the default board's plan, which she had not loaded, and moves
+   * api#2 on to C (`onward`). No read goes while a write's request is on its way, so the plan's
+   * first read lands once the saved drop's answer came, and at once while the drop waits its turn.
    */
   const heldDrop = async (saved: boolean) => {
     const { post, cookies, forgejo, readNow } = await session()
@@ -66,16 +68,12 @@ describe("a placement from a read newer than the member's drop of its issue on i
     const released = new Promise<void>((resolve) => {
       release = resolve
     })
-    let holding = true
+    let holding = saved
     const client = orgClient(async (path, init) => {
       const held = holding && path === "/api/plan/place"
       if (held) holding = false
-      if (held && !saved) {
-        reach()
-        await released
-      }
       const response = await worker(path, init)
-      if (held && saved) {
+      if (held) {
         expect(response.status).toBe(200)
         reach()
         await released
@@ -99,12 +97,18 @@ describe("a placement from a read newer than the member's drop of its issue on i
       toSprint: a.id,
       target: { _tag: "Between", afterKey: "acme/api#1", beforeKey: "acme/web#9" },
     })
-    const first = client.step()
-    await reached
+    const first = saved ? client.step() : released.then(() => client.step())
+    if (saved) await reached
     const onward = async () => {
       const view = { kind: "plan", board: "default" } as const
       await client.open(view)
-      await client.land(view)
+      if (saved) {
+        // The read waits while the drop's answer is on its way.
+        expect(client.reading()).toEqual([])
+        release()
+        expect(await first).toMatchObject({ status: "fulfilled" })
+      }
+      await client.landAll()
       return client.place("default", { key: KEY, toSprint: c.id, target: BOTTOM })
     }
     return {
@@ -130,7 +134,7 @@ describe("a placement from a read newer than the member's drop of its issue on i
         // grace also takes a neighbour of the drop out of A, so the page shows the drop nowhere.
         await grace("web", 9, a, null)
         second = await onward()
-        // The read counts two changes of list, more than the drop's answer will.
+        // The read counts two changes of list, more than the drop's answer did.
         expect([shownIn(second), second.from]).toEqual([null, [stay(null, 2)]])
         if (back) await grace("api", 2, null, a)
       } finally {
@@ -501,8 +505,13 @@ describe("a placement after the member's placements whose request named only som
     const into17 = sprintPlacement("api", 2, (sprints[16] as Sprint).id)
     expect((await post("/api/plan/place", into17, cookies.grace)).status).toBe(200)
 
+    // The sixteen placements before it, whose answers were lost, may still land after the read it
+    // was made on, so it names the lists they may leave the issue in, more than a request names,
+    // and none where grace's move put it.
     await refusedOnce(client)
-    expect(client.sent.at(-1)?.body).toMatchObject({ from: [stay(null, 0)] })
+    const sent = client.sent.at(-1)?.body as { from: ReadonlyArray<InList> }
+    expect(sent.from).toHaveLength(MAX_FROM_LISTS)
+    expect(sent.from).not.toContainEqual(stay((sprints[16] as Sprint).id, 1))
     const plan = await client.fetchPlan("default")
     expect(plan.items.find((item) => item.key === "acme/api#2")?.plan).toMatchObject(
       stay((sprints[16] as Sprint).id, 1),
@@ -544,7 +553,7 @@ describe("a placement after reads and answers that land in another order than th
     expect(shownStay(client)).toEqual(stay(b.id, 2))
   })
 
-  it("keeps the plan a newer read has once the answer to a board move made before it lands, and goes from there", async () => {
+  it("keeps the plan a newer read has, which waits for the answer to a board move made before it, and goes from there", async () => {
     const { post, cookies, forgejo, readNow } = await session()
     const a = await addSprint(post, { name: "Sprint A" })
     const b = await addSprint(post, { name: "Sprint B" })
@@ -571,21 +580,21 @@ describe("a placement after reads and answers that land in another order than th
     expect(await client.step()).toMatchObject({ status: "fulfilled" })
     await client.readBoard("default")
     // ada moves api#2 to To do on the board; the server saves it, and its answer, with api#2 in A,
-    // lands only after grace moved api#2 on to B and ada's plan read that.
+    // is held back while grace moves api#2 on to B and ada opens the plan, whose read waits for it.
     client.move("default", { key: KEY, toColumn: "todo", target: { _tag: "End", end: "top" } })
     const moved = client.step()
     await reached
+    const plan = { kind: "plan", board: "default" } as const
     try {
       const on = sprintPlacement("api", 2, b.id, { from: await readNow("api", 2, a.id) })
       expect((await post("/api/plan/place", on, cookies.grace)).status).toBe(200)
-      const plan = { kind: "plan", board: "default" } as const
       await client.open(plan)
-      await client.land(plan)
-      expect(shownStay(client)).toEqual(stay(b.id, 2))
+      expect(client.reading()).toEqual([])
     } finally {
       release()
     }
     expect(await moved).toMatchObject({ status: "fulfilled" })
+    await client.landAll()
 
     expect(shownStay(client)).toEqual(stay(b.id, 2))
     const onward = client.place("default", { key: KEY, toSprint: c.id, target: BOTTOM })
@@ -914,4 +923,75 @@ describe("the notice of a placement someone else's change refused after the memb
       })
     }
   }
+})
+
+describe("a placement's Retry into a sprint as both reads of its board show it", () => {
+  /**
+   * A member who read the default board's plan while it had no sprint, and whose page then learns
+   * of Sprint A by a read of the board alone. Someone adds Sprint A, fills it but for one place
+   * with 199 issues of a repository the board does not read, and starts it; and the page reads the
+   * board, which shows it active. grace's api#2 then fills it.
+   */
+  const startedSinceThePlan = async () => {
+    const { post, cookies, forgejo } = await session()
+    const client = orgClient(tabulo(forgejo.fetch, { clock: createFakeClock().clock }), cookies.ada)
+    expect((await client.readPlan("default")).sprints).toEqual([])
+    const a = await addSprint(post, { name: "Sprint A" })
+    await env.DB.batch(
+      generateNKeysBetween(null, "a0", 199).map((rank, index) =>
+        env.DB.prepare(
+          `INSERT INTO issue_plans (org, repo_id, number, rank, sprint_id, list_changes,
+             updated_at, updated_by)
+           VALUES ('acme', 999999, ?1, ?2, ?3, 1, 0, 'grace')`,
+        ).bind(index + 1, rank, a.id),
+      ),
+    )
+    expect(
+      (await post("/api/sprints/start", { org: "acme", sprint: a.id, version: a.version })).status,
+    ).toBe(200)
+    expect((await client.readBoard("default")).sprint?.id).toBe(a.id)
+    const placement = sprintPlacement("api", 2, a.id, { from: [stay(null, 0)] })
+    expect((await post("/api/plan/place", placement, cookies.grace)).status).toBe(200)
+    return { client, post, a }
+  }
+
+  it("offers Retry into a sprint that only a newer read of the board shows started, which the server refused as full", async () => {
+    const { client, a } = await startedSinceThePlan()
+    // The Plan page shows Sprint A, which the plan's read does not list.
+    expect(
+      client
+        .views()
+        .plans.get("default")
+        ?.sprints.map((sprint) => sprint.id),
+    ).toEqual([a.id])
+    const first = client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_full" },
+    })
+    expect(client.notice(first)).toMatchObject({
+      detail: expect.stringContaining("Sprint A is full"),
+      retry: { placement: { toSprint: a.id } },
+    })
+    expect(client.retry(first)).toMatchObject({ _tag: "Place", placement: { toSprint: a.id } })
+  })
+
+  it("withholds Retry into a sprint a newer read of the board shows ended, which the plan's read lists active", async () => {
+    const { client, post, a } = await startedSinceThePlan()
+    await client.readPlan("default")
+    const first = client.place("default", { key: "acme/api#1", toSprint: a.id, target: BOTTOM })
+    expect(await client.step()).toMatchObject({
+      status: "rejected",
+      reason: { code: "sprint_full" },
+    })
+    expect(client.notice(first)?.retry).toBeDefined()
+    // Someone closes Sprint A, and the page reads the board, not the plan, which still lists it.
+    const close = { org: "acme", sprint: a.id, version: a.version + 1, rollover: null }
+    expect((await post("/api/sprints/close", close)).status).toBe(200)
+    expect((await client.readBoard("default")).sprint).toBeNull()
+    expect(client.views().plans.get("default")?.sprints).toEqual([])
+
+    expect(client.retry(first)).toBeNull()
+    expect(client.queued()).toEqual([])
+  })
 })

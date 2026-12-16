@@ -40,7 +40,7 @@ const BLOCKED: BoardColumn = {
   _tag: "Status",
   key: "Status/Blocked",
   title: "Blocked",
-  label: { id: 7, name: "Status/Blocked", color: "dc2626" },
+  label: { id: 7, name: "Status/Blocked", color: "dc2626", exclusive: true },
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 
@@ -795,7 +795,16 @@ describe("a created issue's notice", () => {
       title: "Fix the login",
       url: `https://forgejo.example/${key.replace("#", "/issues/")}`,
       state: "open" as const,
-      labels: [],
+      labels: [
+        {
+          id: 7,
+          name: "Status/Blocked",
+          color: "#ef4444",
+          exclusive: true,
+          org: true,
+          column: true,
+        },
+      ],
       assignees: [],
       milestone: null,
       author: { login: "ada", avatarUrl: "" },

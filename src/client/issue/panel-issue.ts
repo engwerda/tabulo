@@ -244,6 +244,9 @@ export const nameReplaced = (queryClient: QueryClient, fullName: string, repoId:
 /** A read a panel shows: what its request asks the server (`AskedRepo`), and its query's key. */
 export type ShownRead = { readonly asked: AskedRepo; readonly queryKey: QueryKey }
 
+/** The first part of the key of a card panel's read of a repository's options (`optionsRead`). */
+export const ISSUE_OPTIONS = "issue-options"
+
 /** The repository a card panel reads the options of, by its organization, name, and id. */
 type OptionsOf = { readonly org: string; readonly repo: string; readonly repoId: number }
 
@@ -254,7 +257,7 @@ type OptionsOf = { readonly org: string; readonly repo: string; readonly repoId:
 export const optionsRead = ({ org, repo, repoId }: OptionsOf): ShownRead => ({
   asked: { repo: `${org}/${repo}`, repoId, number: null },
   // By the repository's id too: another repository may have taken the name since.
-  queryKey: ["issue-options", repoId, org.toLowerCase(), repo.toLowerCase()],
+  queryKey: [ISSUE_OPTIONS, repoId, org.toLowerCase(), repo.toLowerCase()],
 })
 
 /**

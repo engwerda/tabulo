@@ -27,7 +27,7 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { listedSince } from "../../shared/closed-window.ts"
-import { failedRequestAs, type ReadTimes, RequestFailed } from "../api.ts"
+import { mayHaveSaved, type ReadTimes, RequestFailed } from "../api.ts"
 import {
   boardWriteKey,
   everyBoardQueryKey,
@@ -92,12 +92,19 @@ export const planPageReads = <P, H>(
   org: string,
   board: string,
   settled: boolean,
-  read: { readonly plan: () => Promise<P>; readonly history: () => Promise<H> },
+  read: {
+    readonly plan: (signal: AbortSignal) => Promise<P>
+    readonly history: (signal: AbortSignal) => Promise<H>
+  },
 ) => ({
-  plan: { queryKey: planQueryKey(org, board), queryFn: read.plan, ...planPageRefresh(settled) },
+  plan: {
+    queryKey: planQueryKey(org, board),
+    queryFn: ({ signal }: { readonly signal: AbortSignal }) => read.plan(signal),
+    ...planPageRefresh(settled),
+  },
   history: {
     queryKey: historyQueryKey(org, board),
-    queryFn: read.history,
+    queryFn: ({ signal }: { readonly signal: AbortSignal }) => read.history(signal),
     ...planPageRefresh(settled),
   },
 })
@@ -109,9 +116,13 @@ export const planPageReads = <P, H>(
  * organization is pending (`settled` false), not even a first read, but waits for the write's end
  * (`enabled`).
  */
-export const openEpicsRead = <E>(org: string, settled: boolean, read: () => Promise<E>) => ({
+export const openEpicsRead = <E>(
+  org: string,
+  settled: boolean,
+  read: (signal: AbortSignal) => Promise<E>,
+) => ({
   queryKey: openEpicsQueryKey(org),
-  queryFn: read,
+  queryFn: ({ signal }: { readonly signal: AbortSignal }) => read(signal),
   enabled: settled,
   ...planPageRefresh(settled),
 })
@@ -1186,7 +1197,7 @@ export type SprintChange = Exclude<SprintWrite, SprintEnd>
 
 /**
  * Whether a read of the plan made after a sprint write failed without saying it was not saved
- * (`failedRequestAs`) shows that the server saved it: it lists a sprint the add was saved as
+ * (`mayHaveSaved`) shows that the server saved it: it lists a sprint the add was saved as
  * (`addedAs`, beside the sprints the member's other adds were saved as, `taken`), the started one
  * active, or the changed one with the change's name and days at a later version than the change
  * named. A deletion or close takes the board's history too (`sprintEndAsRead`).
@@ -1197,7 +1208,7 @@ export const savedAsRead = (
   sprints: ReadonlyArray<Sprint>,
   taken: ReadonlySet<number>,
 ) => {
-  if (failedRequestAs(error) !== "unknown") return false
+  if (!mayHaveSaved(error)) return false
   if (write._tag === "SprintCreate") return addedAs(sprints, write, taken) !== undefined
   const read = sprints.find((sprint) => sprint.id === write.sprint)
   switch (write._tag) {
@@ -1242,21 +1253,25 @@ export const sprintEndAsRead = (
   sprint: number,
   plan: DatedRead<{ readonly sprints: ReadonlyArray<Pick<Sprint, "id">> }>,
   history: DatedRead<{ readonly closed: ReadonlyArray<Pick<Sprint, "id">> }> | undefined,
-): "open" | "unread" | SprintEndOutcome => {
+): "open" | "unread" | Exclude<SprintEndOutcome, "boardDeleted"> => {
   if (plan.data.sprints.some((each) => each.id === sprint)) return "open"
   if (history === undefined || history.sentAt <= plan.landedAt) return "unread"
   if (history.data.closed.some((each) => each.id === sprint)) return "closed"
   return history.data.closed.length < MAX_SPRINT_HISTORY ? "deleted" : "undecided"
 }
 
-/** How reads decided that a sprint was deleted or closed (`sprintEndAsRead`). */
-export type SprintEndOutcome = "closed" | "deleted" | "undecided"
+/**
+ * How reads decided that a sprint was deleted or closed (`sprintEndAsRead`), or that it ended with
+ * a board the server deleted since, which no read tells how (`boardDeleted`, `sprintEndNow`).
+ */
+export type SprintEndOutcome = "closed" | "deleted" | "undecided" | "boardDeleted"
 
 /**
  * What the plan says once reads decide how a sprint ended (`outcome`) that `write`, a deletion or
  * close whose answer was lost, named, as the page showed it (`name`, `rolloverName`): that it was
  * deleted or closed when it ended as the write would end it; that the write was not saved when it
- * ended the other way; and, undecided, only that the sprint is no longer open.
+ * ended the other way; and, undecided or once its board was deleted, only that the sprint is no
+ * longer open.
  */
 export const sprintEndedNotice = (
   write: SprintEnd,
@@ -1265,11 +1280,14 @@ export const sprintEndedNotice = (
   outcome: SprintEndOutcome,
 ) => {
   const key = `sprint:${write.sprint}`
-  if (outcome === "undecided") {
+  if (outcome === "undecided" || outcome === "boardDeleted") {
     return {
       tone: "warning" as const,
       title: `${name} is no longer open`,
-      detail: `This page cannot tell whether it was deleted or closed: History lists only the board's ${MAX_SPRINT_HISTORY} latest closed sprints.`,
+      detail:
+        outcome === "undecided"
+          ? `This page cannot tell whether it was deleted or closed: History lists only the board's ${MAX_SPRINT_HISTORY} latest closed sprints.`
+          : "Its board was deleted, so this page cannot tell whether it was deleted or closed.",
       key,
     }
   }
@@ -1366,12 +1384,12 @@ export const sprintClosedNotice = (
 }
 
 /**
- * The add `write` was, when its failure says nothing of how it went (`failedRequestAs`), as offline
+ * The add `write` was, when its failure says nothing of how it went (`mayHaveSaved`), as offline
  * or on an error of 500 and above: the server may have saved it and lost its answer, so the page
  * cannot tell whether the sprint exists.
  */
 export const unconfirmedAdd = (error: Error, write: SprintWrite): SprintCreate | undefined =>
-  write._tag === "SprintCreate" && failedRequestAs(error) === "unknown" ? write : undefined
+  write._tag === "SprintCreate" && mayHaveSaved(error) ? write : undefined
 
 /** What a sprint write did, as its notices name it. */
 const sprintVerb = (write: SprintWrite) => {
@@ -1392,8 +1410,10 @@ const sprintVerb = (write: SprintWrite) => {
 /**
  * What the plan says about a sprint write that ended without being saved, naming the sprint as the
  * page showed it when the member made the write (`name`). None offers Retry. The server refuses a
- * write it refused once again. A write that failed any other way may have been saved with its
- * answer lost (`failedRequestAs`), and sending it again could make a second sprint or undo another
+ * write it refused once again, and one the page did not send, at a version it knew the server
+ * passed or into a rollover it knew left planned (`SprintVersionPassed`, `SprintRolloverLeft`),
+ * says so in its own words. A write that failed any other way may have been saved with its
+ * answer lost (`mayHaveSaved`), and sending it again could make a second sprint or undo another
  * member's change since, so its notice says it could not be confirmed, and the plan, which reads
  * itself again as the write ends, shows how it went. When the plan lists a sprint with an add's
  * name and days that another add of the member's was saved as (`another`, `listedForAnotherAdd`),
@@ -1408,7 +1428,7 @@ export const sprintFailedNotice = (
 ): SprintNotice => {
   const key = `sprint:${write.sprint}`
   const { doing, done } = sprintVerb(write)
-  if (failedRequestAs(error) === "unknown") {
+  if (mayHaveSaved(error)) {
     if (write._tag === "SprintCreate" && another) {
       return {
         tone: "warning",

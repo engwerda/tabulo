@@ -1,7 +1,9 @@
 import {
   type Board,
   type BoardCard,
+  type CardLabel,
   type CardPlan,
+  chipLabels,
   type MovePlace,
   type OrgRepo,
   type Sprint,
@@ -14,7 +16,10 @@ import {
   rankOrder,
 } from "../../shared/card-order.ts"
 import { coversSprint, inBoardWindow, sprintListedSince } from "../../shared/closed-window.ts"
+import { type IssueStatus, type MoveTarget, statusColumn } from "../../shared/move-writes.ts"
 import { onceListed } from "../issue/repo-ids.ts"
+import { type LabelFacts, namedNow } from "./label-facts.ts"
+import { movedStatus } from "./move-replay.ts"
 import type { NameOwners } from "./projection.ts"
 
 /**
@@ -153,8 +158,8 @@ const matchesAssignee = (card: ShownCard, assignee: string, viewer: string) => {
 
 const matchesLabel = (card: ShownCard, label: string) =>
   label === NONE
-    ? card.labels.length === 0
-    : card.labels.some((candidate) => candidate.name === label)
+    ? chipLabels(card.labels).length === 0
+    : chipLabels(card.labels).some((candidate) => candidate.name === label)
 
 const matchesText = (card: ShownCard, query: string) => {
   const text = query.trim().toLowerCase()
@@ -197,7 +202,7 @@ export const filterChoices = (cards: ReadonlyArray<ShownCard>) => {
   const colors = new Map<string, string>()
   for (const card of cards) {
     for (const { login, avatarUrl } of card.assignees) avatars.set(login, avatarUrl)
-    for (const { name, color } of card.labels) colors.set(name, color)
+    for (const { name, color } of chipLabels(card.labels)) colors.set(name, color)
   }
   return {
     assignees: sortedUnique([...avatars.keys()]).map((login) => ({
@@ -566,24 +571,36 @@ export const moveNeighbours = (
 }
 
 /**
- * `card` as the server answers a move that puts it in `toColumn` at `rank`: closed in Done, since
- * `madeAt`, the time the move was made, unless it was closed already, and open elsewhere.
+ * `card` at `status`: in the column the status puts it in (`statusColumn`), and closed since
+ * `closesAt` when the status closes it, unless it was closed already.
+ */
+export const withStatus = <C extends ShownCard>(
+  card: C,
+  status: IssueStatus,
+  closesAt: string,
+): C => ({
+  ...card,
+  state: status.state,
+  labels: status.labels,
+  column: statusColumn(status),
+  closedAt: status.state === "closed" ? (card.closedAt ?? closesAt) : null,
+})
+
+/**
+ * `card` as the server answers a move into `target` that puts it at `rank`: at the status the
+ * move's writes leave it at (`movedStatus`), which a move within its column leaves as it is, each
+ * label as the newest facts have it (`namedNow`), before the writes and after.
  */
 export const movedCard = (
   card: ShownCard,
-  toColumn: string,
+  target: MoveTarget<CardLabel>,
   rank: string,
-  madeAt: string,
-): ShownCard & { readonly plan: CardPlan } => {
-  const closed = toColumn === "done"
-  return {
-    ...card,
-    column: toColumn,
-    plan: rankedPlan(card.plan, rank),
-    state: closed ? "closed" : "open",
-    closedAt: closed ? (card.closedAt ?? madeAt) : null,
-  }
-}
+  closesAt: string,
+  facts: LabelFacts,
+): ShownCard & { readonly plan: CardPlan } => ({
+  ...withStatus(card, namedNow(movedStatus(namedNow(card, facts), target, facts), facts), closesAt),
+  plan: rankedPlan(card.plan, rank),
+})
 
 /** The planned cards among `cards` in order, leaving out `key`, the card that moves. */
 const rankedOthers = (cards: ReadonlyArray<ShownCard>, key: string) =>
@@ -836,8 +853,11 @@ const failedIn = (view: { readonly failedRepos: ReadonlyArray<{ readonly repo: s
  * show, and why: every column when a repository `shown` reads failed in `read`, the board's own
  * read, or in the read `shown` takes its settings from, as a newer plan read; every column when
  * `read` did not list a repository `shown` reads, as while a save that adds it waits; each column
- * that `read` hid; and Done while the closed listings did not reach back as far as `shown`'s
- * active sprint needs (`coversSprint`). Empty when the board has not been read.
+ * that `read` hid; and Done while `read`'s closed listings did not reach back as far as the window
+ * of `shown`'s active sprint needs (`coversSprint`): since its own sprint's `sprintSince` when that
+ * is the same sprint, and otherwise since its Done window's start. `shown`'s window says which
+ * closed issues Done holds, whatever `read` listed (`showsCard`). Empty when the board has not
+ * been read.
  */
 export const unloadedColumns = (
   shown: ShownBoard | undefined,
@@ -849,7 +869,14 @@ export const unloadedColumns = (
   const failed = shown.board.repos.some((repo) => failedInRead(repo) || failedInShown(repo))
   const unlisted = shown.board.repos.some((repo) => !listed.has(repo.toLowerCase()))
   const readColumns = new Set(read.columns.map((column) => column.key))
-  const covered = coversSprint(shown)
+  const covered = coversSprint({
+    sprint: shown.sprint,
+    sprintSince:
+      shown.sprint !== null && read.sprint?.id === shown.sprint.id
+        ? read.sprintSince
+        : read.closedSince,
+    sprintLimit: shown.sprintLimit,
+  })
   return new Map(
     shown.columns.flatMap((column): Array<[string, Unloaded]> => {
       if (failed) return [[column.key, "failed"]]
@@ -973,13 +1000,12 @@ export const withCards = <B extends ShownBoard>(
 }
 
 /**
- * `board` with `sprint`, a sprint of it that is active as a write the server answered or the
- * projection shows it: one it starts, or its own renamed or redated. Its closed issues show since
- * its first day or the start of the board's closed listings, whichever is later
- * (`sprintListedSince`), since the read lists none closed before, and a card the board then no
- * longer shows (`showsCard`), as one closed before a later first day, leaves, as the next read
- * leaves it out. A sprint of another board, one not active, or one no newer than the board's own
- * changes nothing.
+ * `board`, a read of it, with `sprint`, a sprint of it that is active as a write the server
+ * answered it: one it starts, or its own renamed or redated. Its closed issues show since its first
+ * day or the start of the read's closed listings, whichever is later (`sprintListedSince`), since
+ * the read lists none closed before, and a card the read then no longer shows (`showsCard`), as one
+ * closed before a later first day, leaves, as the next read leaves it out. A sprint of another
+ * board, one not active, or one no newer than the board's own changes nothing.
  */
 export const withActiveSprint = <B extends ShownBoard>(board: B, sprint: Sprint): B => {
   const own = board.sprint

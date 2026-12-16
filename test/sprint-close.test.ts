@@ -15,7 +15,7 @@ import { PLAN_SQL } from "../src/worker/plan-store.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import type { createFakeForgejo } from "./fake-forgejo.ts"
 import { acme, boardIssue, boardRepo } from "./fixtures.ts"
-import { tabulo } from "./harness.ts"
+import { historyRaceD1, tabulo } from "./harness.ts"
 import { deferred } from "./org-client.ts"
 import {
   addSprint,
@@ -758,4 +758,34 @@ describe("after a close", () => {
     expect((await sprintRows()).map((row) => row.id)).toEqual([kept.id])
     expect((await get(`/api/sprints?org=acme&board=${board.id}`)).status).toBe(404)
   })
+
+  it.each(["before", "after"] as const)(
+    "answers board_not_found to a History read once grace's deletion of the board lands %s it reads the board's sprints, never a History that leaves out its closed sprint",
+    async (when) => {
+      // Team's one sprint is closed. Grace deletes Team, and its closed sprints with it, while
+      // ada's History read of Team reads.
+      const d1 = historyRaceD1(env.DB)
+      const { get, post, cookies } = await session({}, { DB: d1.db })
+      const team = await post("/api/boards", { org: "acme", name: "Team", repos: ["api"] })
+      const board = ((await team.json()) as { board: { id: string; version: number } }).board
+      const sprint = await addSprint(post, { board: board.id, name: "Team 1" })
+      await place(post, "api", 1, sprint.id)
+      await closed(await close(post, await started(post, sprint), null))
+      expect((await history(get, board.id)).closed.map(({ id }) => id)).toEqual([sprint.id])
+      d1.race(when, async () => {
+        const deleted = await post(
+          "/api/boards/delete",
+          { org: "acme", board: board.id, version: board.version },
+          cookies.grace,
+        )
+        expect(deleted.status).toBe(200)
+      })
+
+      const read = await get(`/api/sprints?org=acme&board=${board.id}`)
+
+      expect(d1.raced()).toBe(true)
+      expect(await sprintRows()).toEqual([])
+      expect(await errorOf(read)).toMatchObject({ status: 404, code: "board_not_found" })
+    },
+  )
 })

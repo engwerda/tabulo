@@ -103,6 +103,36 @@ export const BoardLabel = Schema.Struct({
 export type BoardLabel = typeof BoardLabel.Type
 
 /**
+ * A Status column's label (`BoardColumn`): a `BoardLabel` with whether it is exclusive, so that
+ * Forgejo drops the issue's other labels of its scope on adding it, as the worker read it.
+ */
+export const ColumnLabel = Schema.Struct({ ...BoardLabel.fields, exclusive: Schema.Boolean })
+export type ColumnLabel = typeof ColumnLabel.Type
+
+/**
+ * A label of an issue as a card answers it (`BoardCard.labels`), with what the worker knew of it
+ * as it read the issue: its Forgejo id, by which Forgejo adds and removes it, an organization's
+ * and a repository's label of one name being two; its name; its color; whether it is exclusive,
+ * so that Forgejo drops it on adding another label of its scope; whether it is the
+ * organization's (`org`), else the issue's repository's, which Forgejo keeps for the label's id;
+ * and whether the board layout the worker read the issue by counts it as a status column's label
+ * (`column`, `boardLayout`'s `isColumnLabel`), which goes by its name alone.
+ */
+export const CardLabel = Schema.Struct({
+  id: Schema.Number,
+  name: Schema.String,
+  color: Schema.String,
+  exclusive: Schema.Boolean,
+  org: Schema.Boolean,
+  column: Schema.Boolean,
+})
+export type CardLabel = typeof CardLabel.Type
+
+/** The labels a card shows: those that name no status column (`CardLabel.column`). */
+export const chipLabels = <L extends Pick<CardLabel, "column">>(labels: ReadonlyArray<L>) =>
+  labels.filter((label) => !label.column)
+
+/**
  * Todo holds open issues without a status label, a Status column the open issues with its
  * label, and Done the issues closed within the configured window.
  */
@@ -113,7 +143,7 @@ export const BoardColumn = Schema.Union([
     key: Schema.String,
     /** The label's name without the status scope. */
     title: Schema.String,
-    label: BoardLabel,
+    label: ColumnLabel,
   }),
   Schema.TaggedStruct("Done", { key: Schema.Literal("done"), title: Schema.Literal("Done") }),
 ])
@@ -168,8 +198,12 @@ export const BoardCard = Schema.Struct({
   title: Schema.String,
   url: Schema.String,
   state: Schema.Literals(["open", "closed"]),
-  /** Every label except status labels. */
-  labels: Schema.Array(BoardLabel),
+  /**
+   * Every label of the issue once, in the order Forgejo answers them: with `state`, the issue's
+   * status (`IssueStatus` in `src/shared/move-writes.ts`), whose `statusColumn` is `column`. A card
+   * shows those that name no status column (`chipLabels`).
+   */
+  labels: Schema.Array(CardLabel),
   assignees: Schema.Array(Schema.Struct({ login: Schema.String, avatarUrl: Schema.String })),
   milestone: Schema.NullOr(Schema.String),
   /** The issue's poster. */
@@ -514,10 +548,14 @@ export const CardPullRequests = Schema.Struct({
 })
 export type CardPullRequests = typeof CardPullRequests.Type
 
+/** A label a card can take (`IssueOptions`): whether it is the organization's or the repository's. */
+export const OptionLabel = Schema.Struct({ ...BoardLabel.fields, org: Schema.Boolean })
+export type OptionLabel = typeof OptionLabel.Type
+
 /** What a card's labels, milestone, and assignees can be set to in one repository. */
 export const IssueOptions = Schema.Struct({
   /** Organization and repository labels, without status column labels or archived labels. */
-  labels: Schema.Array(BoardLabel),
+  labels: Schema.Array(OptionLabel),
   /** The repository's open milestones. */
   milestones: Schema.Array(Schema.Struct({ id: Schema.Number, title: Schema.String })),
   /** Users Forgejo lets be assigned to the repository's issues. */
@@ -659,9 +697,11 @@ export type MovedIssue = typeof MovedIssue.Type
 
 /**
  * What a deletion of a sprint answers: each issue it returned to the backlog, with its plan after
- * it, none of a repository whose issues the member cannot read. It may also have returned an issue
- * it does not name, one that joined the sprint after the server read the sprint's issues or of a
- * repository the member could not read then.
+ * it, none of a repository whose issues the member cannot read. It names every issue it returned of
+ * each repository it read, one that joined the sprint after the server read the sprint's issues
+ * among them, so the sprint held no other issue of a repository it names one of. It may also have
+ * returned an issue it does not name, of a repository it did not read: one the member could not read
+ * then, or one with no issue in the sprint when the server read the sprint's issues.
  */
 export const SprintDeleted = Schema.Struct({ returned: Schema.Array(MovedIssue) })
 export type SprintDeleted = typeof SprintDeleted.Type
@@ -810,6 +850,18 @@ export const Plan = Schema.Struct({
    * window's start and the active sprint's first day, and at most 90 days back.
    */
   closedSince: Schema.String,
+  /**
+   * When the Done window starts by the read's clock, as an ISO time, as for a board
+   * (`Board.closedSince`). With `sprintLimit` it is the clock the read's window was found by
+   * (`WindowClock`), by which a page finds the window the board's plan has once its active sprint
+   * changes (`planWindowStart`).
+   */
+  doneSince: Schema.String,
+  /**
+   * How far back the read's window reaches at most, as an ISO time: 90 days before the read, as for
+   * a board (`Board.sprintLimit`), which no sprint's first day takes it past (`planWindowStart`).
+   */
+  sprintLimit: Schema.String,
 })
 export type Plan = typeof Plan.Type
 
@@ -828,6 +880,30 @@ export const planList = (plan: Pick<CardPlan, "sprint" | "listChanges"> | null):
   sprint: plan?.sprint ?? null,
   listChanges: plan?.listChanges ?? 0,
 })
+
+/**
+ * A plan as the client may know it: one the server answered, whose count of list changes is
+ * known, or one the client moved on from that by an end of its sprint that took one list change or
+ * more, through rollovers that ended since, as far as it can tell (`afterEndings` in
+ * `projection.ts`): its count is then at least `listChanges` and at most `listChangesUpTo`, but
+ * none of `listChangesSkipped`, which no chain of rollovers it may have gone through leaves.
+ */
+export type CountedPlan = Pick<CardPlan, "sprint" | "listChanges"> & {
+  readonly listChangesUpTo?: number | undefined
+  readonly listChangesSkipped?: ReadonlyArray<number> | undefined
+}
+
+/**
+ * Every stay `plan` may have its issue in: its list at each count of list changes it may have
+ * there, the one count of a plan the server answered.
+ */
+export const planStays = (plan: CountedPlan | null): ReadonlyArray<InList> => {
+  const { sprint, listChanges } = planList(plan)
+  const most = Math.max(plan?.listChangesUpTo ?? listChanges, listChanges)
+  return Array.from({ length: most - listChanges + 1 }, (_, more) => listChanges + more)
+    .filter((count) => plan?.listChangesSkipped?.includes(count) !== true)
+    .map((count) => ({ sprint, listChanges: count }))
+}
 
 /**
  * Whether `plan` is a later plan of an issue than `than`, whatever order the reads that hold them

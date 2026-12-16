@@ -13,6 +13,7 @@ import {
   rebaseDraft,
   type SettingsBase,
   setColumnHidden,
+  settingsBusy,
   toCreateRequest,
   toUpdateRequest,
   withColumnOrder,
@@ -28,11 +29,12 @@ const status = (title: string, id: number): BoardColumn => ({
   _tag: "Status",
   key: `Status/${title}`,
   title,
-  label: { id, name: `Status/${title}`, color: "8b5cf6" },
+  label: { id, name: `Status/${title}`, color: "8b5cf6", exclusive: true },
 })
 const PROGRESS = status("In Progress", 1)
 const REVIEW = status("Review", 2)
 const BLOCKED = status("Blocked", 3)
+const LABEL_IDS = [PROGRESS.key, REVIEW.key, BLOCKED.key]
 
 const saved = (fields: Partial<SavedBoard> = {}): SavedBoard => ({
   id: "k3x9q2m7",
@@ -301,6 +303,23 @@ describe("whether a draft can be saved", () => {
   })
 })
 
+describe("what keeps the settings dialog from sending", () => {
+  const idle = { creating: false, saving: false, deleting: false, reloading: false }
+
+  it("sends nothing while the board is loaded again after a refusal, so a save names the version it was rebased onto", () => {
+    expect(settingsBusy(idle)).toBeNull()
+    expect(settingsBusy({ ...idle, reloading: true })).toBe("Wait until the board is loaded again")
+  })
+
+  it("says the write on its way before the reload that follows its refusal", () => {
+    expect(settingsBusy({ ...idle, saving: true, reloading: true })).toBe(
+      "Wait until the board is saved",
+    )
+    expect(settingsBusy({ ...idle, deleting: true })).toBe("Wait until the board is deleted")
+    expect(settingsBusy({ ...idle, creating: true })).toBe("Wait until the board is created")
+  })
+})
+
 describe("rebaseDraft after someone else saved first", () => {
   it("keeps the fields the user changed and takes theirs for the rest", () => {
     const loaded = base()
@@ -419,7 +438,19 @@ describe("a board once the server answers a save of its settings", () => {
     title: `Issue ${key}`,
     url: "",
     state: column === "done" ? "closed" : "open",
-    labels: [],
+    labels:
+      column === "todo" || column === "done"
+        ? []
+        : [
+            {
+              id: LABEL_IDS.indexOf(column) + 1,
+              name: column,
+              color: "#5319e7",
+              exclusive: true,
+              org: true,
+              column: true,
+            },
+          ],
     assignees: [],
     milestone: null,
     author: { login: "ada", avatarUrl: "" },
@@ -463,7 +494,10 @@ describe("a board once the server answers a save of its settings", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       NO_WRITES,

@@ -84,7 +84,9 @@ describe("board filters", () => {
     const choices = filterChoices([
       card(4, {
         assignees: [person("grace")],
-        labels: [{ id: 1, name: "Kind/Bug", color: "#d73a4a" }],
+        labels: [
+          { id: 1, name: "Kind/Bug", color: "#d73a4a", exclusive: false, org: true, column: false },
+        ],
       }),
       mine,
     ])

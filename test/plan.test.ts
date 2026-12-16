@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 import type { Board, Plan } from "../src/shared/api.ts"
 import type { FakeForgejoFixtures } from "./fake-forgejo.ts"
-import { boardIssue, boardRepo } from "./fixtures.ts"
+import { boardIssue, boardRepo, inProgress } from "./fixtures.ts"
 import {
   addSprint,
   backlogPlacement,
@@ -38,7 +38,17 @@ describe("GET /api/plan", () => {
       title: "Retry failed webhooks",
       url: "https://forgejo.example/acme/api/issues/2",
       state: "open",
-      labels: [{ id: 20, name: "Kind/Bug", color: "#d73a4a" }],
+      labels: [
+        {
+          id: inProgress.id,
+          name: "Status/In Progress",
+          color: "#fbca04",
+          exclusive: true,
+          org: true,
+          column: true,
+        },
+        { id: 20, name: "Kind/Bug", color: "#d73a4a", exclusive: false, org: true, column: false },
+      ],
       assignees: [],
       milestone: null,
       author: { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },

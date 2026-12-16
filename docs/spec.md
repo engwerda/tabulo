@@ -56,6 +56,10 @@ browser; a tab whose session changes to another user reloads.
 - **Columns.** An open issue belongs to the column of its exclusive status label. The default
   scope is `Status/`, so `Status/In Progress` maps to the "In Progress" column. An open issue
   without a status label is in "Todo". An issue closed within the last 14 days is in "Done".
+  An issue's status is its state and its labels, in the order Forgejo answers them, each a
+  Forgejo label by its id, with whose it is and whether it names a status column: a repository's
+  label with a status label's name is another label than the organization's. A closed issue is
+  in Done, and an open one in the column its first label that names a column names, else Todo.
 - **Order.** Forgejo has no rank field, so Tabulo keeps one order of the organization's planned
   issues. The board's columns, the backlog, and each sprint show their issues in that order:
   planned issues by rank, then issues without a plan, most recently created first. The order
@@ -297,7 +301,10 @@ the board.
   board can be renamed but not deleted. A board with a planned or active sprint cannot be
   deleted: the settings dialog says to close or delete the active sprint and delete the planned
   ones on its Plan page first. Deleting a board deletes the board and its closed sprints; the plan
-  stays.
+  stays. When the server refuses a save or deletion because someone changed the board since the
+  dialog loaded it, the dialog loads the board again, says which fields the other member changed,
+  and keeps the member's own changes on top; it sends nothing until that load lands, so the next
+  save names the version the draft now rests on.
 - **Columns.** The status labels are the organization's exclusive, non-archived labels whose
   name starts with `BOARD_STATUS_SCOPE`. The columns are Todo, the status labels, and Done, in
   the board's order. Status labels the order does not list come before Done in name order, so
@@ -346,27 +353,49 @@ the board.
     someone moved or closed the card since, the server refuses it and a notice says the card was
     moved or closed since.
   - **Writes on their way.** The board sends a member's moves and new issues one at a time with
-    their Plan page placements, estimates, and sprint changes, saves of board settings, and
-    deletions of boards, in the order the member made them. Until the server answers, every board
+    their Plan page placements, estimates, and sprint changes, saves of board settings, deletions
+    of boards, changes to a card's assignees, labels, or milestone, and comments on any page, in
+    the order the member made them: a card change or comment made meanwhile waits behind the
+    writes made before it, its controls or comment box showing it as being sent, and Forgejo
+    applies it after them. Until the server answers, every board
     and plan of the organization that the page holds shows them as it will show the answers, in the
-    same order on every board and plan: a moved card in its column on a board that shows that column
-    and its repository, also one that did not show the card before, and off a board that hides the
-    column. A new issue on its way shows first in its column, marked Saving, and nothing opens,
-    moves, or changes it until the server answers with its number; when no rank fits above the
-    column's first planned issue, it shows among the cards without a plan, as the server creates it
-    then with none; a card dropped beside it lands
+    same order on every board and plan: a moved card at the status all its move's writes leave it
+    at, as below, and in that status's column, on a board that shows that column and its
+    repository, also one that did not show the card before, and off a board that hides the
+    column. A move into Done closes an open issue when the server takes it, after every read the
+    page has, so the page shows it closed since no earlier than the start of any window of closed
+    issues a read's clock gives, whatever earlier time the page's clock gave the move: in Done, and
+    in each sprint list that holds it. A new issue on its way shows first in its column, marked
+    Saving, and nothing opens, moves, or changes it until the server answers with its number; when
+    no rank fits above the column's first planned issue, it shows among the cards without a plan,
+    as the server creates it then with none; a card dropped beside it lands
     beside the issue it becomes. A board whose read of a repository failed shows no card of it
-    until a read succeeds. A write whose request names its issue's repository by a name the newest
-    word the page has says that repository no longer has (**Newest reads**) shows nowhere, since
-    the server refuses it, nor a drop beside an issue the server reads under its key as another
-    repository's (**Plan**). Nor does any write that rests on a move or placement that shows
-    nowhere because the server refuses it, by what the page knows, as one beside an issue a newer
-    read shows in another column or list: the page does not send that write once the server
-    refused the one it rests on. A drop on any board or plan
-    saves what the member saw. What the pages
+    until a read succeeds. A write names the repository of its issue, or of a new issue, by the
+    name the member saw, and the server follows no rename: once the newest word the page has of
+    that repository's name, from any read, any write's answer, or a refusal (**Newest reads**), is
+    another, as once it was renamed or transferred or another repository took the name, the write
+    shows nowhere and gives the issue no place in the order, a move, new issue, placement,
+    estimate, and epic choice alike, as the server refuses it (409 `off_board`, `issue_replaced`,
+    or for a new issue `repo_replaced`) and saves nothing; nor does a drop beside an issue the
+    server reads under its key as another repository's (**Plan**). Nor does any write that rests on
+    a write that shows nowhere because the server refuses it, by what the page knows, as one beside
+    an issue a newer read shows in another column or list: the page does not send that write once
+    the server refused the one it rests on. A drop on any board or plan saves what the member saw.
+    What the pages
     show of writes on their way decides nothing a write sends but where the page showed the issue
     when the member made it, so a wrong picture lasts only until the next read, or the server
-    refuses the write.
+    refuses the write. The page sends no read of the organization's boards, plans, History, or
+    epics while the request of one of these writes, or of an epic's record, is on its way: a read
+    waits until its answer came or was lost, and the request stops every such read in flight, the
+    settings dialog's reload after a refused save among them, which then goes again: the page takes
+    in nothing a stopped read answers, so every read the page has was answered before the request
+    went or sent after its answer came. No answer
+    the boards and plans show comes meanwhile either, since every write whose answer they show is
+    one of these, and they take which repository has each name as the page knew it when the first
+    request on its way was sent, whatever another read, as a preview's, says meanwhile, until its
+    answer came. So the pages take each write on its way to come after every read and answer. A
+    page with no read yet shows that it is loading meanwhile, and the boards and plans read again
+    once the last write ends.
   - **Newest reads.** Every board and plan shows an issue as the newest read of it has it, also
     one that another page made: its column, its labels, and whether it is open. Reads are ordered
     by when the page sent them, not when their answers landed, which may be in another order. A
@@ -386,6 +415,7 @@ the board.
     number, also once no read the page keeps lists the issue: the server counts one for every write
     of a plan, so the plan of the higher revision is newer, whichever read reached the server
     first, and two plans of the same revision are the same plan: the page keeps the one it has.
+    A plan in a sprint the page knows ended since is where that end sent it (**Failures**).
     An issue shows under one name, the one the newest read that lists it, by its repository id and
     number, has: a board or plan whose read lists it under the name its repository had before a
     rename or transfer shows it there no more, and under the new name only where it reads that name,
@@ -459,8 +489,9 @@ the board.
     pages show the issue as the listing read has it, and the page reads the views of both again,
     once, the leaving one's first and then the other's, so it settles on reads that overlap neither.
     It reads both again the same way when both list an issue and differ in what Forgejo says of it:
-    whether it is open, its title, labels, assignees, milestone, or comments, or, between a board
-    and its own plan, its column. Two reads list the same issue by its repository id and number,
+    whether it is open, its title, labels (each by which label it is, the organization's or the
+    repository's, and its name, color, and exclusivity), assignees, milestone, or comments, or,
+    between a board and its own plan, its column. Two reads list the same issue by its repository id and number,
     whatever name each lists it under, so two on either side of a rename of its repository differ
     in its name, though neither reads the other's, also once a newer read gave the issue's newer
     name to another repository's issue; and one that lists another repository's issue under the
@@ -548,7 +579,17 @@ the board.
     organization renamed since stays on its board under its new name, so a drop beside its issue
     still shows. One on
     a board that someone deleted changes nothing; a notice says so, the page shows the board
-    missing, and the deleted board's other pages let go of what they had read.
+    missing, and the deleted board's other pages let go of what they had read. Once the page knows
+    the board is gone, as a read of it, its plan, or its History, or a write on it, answered 404
+    `board_not_found`, or the server saved the member's deletion of it, each write on it on its way
+    that is not sent yet, a move, new issue, placement, settings save, or sprint write, shows
+    nowhere and decides no place of another write, and a drop that rests on it is not sent, as one
+    beside a write not saved. The page does not send it when its turn comes, since the server would
+    refuse it 404 `board_not_found`, which the page takes as its answer, so no answer of it is ever
+    lost. One sent before the page knew may have opened the board before the deletion, and shows
+    until the server answers; once its answer was lost, it may still apply after any read, as
+    every write whose answer was lost (below), since the server opens the board once, before the
+    write's Forgejo writes and its plan, and checks it no more.
   - **Ends.** A move to the top of a column, a new issue, a drop among the cards without a plan or
     at the top with no planned card below it, Move to top or bottom on the Plan page, a move to
     another list from an issue's menu or its preview, a drag to the top or bottom of the backlog or
@@ -570,21 +611,294 @@ the board.
     its place in the order. When the server does not save one of those, or saves such a move without
     its place in the order, the drop is not sent, since the issue may not be where the board showed
     it. A placement or an estimate rests a drop on the issue's place only, since it does not set the
-    column, and an estimate of a planned issue leaves its place to the writes before it. If the
-    issue already had a plan, a write to an end counts as its place only when the page showed
-    another planned issue at that end, since the server otherwise keeps the issue's rank; where it
-    puts the issue depends on the writes ahead of it, which a drop beside it does not follow, so the
-    drop lands directly beside the issue wherever the server has it. A write of the issue that
-    failed before the member made the drop counts for nothing, since the board then
-    showed the issue where the writes after it put it. The dropped card shows where it stays once
-    the write it rests on ends, and a notice says it did not move, naming the issue it was placed
-    next to and whether that issue's write failed, could not be confirmed, as when its answer was
-    lost, or was saved without its place. A drop to an end
-    of a column still goes. A move saved without its place keeps its new column, and a notice says
+    column, and an estimate of a planned issue leaves its place to the writes before it: the drop
+    rests on the one that gave the issue the rank it has, whatever name its repository had for that
+    write, and also when the page could not show it, as an estimate made under a name the page no
+    longer lists that gave the issue its first plan. If the issue already had a plan, a write to an
+    end counts as its place only when the page showed another planned issue at that end, since the
+    server otherwise keeps the issue's rank, as long as it finds no other issue at that end either.
+    The server finds that end among the list's other planned issues when the write comes, so where it
+    puts the issue depends on the writes made before it:
+    when the write that gave the issue its rank, or any later move or placement of it that kept
+    that rank, went to an end, as a move or placement to an end or a new issue does, the drop also
+    rests, for each of those, on each of the member's writes on their way then that they made before
+    that one whose issue may be in that list when it comes, since where the server put the issue at
+    each such end is the rank every later one kept: one the page showed, just before or just after the write, in that
+    column, or in that sprint or the backlog of the plan, of the board the write to an end was made
+    on, as an issue of a repository the board's settings read, planned or New, whether or not a read
+    of the board lists it. The backlog holds only open issues, Done also those the board shows,
+    closed within the Done window or, of its active sprint, since that sprint's first day, and a
+    sprint also those closed since the plan's window starts, as the server finds an end of each, so
+    a closed issue in no sprint is in no list of the plan, and one only another board's sprint
+    keeps in Done is in no other board's Done. A closed issue is in Done or a sprint whenever a
+    window the server may have when the write to the end comes shows it, and always when the page
+    holds no read of the board or of its plan: by the clock the board shows by (**Sprint**),
+    whichever sprint may then be the board's active one, the one the page has active (**Sprint**)
+    or one that a start or change of the member's makes active or moves, whose answer was lost, or
+    that is on its way and was made before that end, since one made after it comes after it, or
+    none, should a deletion or close of the member's, whose answer was lost or on its way, end it, each
+    only should the sprint then be at the version it names, which it raises, so of two writes of
+    one sprint at one version only the first the server takes applies, and a start only should no
+    other sprint of the board then be active, since the server starts none beside another, as once
+    a deletion or close of the member's ended the active one first. A
+    write of the member's whose answer was lost may reach the server after any read sent since. The
+    server checks some of it as it reads the issue, which may have been at any moment since the
+    request was sent, and the rest as it writes, when the write comes. So an issue is also where such
+    a write may still put it from any place the page has it in or another such write may put it in,
+    whatever list a read shows it in, and only from where those checks may pass: a check made as it
+    writes by the issue there, and a check made as it reads unless the page knows it failed at every
+    moment since the request was sent: the issue was in a state that fails it as the request went,
+    is now, and was in every read sent and answer that came since, each of which has the issue as
+    it was at a moment since; or, for a check that needs the issue open, it was closed as the
+    request went and is still closed at that close, since Forgejo dates each close anew. A saved write read its issue before its answer came, while no read went.
+    Where a move of its card may still leave it, for the session: the move read the issue once, in
+    the column it names, at its state and the labels that name a status column, in Forgejo's order,
+    as the page had them as the move went or as a read sent or answer that came since had them
+    there, each named as the page knew the labels then and as it knows them now, since a label
+    may have been renamed into or out of the status scope before the request read it, so the page
+    may take a label for a column's that the server read otherwise; or, where the page knows of
+    none there, with every such label the issue has now after
+    that column's; and it writes Forgejo by that read one write at a time: a move within its column
+    writes only the plan, so the issue keeps every label; one into Done closes the issue; one to
+    Todo removes each column label it read, in order; one into a status column adds the
+    organization's label of that column, and none when its read had that label first, and then,
+    unless the issue read back right after lacks that label, removes each other column label the
+    answer had; and either opens an issue it read in Done, last. Forgejo adds a label by its id:
+    nothing when the issue has that label, else it drops the issue's other labels of its exclusive
+    scope and puts it last; and it removes the label it finds, keeping the rest in order. The
+    request names the column by its key, a label's name, which the server takes for the
+    organization's label of that name as it lays the board out, and adds by its id; it removes an
+    organization's label by the name its read of the issue had, which Forgejo takes as the removal
+    comes, a repository's label of that name first, and a repository's label by its id.
+    Forgejo renames a label in place and keeps its id, and a label renamed out of the status scope,
+    archived, or deleted names no column, and one renamed into it names one, so names change hands
+    and labels start and stop being columns. The page knows each label by its id, and each name,
+    from dated facts: each board's and plan's read this session lists every status label of the
+    organization as a column under its name, with whether it is exclusive, hidden ones too, so it
+    keys exactly the names it lists, and an organization label it leaves out is none as of that
+    read; each status a read or answer had an issue at names every label of it then, whether it
+    was exclusive, whether its name keyed a column then, whoever's the label is, and whose it is,
+    which stays for the label's id. As of any moment, each fact comes from the newest source by
+    then that states it: a label's name and whether it is exclusive by its id, and whether a name
+    keys a column by the name, so a card whose label of a name keyed no column ends the column of
+    an older read. When the name keys one, so does its holder: the organization label a read or
+    answer last named under it as a column's, unless a fact of the name since said it keyed none;
+    a repository's label of the name, or another card, saying it keys one leaves the holder as it
+    was. Once a newer fact names that label otherwise, as once renamed, the name keys none; when
+    no such label is known, as when the name keyed none since and only a repository's label of it
+    said it keys one again, it keys one whose label the page does not know. A label is a column's
+    while its name keys one, whoever's it is. A write not sent yet or on its way comes after every
+    read, so the
+    page checks it by the newest facts: the column the server reads its card in, which a move's
+    request names, its neighbours' and the end it goes to, each card's labels before and after a
+    move's writes, and a column's key, which the server takes for the organization's label that
+    holds that name as it lays the board out, of every organization label the page knows, or one
+    it does not know, which it adds and removes by the name, and which names no column when the
+    name keys none now. A move that would remove a label that Forgejo finds another label for (step 5
+    of `POST /api/board/move`), a label of its repository or organization the page knows of, the
+    issue's own, another card's or layout's, or one a card panel's read of a repository's options
+    listed, the repository's own of that repository and the organization's of any, under the newest
+    name a card or layout had it under, whether or not it is a column's then, with the name the
+    removal names, shows nowhere, and
+    the writes that rest on it as they would on any refused one, since the server refuses it before
+    any write. Labels the page knows not may take the removal too, so the server may refuse a move
+    the page shows. One whose answer was lost
+    may come at any moment since it went, so a name also stands for the label that held it as the
+    move went and each one a read or answer since had under it; where the page knows none, or
+    knows not which, for each label it cannot tell from it. The board the move was made on still decides whether it shows
+    the column. A new issue on its way into a column whose key keys no column now shows nowhere,
+    since the server refuses it. A lost move's addition may find its label under any name it had
+    since the move went, or the one it had then, since the server may have laid the board out before the rename, and then, finding the
+    issue in another column than the one the move names, answers that the move applied in part and
+    leaves its plan as it was. A status the request may have read the issue at where the server
+    refuses the move so, by the labels the page knows, writes nothing, so when every one is so, the
+    move left the issue where it was. After the addition the move removes each other column label
+    both its answer and the issue read back have, and the server stops when it would refuse to
+    remove one of them so, one the read lacked included. Either may be of a moment the page never
+    saw, so the page takes any set of the column labels the issue had beside the one added at any
+    status it knows since the move went: it may wait on a status the server never left, and misses
+    no column the labels it has seen allow. Of those sets, exponentially many, it keeps for each
+    column one may leave the issue in the status with the fewest of them removed, and so for a move
+    to Todo's removals, of the writes of every status the request may have read the issue at
+    together. The page
+    cannot tell how far the move got, nor where it stops, and a request may reach the server
+    between two of its writes, so from the issue as the views have it, the move may still make any
+    run of those writes in order, from any of them to any later one, each applied to the issue as
+    it is then; and when the move closes the open issue, in Done and each
+    sprint it may be in by every window, since the issue closes when the move comes (**Writes on
+    their way**), which may be just before that later write; in the sprint or backlog of a
+    placement of it, while the placement may have read the issue open and the issue is in one of the
+    lists the placement named, at the count of list changes it named there, which every move of the
+    issue to another list raises by one, that placement's own among them, since the server places
+    only an issue it read open, and only from one of those at that count as it writes, where the
+    request finds the issue as it comes (below), an issue someone closed since staying closed in
+    that list, which its sprint lists by its window,
+    or, into a sprint the page knows ended (**Sprint**), until a read
+    since the end lists the issue, any read this session, also one of a board since gone: one sent
+    after the page knew of the end, or one that itself shows the end, as a plan read that no longer
+    lists the sprint, since the server places no issue into an ended sprint, so that read has the
+    issue where every request of the placement left it;
+    and, while the page has it in a
+    sprint, where a deletion or close of that sprint sends it as it may have read it, open or closed
+    (below),
+    with the board reading any repository, since the page keeps none of its settings from when the
+    write came, until the page has the sprint at a later version or ended (**Sprint**), since the server applies a
+    sprint write only to an open sprint at the version it names, and a close also until the page
+    knows its rollover ended or started and a read or answer has the closing sprint open after the
+    rollover ended, one sent after the page knew of that end or one that itself shows it, since the
+    server closes a sprint only into a planned rollover, so that close did not come before. The page
+    has an issue where the newest read or answer had it, and where each sprint end the page knows
+    moved it on to from there, the last of which it shows. A request came before an end only when it
+    was sent before any source the page learnt of that end from answered, so one sent since, and one
+    not sent yet, came after it. So a placement takes the issue from one of the lists it named where
+    the page has it, while the request came before every end that moved it on from there, and from
+    each earlier list of the issue's on those terms, never one before the newest read's or answer's,
+    which no end moved it to. Where the outcome turns on whether the request came before an end, the
+    page has the issue where the placement put it and where the end left it. A later placement's own
+    lists may name more (**Plan**). The server
+    applied each write whose answer was lost once or never, so the page takes it one way throughout:
+    it put the issue somewhere only should it have applied as the member's writes on their way at
+    its version let it, so a deletion or close whose answer was lost moves no issue should a change
+    of that sprint at that version on its way be saved, and a window shows the issue there only
+    should it agree, so an issue that a close whose answer was lost rolled over is in no list that
+    only the closed sprint's window shows. An issue
+    the page has in a sprint that ended since (**Sprint**), closed or deleted by anyone, is where
+    that end sent it until a read lists it: in the backlog once the page knows the sprint was
+    deleted, by the member's saved deletion; by History, which lists every closed sprint of the
+    board while it lists fewer than 12 (with 12 it tells nothing of one it leaves out, whatever first
+    day the page knows of it, since a planned or active sprint's first day may change before it
+    closes), and never a deleted one, so a sprint that ended before it
+    was sent and that it does not list was deleted, while the page does not know the board is gone,
+    once History itself lists an open sprint of the board, as the server deletes no board with an
+    open sprint and adds none to a gone one, so History read the board's sprints while the board
+    stood, or once the board outlived History's answer, as below, since a History that a server
+    before this one answered may have read the board's sprints after the board was deleted; or by
+    the server's refusal of a write as gone,
+    once the page knows the board outlived that answer: the default board, which is never deleted,
+    or another that a read, or a write the server saved, sent after that answer came found, since
+    the server deletes a closed sprint only with its board; or because the sprint never started, as
+    below, since only an active sprint closes; in the rollover of the member's saved
+    close, or the backlog for a close without one, since its answer names every issue it finished,
+    so it rolled over each the answer leaves out. It is in the backlog too when the server refused a
+    write as gone, and once the page knows the sprint's board is gone, as a read of the board, its
+    plan, or its History, or a write on it, answered 404 `board_not_found`, or the server saved the
+    member's deletion of it, since a close rolls over only into a planned sprint of its board, and
+    the server deletes a planned or active sprint only by its own deletion, which returns its issues
+    to the backlog, and a board only once it has no open sprint, its closed ones with it. There
+    every board and plan shows it, at its rank, one list change on for each such end, so on again
+    through a rollover deleted since, and every end of a list, neighbour, count, and placement takes
+    it there. Of the end of a gone sprint or board, which may have been a close that rolled the
+    issue over into another sprint of the board, and a close of that one into another in turn, each
+    ended since, the page cannot tell how many list changes it took: one, or one more for each
+    sprint of any such chain the sprints of the board the page knows of allow, and a placement of
+    the issue names each of those. A close rolls over only into a sprint made already, so no sprint
+    of a chain that ended before a read or answer found a sprint not made yet goes straight into
+    one made after the gone sprint ended, as the read found, since ids grow: then a count may be
+    skipped, which no placement names. A close rolls over only into a planned sprint of its
+    board, so each sprint of a chain ended after the one before it, and is none the page can tell
+    ended before that one or one before it did, through any number of other sprints of the board:
+    one a read or answer showed ended while another was open, or that a close rolled over from,
+    ended before that other did, and one a read showed active while another was planned was active
+    before that other ended; and a sprint active before one that closed ended had ended before that
+    one started, since a board has one active sprint, only an active sprint closes, and an ended
+    sprint never opens again; and the member's deletions and closes the server saved ended in the
+    order their answers came, since the member's writes reach it one at a time. Of two sprints the
+    page can tell each ended, or was active, before the other ended, one never started, and once
+    the page knows the other started, that one did not: it ended planned, by its deletion, so the
+    page knows it was deleted. One the page knows was deleted or closed into the backlog ends the
+    chain, and one it knows closed into a rollover goes on only into that one, though either may
+    have held the issue, since an answer names no issue of a repository the server did not read
+    for it. A sprint the member deleted or closed is no link of the chain when the answer leaves no
+    room for the issue, as a placement takes it (**Plan**), since the sprint never held it. One
+    through a sprint the page
+    never knew of is someone else's change, which the server refuses as it refuses any. Otherwise
+    it is in the
+    backlog, or in any open sprint of that board such a chain may have left it in, since the page
+    can tell neither a deletion from a close, nor a close's rollover. A placement on
+    its way that names none of those lists, as one from that sprint alone, shows nowhere, since the
+    server refuses it.
+    Ranks are shared by every list, so a placement or an estimate of an issue
+    in that column counts as well, and an estimate that gives a New issue its first plan puts it among
+    the planned issues of its column and of the backlog. So does every earlier write of an issue one
+    of those writes is of, since had that one failed, the issue would be elsewhere, and a later write
+    of it that kept its rank keeps the rank the earlier one gave. A write the page could not show, or
+    of an issue it showed nowhere, as one that ended while a drag held the view, may be in any list,
+    and so may every write when the page does not show the board of that end. The saves of a board's
+    settings and the writes of sprints that the member made before that end put issues in a list or
+    take them out with no write of theirs, so the page has an issue there as the board's settings
+    and its plan were before those changes, should each of them change nothing, and as each leaves
+    it, should it be saved: a save that names the issue's repository puts it in the board's lists,
+    and one that no longer names it takes it out; a deletion of the sprint its plan has it in sends it
+    to the backlog, and a close an open issue to the sprint it rolls over to, and a closed one there,
+    or to the backlog should the board read the issue's repository at the close's turn, as the saves
+    of its settings made before the close leave them, since the server finishes only a closed issue
+    of a repository the board reads, once its own read of the issue answers it closed, and rolls
+    every other over, unless the page knows the rollover ended or started, since the server closes a
+    sprint only into a planned rollover. Each does so by the issue's list and state at its own turn: as the
+    member's writes of the issue made before it leave them, should each be saved or not, and as each
+    write whose answer was lost may, since that one may reach the server before or after it. A
+    write of the issue on its way leaves it as one whose answer was lost does, only from where the
+    server's check of it passes: a move from the column its request names, and a placement an open
+    issue from a list it names, at the count it names there, which it finds by when its request
+    was sent, as one whose answer was lost does. So a close finishes an issue
+    the member reopens only after it, and rolls over one the member closes only after it, and a
+    deletion or close may send on an issue that a placement whose answer was lost put in its sprint.
+    One made after that end comes after it, so changed nothing then. The drop rests on such a
+    write only by those changes of the member's as they ended by the time the drop is sent, which the
+    page may learn only after the drop was made: a save of settings or a write of a sprint that ended
+    without being saved, refused below 500 or not sent, as one the page knows the server refuses
+    (**Sprint**), changed no list and gave no window, one that was saved did what it sent, and one on
+    its way, or whose answer was lost, may have done either. A window that only starts and changes
+    on their way give, as a change of a sprint's days and the start that makes it active, shows a
+    closed issue only should each of them come and be saved, and one of a sprint that a deletion or
+    close on its way ends only should that change nothing. A write that decided the end of another write to an end, which decided the drop's,
+    decided the drop's only should both hold. Of those, it rests
+    on none of the issue's
+    own, whatever name its repository had for each, and an estimate or epic that moves no issue: one
+    that clears it, or one of an issue that has a plan as the writes before it leave it, however the
+    page showed the issue when the member made it, since one made for an issue an earlier write
+    gave a plan gives it its first once that earlier one fails. An issue the server answered with a
+    plan this session has one, though no read lists it now, since no plan is ever deleted, and so
+    does one that an earlier write of it on its way gives a plan, though no page shows the issue: a
+    placement, a move, or an estimate or epic that sets a value, unless that write will not be
+    sent. A move gives its plan to the card the member moved, by its repository id and number,
+    which its request names, as the server moves that issue or none, never to another repository's
+    issue under its card's name.
+    Of the member's writes that ended, which the page keeps while a drag holds its view,
+    an estimate or epic moves no issue when it clears it or the server answered its issue with a plan this session,
+    since the page cannot tell what the writes before it left. Each
+    write to an end among those had its end found the same way, in its own list, by the saves of
+    settings and the writes of sprints the member made before it, never one made after it, so the
+    drop also rests on the writes made before it that may have decided that end, which may be the
+    issue's own.
+    A write of another issue that the page showed in none of those lists, as a reorder within
+    another column, decides none of them, so its failure leaves the drop to go. A write on its way
+    that will not be sent, since a write it rests on already was not saved, as a move after a move of
+    its card that failed, decides no end, since the server never gets it. This holds for each issue
+    the drop names. When the server does not save one of those, or saves such a move without
+    its place, the drop is not sent either, since the server may have found another end and the drop
+    would land beside the issue past issues nobody moved. An issue the drop does not name decides
+    none of this, since the server ranks the drop directly beside the issues it names: when that
+    issue's own write to an end finds another end, as once a write that decided that end was not
+    saved, or once someone else changed the issue at that end, as by closing the card at the top of
+    the column a new issue goes to, it may land on the other side of the drop than the page showed
+    it, and the drop goes all the same. A write
+    that failed before the member made the drop counts for nothing, since the board then showed the
+    issue where the writes after it put it. The dropped card shows where
+    it stays once the write it rests on ends, and a notice says it did not move, naming the issue
+    it was placed next to and whether that issue's write failed, could not be confirmed, as when
+    its answer was lost, or was saved without its place, or that its place at the end of its list
+    depended on an earlier write that did, its own, under any name, or another issue's, which it
+    names as another issue previously named so when that issue had the same name, and as another
+    new issue of that title when both are new issues of the same title. A drop to an end of a column
+    still goes. A move saved without its place keeps its new column, and a notice says
     that others may see the card elsewhere in the column. A move the member makes on the board while
-    an earlier move of the same card is on its way starts where the earlier move puts the card; when
-    the earlier move is not saved, the later one is not sent, and one notice says why and offers
-    Retry of the later move, unless the earlier move could not be confirmed. Of several earlier
+    an earlier move of the same card is on its way starts where the earlier move puts the card,
+    unless the page then knew that move changes nothing, as one it will not send since it was
+    dropped beside an issue whose write already failed, or one on a board the page knows is gone:
+    then it starts where the board shows the card, and goes whatever becomes of that move. When
+    an earlier move it starts from is not saved, the later one is not sent, and one notice says
+    why and offers Retry of the later move, unless the earlier move could not be confirmed. Of several earlier
     moves of the card that were not saved, it names one that could not be confirmed before one the
     server refused, whose Retry could undo it. When a move may have
     been saved (below), as when Forgejo applied it in part, the board reads again every board and
@@ -611,8 +925,10 @@ the board.
     move of the card on its way takes it to, so the server refuses it when the card moved or closed
     since, also by the member's own later move. Undo likewise goes from the column its notice names.
     While any move waits, an Undo or Retry among them, the boards and plans show it only when they
-    have the card in the column it goes from, as the newest read and the member's earlier writes
-    leave it; otherwise the card stays where it is until the server answers.
+    have the card in the column it goes from (`fromColumn` of `POST /api/board/move`), as the newest
+    read and the member's earlier writes leave it, its labels as the page knows them now; otherwise, as once a newer read shows that
+    someone moved or closed the card since, the card stays where it is until the server answers,
+    which refuses the move, and so does a drop beside the card that rests on it.
     A new issue whose answer was lost, offline or of 500 and above, whatever its code, may have
     been created: its notice says it could not be confirmed and that the member should check the
     board before adding it again, quotes no message, since a gateway can send any code and text,
@@ -679,8 +995,107 @@ the board.
   planned included, and in the backlog once it closed or was deleted, and its notice says where it
   went. A start, change, close, or deletion of the member's own shows on the board at once, and a
   close or deletion takes the sprint's issues closed before the Done window out of Done, as a later
-  first day takes out those closed before both. Without an active sprint, the board shows every
-  issue, offers no switch, and says nothing of sprints.
+  first day takes out those closed before both. A board and its plan show by the newest word the
+  page has of the board, from either read, never by what one read alone listed: the later clock of
+  the two, which each names (`closedSince` of the board's and `doneSince` of the plan's, with their
+  `sprintLimit`), since a window only shrinks as time passes, and the active sprint of the read
+  the page sent later, else the other read's, else the one the page last learned started this
+  session, as from History, whichever has not ended, as the member's writes on their way change it.
+  Each sprint shows as the newest version the page has of it from any read or answer, as History's
+  of one the cached plan lists at an older version, so a write of it names that version. A sprint
+  the page knows started, by anything it learned this session, while the newest version it has of
+  the sprint is
+  planned, as a plan read's from before another board's plan named it active, shows active, and the
+  page reads the board's plan and History again for the sprint as the server has it; its start
+  moved it to a later version than that one, as an end moves a sprint the page knows ended while
+  the newest version it has of it is open, and as the server's refusal of the member's change,
+  deletion, or close into the backlog of the sprint as changed (409) says it has the sprint at a
+  later version than the one the write named, or not open or active, until the page has a later
+  version of it. So does every version a read or answer gives of a sprint, with the rest of the
+  sprint or without, as another board's plan names the sprints its issues are in: the server had
+  the sprint at that version, so every older version the page has of it is behind, and the page
+  reads the sprint's board's plan and History again. A refused start or close with a rollover says nothing of the version, since
+  another active sprint or the rollover refuses one at the version the server has. The page knows
+  the server refuses a write of a sprint by each check that fails for good once it fails, whoever
+  writes after: its board is gone; it names a version older than the newest the page has, or that
+  one of such a sprint; or it is a close whose rollover was no longer planned when the close came.
+  A start beside another active sprint and a close into a full rollover may pass once someone ends
+  that sprint or takes issues out first, so the page never knows the server refuses one so. A
+  write the page knows refused shows nowhere and changes nothing meanwhile, neither a list nor a
+  sprint a Retry goes into or out of, nor a list a placement after it names, may not still apply
+  once its answer was lost, and is not sent when its turn comes: its notice says someone deleted
+  the board, changed the sprint, or started or deleted the sprint it rolls over to meanwhile, and
+  the plan shows it as it is now. A close not sent yet comes after all the page knows, so it is
+  refused once the page knows its rollover started or ended. One the
+  page already sent may itself have moved the sprint on, since the server may have taken it before
+  every read or answer the page had since, so the page takes it as refused only where what it
+  knows of the sprint cannot follow from that write and the server's writes after it, and a close
+  only once the page knows its rollover ended before the closing sprint did. It knows
+  what every read or answer named of the sprint at each version, also one that named only its
+  version, state, and name, as another board's plan names a sprint its issues are in: a close
+  leaves the sprint closed at the next version, for good, so no version past that one and none
+  open; a deletion leaves no version, so none past the one it named, and the sprint neither closed
+  nor started from planned; a start leaves it active, and no later version planned; and a change
+  leaves its name, days, and state at the next version, not closed. Otherwise a deletion or close
+  sent shows its issues where its answer will have them, though the page knows its sprint ended,
+  and a close into a rollover the plan shows open, though a read since shows it started: the close
+  may have come while it was planned, as one whose answer was lost may have. A rollover that ended
+  since, as the page knows how, sent the close's issues on as it sent its own: a deletion to the
+  backlog, one list change on, where the page shows them; one whose end it cannot tell, as another
+  member's close, leaves them shown nowhere. Until the
+  page has such a sprint as it is now, its menu offers no change and the sprint is marked
+  Reloading. So a sprint that a read of
+  either view, or History, shows started, changed, or ended since the other's read shows so on
+  both. The page knows a board's sprints from
+  its board's, plan's, and History's reads, the answers to sprint writes and new issues, and the
+  sprints of other boards that a plan read names for its issues, which are not that board's every
+  sprint, so the page knows the sprints of a board it has only History of, or no read of at all. A
+  read tells them as the server answered it, never as the page shows a write's answer on it since,
+  which tells only what that answer says. Each that names a sprint open says it was open after
+  every sprint of its board the page knew ended before it was sent, as the server read it after
+  then. A
+  sprint has ended, closed or deleted, once anything the page learned this session says so, also
+  once a later read replaced the one that did, since the server never makes an active sprint
+  planned again nor opens one it closed or deleted: a read of the board, its plan, or its History,
+  sent after the page knew the sprint started, names another active sprint or none, or another
+  board's plan read, a sprint write, or a new issue sent then answers another active, which none of
+  those tells by naming none but a new issue the server saved with its plan, which read the board's
+  active sprint as it saved it; a read or answer named it active beside a sprint of its board
+  planned, once anything the page learned says the planned one started, whenever either was sent
+  or landed, since the board had no active sprint then; History listed
+  it closed, the server refused a placement into it as closed, or it saved the member's close of
+  it, each of which also says it started, since only an active sprint closes; a read of the plan
+  or of History, which each list every open sprint of the board, sent after the page first knew of
+  the sprint, lists it no more; the server refused a placement
+  into it as gone, or a write of it as gone (404); or it saved the member's deletion of it, none of
+  which says it had started. A read sent before the page knew those facts tells nothing of them,
+  however late it lands, and a plan read that no longer names another board's sprint tells nothing
+  of it. Of
+  the sprints the board's and the plan's reads show active, at their newest versions, that have not
+  ended so, only one is: the read sent later's. An
+  issue's plan names its sprint but not the sprint's board. An ended sprint
+  leaves the Plan page and takes no placement, and while one that may have ended after the plan's
+  read was answered held any issue, the Plan page counts no sprint's issues, since a close may have
+  rolled them over to any of them. One may have when the plan's read lists it, or when the page
+  first knew of it only after it sent that read, as of a sprint someone added, started, and closed
+  since; one the page knew of before, which the read leaves out, had ended before. It held one when
+  the plan's read counted one it left out, or when any plan the page has of an issue, from a read
+  as it listed the issue or from the server's answer to a write, has the issue in it, whatever name
+  the issue shows under now, or none. Everything the page
+  decides of the board's sprints goes by that word too, never by one read: which sprints a
+  placement or its Retry may go into, each sprint's newest version, and which ended
+  (**Failures**). Done shows a closed issue, and a sprint of the
+  plan lists one, whenever the server's window by that clock and that sprint would when a later
+  write comes, whichever read lists the issue, and the ends of the columns and lists are found
+  among those: a later clock, or a close or deletion, takes out of Done and the plan's sprints
+  those closed before their windows, also when the page holds no read of the board, and the plan
+  counts them among the issues it leaves out; a start, or an earlier first day, shows in Done and
+  the sprint those closed since its first day that either read lists. Whether the reads listed
+  every such issue is apart: Done says its cards have not all loaded while the board's read did
+  not reach back that far, and the Plan page does not count a sprint's issues once it lists one
+  that its read counted among those it left out. Without an
+  active sprint, the board shows every issue, offers no switch, and says nothing of
+  sprints.
 - **Refresh.** The board reads itself again every minute and when the window gets focus. A change to
   a card's title, labels, assignees, milestone, comments, or plan other than its rank shows at once,
   unless it takes the card into or out of the active filters. That, and a change to the layout, a
@@ -757,7 +1172,19 @@ the board.
 | `POST /api/board/comment` | Comments on the issue and answers with `{ comment }`. |
 | `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
-| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
+| `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. Each label is `{ id, name, color, org }`, `org` true for the organization's and false for the repository's. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
+
+A column in an answer, of a board's `columns` and `allColumns` and a plan's `columns`, is
+`{ _tag, key, title }`: Todo, Done, or a Status column, whose `label` is the organization's status
+label of its key, `{ id, name, color, exclusive }`, with whether it is exclusive as the server read
+it.
+
+A card in an answer names its issue's labels in `labels`: every label once, in the order Forgejo
+answers them, each `{ id, name, color, exclusive, org, column }`, where `org` says whether it is
+the organization's, else the issue's repository's, and `column` whether the board layout the
+server read the issue by counts it as a status column's label, which goes by its name alone. With
+`state` they are the issue's status, and `column` names the column of the first label that is a
+column's, else Todo, or Done for a closed issue. A card shows the others as chips.
 
 A board in an answer is `{ id, name, repos, unreadableRepos, columns, hidden, version }`.
 `repos` holds only the repositories the user can read, and `unreadableRepos` counts the others
@@ -914,9 +1341,21 @@ The server makes every check before it writes anything:
    other label named like a column that is left, such as a repository's non-exclusive one. To Todo
    it removes each status column label. To Done it closes the issue. From Done it changes the labels
    first, then reopens the issue. It never replaces the whole label set, so labels changed in
-   Forgejo meanwhile survive. Forgejo 15 and later find the label to remove by name, then by the id
-   of a repository label, so Tabulo removes an organization label by name; a repository label with
-   the same name shadows it, so Tabulo refuses such a move to Todo with 403 before writing anything.
+   Forgejo meanwhile survive. Tabulo removes an organization label by its name and a repository
+   label by its id. Forgejo 15 and later find the label a removal names as a name among the
+   repository's labels, then among the organization's, and only then as a repository label's id,
+   so a repository label of an organization label's name, or a label of either named a repository
+   label's id, takes the removal. Tabulo reads the repository's labels whenever a move removes one,
+   and refuses with 403 before writing anything a move that would remove a label Forgejo finds
+   another label for: to Todo, each column label it removes; to a status column, each the addition
+   leaves, as one of another exclusive scope. The refusal says `<owner/repo> has its own label named
+   <name>`, or `<org> has a label named <name>` for the organization's, `which Forgejo removes in
+   place of the organization's` for a removal by name, or `in place of <label>, whose id is <id>`
+   for one by id, `so Tabulo cannot remove it. Rename one of them in Forgejo`. The `labels` card
+   edit refuses a removal so too. Tabulo checks every removal so right before it, each label the
+   addition leaves included, as one someone gave the issue after Tabulo read it, reading the
+   repository's labels then if it had not; when one would remove another label, it removes none
+   and answers 502 saying Forgejo applied part of the move, with the refusal's words.
    It also reads the issue back after each removal and treats a label still there as a refusal. A
    Forgejo refusal of the first write answers with its status and changes nothing; a failure after
    an earlier write answers 502 saying Forgejo applied part of the move. A move that leaves the
@@ -1030,7 +1469,8 @@ answered, never by an answer that came later with an older one.
   Forgejo ignores the list when the user cannot write the repository's issues.
 - `labels` takes `{ labelId, present }` and adds or removes that one label, never the set. A
   status column label answers 400, because a card changes column only through a move. Forgejo
-  ignores a label id it does not know.
+  ignores a label id it does not know. A removal that Forgejo would find another label for answers
+  403 before any write, as a move's does (step 5 of `POST /api/board/move`).
 - `milestone` takes `{ milestoneId }`, a milestone id or null. Null sends `milestone: 0`,
   which clears it. Forgejo answers 403 when the user cannot write the repository's issues and
   500 (Tabulo answers 502) for a milestone the repository does not have.
@@ -1201,11 +1641,15 @@ placement at an end still goes to that end. A drop beside an issue rests on the 
 their way that put the issue at its place when the member made the drop, as on the board: the last
 board move or new issue that put it in its column, and the last placement, board move, new issue, or
 estimate of it while New that gave it a rank, since one to an end where no other issue is planned
-keeps the rank it had. When the server does not save one of those writes, or saves such a move
-without its place, the drop is not sent, and the page says the issue did not move, naming the issue
-it was placed next to. A drop beside an issue that is in another list than the drop's, as after the
-member's placement of that issue there or deletion of its sprint failed, goes all the same, and the
-server refuses it, as below. An estimate
+keeps the rank it had, as long as the server finds no other issue at that end either. When the
+write that gave the issue its rank, or any later board move or placement of it that kept that rank,
+went to an end of a list, it also rests on the member's writes on their way made before each such
+one that may have decided its end, as on the board, since the server finds that end when that write
+comes, and every later write that kept the rank keeps where it put the issue. When the server does not
+save one of those writes, or saves such a move without its place, the drop is not sent, and the
+page says the issue did not move, naming the issue it was placed next to. A drop beside an issue that is in another
+list than the drop's, as after the member's placement of that issue there or deletion of its sprint
+failed, goes all the same, and the server refuses it, as below. An estimate
 the server refused says so and that the issue keeps the estimate it had, or stays New. One that
 failed any other way may have been saved, and the boards and plans that list the issue read
 themselves again before the page says anything: when the newest plan of the issue the page was then
@@ -1228,9 +1672,10 @@ repository was renamed takes them back, and one of another issue that took the n
 nothing. A Retry chosen after the member placed its issue again sends nothing, since that placement
 decides where the issue ends.
 
-A placement's Retry sends the request that failed again: from the list it named, to the same place.
-Only the server knows where the issue is once another member may have moved it, so no other list is
-safe. When the member's last placement of the issue that was on its way when they made this one
+A placement's Retry sends the request that failed again: from the lists it named, as the request
+went, whatever the page learned since, to the same place, and its notice judges a Retry into or out
+of a sprint by those lists. Only the server knows where the issue is once another member may have
+moved it, so no other list is safe. When the member's last placement of the issue that was on its way when they made this one
 failed too, wherever the page showed the issue, one notice says both, since a later placement of an
 issue silences the notice of the one before it: this one's reason first when the two differ, such as
 "Could not move api#2 to Sprint 2. Its place in the plan no longer matches the move. Its move to
@@ -1273,8 +1718,10 @@ the server refused with `plan_changed` offers no Retry, since it would be refuse
 does one refused because an issue it was dropped beside moved or shares its place, or for its board,
 repository, closed issue, or closed or deleted sprint. One refused because its sprint is full offers
 Retry. A Retry into or out of a sprint known to have ended, which the page listed when the member
-made the placement and no plan lists now, as once someone deleted or closed it, or that a deletion
-or close of the member's on its way removes, is not offered, and the notice says which: "The sprint
+made the placement and neither read of its board shows open now (**Sprint**), as once someone deleted
+or closed it, which a read of the board alone may show, or that a deletion or close of the member's
+on its way removes, unless the page will not send that one (**Sprint**), is not offered, and the
+notice says which: "The sprint
 was deleted or closed meanwhile, so Retry would change nothing.", "The sprint is being deleted, so
 Retry would change nothing.", or "The sprint is being closed, so Retry would change nothing." A
 sprint the page never listed, as another board's, is not known to have ended: the notice says the
@@ -1417,8 +1864,13 @@ write was not saved: "Could not delete Sprint 1. It was closed meanwhile, so His
 "Could not close Sprint 1. It was deleted meanwhile." When that history lists 12 sprints without it,
 the sprint may be closed among older ones, and the page says only "Sprint 1 is no longer open. This
 page cannot tell whether it was deleted or closed: History lists only the board's 12 latest closed
-sprints." When the reads before the next write already decide it, the page says so in place of the
-notice. A later write of the member's to the sprint that the server saves, from an address that
+sprints." Once the page knows the board is gone, as a read of it or a write on it answered 404
+`board_not_found`, the sprint ended, since the server deletes a board only once it has no open
+sprint, and no read tells how any more: the page says only "Sprint 1 is no longer open. Its board
+was deleted, so this page cannot tell whether it was deleted or closed." In both, when what the page
+knows of the board's sprints tells how the sprint ended, as one that never started was deleted and
+one any read named closed was closed, the page says so as when History tells. When the reads before the
+next write already decide it, the page says so in place of the notice. A later write of the member's to the sprint that the server saves, from an address that
 spells the organization in any case, shows that the deletion or close was not, since the server
 refuses every write to a deleted or closed sprint; the notice then goes, and the page says nothing
 more of it. An add that failed so says
@@ -1436,28 +1888,59 @@ cancels, or a read of the plan shows that add saved. A notice names the sprint a
 when the member made the write, so a deleted sprint keeps its name. A placement names every list,
 with the issue's count of list changes there, that the member's own writes can have left its issue
 in when its turn comes. It starts from the list and count the newest read had the issue in when the
-member made the placement, and follows the member's own placements of the issue and deletions and
-closes of sprints that were on their way then, by how each ended. The writes go one at a time, so
-each of them has ended by then. A saved placement put the issue where its answer says, and so did a
-saved deletion or close for each issue it answers as moved, with its count of list changes, by the
-issue's repository id and number, whatever name the answer or a read names it under. Either
-counts unless the read counts more list changes, which it then made after that save. A saved
-deletion or close names only issues of the repositories it read before it wrote, so it may have
-moved one it does not name: one that joined the sprint meanwhile from a repository it did not read,
-or that the member could not read then. Of an issue in the sprint that the answer does not name, the placement names the sprint, and
-one list change on the backlog, and for a close also the sprint it rolled over to, since Forgejo may
-have had the issue closed. Once such a deletion or close ends, when a cached board or plan has an
+member made the placement, and follows the member's own writes of the issue, its placements, moves,
+estimates, and epic choices, and deletions and closes of sprints that were on their way then, by how
+each ended. The writes go one at a time, so each of them has ended by then. A saved write of the
+issue had it where its answer says, a move, estimate, or epic choice where it was, since none
+changes its list, and so did a saved deletion or close for each issue it answers as moved, with its
+count of list changes, by the issue's repository id and number, whatever name the answer or a read
+names it under. That answer replaces every list the placement named before it, the read's and those
+the writes before it may have left the issue in, but for those a write whose answer was lost may
+still move it to after the answer (below), unless the read counts more list changes than it,
+the fewest it may have when the page cannot tell, which it then made after that save. When the page
+knew, as the member made the placement, that the answer's sprint ended, that end came after the
+answer, since an ended sprint holds no issue, and before the placement, so it moved the issue on:
+the placement names the lists that sprint's own ends send the issue to from the answer's list and
+count, as the page knew them then. An end the page learned of only after the member made the
+placement is a change the member did not see, after which the server refuses the placement as it
+refuses any. A move, estimate, or epic choice whose end the page cannot tell changed no list. A
+saved deletion or close names only issues of the repositories it read before it wrote, so it may
+have moved one it does not name: one that joined the sprint meanwhile from a repository it did not
+read, or that the member could not read then. Of an issue in the sprint that the answer does not
+name, the placement names the sprint, and one list change on the backlog, and for a close also the
+sprint it rolled over to, since Forgejo may have had the issue closed, unless the answer leaves no
+room for it: a deletion's that names another issue of its repository, or a close's that names as
+many issues as it counts moved, names every issue the sprint held of that repository, or every
+one, as their answers below say, so the sprint never held this one, and the write moved it nowhere.
+Once a saved deletion or close ends, when a cached board or plan has an
 issue in the sprint that the answer does not name, the client reads again before the next write
 every board and plan a page shows, a write on its way was made on, or the client keeps a read of
 that has an issue in the sprint, shown or not, so a placement made after it goes from where the
 issue is, also on a plan the member opens next, which shows its kept read until its own read lands.
 One the server refused below 500 changed nothing, and so did a deletion Tabulo refused with 404
-`sprint_not_found` because someone else deleted the sprint first, whose deletion then returned the
-issues. Any other failure, offline, through a gateway's error, or with an error of 500 and above,
+`sprint_not_found` because the sprint was gone: someone else deleted it first, or closed it and
+deleted its board, which sent the issues to the backlog. Any other failure, offline, through a gateway's error, or with an error of 500 and above,
 Tabulo's own among them, since a gateway may answer the same after the server saved the write, may
 have moved the issue one list change on or left it: a placement from each list its request named, a
 deletion from that sprint to the backlog, and a close from that sprint to the sprint it rolled over
-to or the backlog. So the placement names them all, and whether the page showed an earlier write
+to or the backlog. A placement may have come before an end of a sprint the page knew of as the
+member made the later placement, so it took the issue from a list it named also when that end moved
+the issue on from there. That may name a list the issue never had, which costs nothing, since the
+server takes the issue only from a named list it is in, where the board and Plan page show it by
+when the request was sent (**Writes on their way**). The write moved the issue to a list only while that list's sprint was open,
+so, as after a saved write, the issue is there or where the sprint ends the page knew of then send it
+from there. A gateway may answer while the worker goes on with the request, so such a write's
+request may reach the server after every read and answer since, however late, and the server takes
+it whenever the issue is where it checks: a placement's in a list its request named, at that count,
+and a deletion's or close's in its sprint. So after the read the placement was made on, and after
+each answer of the writes before it, the placement also names where each such write may move the
+issue from there, each once, and from those in turn: each the page knew may still apply when the
+member made the placement, which one no longer does once a read sent after its sprint ended lists
+the issue, and each of the writes before it whose answer was lost since. A read sent after the
+member made the placement is a picture the member did not see, so the placement names those lists
+also once such a read tells a write no longer applies, since the write may have moved the issue
+before that read. The Plan page and the
+board show the placement from those same lists. So the placement names them all, and whether the page showed an earlier write
 decides nothing it sends. A list repeats when someone moves the issue away and back, and the count
 does not, so the server refuses a placement with `plan_changed` when someone else moved the issue
 since the newest answer the page had about it. It refuses one because of the member's own writes
@@ -1467,13 +1950,16 @@ member made the drop (`neighbour_moved`). When a write of the member's whose end
 tell and another member's single move left the issue in the same list at the same count, the server
 takes the placement, since either may have put it there. A placement names at most 128 lists, those
 with the most list changes, and a placement after it takes it to have moved the issue only from
-those. A Retry sends the request that failed again, from the lists it named. A placement whose
+those. A placement whose
 failure says nothing of whether it was saved reads the boards and plans again before the next write,
 as a sprint write does, and so does an estimate: also each the client keeps a read of that lists its
 issue, shown or not, since a plan the member opens next shows its kept read until its own lands.
 Those a page shows and those a write on its way was made on go first, the rest four at a time, and a
 board whose read answers that it is gone is not read again. The page shows a placement only while it
-has the issue in a list the placement names and no issue around the drop in another list. For that
+has the issue in a list the placement names and no issue around the drop in another list, and
+under the name the placement names it by: once a newer read lists the issue under the name its
+repository took since, on any board, the placement shows nowhere, as the server refuses it
+(`off_board`), and a drop beside the issue goes beside it as that read has it. For that
 it takes a placement of the member's still on its way as saved where the page shows it, and as one
 that may have been saved where it does not, since a read may already have it saved. The server
 checks only that those issues are in the drop's list, so the page finds them among every issue it
@@ -1494,13 +1980,17 @@ issues it was dropped beside when the member made it, and what the
 server answered since to the writes that put them there. When that is newer than every read the page
 holds that lists such an issue, as once a read under settings without its repository replaced the
 newest copy the page had, the drop shows beside it as the page knew it, and the issue itself shows
-as those reads have it, or nowhere when none lists it. Each drop's copies place that drop alone,
-so one drop's copy never moves another, a close on its way rolls a copy over or not as it moves the
-issue, by that copy's own state and name, never by another repository's issue an older read lists
-under its key, an estimate or epic choice leaves a copy in its list or gives a copy
-without a plan the issue's first one, in the backlog, whatever another drop's copy says, though no
-read lists the issue, a board move of the issue gives a copy its column, state, and rank and leaves
-it in its own sprint, and the server's
+as those reads have it, or nowhere when none lists it. A drop's copy says which issue the drop
+names beside it and what Forgejo said of it, which a board move of the issue on its way changes to
+the move's column and state, never the issue's list or rank: those are its one plan, as the writes
+before the drop leave it (**Plans**), which the server checks the drop's neighbours by, in its list
+and in order, and ranks the drop beside, when the drop comes. So a drop whose copy of an issue is
+older than the plan another drop's copy, a read, or an answer has of it shows only where that plan
+puts the issue, and nowhere once that plan has it in another list or on the other side of the
+drop's other neighbour, as the server refuses it (`neighbour_moved`). A close on its way moves the
+issue's plan by what the last drop's copy of it says of its state and name, never by another
+repository's issue an older read lists under its key, and an estimate or epic choice of an issue
+without a plan gives it its first, in the backlog, though no read lists the issue. The server's
 answer to any saved write of the member's of the issue with a later plan, a deletion or close of its sprint included, replaces a copy, so a drop does not show beside the issue
 as it was before that write. Each of these finds a copy by the issue's repository id and number, so
 one under the name the drop sent still changes once the repository was renamed, and a copy of
@@ -1520,12 +2010,23 @@ copy's and answered before it was sent lists, only when it lists no issue of tha
 number, under whatever name. A read that lists the issue and was on its way with it, sent before the
 copy's read or not, is newer than the copy, and the drop finds the issue as that read lists it. A write's projected rank leaves out
 only its own issue, by repository id and number where both are known, so a copy of another
-repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, each
-drop's copies' included, each issue once at each rank whatever name a copy has it under, and a
-copy of an issue that shows under another name at the rank the writes so far give it. That
-includes the newest plan of an issue that no read lists any more and that no drop kept, as one
-closed since on a board that does not show Done: no statement deletes a plan, and the server
-ranks among every plan of the organization. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
+repository's issue under its name still counts. A write's projected rank falls among every plan the page knows, one per
+issue, of the highest revision any read, answer, or drop's copy has of it, as the server keeps one
+plan per issue and never lowers its revision, and a copy older than the plan the page knows of the
+issue counts only in that plan's place. Each issue counts so whatever name it is under now,
+or whether any page shows it or a drop may still name it, the newest plan of an issue that no read
+lists any more and that no drop kept among them, as one closed since on a board that does not show
+Done, since no statement deletes a plan and the server ranks among every plan of the organization:
+an issue whose repository was renamed away, as once another repository took its name, keeps the rank
+the server keeps of it, as a read listed it, a drop kept it beside it, or an answer named it this
+session, so an estimate of the issue that took the name ranks after it as the server does. The page
+plans each issue once, by its repository id and number, as the server keeps one plan per issue,
+whatever name a read or copy has it under, or whether a page lists the issue under any: the plan an
+estimate gives a New issue is the one the writes after it rank around and keep. An estimate, like
+every write, names the issue's repository by the name it had when the member made it, which the
+server takes only while the repository still has it (**Writes on their way**), so once the page
+knows the repository took another name since, the estimate shows nowhere and plans nothing, and an
+estimate of the issue under the new name gives it its first plan, as the server does. A read of the drop's board sent after the answer of the drop's own sight of the issue came, under the settings the page showed then, that no longer names the
 issue's repository, by the name the drop names it by or the one it took since, says the member can
 no longer read it, so the drop shows nowhere, whatever another board's read lists; of a neighbour
 the drop kept no copy of, the newest read of it is its sight; of a new issue the drop was made
@@ -1614,7 +2115,7 @@ gives no advice on closing a sprint until a read answers.
 
 | Endpoint | Result |
 |---|---|
-| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, and `closedSince`. |
+| `GET /api/plan?org=&board=` | The board's plan: `board`, `viewerCanArrange`, `columns`, `sprints` (planned and active), `items`, `otherSprints`, `unlisted`, `failedRepos`, `readRepos`, `closedSince`, `doneSince`, and `sprintLimit`. |
 | `POST /api/sprints` | Adds a planned sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/update` | Renames or redates a sprint and answers with `{ sprint }`. |
 | `POST /api/sprints/start` | Starts a planned sprint and answers with `{ sprint }`. |
@@ -1641,7 +2142,11 @@ counts as a write of each of its plans. An item is a board card: its `plan`, or 
 issue. `columns` holds every column in the board's order, hidden ones included. `sprints` holds the
 board's active sprint first, then its planned sprints by first day. `items` holds the open issues of
 the board's repositories that the user can read, and those of the board's planned and active sprints
-that closed since `closedSince`, the start of the plan's window as an ISO time. An item in another
+that closed since `closedSince`, the start of the plan's window as an ISO time, which reaches back
+no further than `sprintLimit`, 90 days before the read, as for `GET /api/board`. `doneSince` is the
+Done window's start by the read's clock, as `closedSince` of `GET /api/board`: the plan's window
+starts there while the board has no active sprint, so with `sprintLimit` it tells the page the
+window the plan, and the board's Done, have by the board's newest active sprint (**Sprint**). An item in another
 board's sprint names that sprint, which `sprints` does not
 hold and `otherSprints` does, with its `id`, `board`, `name`, `state`, and `version`, as the read of
 the items' plans found it, by id. It names no other sprint, so only a sprint of an issue the user can read,
@@ -1707,7 +2212,10 @@ user's teams cannot read, and so does one that no longer belongs to the organiza
 name another repository took between the two reads, one past the first 24, and one the deletion
 did not read because its issue joined the sprint meanwhile. An issue that was no longer in the
 sprint is not named either, so the
-page cannot tell from the answer whether it returned an issue it does not name.
+page cannot tell from the answer whether it returned an issue it does not name of another
+repository. Of a repository it read, it names every issue its one statement returned, also one
+that joined the sprint after it read the sprint's issues, so the sprint held no other issue of a
+repository the answer names one of.
 
 A close answers `{ sprint, rolledOver, kept, moved: [{ key, repoId, number, plan }] }`: the closed
 sprint with its `done`, and in `moved` each issue it moved, to `rollover` or back to the backlog, of
@@ -1715,11 +2223,16 @@ a board repository whose open issues it read, with its plan as stored after the 
 issue of a repository the board does not list or the closer cannot read, nor one whose own read
 could not confirm it. An issue that joined the sprint after the close read its issues moves on with
 the others, and the answer names it only when it is of a repository whose open issues the close
-read. The page puts each named
-issue where `moved` has it at once.
+read. `rolledOver` and `kept` count every issue the close moved, so an answer whose `moved` names
+as many names every issue the sprint held. The page puts each named issue where `moved` has it at
+once.
 
 `GET /api/sprints` answers 404 when Forgejo does not show the organization to the user, and 404 with
-the code `board_not_found` when the organization has no such board. Anyone who can see the
+the code `board_not_found` when the organization has no such board. It reads the board's sprints
+before the board, and answers `board_not_found` also when the board was deleted while it read
+them, so an answer is the board at one moment: the server deletes a closed sprint only with its
+board, after the board, and gives a deleted board's id to no other, so an answer that lists fewer
+than 12 closed sprints lists every closed sprint the board had. Anyone who can see the
 organization reads it. It reads no issue and writes nothing.
 
 `POST /api/boards/delete` answers 409 with the code `board_has_sprints` and changes nothing when

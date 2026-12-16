@@ -39,7 +39,7 @@ const REVIEW: BoardColumn = {
   _tag: "Status",
   key: "Status/Review",
   title: "Review",
-  label: { id: 2, name: "Status/Review", color: "8b5cf6" },
+  label: { id: 2, name: "Status/Review", color: "8b5cf6", exclusive: true },
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 
@@ -60,7 +60,10 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,
   state: column === "done" ? "closed" : "open",
-  labels: [],
+  labels:
+    column === "todo" || column === "done"
+      ? []
+      : [{ id: 2, name: column, color: "#5319e7", exclusive: true, org: true, column: true }],
   assignees: [],
   milestone: null,
   author: { login: "ada", avatarUrl: "" },
@@ -134,7 +137,9 @@ describe("heldBoard while someone uses the board", () => {
   })
 
   it("applies a change to a card's content in place while the layout waits", () => {
-    const labels = [{ id: 7, name: "Kind/Bug", color: "d73a4a" }]
+    const labels = [
+      { id: 7, name: "Kind/Bug", color: "d73a4a", exclusive: false, org: true, column: false },
+    ]
     const live = toReview(change(held, 1, { title: "Renamed", labels, milestone: "v2" }), 3)
     expect(find(heldBoard(held, live, anyCard), 1)).toEqual({
       ...card(1, "todo", "a0"),

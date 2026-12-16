@@ -195,7 +195,7 @@ export const EpicsPage = ({ org }: { org: string }) => {
   const writes = useEpicWrites(org)
   const epics = useQuery({
     queryKey: epicsQueryKey(org),
-    queryFn: ({ client }) => fetchEpics(client, org),
+    queryFn: ({ client, signal }) => fetchEpics(client, org, signal),
     // A write on its way reads the epics again once it ends; a read before then would show the
     // epics as they were before it.
     refetchInterval: () => (writingBoards(queryClient, org) ? false : 60_000),

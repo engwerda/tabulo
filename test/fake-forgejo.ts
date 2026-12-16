@@ -1159,6 +1159,52 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
         }))
       }
     },
+    /**
+     * Renames the organization `owner`'s label `id` to `name` in place, keeping its id, as an
+     * admin's edit does: every issue that has it has it under the new name.
+     */
+    renameLabel: (owner: string, id: number, name: string) => {
+      const org = findOrg(owner)
+      if (org === undefined) throw new Error(`no organization ${owner}`)
+      const renamed = (label: FakeLabel) => (label.id === id ? { ...label, name } : label)
+      org.labels = org.labels.map(renamed)
+      for (const repo of org.repos) {
+        for (const issue of repo.issues) issue.labels = issue.labels.map(renamed)
+      }
+    },
+    /**
+     * Makes the organization `owner`'s label `id` exclusive or not, in place, as an admin's edit
+     * does: every issue that has it has it so.
+     */
+    setLabelExclusive: (owner: string, id: number, exclusive: boolean) => {
+      const org = findOrg(owner)
+      if (org === undefined) throw new Error(`no organization ${owner}`)
+      const edited = (label: FakeLabel) => (label.id === id ? { ...label, exclusive } : label)
+      org.labels = org.labels.map(edited)
+      for (const repo of org.repos) {
+        for (const issue of repo.issues) issue.labels = issue.labels.map(edited)
+      }
+    },
+    /** Creates `label` among the organization `owner`'s labels, as an admin does. */
+    addLabel: (owner: string, label: FakeLabel) => {
+      const org = findOrg(owner)
+      if (org === undefined) throw new Error(`no organization ${owner}`)
+      org.labels = [...org.labels, label]
+    },
+    /**
+     * Archives the organization `owner`'s label `id`, as an admin's edit does: it keeps its id and
+     * name, and every issue that has it keeps it, archived.
+     */
+    archiveLabel: (owner: string, id: number) => {
+      const org = findOrg(owner)
+      if (org === undefined) throw new Error(`no organization ${owner}`)
+      const archived = (label: FakeLabel) =>
+        label.id === id ? { ...label, is_archived: true } : label
+      org.labels = org.labels.map(archived)
+      for (const repo of org.repos) {
+        for (const issue of repo.issues) issue.labels = issue.labels.map(archived)
+      }
+    },
     renameUser: (from: string, to: string) => {
       const index = users.findIndex((user) => user.login === from)
       const user = users[index]

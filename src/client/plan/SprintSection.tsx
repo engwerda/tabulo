@@ -1,5 +1,6 @@
 import { type ReactNode, useId, useState } from "react"
 import { MAX_OPEN_SPRINTS, type Sprint } from "../../shared/api.ts"
+import type { SprintWait } from "../board/writes.ts"
 import { ClockIcon, PlusIcon, RefreshIcon } from "../ui/icons.tsx"
 import { Popover, touchTarget } from "../ui/primitives.tsx"
 import { menuItemClass } from "./PlanRow.tsx"
@@ -116,28 +117,37 @@ const Progress = ({ list }: { list: SprintList }) => {
   )
 }
 
+/** What a sprint's menu says while it waits (`SprintWait`). */
+const WAITING: Record<SprintWait, (name: string) => string> = {
+  saving: (name) => `Saving ${name}. It takes other changes once it is saved.`,
+  reading: (name) =>
+    `Someone changed ${name}. It takes changes once the plan shows it as it is now.`,
+}
+
 /**
  * A sprint's menu: start it while it is planned, close it while it is active, edit its name and
- * days, or delete it. While a write of the sprint is on its way, its button stays where it is, so
- * focus can come back to it, and its items wait.
+ * days, or delete it. While the sprint waits, for a write of it on its way or a read that shows it
+ * as the server has it (`waiting`), its button stays where it is, so focus can come back to it,
+ * and its items wait and say why.
  */
 const SprintMenu = ({
   sprint,
   activeSprint,
-  saving,
+  waiting,
   actions,
 }: {
   sprint: Sprint
   activeSprint: Sprint | null
-  saving: boolean
+  waiting: SprintWait | undefined
   actions: SprintActions
 }) => {
   const [open, setOpen] = useState(false)
   const blockedId = useId()
   const savingId = useId()
+  const saving = waiting !== undefined
   // A board has at most one active sprint; until it closes, no other starts.
   const blocked = activeSprint !== null && activeSprint.id !== sprint.id ? activeSprint : null
-  const waiting = {
+  const waits = {
     "aria-disabled": saving || undefined,
     "aria-describedby": saving ? savingId : undefined,
   }
@@ -163,9 +173,9 @@ const SprintMenu = ({
     >
       {(close) => (
         <div role="menu" aria-label={`Actions for ${sprint.name}`}>
-          {saving && (
+          {waiting !== undefined && (
             <p id={savingId} className={`px-2 py-1.5 text-xs ${muted}`}>
-              Saving {sprint.name}. It takes other changes once it is saved.
+              {WAITING[waiting](sprint.name)}
             </p>
           )}
           {sprint.state === "planned" && (
@@ -195,7 +205,7 @@ const SprintMenu = ({
             <button
               type="button"
               role="menuitem"
-              {...waiting}
+              {...waits}
               className={itemClass}
               onClick={() => {
                 if (saving) return
@@ -209,7 +219,7 @@ const SprintMenu = ({
           <button
             type="button"
             role="menuitem"
-            {...waiting}
+            {...waits}
             className={itemClass}
             onClick={() => {
               if (saving) return
@@ -223,7 +233,7 @@ const SprintMenu = ({
           <button
             type="button"
             role="menuitem"
-            {...waiting}
+            {...waits}
             className={`${itemClass} text-red-600 hover:bg-red-50 focus-visible:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40 dark:focus-visible:bg-red-950/40`}
             onClick={() => {
               if (saving) return
@@ -285,7 +295,7 @@ export const SprintSection = ({
   activeSprint,
   today,
   arrangeable,
-  saving,
+  waiting,
   over,
   actions,
   children,
@@ -296,8 +306,8 @@ export const SprintSection = ({
   /** The browser's date, which says how many days the sprint has left. */
   today: string
   arrangeable: boolean
-  /** Whether a write of the sprint is on its way, so it takes no other until it ends. */
-  saving: boolean
+  /** Why the sprint takes no write now, if it waits (`sprintWait`). */
+  waiting: SprintWait | undefined
   over: boolean
   actions: SprintActions
   children: ReactNode
@@ -335,17 +345,17 @@ export const SprintSection = ({
       droppable={!isNewSprint(sprint.id)}
       tools={
         <>
-          {saving && (
+          {waiting !== undefined && (
             <span className={`flex shrink-0 items-center gap-1 text-2xs ${muted}`}>
               <RefreshIcon className="size-3 animate-spin" />
-              Saving
+              {waiting === "saving" ? "Saving" : "Reloading"}
             </span>
           )}
           {arrangeable && (
             <SprintMenu
               sprint={sprint}
               activeSprint={activeSprint}
-              saving={saving}
+              waiting={waiting}
               actions={actions}
             />
           )}
@@ -379,15 +389,15 @@ export const BoardSprints = ({
   activeSprint,
   today,
   arrangeable,
-  saving,
+  waitOf,
   actions,
 }: {
   sprints: ReadonlyArray<SprintList>
   activeSprint: Sprint | null
   today: string
   arrangeable: boolean
-  /** The sprints with a write on its way. */
-  saving: ReadonlySet<number>
+  /** Why each sprint takes no write now, if it waits (`sprintWait`). */
+  waitOf: (sprint: number) => SprintWait | undefined
   actions: SprintActions
 }) =>
   sprints.length > 0 && (
@@ -401,7 +411,7 @@ export const BoardSprints = ({
             activeSprint={activeSprint}
             today={today}
             arrangeable={arrangeable}
-            saving={isNewSprint(sprint.id) || saving.has(sprint.id)}
+            waiting={waitOf(sprint.id)}
             over={false}
             actions={actions}
           >

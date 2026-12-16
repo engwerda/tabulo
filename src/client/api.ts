@@ -87,6 +87,22 @@ export const failedRequestAs = (error: unknown): "notSaved" | "unknown" =>
   error instanceof RequestFailed && error.status < 500 ? "notSaved" : "unknown"
 
 /**
+ * A write of the member's that the page did not send when its turn came, since it knew the server
+ * would not save it as the member made it: beside a write not saved or an issue never created,
+ * after a move of its card not saved, or of a sprint at a version the server passed.
+ */
+export class NotSent extends Error {}
+
+/**
+ * Whether a write of the member's that failed with `error` may have been saved: it was sent, and
+ * its answer does not say the server refused it (`failedRequestAs`). One not sent (`NotSent`) was
+ * not. The one rule for a failed write's notice, its Retry, and its end, which the member's later
+ * writes rest on (`endedAs`, `placementOutcome`).
+ */
+export const mayHaveSaved = (error: Error) =>
+  !(error instanceof NotSent) && failedRequestAs(error) === "unknown"
+
+/**
  * A decoder of an answer that names no repository by its Forgejo id (`namesRepositories`). Any
  * other is heard as it comes (`heardRead`, `heardWrite`), never decoded alone, so none escapes the
  * name claims.
@@ -175,9 +191,9 @@ const unasked = (fields: object) => {
  * The answer to a read of `path`, which names no repository by its id: one that does is sent heard
  * (`readHeard`), so the session hears the server's word of the name it names as it comes.
  */
-const requestJson = (path: string) => {
+const requestJson = (path: string, init?: RequestInit) => {
   unasked(queryOf(path))
-  return fetchJson(path)
+  return fetchJson(path, init)
 }
 
 /** The answer to a write of `body` to `path`, which names no repository by its id (`postHeard`). */
@@ -371,17 +387,21 @@ export const refusedAsk = (error: unknown): AskedRepo | undefined =>
  * none escapes the name claims (`keepNameOwners`), a read past the cache's included. A read that
  * names a repository by its name and id, `asked`, tells the session too, as its answer comes, that
  * the server read it by that name, or its refusal that another repository has the name
- * (`HeardAsked`), a read the cache stopped included.
+ * (`HeardAsked`), a read the cache stopped included. A read whose `signal` aborted before its
+ * answer is taken in, as a board write's request aborts a board read's (`sendAfterRequests`), is
+ * never heard: it rejects with the signal's reason, whenever its answer came.
  */
 export const heardRead = async <A extends object>(
   client: QueryClient,
   schema: Schema.Decoder<A>,
   read: () => Promise<A>,
   asked: AskedRepo | null = null,
+  signal?: AbortSignal,
 ): Promise<A> => {
   const answer = await sentRead(read).catch((error: unknown) => {
     throw refusal(client, asked, error)
   })
+  signal?.throwIfAborted()
   const at = readTimes.get(answer)?.sentAt ?? readClock()
   if (asked !== null) hearers.get(client)?.asked({ asked, refused: null, at })
   return hear(client, schema, answer, at, at, null)
@@ -425,6 +445,7 @@ const readHeard = <A extends object>(
     schema,
     async () => Schema.decodeUnknownPromise(schema)(await fetchJson(path, init)),
     askedIn(queryOf(path)),
+    init?.signal ?? undefined,
   )
 
 /** `copy`, `answer` with more fields, dated as `answer` came (`answeredAt`). */
@@ -434,12 +455,19 @@ export const keepAnswerTime = <A extends object>(answer: object, copy: A): A => 
   return copy
 }
 
-/** The board `board` of `org`, heard by the session of `client` (`heardRead`). */
+/**
+ * The board `board` of `org`, heard by the session of `client` (`heardRead`) unless `signal` aborts
+ * first, as a board write's request aborts it (`sendAfterRequests`).
+ */
 export const fetchBoard = (
   client: QueryClient,
   org: string,
   board = DEFAULT_BOARD_ID,
-): Promise<Board> => readHeard(client, Board, `/api/board?${new URLSearchParams({ org, board })}`)
+  signal?: AbortSignal,
+): Promise<Board> =>
+  readHeard(client, Board, `/api/board?${new URLSearchParams({ org, board })}`, {
+    signal: signal ?? null,
+  })
 
 export const fetchBoards = async (org: string): Promise<BoardList> =>
   decodeBoardList(await requestJson(`/api/boards?${new URLSearchParams({ org })}`))
@@ -556,12 +584,19 @@ export const fetchCardPullRequests = (
 ): Promise<CardPullRequests> =>
   readHeard(client, CardPullRequests, `/api/board/issue-pulls?${issueQuery(issue)}`)
 
-/** The plan of the board `board` of `org`, heard by the session of `client` (`heardRead`). */
+/**
+ * The plan of the board `board` of `org`, heard by the session of `client` (`heardRead`) unless
+ * `signal` aborts first (`fetchBoard`).
+ */
 export const fetchPlan = (
   client: QueryClient,
   org: string,
   board = DEFAULT_BOARD_ID,
-): Promise<Plan> => readHeard(client, Plan, `/api/plan?${new URLSearchParams({ org, board })}`)
+  signal?: AbortSignal,
+): Promise<Plan> =>
+  readHeard(client, Plan, `/api/plan?${new URLSearchParams({ org, board })}`, {
+    signal: signal ?? null,
+  })
 
 /** The reads of a board and of its plan, heard by the session of `client` (`heardRead`). */
 export const boardReads = (client: QueryClient) => ({
@@ -595,22 +630,41 @@ export const closeSprint = (
 ): Promise<CloseSprintResult> => postHeard(client, "/api/sprints/close", request, CloseSprintResult)
 
 /** A board's open sprints and its latest closed ones with their totals. */
-/** A board's sprints and history, dated as a plan is, which tells a close from a deletion. */
-export const fetchSprints = (org: string, board: string): Promise<BoardSprintList> =>
+/**
+ * A board's sprints and history, dated as a plan is, which tells a close from a deletion; stopped
+ * when `signal` aborts (`fetchBoard`).
+ */
+export const fetchSprints = (
+  org: string,
+  board: string,
+  signal?: AbortSignal,
+): Promise<BoardSprintList> =>
   sentRead(async () =>
-    decodeBoardSprintList(await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`)),
+    decodeBoardSprintList(
+      await requestJson(`/api/sprints?${new URLSearchParams({ org, board })}`, {
+        signal: signal ?? null,
+      }),
+    ),
   )
 
 /**
  * The organization's open epics and those closed within the Done window, with their issues, heard
- * by the session of `client` (`heardRead`).
+ * by the session of `client` (`heardRead`) unless `signal` aborts first (`fetchBoard`).
  */
-export const fetchEpics = (client: QueryClient, org: string): Promise<Epics> =>
-  readHeard(client, Epics, `/api/epics?${new URLSearchParams({ org })}`)
+export const fetchEpics = (
+  client: QueryClient,
+  org: string,
+  signal?: AbortSignal,
+): Promise<Epics> =>
+  readHeard(client, Epics, `/api/epics?${new URLSearchParams({ org })}`, { signal: signal ?? null })
 
-/** The organization's open epics by title, which an epic picker offers. */
-export const fetchOpenEpics = async (org: string): Promise<OpenEpics> =>
-  decodeOpenEpics(await requestJson(`/api/epics/open?${new URLSearchParams({ org })}`))
+/** The organization's open epics by title, which an epic picker offers; stopped as `fetchBoard`. */
+export const fetchOpenEpics = async (org: string, signal?: AbortSignal): Promise<OpenEpics> =>
+  decodeOpenEpics(
+    await requestJson(`/api/epics/open?${new URLSearchParams({ org })}`, {
+      signal: signal ?? null,
+    }),
+  )
 
 export const createEpic = async (request: CreateEpicRequest): Promise<EpicResult["epic"]> =>
   (await decodeEpicResult(await postJson("/api/epics", request))).epic

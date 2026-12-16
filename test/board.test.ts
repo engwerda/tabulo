@@ -3,7 +3,15 @@ import { Schema } from "effect"
 import { beforeEach, describe, expect, it } from "vitest"
 import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
-import { Board, type CardPlan, OrgRepo, type Plan } from "../src/shared/api.ts"
+import {
+  Board,
+  type BoardColumn,
+  type CardLabel,
+  type CardPlan,
+  chipLabels,
+  OrgRepo,
+  type Plan,
+} from "../src/shared/api.ts"
 import { createFakeClock } from "./fake-clock.ts"
 import {
   createFakeForgejo,
@@ -36,7 +44,7 @@ type Card = {
   key: string
   column: string
   plan: CardPlan | null
-  labels: Array<{ name: string }>
+  labels: Array<CardLabel>
   readOnlyReason: string | null
 }
 type BoardBody = {
@@ -127,19 +135,19 @@ describe("GET /api/board", () => {
         _tag: "Status",
         key: "Status/Backlog",
         title: "Backlog",
-        label: { id: 10, name: "Status/Backlog", color: "#c5def5" },
+        label: { id: 10, name: "Status/Backlog", color: "#c5def5", exclusive: true },
       },
       {
         _tag: "Status",
         key: "Status/In Progress",
         title: "In Progress",
-        label: { id: 11, name: "Status/In Progress", color: "#fbca04" },
+        label: { id: 11, name: "Status/In Progress", color: "#fbca04", exclusive: true },
       },
       {
         _tag: "Status",
         key: "Status/Review",
         title: "Review",
-        label: { id: 12, name: "Status/Review", color: "#5319e7" },
+        label: { id: 12, name: "Status/Review", color: "#5319e7", exclusive: true },
       },
       { _tag: "Done", key: "done", title: "Done" },
     ])
@@ -173,7 +181,25 @@ describe("GET /api/board", () => {
         title: "Retry failed webhooks",
         url: "https://forgejo.example/acme/api/issues/2",
         state: "open",
-        labels: [{ id: 20, name: "Kind/Bug", color: "#d73a4a" }],
+        // Every label in Forgejo's order, each with whose it is and whether it names a column.
+        labels: [
+          {
+            id: inProgress.id,
+            name: "Status/In Progress",
+            color: "#fbca04",
+            exclusive: true,
+            org: true,
+            column: true,
+          },
+          {
+            id: 20,
+            name: "Kind/Bug",
+            color: "#d73a4a",
+            exclusive: false,
+            org: true,
+            column: false,
+          },
+        ],
         assignees: [{ login: "ada", avatarUrl: "" }],
         milestone: null,
         author: { login: "ada", avatarUrl: "https://forgejo.example/avatars/ada" },
@@ -193,7 +219,16 @@ describe("GET /api/board", () => {
       }),
       expect.objectContaining({
         key: "acme/api#6",
-        labels: [{ id: 21, name: "Priority/High", color: "#b60205" }],
+        labels: [
+          {
+            id: 21,
+            name: "Priority/High",
+            color: "#b60205",
+            exclusive: true,
+            org: true,
+            column: false,
+          },
+        ],
         column: "todo",
       }),
       {
@@ -204,7 +239,16 @@ describe("GET /api/board", () => {
         title: "Dark mode toggle",
         url: "https://forgejo.example/acme/web/issues/9",
         state: "open",
-        labels: [],
+        labels: [
+          {
+            id: review.id,
+            name: "Status/Review",
+            color: "#5319e7",
+            exclusive: true,
+            org: true,
+            column: true,
+          },
+        ],
         assignees: [{ login: "grace", avatarUrl: "https://forgejo.example/avatars/grace" }],
         milestone: "1.0",
         author: { login: "grace", avatarUrl: "https://forgejo.example/avatars/grace" },
@@ -217,6 +261,29 @@ describe("GET /api/board", () => {
         readOnlyReason: null,
       },
     ])
+  })
+
+  it("answers each Status column's label as exclusive as Forgejo has it, and lays no column out of a label that is not", async () => {
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const cookie = await signIn(call, forgejo)
+    const reviewLabel = async () => {
+      const response = await call("/api/board?org=acme", { headers: { cookie } })
+      expect(response.status).toBe(200)
+      const { allColumns } = (await response.json()) as { allColumns: Array<BoardColumn> }
+      const column = allColumns.find((each) => each.key === review.name)
+      return column?._tag === "Status" ? column.label : undefined
+    }
+
+    forgejo.setLabelExclusive("acme", review.id, false)
+    expect(await reviewLabel()).toBeUndefined()
+    forgejo.setLabelExclusive("acme", review.id, true)
+    expect(await reviewLabel()).toEqual({
+      id: review.id,
+      name: review.name,
+      color: "#5319e7",
+      exclusive: true,
+    })
   })
 
   it("follows every page when Forgejo leaves out X-Total-Count", async () => {
@@ -708,7 +775,7 @@ describe("GET /api/board", () => {
     expect(closedListing?.query.get("type")).toBe("issues")
   })
 
-  it("treats any label named like a status column as that column, and other scope labels as chips", async () => {
+  it("treats any label named like a status column as that column, and other scope labels as chips, answering every label in Forgejo's order with whose it is and whether it names a column", async () => {
     const repoReview = repoLabel("api", 30, "Status/Review", "00aabb", true)
     const abandoned = repoLabel("api", 31, "Status/Abandoned", "999999", true)
     const org = boardOrg()
@@ -741,13 +808,39 @@ describe("GET /api/board", () => {
       .map((card) => ({
         key: card.key,
         column: card.column,
-        labels: card.labels.map((label) => label.name),
+        labels: card.labels.map(({ name, exclusive, org, column }) => ({
+          name,
+          exclusive,
+          org,
+          column,
+        })),
+        chips: chipLabels(card.labels).map((label) => label.name),
       }))
       .sort((a, b) => (a.key < b.key ? -1 : 1))
+    // The repository's Review names the organization's column by its name; its Abandoned names
+    // none, and the organization's archived Retired is no column's.
     expect(summary).toEqual([
-      { key: "acme/api#7", column: "Status/Review", labels: ["Kind/Bug"] },
-      { key: "acme/api#8", column: "todo", labels: ["Status/Abandoned"] },
-      { key: "acme/api#9", column: "todo", labels: ["Status/Retired"] },
+      {
+        key: "acme/api#7",
+        column: "Status/Review",
+        labels: [
+          { name: "Status/Review", exclusive: true, org: false, column: true },
+          { name: "Kind/Bug", exclusive: false, org: true, column: false },
+        ],
+        chips: ["Kind/Bug"],
+      },
+      {
+        key: "acme/api#8",
+        column: "todo",
+        labels: [{ name: "Status/Abandoned", exclusive: true, org: false, column: false }],
+        chips: ["Status/Abandoned"],
+      },
+      {
+        key: "acme/api#9",
+        column: "todo",
+        labels: [{ name: "Status/Retired", exclusive: true, org: true, column: false }],
+        chips: ["Status/Retired"],
+      },
     ])
   })
 
@@ -1175,8 +1268,9 @@ describe("POST /api/board/move", () => {
     expect(await response.json()).toMatchObject({
       card: {
         labels: [
-          { id: 20, name: "Kind/Bug", color: "#d73a4a" },
-          { id: 21, name: "Priority/High", color: "#b60205" },
+          { id: 20, name: "Kind/Bug", color: "#d73a4a", column: false },
+          { id: 21, name: "Priority/High", color: "#b60205", column: false },
+          { id: review.id, name: "Status/Review", column: true },
         ],
       },
     })
@@ -1201,7 +1295,10 @@ describe("POST /api/board/move", () => {
         column: "done",
         state: "closed",
         closedAt: "2026-11-07T09:00:00Z",
-        labels: [{ id: 20, name: "Kind/Bug", color: "#d73a4a" }],
+        labels: [
+          { id: inProgress.id, name: "Status/In Progress", column: true },
+          { id: 20, name: "Kind/Bug", color: "#d73a4a", column: false },
+        ],
       },
     })
   })
@@ -1316,8 +1413,36 @@ describe("POST /api/board/move", () => {
     if (api === undefined) throw new Error("fixture has no api repository")
     api.labels = [own]
     api.issues.push(boardIssue("api", 7, { labels: [inProgress, own, bug] }))
-    const { forgejo, move } = await boardSession({ orgs: [org] })
+    const { forgejo, move, board } = await boardSession({ orgs: [org] })
 
+    // The card answers both labels of the name, each with whose it is, so the page knows the
+    // repository's shadows the organization's.
+    expect((await board()).cards.find((card) => card.key === "acme/api#7")?.labels).toEqual([
+      {
+        id: inProgress.id,
+        name: "Status/In Progress",
+        color: "#fbca04",
+        exclusive: true,
+        org: true,
+        column: true,
+      },
+      {
+        id: own.id,
+        name: "Status/In Progress",
+        color: "#00aabb",
+        exclusive: false,
+        org: false,
+        column: true,
+      },
+      {
+        id: bug.id,
+        name: "Kind/Bug",
+        color: "#d73a4a",
+        exclusive: false,
+        org: true,
+        column: false,
+      },
+    ])
     const response = await move({ repo: "api", number: 7, toColumn: "todo" })
 
     expect(response.status).toBe(403)
@@ -1328,6 +1453,160 @@ describe("POST /api/board/move", () => {
       "Status/In Progress",
     ])
   })
+
+  it.each([
+    ["another label of the repository", "repo"],
+    ["a label of the organization", "org"],
+    ["no label", undefined],
+  ] as const)(
+    "a move to Todo of an issue in In progress by the repository's own label of id 40 is refused before any write only while %s is named 40",
+    async (_, named) => {
+      // Forgejo 15+ finds the label a removal names first by name, the repository's and then the
+      // organization's, and only then by id, so the removal of the repository's label by its id 40
+      // removes the label named 40 instead.
+      const own = repoLabel("api", 40, "Status/In Progress", "00aabb", false)
+      const forty =
+        named === "org"
+          ? label(41, "40", "0075ca", false)
+          : repoLabel("api", 41, "40", "0075ca", false)
+      const org = boardOrg()
+      if (named === "org") org.labels = [...org.labels, forty]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      api.labels = named === "repo" ? [own, forty] : [own]
+      api.issues.push(boardIssue("api", 7, { labels: named === undefined ? [own] : [own, forty] }))
+      const { forgejo, move } = await boardSession({ orgs: [org] })
+
+      const response = await move({
+        repo: "api",
+        number: 7,
+        fromColumn: own.name,
+        toColumn: "todo",
+      })
+
+      expect(response.status).toBe(named === undefined ? 200 : 403)
+      if (named !== undefined) {
+        expect(((await response.json()) as { error: string }).error).toBe(
+          `${named === "org" ? "acme has a" : "acme/api has its own"} label named 40, which Forgejo removes in place of Status/In Progress, whose id is 40, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+        )
+      }
+      expect(writes(forgejo)).toEqual(
+        named === undefined
+          ? [
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/7/labels/40",
+                body: undefined,
+              },
+            ]
+          : [],
+      )
+      expect(forgejo.issue("acme", "api", 7)?.labels.map((each) => each.id)).toEqual(
+        named === undefined ? [] : [own.id, forty.id],
+      )
+    },
+  )
+
+  it.each([
+    ["removes nothing after the addition and answers that it applied part of the move", true],
+    ["removes the repository's In progress by its id", false],
+  ] as const)(
+    "a move of api#7 into a column of another scope, given the repository's own nonexclusive In progress of id 40 after the worker read the issue, %s while api has a label named 40",
+    async (_, named) => {
+      // The worker reads api#7 in Todo, which predicts no removal, so it reads none of the
+      // repository's labels then. Another member gives api#7 the repository's In progress before
+      // the addition of Status/Team/Ready, which leaves it, and Forgejo would take the removal of
+      // its id 40 as the label named 40.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const own = repoLabel("api", 40, "Status/In Progress", "00aabb", false)
+      const forty = repoLabel("api", 41, "40", "0075ca", false)
+      const org = boardOrg()
+      org.labels = [...org.labels, ready]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      api.labels = named ? [own, forty] : [own]
+      api.issues.push(boardIssue("api", 7, { labels: named ? [forty] : [] }))
+      const { forgejo, move } = await boardSession({
+        orgs: [org],
+        intercept: (method, path) => {
+          if (method === "POST" && path === "/api/v1/repos/acme/api/issues/7/labels") {
+            forgejo.issue("acme", "api", 7)?.labels.push(own)
+          }
+          return undefined
+        },
+      })
+
+      const response = await move({ repo: "api", number: 7, toColumn: ready.name })
+
+      expect(response.status).toBe(named ? 502 : 200)
+      if (named) {
+        expect(((await response.json()) as { error: string }).error).toBe(
+          "Forgejo applied part of the move, then failed (acme/api has its own label named 40, which Forgejo removes in place of Status/In Progress, whose id is 40, so Tabulo cannot remove it. Rename one of them in Forgejo)",
+        )
+      }
+      expect(writes(forgejo)).toEqual([
+        {
+          method: "POST",
+          path: "/api/v1/repos/acme/api/issues/7/labels",
+          body: { labels: [ready.id] },
+        },
+        ...(named
+          ? []
+          : [
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/7/labels/40",
+                body: undefined,
+              },
+            ]),
+      ])
+      expect(forgejo.issue("acme", "api", 7)?.labels.map((each) => each.id)).toEqual(
+        named ? [forty.id, own.id, ready.id] : [ready.id],
+      )
+    },
+  )
+
+  it.each([
+    ["refuses it before any write when the repository has its own label of that name", true],
+    ["removes it by name when the repository has no label of that name", false],
+  ] as const)(
+    "a move into a column of another exclusive scope leaves the organization's In progress beside it, and %s",
+    async (_, shadowed) => {
+      // Adding Status/Team/Ready drops no label of the scope Status, so the move then removes In
+      // progress by its name, which Forgejo takes as the repository's label when it has one.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const org = boardOrg()
+      org.labels = [...org.labels, ready]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      api.labels = shadowed ? [repoLabel("api", 40, "Status/In Progress", "00aabb", true)] : []
+      const { forgejo, move } = await boardSession({ orgs: [org] })
+
+      const response = await move({ repo: "api", number: 2, toColumn: ready.name })
+
+      expect(response.status).toBe(shadowed ? 403 : 200)
+      expect(writes(forgejo)).toEqual(
+        shadowed
+          ? []
+          : [
+              {
+                method: "POST",
+                path: "/api/v1/repos/acme/api/issues/2/labels",
+                body: { labels: [ready.id] },
+              },
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/2/labels/Status%2FIn%20Progress",
+                body: undefined,
+              },
+            ],
+      )
+      expect(labelNames(forgejo.issue("acme", "api", 2))?.sort()).toEqual(
+        shadowed ? ["Kind/Bug", "Status/In Progress"] : ["Kind/Bug", ready.name],
+      )
+      expect((await planRows()).map(({ number }) => number)).toEqual(shadowed ? [] : [2])
+    },
+  )
 
   it("refuses a move of a closed issue to Todo before reopening it when Forgejo keeps the status label", async () => {
     const org = boardOrg()
@@ -2088,7 +2367,11 @@ describe("POST /api/board/issues", () => {
     expect(ranks.indexOf(web1 ?? "") - ranks.indexOf(created.card.plan?.rank ?? "")).toBe(1)
     const fresh = (await inProgressColumn.json()) as CardResult
     expect(fresh).toMatchObject({
-      card: { key: "acme/web#4", column: "Status/In Progress", labels: [] },
+      card: {
+        key: "acme/web#4",
+        column: "Status/In Progress",
+        labels: [{ id: inProgress.id, name: "Status/In Progress", org: true, column: true }],
+      },
       orderSaved: true,
     })
     expect(ranks.at(-1)).toBe(fresh.card.plan?.rank)
@@ -2495,7 +2778,7 @@ describe("POST /api/board/labels", () => {
       },
     ])
     const body = (await response.json()) as CardResult
-    expect(body.card.labels.map((label) => label.name).sort()).toEqual([
+    expect(chipLabels(body.card.labels).map((label) => label.name)).toEqual([
       "Kind/Bug",
       "Priority/High",
     ])
@@ -2530,8 +2813,79 @@ describe("POST /api/board/labels", () => {
     ])
     expect(((await orgLabel.json()) as CardResult).card.labels).toEqual([])
     const body = (await ownLabel.json()) as CardResult
-    expect(body.card).toMatchObject({ labels: [], column: "Status/In Progress" })
+    expect(body.card).toMatchObject({
+      labels: [{ name: "Status/In Progress", org: true, column: true }],
+      column: "Status/In Progress",
+    })
     expect(labelNames(forgejo.issue("acme", "api", 7))).toEqual(["Status/In Progress"])
+  })
+
+  it.each([
+    ["another label of the repository", "repo"],
+    ["a label of the organization", "org"],
+    ["no label", undefined],
+  ] as const)(
+    "removes the repository's label of id 31 by its id, and refuses before any write while %s is named 31",
+    async (_, named) => {
+      // Forgejo 15+ finds the label a removal names by name first, so the removal by id 31 would
+      // remove the label named 31 instead.
+      const docs = repoLabel("api", 31, "Area/Docs", "0075ca", false)
+      const thirtyOne =
+        named === "org"
+          ? label(41, "31", "c5def5", false)
+          : repoLabel("api", 41, "31", "c5def5", false)
+      const org = labelOrg()
+      if (named === "org") org.labels = [...org.labels, thirtyOne]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      if (named === "repo") api.labels = [...api.labels, thirtyOne]
+      api.issues.push(
+        boardIssue("api", 8, { labels: named === undefined ? [docs] : [docs, thirtyOne] }),
+      )
+      const { forgejo, post } = await boardSession({ orgs: [org] })
+
+      const response = await setLabel(post, 8, docs.id, false)
+
+      expect(response.status).toBe(named === undefined ? 200 : 403)
+      if (named !== undefined) {
+        expect(((await response.json()) as { error: string }).error).toBe(
+          `${named === "org" ? "acme has a" : "acme/api has its own"} label named 31, which Forgejo removes in place of Area/Docs, whose id is 31, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+        )
+      }
+      expect(writes(forgejo)).toEqual(
+        named === undefined
+          ? [
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/8/labels/31",
+                body: undefined,
+              },
+            ]
+          : [],
+      )
+      expect(forgejo.issue("acme", "api", 8)?.labels.map((each) => each.id)).toEqual(
+        named === undefined ? [] : [docs.id, thirtyOne.id],
+      )
+    },
+  )
+
+  it("refuses before any write to remove the organization's Kind/Bug by its name while the repository has its own Kind/Bug", async () => {
+    const own = repoLabel("api", 42, bug.name, "00aabb", false)
+    const org = labelOrg()
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("fixture has no api repository")
+    api.labels = [...api.labels, own]
+    api.issues.push(boardIssue("api", 8, { labels: [bug, own] }))
+    const { forgejo, post } = await boardSession({ orgs: [org] })
+
+    const response = await setLabel(post, 8, bug.id, false)
+
+    expect(response.status).toBe(403)
+    expect(((await response.json()) as { error: string }).error).toBe(
+      "acme/api has its own label named Kind/Bug, which Forgejo removes in place of the organization's, so Tabulo cannot remove it. Rename one of them in Forgejo",
+    )
+    expect(writes(forgejo)).toEqual([])
+    expect(forgejo.issue("acme", "api", 8)?.labels.map((each) => each.id)).toEqual([bug.id, own.id])
   })
 
   it.each([
@@ -3282,10 +3636,10 @@ describe("GET /api/board/issue-options", () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({
       labels: [
-        { id: 32, name: "Area/Docs", color: "#0075ca" },
-        { id: 20, name: "Kind/Bug", color: "#d73a4a" },
-        { id: 21, name: "Priority/High", color: "#b60205" },
-        { id: 31, name: "Status/Abandoned", color: "#999999" },
+        { id: 32, name: "Area/Docs", color: "#0075ca", org: false },
+        { id: 20, name: "Kind/Bug", color: "#d73a4a", org: true },
+        { id: 21, name: "Priority/High", color: "#b60205", org: true },
+        { id: 31, name: "Status/Abandoned", color: "#999999", org: false },
       ],
       milestones: [
         { id: 5, title: "2.0" },
@@ -3302,6 +3656,35 @@ describe("GET /api/board/issue-options", () => {
         .filter((r) => r.path === "/api/v1/repos/acme/api/milestones")
         .map((r) => r.query.get("state")),
     ).toEqual(["open", "open"])
+  })
+
+  it("says whose each label is, of two of one name, and of one named another's id", async () => {
+    // The organization and api each have a label named 40, and api one named the organization's
+    // label's id, which a removal by that identifier finds first (`removedInstead`).
+    const org = boardOrg()
+    org.labels = [...org.labels, label(40, "40", "0075ca", false)]
+    const api = org.repos[0]
+    if (api === undefined) throw new Error("fixture has no api repository")
+    api.labels = [
+      repoLabel("api", 41, "40", "00aabb", false),
+      repoLabel("api", 42, "20", "999999", false),
+    ]
+    const { forgejo, call, cookie } = await boardSession({ orgs: [org] })
+
+    const response = await call(
+      `/api/board/issue-options?org=acme&repo=api&repoId=${forgejo.repoId("acme", "api")}`,
+      { headers: { cookie } },
+    )
+
+    expect(response.status).toBe(200)
+    const { labels } = (await response.json()) as { labels: Array<{ id: number; org: boolean }> }
+    expect(labels.map(({ id, org }) => [id, org])).toEqual([
+      [42, false],
+      [40, true],
+      [41, false],
+      [20, true],
+      [21, true],
+    ])
   })
 
   it("refuses the options of a repository that took the name of the one the member saw", async () => {

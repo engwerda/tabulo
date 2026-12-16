@@ -66,6 +66,7 @@ import {
 } from "./board-settings.ts"
 import { sprintBar } from "./board-sprint.ts"
 import {
+  cardEdits,
   dragHolds,
   holdForDrag,
   moveWrites,
@@ -304,7 +305,7 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   const settled = !dragging && !moving
   const board = useQuery({
     queryKey: boardKey,
-    queryFn: ({ client }) => fetchBoard(client, org, boardId),
+    queryFn: ({ client, signal }) => fetchBoard(client, org, boardId, signal),
     refetchInterval: settled ? REFRESH_MS : false,
     refetchOnWindowFocus: settled,
     refetchOnReconnect: settled,
@@ -411,8 +412,8 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
   // the Plan page does, which the page reads while a card's panel is open.
   useQuery({
     ...planPageReads(org, boardId, settled, {
-      plan: () => fetchPlan(queryClient, org, boardId),
-      history: () => fetchSprints(org, boardId),
+      plan: (signal) => fetchPlan(queryClient, org, boardId, signal),
+      history: (signal) => fetchSprints(org, boardId, signal),
     }).plan,
     enabled: selectedRef !== null,
   })
@@ -642,9 +643,9 @@ const BoardView = ({ org, boardId }: { org: string; boardId: string }) => {
     )
   }
 
+  // Waits in the organization's queue behind the writes made before it.
   const update = useMutation({
-    mutationKey: [...writeKey, "update"],
-    mutationFn: ({ run }: CardUpdate) => run(),
+    ...cardEdits<CardUpdate>(queryClient, org),
     onSuccess: (answer, { done, issue, undo }) => {
       const { card } = answer
       // Every board and plan shows an issue as its newest read has it, so the answer goes on all.

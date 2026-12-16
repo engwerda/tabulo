@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query"
 import { describe, expect, it } from "vitest"
 import { askedIn, failedRequestAs, heardWrite, RequestFailed } from "../src/client/api.ts"
 import { keepNameOwners, sightsAhead } from "../src/client/board/board-sync.ts"
-import { columnCards } from "../src/client/board/board-view.ts"
+import { columnCards, unloadedColumns } from "../src/client/board/board-view.ts"
 import {
   identityOf,
   type NameOwners,
@@ -179,6 +179,8 @@ const planOf = (items: ReadonlyArray<PlanItem>): Plan => ({
   failedRepos: [],
   readRepos: testReadRepos(["api"]),
   closedSince: "2026-10-24T09:00:00.000Z",
+  doneSince: "2026-10-24T09:00:00.000Z",
+  sprintLimit: "2026-08-09T09:00:00.000Z",
 })
 
 const keys = (items: ReadonlyArray<{ readonly key: string }>) => items.map((each) => each.key)
@@ -221,7 +223,10 @@ const queuedViews = (plans: ReadonlyMap<string, Plan>, writes: ReadonlyArray<Pla
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     },
     { ...NO_WRITES, pending: writes },
@@ -814,7 +819,10 @@ describe("a placement into a sprint the page counts full", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending },
@@ -931,7 +939,10 @@ describe("a placement into a sprint whose count holds an issue the plan does not
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending, changing },
@@ -1029,7 +1040,10 @@ describe("a placement into a sprint whose count holds an issue the plan does not
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [intoSprint([read, newer])] },
@@ -1236,7 +1250,10 @@ describe("a placement into a sprint whose count holds an issue the plan does not
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [intoSprint([failedWeb])] },
@@ -1291,7 +1308,10 @@ describe("a placement into a sprint whose count holds an issue the plan does not
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending },
@@ -1341,7 +1361,10 @@ describe("a placement into a sprint whose count holds an issue the plan does not
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending, changing },
@@ -1482,7 +1505,10 @@ describe("a placement into a sprint whose count holds an issue the plan does not
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [webInto7, placed] },
@@ -1611,7 +1637,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [write] },
@@ -1660,7 +1689,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [item(1, inSprint), item(2, planned("a3"))],
       failedRepos: [],
-      readRepos: testReadRepos(["api", "web"]),
+      readRepos: [
+        { repo: "api", repoId: testRepoId("api") },
+        { repo: "web", repoId: testRepoId("api") },
+      ],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -1681,7 +1713,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
@@ -1707,7 +1742,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [taken, item(1, inSprint), item(2, planned("a3"))],
       failedRepos: [],
-      readRepos: testReadRepos(["api", "web"]),
+      readRepos: [
+        { repo: "api", repoId: testRepoId("api") },
+        { repo: "web", repoId: testRepoId("site") },
+      ],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -1727,7 +1765,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [kept] },
@@ -1794,7 +1835,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
@@ -1863,7 +1907,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced,
       },
       { ...NO_WRITES, pending: [named] },
@@ -1978,10 +2025,13 @@ describe("a drop beside an issue that no read lists any more", () => {
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: claimsOf([
         ["api", item(1, null).repoId],
         ["site", web(null).repoId],
       ]),
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     }
     const retry = madePlacement(namedDrop, aheadOf(reads), "retry")
@@ -2005,7 +2055,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: claimsOf([["site", web(null).repoId]]),
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     }
     const retry = madePlacement(namedDrop, aheadOf(reads), "retry")
@@ -2032,7 +2085,10 @@ describe("a drop beside an issue that no read lists any more", () => {
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: claimsOf([["site", web(null).repoId]]),
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     })
     const retry = madePlacement(namedDrop, aheadOf(readsOf(seen)), "retry")
@@ -2111,7 +2167,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [first, resting] },
@@ -2137,7 +2196,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(sprintOf(left)).toEqual(["acme/api#1"])
   })
 
-  it("takes the issue as a newer read lists it under its repository's new name over the answer to the write the drop rests on", () => {
+  it("shows it nowhere once a newer read lists the issue under its repository's new name, whatever the answer to the write the drop rests on", () => {
     // The drop rests on the member's move of web#9, saved in Sprint 7 at revision 2. web was renamed
     // site since, and a newer read lists the issue back in the backlog at revision 3.
     const keptWeb = web(planned("a1", { sprint: 7 }))
@@ -2146,7 +2205,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "other",
         repo: "web",
-        repoId: web(null).repoId,
+        repoId: testRepoId("web"),
         number: 9,
         fromColumn: "todo",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
@@ -2195,7 +2254,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
@@ -2215,7 +2277,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "other",
         repo: "web",
-        repoId: web(null).repoId,
+        repoId: testRepoId("web"),
         number: 9,
         fromColumn: "todo",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
@@ -2267,7 +2329,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
@@ -2286,7 +2351,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "other",
         repo: "web",
-        repoId: web(null).repoId,
+        repoId: testRepoId("web"),
         number: 9,
         fromColumn: "todo",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
@@ -2327,7 +2392,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [closed],
       failedRepos: [],
-      readRepos: testReadRepos(["site"]),
+      readRepos: [{ repo: "site", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -2347,7 +2412,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [resting], answers: new Map([[move, answer]]) },
@@ -2355,7 +2423,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#2")).toBeUndefined()
   })
 
-  it("takes the answer to the write the drop rests on over a newer read under the repository's new name, when the answer's plan is later than that read's, though the session already knows that plan", () => {
+  it("takes the issue as the answer to the write the drop rests on has it under the old name, though a newer read lists it closed under its repository's new name", () => {
     // The drop rests on the member's move of web#9, which reopened it in the backlog at revision 2,
     // as the session knows. web was renamed site, and a board read before the move was saved lists
     // the issue closed at revision 1.
@@ -2365,7 +2433,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "other",
         repo: "web",
-        repoId: web(null).repoId,
+        repoId: testRepoId("web"),
         number: 9,
         fromColumn: "done",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
@@ -2406,7 +2474,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [closed],
       failedRepos: [],
-      readRepos: testReadRepos(["site"]),
+      readRepos: [{ repo: "site", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -2426,7 +2494,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
@@ -2436,11 +2507,14 @@ describe("a drop beside an issue that no read lists any more", () => {
       },
     )
 
-    expect(views.placedBy.get("acme/api#2")?.rank).toBe(resting)
-    expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual([
-      "acme/api#2",
-      "acme/api#4",
-    ])
+    // The server takes a neighbour under the name its repository had, which Forgejo redirects, and
+    // finds it where the move's answer left it, open in the backlog, so api#2 goes between it and
+    // api#4.
+    expect(views.placedBy.get("acme/api#2")).toBeDefined()
+    const shown = planLists(views.plans.get("default") as Plan).backlog
+    expect(keys(shown)).toEqual(["acme/api#2", "acme/api#4"])
+    const rank = shown[0]?.plan?.rank ?? ""
+    expect(rank > "a5" && rank < "a7").toBe(true)
   })
 
   it("takes a new issue the drop rests on as a read since lists it under its repository's new name", () => {
@@ -2448,7 +2522,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // Sprint 7; web was renamed site since, and a newer read lists the issue in the backlog.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", repoId: web(null).repoId, title: "New", column: "todo", sprint: 7 },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo", sprint: 7 },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -2484,14 +2558,17 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         {
           ...NO_WRITES,
           pending: [resting],
           answers: new Map([[create, answer]]),
-          created: new Map([[create.key, { key: "acme/web#9", repoId: web(null).repoId }]]),
+          created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
         },
       )
     const issues = [
@@ -2556,7 +2633,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: claimsOf([["site", web(null).repoId]]),
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
@@ -2577,7 +2657,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // plan yet; a read later still lists another repository's issue under site#9.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", repoId: web(null).repoId, title: "New", column: "todo", sprint: 7 },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo", sprint: 7 },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -2624,14 +2704,17 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
         ...NO_WRITES,
         pending: [resting],
         answers: new Map([[create, answer]]),
-        created: new Map([[create.key, { key: "acme/web#9", repoId: web(null).repoId }]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
       },
     )
 
@@ -2645,7 +2728,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // closed at the same revision.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", repoId: web(null).repoId, title: "New", column: "todo" },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo" },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -2680,7 +2763,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [closed],
       failedRepos: [],
-      readRepos: testReadRepos(["site"]),
+      readRepos: [{ repo: "site", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -2707,14 +2790,17 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
         ...NO_WRITES,
         pending: [resting],
         answers: new Map([[create, { card: web(planned("a1")) }]]),
-        created: new Map([[create.key, { key: "acme/web#9", repoId: web(null).repoId }]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
       },
     )
 
@@ -2727,7 +2813,7 @@ describe("a drop beside an issue that no read lists any more", () => {
     // longer names web.
     const create = madeCreate(
       { org: "acme", board: "default" },
-      { repo: "web", repoId: web(null).repoId, title: "New", column: "todo", sprint: 7 },
+      { repo: "web", repoId: testRepoId("api"), title: "New", column: "todo", sprint: 7 },
       "2026-11-09T12:00:00Z",
     )
     const resting = madePlacement(
@@ -2770,14 +2856,17 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
         ...NO_WRITES,
         pending: [resting],
         answers: new Map([[create, { card: web(planned("a1", { sprint: 7 })) }]]),
-        created: new Map([[create.key, { key: "acme/web#9", repoId: web(null).repoId }]]),
+        created: new Map([[create.key, { key: "acme/web#9", repoId: testRepoId("api") }]]),
       },
     )
 
@@ -2812,7 +2901,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
@@ -2847,9 +2939,17 @@ describe("a drop beside an issue that no read lists any more", () => {
   })
 
   it("takes the issue as the drop kept it over an older read that lists it, which shows it as it has it", () => {
-    // Another board's plan, read before web#9 went into the sprint, lists it in the backlog.
+    // Another board's plan, read before web#9 went into the sprint, lists it in the backlog; the
+    // drop saw it in the sprint, at the revision that move gave it.
     const older = readOf(["api", "web"], [web(planned("a0"))], 0)
     const other = { ...older, data: { ...older.data, board: { ...older.data.board, id: "other" } } }
+    const drop = dropBy(
+      readOf(
+        ["api", "web"],
+        [web(planned("a1", { sprint: 7, revision: 2 })), item(1, inSprint), item(2, planned("a3"))],
+        1,
+      ),
+    )
     const views = project(
       {
         boards: new Map(),
@@ -2865,7 +2965,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [drop] },
@@ -2930,7 +3033,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [first, second] },
@@ -2940,10 +3046,11 @@ describe("a drop beside an issue that no read lists any more", () => {
     expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
   })
 
-  it("rolls each drop's own copy of an issue over by its own state when a close comes between them", () => {
+  it("rolls an issue two drops kept over a close between them, closed in one copy, as the server rolls over every issue of a repository its board does not read", () => {
     // No read lists web#9. The first drop kept it closed in Sprint 7 from a read sent later than the
-    // one the second drop kept it open from. A close of Sprint 7 into Sprint 8 comes between them,
-    // and the second drop goes into Sprint 8 beside web#9 as its own copy rolled over.
+    // one the second drop kept it open from. A close of Sprint 7 into Sprint 8 comes between them;
+    // the board does not read web, so the close rolls web#9's one plan over, whatever its state, and
+    // the second drop goes into Sprint 8 beside it.
     const next: Sprint = { ...SPRINT, id: 8, name: "Sprint 8", startsOn: "2026-11-16" }
     const base = planOf([item(1, inSprint), item(2, planned("a3")), item(3, planned("a4"))])
     const read = {
@@ -2994,7 +3101,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         {
@@ -3074,7 +3184,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop], endings: new Map([[close, closed]]) },
@@ -3142,7 +3255,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
@@ -3209,7 +3325,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [estimate, drop] },
@@ -3282,7 +3401,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: renamed ? claimsOf([["site", web(null).repoId]]) : NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [estimate, drop] },
@@ -3328,7 +3450,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [estimate, drop] },
@@ -3351,7 +3476,7 @@ describe("a drop beside an issue that no read lists any more", () => {
       allColumns: backlog.columns,
       cards: [{ ...closedWeb, column: "done" }],
       failedRepos: [],
-      readRepos: testReadRepos(["web"]),
+      readRepos: [{ repo: "web", repoId: testRepoId("api") }],
       closedSince: "2026-10-24T09:00:00.000Z",
       sprint: null,
       sprintSince: null,
@@ -3367,7 +3492,7 @@ describe("a drop beside an issue that no read lists any more", () => {
         org: "acme",
         board: "other",
         repo: "web",
-        repoId: web(null).repoId,
+        repoId: testRepoId("web"),
         number: 9,
         fromColumn: "done",
         cardMove: { key: "acme/web#9", toColumn: "todo", target: { _tag: "End", end: "top" } },
@@ -3412,7 +3537,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
@@ -3479,7 +3607,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [placement, kept] },
@@ -3539,7 +3670,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop], answers: new Map([[placed, answer]]) },
@@ -3582,7 +3716,7 @@ describe("a drop beside an issue that no read lists any more", () => {
           org: "acme",
           board: "other",
           repo: "web",
-          repoId: web(null).repoId,
+          repoId: testRepoId("web"),
           number: 9,
           fromColumn: "todo",
           cardMove: { key: "acme/web#9", toColumn: "done", target: { _tag: "End", end: "top" } },
@@ -3616,7 +3750,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop], answers: new Map([[move, { card: moved }]]) },
@@ -3681,7 +3818,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: earlier ? [first, second] : [second] },
@@ -3698,10 +3838,12 @@ describe("a drop beside an issue that no read lists any more", () => {
   }
 
   for (const nextNew of [false, true]) {
-    it(`gives a drop's copy of a New issue its first plan from an estimate, though another drop's newer copy has the issue in a sprint${nextNew ? ", and ranks the next New issue an estimate plans after it" : ""}`, () => {
-      // The first drop saw web#9 in New, and put api#2 after web#9, which the estimate ranks in the
-      // backlog: before api#5, which the next estimate ranks there, or else after api#1. The second
-      // drop saw web#9 in Sprint 7 since. No read lists web#9.
+    it(`shows nowhere a drop into the backlog beside an issue its copy saw New, once another drop's newer copy has the issue in a sprint, which an estimate leaves it in${nextNew ? ", and ranks the next New issue an estimate plans after every plan" : ""}`, () => {
+      // The first drop saw web#9 in New, and put api#2 in the backlog beside it: before api#5, which
+      // the next estimate ranks there, or else after api#1. The second drop saw web#9 in Sprint 7
+      // since, so the issue has a plan there, which the estimate keeps, as the server keeps one plan
+      // per issue and deletes none: it refuses the first drop (neighbour_moved), and api#2 stays in
+      // Sprint 7. No read lists web#9.
       const estimate = madeEstimate(itemEstimate("acme", web(null), 5))
       const next = madeEstimate(itemEstimate("acme", item(5, null), 3))
       const first = madePlacement(
@@ -3762,7 +3904,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         {
@@ -3772,10 +3917,11 @@ describe("a drop beside an issue that no read lists any more", () => {
       )
 
       expect(keys(planLists(views.plans.get("default") as Plan).backlog)).toEqual(
-        nextNew ? ["acme/api#1", "acme/api#2", "acme/api#5"] : ["acme/api#1", "acme/api#2"],
+        nextNew ? ["acme/api#1", "acme/api#5"] : ["acme/api#1"],
       )
-      expect(sprintOf(views)).toEqual(["acme/api#3", "acme/api#4"])
-      expect(views.placedBy.get("acme/api#2")?.rank).toBe(first)
+      expect(sprintOf(views)).toEqual(["acme/api#2", "acme/api#3", "acme/api#4"])
+      expect(views.placedBy.get("acme/api#2")).toBeUndefined()
+      expect(views.placedBy.get("acme/api#3")?.rank).toBe(second)
     })
   }
 
@@ -3823,7 +3969,10 @@ describe("a drop beside an issue that no read lists any more", () => {
           seen: new Map(),
           dead: new Map(),
           archived: new Map(),
+          states: new Map(),
           owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
           replaced: new Map(),
         },
         { ...NO_WRITES, pending: [drop] },
@@ -3890,7 +4039,10 @@ describe("a drop beside an issue that no read lists any more", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [move] },
@@ -4274,7 +4426,10 @@ describe("sprints on the Plan page", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       {
@@ -4517,12 +4672,17 @@ describe("sprints on the Plan page", () => {
     expect(started).toEqual(sprinted)
   })
 
-  it("shows an issue the active sprint closed before the board's Done window only on the plan", () => {
-    // The plan lists closed sprint issues back to the active sprint's first day, the board only
-    // those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+  it("shows an issue the active sprint closed before the board's Done window on the plan, and in Done, which its board's read did not list", () => {
+    // The plan lists closed sprint issues back to the active sprint's first day, and a board read
+    // whose listing of them did not reach back that far, as when the sprint started while it read,
+    // only those of its Done window, so a newer board read that leaves #7 out does not mean it went.
+    // The server's Done shows the sprint's closed issues since its first day, so the board shows #7
+    // there too, and says Done has not loaded whole.
+    const active = sprint(1, { state: "active", startsOn: "2026-10-18" })
     const early = { ...closed(7, planned("a0", { sprint: 1 })), closedAt: "2026-10-20T09:00:00Z" }
     const read: Plan = {
       ...sprinted,
+      sprints: sprinted.sprints.map((each) => (each.id === 1 ? active : each)),
       items: sprinted.items.map((each) => (each.number === 7 ? early : each)),
       closedSince: "2026-10-18T00:00:00.000Z",
     }
@@ -4536,8 +4696,8 @@ describe("sprints on the Plan page", () => {
       failedRepos: [],
       readRepos: read.readRepos,
       closedSince: "2026-10-24T09:00:00.000Z",
-      sprint: null,
-      sprintSince: null,
+      sprint: active,
+      sprintSince: "2026-10-24T09:00:00.000Z",
       sprintLimit: "2026-08-09T09:00:00.000Z",
     }
 
@@ -4553,7 +4713,10 @@ describe("sprints on the Plan page", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       NO_WRITES,
@@ -4562,7 +4725,73 @@ describe("sprints on the Plan page", () => {
     expect(numbers(planLists(views.plans.get("default") as Plan).active?.items ?? [])).toEqual([
       7, 1,
     ])
-    expect(views.boards.get("default")?.cards.map((each) => each.number)).not.toContain(7)
+    const shown = views.boards.get("default")
+    expect(shown?.cards.find((each) => each.number === 7)?.column).toBe("done")
+    expect([...unloadedColumns(shown, board)]).toEqual([["done", "pending"]])
+  })
+
+  it("takes an issue closed before the Done window out of a planned sprint while a close of the active one is on its way, and counts it", () => {
+    // The server lists a planned sprint's closed issues back to the active sprint's first day only
+    // while that sprint is active, so once it closes, #8, closed before the Done window, leaves.
+    const active = sprint(1, { state: "active", startsOn: "2026-10-18" })
+    const early = { ...closed(8, planned("a5", { sprint: 2 })), closedAt: "2026-10-20T09:00:00Z" }
+    const read: Plan = {
+      ...sprinted,
+      sprints: sprinted.sprints.map((each) => (each.id === 1 ? active : each)),
+      items: [...sprinted.items, early],
+      closedSince: "2026-10-18T00:00:00.000Z",
+    }
+    const board: Board = {
+      org: "acme",
+      board: read.board,
+      viewerCanArrange: true,
+      columns: read.columns,
+      allColumns: read.columns,
+      cards: read.items.filter((each) => each.number !== 8 && each.number !== 4),
+      failedRepos: [],
+      readRepos: read.readRepos,
+      closedSince: "2026-10-24T09:00:00.000Z",
+      sprint: active,
+      sprintSince: "2026-10-18T00:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
+    }
+    const close: SprintClose = {
+      _tag: "SprintClose",
+      org: "acme",
+      board: "default",
+      sprint: 1,
+      version: 1,
+      rollover: null,
+    }
+    const planWith = (changing: OrgQueue["changing"]) =>
+      project(
+        {
+          boards: new Map([["default", { data: board, readAt: 2 }]]),
+          plans: new Map([["default", { data: read, readAt: 1 }]]),
+          saved: new Map(),
+          known: new Map(),
+          history: new Map(),
+          batches: [],
+          sprintsSeen: [],
+          seen: new Map(),
+          dead: new Map(),
+          archived: new Map(),
+          states: new Map(),
+          owners: NO_NAME_CLAIMS,
+          knownSprints: new Map(),
+          listed: new Map(),
+          replaced: new Map(),
+        },
+        { ...NO_WRITES, changing },
+      ).plans.get("default") as Plan
+
+    const before = planWith([])
+    const closing = planWith([{ _tag: "Sprint", write: close, after: 0 }])
+
+    expect(numbers(before.items)).toContain(8)
+    expect(before.unlisted).toEqual({ 1: 2, 2: 0 })
+    expect(numbers(closing.items)).not.toContain(8)
+    expect(closing.unlisted).toEqual({ 2: 1 })
   })
 
   it("returns a deleted sprint's issues to the backlog at their ranks and drops its closed ones", () => {
@@ -5351,7 +5580,10 @@ describe("a sprint close on its way", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, changing: [{ _tag: "Sprint", write: close, after: -1 }] },
@@ -5398,7 +5630,10 @@ describe("a sprint close on its way", () => {
         seen: new Map(),
         dead: new Map(),
         archived: new Map(),
+        states: new Map(),
         owners: NO_NAME_CLAIMS,
+        knownSprints: new Map(),
+        listed: new Map(),
         replaced: new Map(),
       },
       { ...NO_WRITES, pending: [into8], changing: [{ _tag: "Sprint", write: close, after: 0 }] },

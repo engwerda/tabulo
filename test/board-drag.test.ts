@@ -60,7 +60,10 @@ const card = (key: string, column: string, rank: string | null): BoardCard => ({
   title: key,
   url: "",
   state: "open",
-  labels: [],
+  labels:
+    column === "todo" || column === "done"
+      ? []
+      : [{ id: 1, name: column, color: "#5319e7", exclusive: true, org: true, column: true }],
   assignees: [],
   milestone: null,
   author: { login: "ada", avatarUrl: "" },

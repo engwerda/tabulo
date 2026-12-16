@@ -643,14 +643,19 @@ describe("the board's sprint on the client", () => {
     if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
     const answer = ended.value as CreateCardResult
     expect(answer.card.plan?.sprint).toBe(a.id)
+    expect(answer.activeSprint?.id).toBe(b.id)
+    // The answer names B active, which the cached plan lists planned, so the board shows B, as the
+    // server's does, and the new issue in A only under All issues.
     const views = client.views()
+    expect(views.boards.get("default")?.sprint?.id).toBe(b.id)
     expect(
       createdDetail(
         answer,
         write,
         sprintsNow(views.boards.get("default"), views.plans.get("default")),
       ),
-    ).toBe("It is in A, which has not started.")
+    ).toBe("It is in A, which has not started, so the board shows it only under All issues.")
+    expect((await client.fetchBoard("default")).sprint?.id).toBe(b.id)
   })
 
   it("names the sprint a new issue joined without saying it has not started when someone else started it before the member's start was refused", async () => {
@@ -671,18 +676,20 @@ describe("the board's sprint on the client", () => {
     if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
     const answer = ended.value as CreateCardResult
     expect([answer.card.plan?.sprint, answer.sprintState]).toEqual([a.id, "active"])
-    // The cached plan still lists A as planned, which the answer does not.
+    // The cached plan still lists A as planned, which the answer says started, so the page shows A
+    // active, as the server has it, and the new issue in it on the board.
     const views = client.views()
     expect(views.plans.get("default")?.sprints.find((each) => each.id === a.id)?.state).toBe(
-      "planned",
+      "active",
     )
+    expect(views.boards.get("default")?.sprint?.id).toBe(a.id)
     expect(
       createdDetail(
         answer,
         write,
         sprintsNow(views.boards.get("default"), views.plans.get("default")),
       ),
-    ).toBe("It is in A.")
+    ).toBe("New")
     const fresh = await client.fetchBoard("default")
     expect(fresh.sprint?.id).toBe(a.id)
     expect(fresh.cards.find((card) => card.key === answer.card.key)?.plan?.sprint).toBe(a.id)
@@ -730,9 +737,10 @@ describe("the board's sprint on the client", () => {
     if (ended.status !== "fulfilled") throw new Error("the new issue was not created")
     const answer = ended.value as CreateCardResult
     expect(answer.card.plan?.sprint).toBeNull()
-    // Reads wait while a write is on its way, so the page still shows no sprint.
+    // Reads wait while a write is on its way, but the answer names A active, which the cached plan
+    // lists planned, so the board shows A, as the server's does.
     const views = client.views()
-    expect(views.boards.get("default")?.sprint).toBeNull()
+    expect(views.boards.get("default")?.sprint?.id).toBe(a.id)
     const now = sprintsNow(views.boards.get("default"), views.plans.get("default"))
     expect(createdDetail(answer, write, now)).toBe("It is in the backlog; the board now shows A.")
     // Under All issues the board shows it.

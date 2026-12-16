@@ -13,9 +13,9 @@ import {
 import { Schema } from "effect"
 import {
   askedIn,
-  failedRequestAs,
   heardRead,
   heardWrite,
+  mayHaveSaved,
   RequestFailed,
   sentRead,
 } from "../src/client/api.ts"
@@ -27,12 +27,14 @@ import {
 } from "../src/client/board/board-settings.ts"
 import {
   boardDeletes,
+  cardEdits,
   createWrites,
   dropBoardReads,
   enterOpenEpics,
   epicRecordWrites,
   epicWrites,
   keepBoardReads,
+  keepKnownSprints,
   keepLastSeen,
   keepNameOwners,
   keepNewestPlans,
@@ -43,6 +45,7 @@ import {
   pendingWrites,
   placeWrites,
   pointsWrites,
+  requestsSettled,
   type SprintSends,
   settingsWrites,
   settleOverlappingReads,
@@ -62,7 +65,6 @@ import {
 import {
   type BoardFilters,
   boardQueryKey,
-  boardWriteKey,
   type CardDrop,
   type CardMove,
   cardLanding,
@@ -104,6 +106,7 @@ import {
   type SprintFields,
   type SprintWrite,
   seenFrom,
+  sprintWait,
   writtenKey,
 } from "../src/client/board/writes.ts"
 import type { EpicRecordWrite } from "../src/client/epics/epic-writes.ts"
@@ -317,7 +320,8 @@ export type TurnHooks = {
  * starts: each takes the worker's answer when it starts and holds it until `land` lets it land.
  * Writes wait, as they do offline, until `step` lets the next one go, which then sends what the
  * member made, until `fail` lets it go to a request that Tabulo answers 502, `failAtGateway` to
- * one a gateway answers 502, or `lose` to one whose answer a gateway replaces with its 502, or
+ * one a gateway answers 502, `lose` to one whose answer a gateway replaces with its 502, or
+ * `timeOut` to one a gateway answers 502 while the worker goes on with it, or
  * until `online` lets every one go at once, as TanStack Query does when the browser is back. No
  * page observes a write once it is made, as when the member made another or left the page, so
  * TanStack Query collects a write that ended once `passTime` passes its gcTime, and so a board or
@@ -335,6 +339,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
   keepNewestPlans(queryClient)
   keepLastSeen(queryClient)
   keepNameOwners(queryClient)
+  keepKnownSprints(queryClient)
   readAfterRefusals(queryClient)
   syncBoardsWithWrites(queryClient)
   settleOverlappingReads(queryClient)
@@ -381,18 +386,23 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     heardRead(queryClient, Plan, () => get(`/api/plan?${query(board)}`, Plan))
   const fetchHistory = (_: string, board: string) =>
     sentRead(() => get(`/api/sprints?${query(board)}`, BoardSprintList))
+  // A page's read of a board, plan, history, or epics goes only while no request of the
+  // organization's board writes is on its way, as the page's cache sends it (`requestsSettled`).
   const readBoard = async (board: string) => {
+    await requestsSettled(queryClient, org)
     const read = await fetchBoard(org, board)
     queryClient.setQueryData(boardQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
   const readPlan = async (board: string) => {
+    await requestsSettled(queryClient, org)
     const read = await fetchPlan(org, board)
     queryClient.setQueryData(planQueryKey(org, board), read, { updatedAt: clock++ })
     return read
   }
   /** The Epics page's read, as the page holds it, dated by when it was sent (`fetchEpics`). */
   const readEpics = async () => {
+    await requestsSettled(queryClient, org)
     const read = await heardRead(queryClient, Epics, () =>
       get(`/api/epics?${new URLSearchParams({ org })}`, Epics),
     )
@@ -448,6 +458,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       Insights,
     ).read()
   const readHistory = async (board: string) => {
+    await requestsSettled(queryClient, org)
     const read = await fetchHistory(org, board)
     queryClient.setQueryData(historyQueryKey(org, board), read, { updatedAt: clock++ })
     return read
@@ -655,11 +666,17 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     readonly json: { readonly error?: string; readonly code?: string }
   }> = []
   /**
+   * What the worker answered, or will, each request a gateway gave up on (`timeOut`), in order.
+   */
+  const lateAnswers: Array<Promise<Response>> = []
+  /**
    * How the next request a write sends ends: at the worker; with Tabulo's 502 as when Forgejo does
    * not answer, before the worker writes anything; with a gateway's 502 before it reaches the
-   * worker, or its 403 refusal; or at the worker, whose answer a gateway replaces with its 502.
+   * worker, or its 403 refusal; at the worker, whose answer a gateway replaces with its 502; or
+   * with a gateway's 502 once `gaveUp` settles, while the worker goes on with the request.
    */
-  let ending: "worker" | "forgejo" | "gateway" | "refused" | "lost" = "worker"
+  let ending: "worker" | "forgejo" | "gateway" | "refused" | "lost" | "timedOut" = "worker"
+  let gaveUp: Promise<unknown> = Promise.resolve()
   /** A gateway's 502, which carries no code of Tabulo's, though it may carry one of its own. */
   const gatewayAnswer = (body: { readonly error: string; readonly code?: string }) =>
     new Response(JSON.stringify(body), { status: 502 })
@@ -679,9 +696,14 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       hooks.sending?.()
       const how = ending
       ending = "worker"
-      const reaches = how === "worker" || how === "lost"
+      const reaches = how === "worker" || how === "lost" || how === "timedOut"
       ;(reaches ? sent : failedRequests).push({ path, body })
-      const answer = reaches ? await postJson(call, cookie, path, body) : undefined
+      const request = reaches ? postJson(call, cookie, path, body) : undefined
+      if (how === "timedOut" && request !== undefined) {
+        lateAnswers.push(request)
+        await gaveUp
+      }
+      const answer = how === "timedOut" ? undefined : await request
       if (how === "lost" && answer !== undefined) {
         lostAnswers.push({ path, status: answer.status, json: await answer.clone().json() })
       }
@@ -699,7 +721,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
                   { status: 403 },
                 )
               : gatewayAnswer(
-                  how === "lost"
+                  how === "lost" || how === "timedOut"
                     ? { error: "Upstream response lost", code: "UPSTREAM_TIMEOUT" }
                     : { error: "Bad gateway" },
                 )
@@ -866,7 +888,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
     },
     onError: async (error: Error, write: SprintWrite) => {
-      if (endsSprint(write) && failedRequestAs(error) === "unknown") {
+      if (endsSprint(write) && mayHaveSaved(error)) {
         await lostEnds.failed(queryClient, write, fetchHistory, () => write, tellEnded)
       }
     },
@@ -1200,6 +1222,16 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
    * that carries a code of the gateway's own: the client cannot tell whether it was saved.
    */
   const lose = () => endAs("lost")
+  /**
+   * Lets the next write go to the worker, and answers a gateway's 502 that carries a code of the
+   * gateway's own once `until` settles, as a gateway that times out does, while the worker goes on
+   * with the request, which may write after any read made since (`lateAnswers`): the client cannot
+   * tell whether it was saved, or when.
+   */
+  const timeOut = (until: Promise<unknown>) => {
+    gaveUp = until
+    return endAs("timedOut")
+  }
   /**
    * Lets every write that waits go at once, as TanStack Query resumes every paused write when the
    * browser is back online, and answers how each ended, in the order made, once the reads they
@@ -1560,9 +1592,20 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
       }
       return Schema.decodeUnknownSync(CardUpdateResult)(json)
     }
+    const request: SetLabelRequest = {
+      org: issue.owner,
+      repo: issue.repo,
+      repoId: issue.repoId,
+      number: issue.number,
+      labelId,
+      present,
+    }
     const observer = new MutationObserver(queryClient, {
-      mutationKey: [...boardWriteKey(issue.owner), "update"],
-      mutationFn: (request: SetLabelRequest) =>
+      ...cardEdits(queryClient, issue.owner),
+      onSuccess: (answer) => storeBoardCard(queryClient, issue.owner, answer),
+    })
+    return observer.mutate({
+      run: () =>
         heardWrite(
           queryClient,
           request.org,
@@ -1570,15 +1613,6 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
           () => send(request),
           askedIn(request),
         ),
-      onSuccess: (answer) => storeBoardCard(queryClient, issue.owner, answer),
-    })
-    return observer.mutate({
-      org: issue.owner,
-      repo: issue.repo,
-      repoId: issue.repoId,
-      number: issue.number,
-      labelId,
-      present,
     })
   }
 
@@ -1657,6 +1691,11 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     deleteBoard,
     addSprint,
     changeSprint,
+    /**
+     * Why the Plan page's menu of the sprint `id` offers no write of it now, if it waits
+     * (`sprintWait`): a write of it on its way, or its record behind the server's.
+     */
+    sprintWait: (id: number) => sprintWait(id, orgQueue(queryClient, org).changing, views().behind),
     settles,
     /** The deletions and closes whose answer was lost that wait for reads to decide them. */
     lostEnds: () => lostEnds.waiting(),
@@ -1671,6 +1710,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     failAtGateway,
     refuse,
     lose,
+    timeOut,
     online,
     settle,
     waiting,
@@ -1678,6 +1718,7 @@ export const orgClient = (call: Call, cookie: string, org = "acme", hooks: TurnH
     sent,
     failedRequests,
     lostAnswers,
+    lateAnswers,
     passTime,
     openEpicPicker,
   }

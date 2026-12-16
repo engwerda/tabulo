@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest"
-import { RequestFailed } from "../src/client/api.ts"
+import { mayHaveSaved, RequestFailed } from "../src/client/api.ts"
 import { withColumnOrder } from "../src/client/board/board-settings.ts"
 import {
   type CardMove,
@@ -20,7 +20,6 @@ import {
   type MoveWrite,
   madeCreate,
   madeMove,
-  mayHaveSaved,
   movedAgain,
   NeighbourUnknown,
   NOTHING_AHEAD,
@@ -42,7 +41,7 @@ const REVIEW: BoardColumn = {
   _tag: "Status",
   key: "Status/Review",
   title: "Review",
-  label: { id: 2, name: "Status/Review", color: "8b5cf6" },
+  label: { id: 2, name: "Status/Review", color: "8b5cf6", exclusive: true },
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 const NOW = "2026-11-09T12:00:00Z"
@@ -55,7 +54,10 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   title: `Issue ${number}`,
   url: `https://forgejo.example/acme/api/issues/${number}`,
   state: column === "done" ? "closed" : "open",
-  labels: [],
+  labels:
+    column === "todo" || column === "done"
+      ? []
+      : [{ id: 2, name: column, color: "#5319e7", exclusive: true, org: true, column: true }],
   assignees: [],
   milestone: null,
   author: { login: "ada", avatarUrl: "" },
@@ -134,7 +136,10 @@ const viewsWith = (board: ShownBoard, writes: ReadonlyArray<OrgWrite>) =>
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     },
     { ...NO_WRITES, pending: writes },
@@ -707,6 +712,8 @@ describe("a card the server answers, or a move on its way places", () => {
       failedRepos: failed.failedRepos,
       readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
+      doneSince: "2026-10-24T09:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
     expect(withBoardCard(plan, web)).toBe(plan)
     expect(withBoardCard({ ...plan, failedRepos: [] }, web).items).toEqual([web])
@@ -732,6 +739,8 @@ describe("two reads that disagree on a card's plan", () => {
       failedRepos: [],
       readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
+      doneSince: "2026-10-24T09:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
     const reads = (board: Board, boardReadAt: number) => ({
       boards: new Map([[loaded.board.id, { data: board, readAt: boardReadAt }]]),
@@ -744,7 +753,10 @@ describe("two reads that disagree on a card's plan", () => {
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     })
     const todo = (views: ReturnType<typeof project>) =>
@@ -770,7 +782,9 @@ describe("two reads that disagree on a card's plan", () => {
     const later = replaceCard(loaded, "acme/api#1", (each) => ({
       ...each,
       title: "Retitled",
-      labels: [{ id: 3, name: "Kind/Bug", color: "#ee0701" }],
+      labels: [
+        { id: 3, name: "Kind/Bug", color: "#ee0701", exclusive: false, org: true, column: false },
+      ],
     }))
     const plan: Plan = {
       org: "acme",
@@ -784,6 +798,8 @@ describe("two reads that disagree on a card's plan", () => {
       failedRepos: [],
       readRepos: testReadRepos(["api"]),
       closedSince: "2026-10-24T09:00:00.000Z",
+      doneSince: "2026-10-24T09:00:00.000Z",
+      sprintLimit: "2026-08-09T09:00:00.000Z",
     }
     const reads = {
       boards: new Map([[loaded.board.id, { data: loaded, readAt: 1 }]]),
@@ -796,7 +812,10 @@ describe("two reads that disagree on a card's plan", () => {
       seen: new Map(),
       dead: new Map(),
       archived: new Map(),
+      states: new Map(),
       owners: NO_NAME_CLAIMS,
+      knownSprints: new Map(),
+      listed: new Map(),
       replaced: new Map(),
     }
     const write = writeOn(loaded, {
@@ -813,7 +832,10 @@ describe("two reads that disagree on a card's plan", () => {
     for (const each of moved) {
       expect(each).toMatchObject({
         title: "Retitled",
-        labels: [{ name: "Kind/Bug" }],
+        labels: [
+          { name: "Kind/Bug", column: false },
+          { name: "Status/Review", column: true },
+        ],
         column: "Status/Review",
       })
     }

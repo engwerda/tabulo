@@ -20,10 +20,23 @@ import type {
   SetMilestoneRequest,
   Sprint,
 } from "../shared/api.ts"
-import { MAX_REPOS } from "../shared/api.ts"
+import { chipLabels, MAX_REPOS } from "../shared/api.ts"
 import { compareCardOrder } from "../shared/card-order.ts"
-import { dayStart, inBoardWindow, listedSince, sprintListedSince } from "../shared/closed-window.ts"
+import {
+  boardListingStart,
+  inBoardWindow,
+  listedSince,
+  planWindowStart,
+  sprintListedSince,
+} from "../shared/closed-window.ts"
 import { issuePageBase } from "../shared/forgejo-address.ts"
+import {
+  type IssueStatus,
+  type RemovableLabel,
+  removalIdentifier,
+  removedInstead,
+  statusColumn,
+} from "../shared/move-writes.ts"
 import { type RepoIssues, readBoardRepos } from "./board-read.ts"
 import {
   type BoardId,
@@ -110,6 +123,12 @@ export type BoardLayout = {
    * can define their own label with an organization status label's name.
    */
   readonly isColumnLabel: (label: ForgejoLabel) => boolean
+  /**
+   * The issue's status as the layout reads it: its state, and every label of it in Forgejo's
+   * order, each as a card answers it (`CardLabel`), the organization's by the listing the layout
+   * was made from.
+   */
+  readonly statusOf: (issue: ForgejoRepoIssue) => IssueStatus
   /** The column an issue belongs in, ignoring the Done window: every closed issue is Done. */
   readonly columnOf: (issue: ForgejoRepoIssue) => string
   /** The open column the issue's labels name, Todo when none does, whatever its state. */
@@ -162,20 +181,31 @@ export const boardLayout = (
       _tag: "Status",
       key: slot.label.name,
       title: slot.label.name.slice(statusScope.length),
-      label: toBoardLabel(slot.label),
+      label: { ...toBoardLabel(slot.label), exclusive: slot.label.exclusive },
     }
   })
   const byKey = new Map(columns.map((column) => [column.key, column] as const))
   const isColumnLabel = (label: ForgejoLabel) => statusLabels.has(label.name)
   const labelColumnOf = (issue: ForgejoRepoIssue) =>
     issue.labels.find(isColumnLabel)?.name ?? TODO.key
+  const orgIds = new Set(orgLabels.map((label) => label.id))
+  const statusOf = (issue: ForgejoRepoIssue): IssueStatus => ({
+    state: issue.state,
+    labels: issue.labels.map((label) => ({
+      ...toBoardLabel(label),
+      exclusive: label.exclusive,
+      org: orgIds.has(label.id),
+      column: isColumnLabel(label),
+    })),
+  })
 
   return {
     columns,
     hidden: new Set(plan.hidden.filter((key) => byKey.has(key))),
     column: (key) => byKey.get(key),
     isColumnLabel,
-    columnOf: (issue) => (issue.state === "closed" ? DONE.key : labelColumnOf(issue)),
+    statusOf,
+    columnOf: (issue) => statusColumn(statusOf(issue)),
     labelColumnOf,
   }
 }
@@ -199,34 +229,24 @@ const oldestForSprint = Effect.map(
   (now) => now - MAX_SPRINT_WINDOW_DAYS * DAY_MS,
 )
 
-/**
- * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
- * milliseconds, given the board's active sprint: the earlier of the Done window's start and the
- * active sprint's first day (UTC), so the sprint's finished work stays in it, though never more
- * than 90 days back, so neither a sprint with a wrong year nor a long Done window lists a year of
- * closed issues.
- */
-export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
-  Effect.gen(function* () {
-    const done = yield* doneWindowStart
-    const oldest = yield* oldestForSprint
-    const earliest = active === undefined ? done : Math.min(done, dayStart(active.startsOn))
-    return Math.max(earliest, oldest)
-  })
+/** The starts of the windows of closed issues by the clock now (`WindowClock`). */
+export const windowClock = Effect.gen(function* () {
+  return { doneSince: yield* doneWindowStart, sprintLimit: yield* oldestForSprint }
+})
 
 /**
- * Since when a board lists closed issues, in epoch milliseconds, given its active sprint: the
- * earlier of the Done window's start, which it reads whole however long `BOARD_DONE_DAYS` makes
- * it, and the active sprint's first day (UTC), so the sprint's finished work stays in Done. The
- * sprint's first day reaches back at most 90 days, as it does for the plan (`sprintWindowStart`),
- * so a sprint with a wrong year does not list a year of closed issues.
+ * Since when a board's plan lists the closed issues of its planned and active sprints, in epoch
+ * milliseconds, given the board's active sprint (`planWindowStart`).
+ */
+export const sprintWindowStart = (active: { readonly startsOn: string } | undefined) =>
+  Effect.map(windowClock, (clock) => planWindowStart(clock, active))
+
+/**
+ * Since when a board lists closed issues, in epoch milliseconds, given its active sprint
+ * (`boardListingStart`).
  */
 export const boardWindowStart = (active: { readonly startsOn: string } | undefined) =>
-  Effect.gen(function* () {
-    const done = yield* doneWindowStart
-    if (active === undefined) return done
-    return Math.min(done, Math.max(dayStart(active.startsOn), yield* oldestForSprint))
-  })
+  Effect.map(windowClock, (clock) => boardListingStart(clock, active))
 
 /** Whether a board shows the issue: open, or closed since `windowStart` (`listedSince`). */
 export const shownSince = (windowStart: number) => (issue: ForgejoRepoIssue) =>
@@ -246,9 +266,9 @@ export const toSprint = (
   done: SprintTotals | null = null,
 ): Sprint => ({ id, board, name, startsOn, endsOn, state, version, done })
 
-/** The issue's labels as a card shows them: every one but the status labels. */
-export const cardLabels = (layout: BoardLayout, issue: ForgejoRepoIssue) =>
-  issue.labels.filter((label) => !layout.isColumnLabel(label)).map(toBoardLabel)
+/** The issue's labels as a card shows them: every one but the status labels (`chipLabels`). */
+export const cardLabels = (layout: BoardLayout, issue: ForgejoRepoIssue): Array<BoardLabel> =>
+  chipLabels(layout.statusOf(issue).labels).map(({ id, name, color }) => ({ id, name, color }))
 
 /** The issue's assignees as a card shows them. */
 export const cardAssignees = (issue: ForgejoRepoIssue) =>
@@ -260,25 +280,28 @@ export const toBoardCard = (
   org: string,
   repo: ForgejoRepo,
   issue: ForgejoRepoIssue,
-): Omit<BoardCard, "plan"> => ({
-  key: cardKey(org, repo.name, issue.number),
-  repo: repo.name,
-  repoId: issue.repository.id,
-  number: issue.number,
-  title: issue.title,
-  url: issue.html_url,
-  state: issue.state,
-  labels: cardLabels(layout, issue),
-  assignees: cardAssignees(issue),
-  milestone: issue.milestone?.title ?? null,
-  author: { login: issue.user.login, avatarUrl: issue.user.avatar_url },
-  comments: issue.comments,
-  createdAt: issue.created_at,
-  updatedAt: issue.updated_at,
-  closedAt: issue.closed_at,
-  column: layout.columnOf(issue),
-  readOnlyReason: repo.archived ? "archived" : null,
-})
+): Omit<BoardCard, "plan"> => {
+  const status = layout.statusOf(issue)
+  return {
+    key: cardKey(org, repo.name, issue.number),
+    repo: repo.name,
+    repoId: issue.repository.id,
+    number: issue.number,
+    title: issue.title,
+    url: issue.html_url,
+    state: issue.state,
+    labels: status.labels,
+    assignees: cardAssignees(issue),
+    milestone: issue.milestone?.title ?? null,
+    author: { login: issue.user.login, avatarUrl: issue.user.avatar_url },
+    comments: issue.comments,
+    createdAt: issue.created_at,
+    updatedAt: issue.updated_at,
+    closedAt: issue.closed_at,
+    column: statusColumn(status),
+    readOnlyReason: repo.archived ? "archived" : null,
+  }
+}
 
 /**
  * A card's fields from the issue Forgejo answered a write with, without its plan: named by the
@@ -799,12 +822,26 @@ export const loadBoard = (
   })
 
 /**
- * The identifier that removes `label` from an issue: an organization label's name, a
- * repository label's id. A repository label with the same name shadows an organization label,
- * and Forgejo then removes nothing.
+ * The identifier that removes `label` from an issue (`removalIdentifier`), whose it is by
+ * `orgLabels`, the organization's.
  */
-export const labelIdentifier = (orgLabels: ReadonlyArray<ForgejoLabel>, label: ForgejoLabel) =>
-  orgLabels.some((orgLabel) => orgLabel.id === label.id) ? label.name : String(label.id)
+export const labelIdentifier = (
+  orgLabels: ReadonlyArray<ForgejoLabel>,
+  label: Pick<ForgejoLabel, "id" | "name">,
+) => removalIdentifier({ ...label, org: orgLabels.some((orgLabel) => orgLabel.id === label.id) })
+
+/**
+ * The refusal of a write that would remove `label` from an issue of the repository `fullName`,
+ * for which Forgejo would remove `instead`, the label its identifier finds first
+ * (`removedInstead`): a move's (`moveCard`) or a card label edit's (`setLabel`), before any write.
+ */
+export const removalRefused = (
+  fullName: string,
+  { label, instead }: { readonly label: RemovableLabel; readonly instead: RemovableLabel },
+) =>
+  new BoardWriteForbidden({
+    message: `${instead.org ? `${fullName.split("/")[0]} has a` : `${fullName} has its own`} label named ${instead.name}, which Forgejo removes in place of ${label.org ? "the organization's" : `${label.name}, whose id is ${label.id}`}, so Tabulo cannot remove it. Rename one of them in Forgejo`,
+  })
 
 const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
 
@@ -961,7 +998,8 @@ export const setAssignee = (token: AccessToken, _login: string, request: SetAssi
 /**
  * Adds or removes one label and leaves the others alone. A status column label is refused:
  * the card's column changes only through a move. A label id Forgejo does not know is left to
- * Forgejo, which ignores it without an error.
+ * Forgejo, which ignores it without an error. A removal Forgejo would make of another label, the
+ * one its identifier finds first (`removedInstead`), is refused before any write.
  */
 export const setLabel = (token: AccessToken, _login: string, request: SetLabelRequest) =>
   editCard(token, request, ({ repoRef, issue, layout, orgLabels }) =>
@@ -976,6 +1014,15 @@ export const setLabel = (token: AccessToken, _login: string, request: SetLabelRe
         return yield* new BoardRequestInvalid({
           message: `${label.name} is a board column; move the card to change its column`,
         })
+      }
+      const removing = request.present ? undefined : issue.labels.find(byId)
+      if (removing !== undefined) {
+        const removed = { ...removing, org: orgLabels.some(byId) }
+        const repoLabels = yield* forgejo.repoLabels(token, repoRef)
+        const instead = removedInstead(removed, { repo: repoLabels, org: orgLabels })
+        if (instead !== undefined) {
+          return yield* removalRefused(issue.repository.full_name, { label: removed, instead })
+        }
       }
       return {
         isApplied: (current) => current.labels.some(byId) === request.present,
@@ -1286,7 +1333,7 @@ export const cardPullRequests = (token: AccessToken, query: CardQuery, pool: Pag
 
 /**
  * What a card's labels, milestone, and assignees can be set to in the repository: its labels
- * and the organization's except status column labels and archived labels, its open
+ * and the organization's, each saying whose, except status column labels and archived labels, its open
  * milestones, and the users Forgejo lets be assigned. Forgejo reads them by the repository's name,
  * so the repository is read before and after them, and its id tells that they are of `repoId`
  * (`namedNow`).
@@ -1315,9 +1362,12 @@ export const issueOptions = (token: AccessToken, query: RepoQuery) =>
     const [orgLabels, repoLabels, milestones, assignees] = yield* reads
     const layout = boardLayout(settings.statusScope, orgLabels, UNORDERED)
     return {
-      labels: [...orgLabels, ...repoLabels]
-        .filter((label) => label.is_archived !== true && !layout.isColumnLabel(label))
-        .map(toBoardLabel)
+      labels: [
+        ...orgLabels.map((label) => ({ label, org: true })),
+        ...repoLabels.map((label) => ({ label, org: false })),
+      ]
+        .filter(({ label }) => label.is_archived !== true && !layout.isColumnLabel(label))
+        .map(({ label, org }) => ({ ...toBoardLabel(label), org }))
         .toSorted((a, b) => byName(a.name, b.name)),
       milestones: milestones.map(({ id, title }) => ({ id, title })),
       assignees: assignees.map(({ login, avatar_url }) => ({ login, avatarUrl: avatar_url })),

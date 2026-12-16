@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react"
-import type { BoardColumn } from "../../shared/api.ts"
+import { type BoardColumn, chipLabels } from "../../shared/api.ts"
 import { AvatarStack } from "../Avatar.tsx"
 import { ColumnDot, RepoIssueRef } from "../board/BoardCardView.tsx"
 import { cardMountKey, type ShownCard } from "../board/board-view.ts"
@@ -388,9 +388,9 @@ const RowFace = ({
             <EpicChip epic={item.plan.epic} link={chipLink} className="max-w-48" />
           </MetaPart>
         )}
-        {item.labels.length > 0 && (
+        {chipLabels(item.labels).length > 0 && (
           <MetaPart dot={false}>
-            <LabelList labels={item.labels} max={2} compact className="min-w-0" />
+            <LabelList labels={chipLabels(item.labels)} max={2} compact className="min-w-0" />
           </MetaPart>
         )}
       </div>
