@@ -445,7 +445,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     the page knows since the move went with the label added, since the answer and the read back the
     worker takes them from may each be of a moment the page never saw (`removableAfter`); of those
     sets, exponentially many, a move to Todo's removals among them, it takes for each column one
-    may leave first the status without the fewest of them (`reachable`, `lostMoveStatuses`), each
+    may leave first the status without the fewest of them, of every read's and target's writes
+    together (`Writes`, `reachable`, `lostMoveStatuses`), each
     label as it is now once per `LabelFacts`, from the labels that had its name (`once`,
     `columnNamedBy`, and `orgNamedSince` in `label-facts.ts`); the card label edit
     refuses a removal by

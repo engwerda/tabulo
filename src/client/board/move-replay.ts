@@ -246,20 +246,28 @@ const without = (status: IssueStatus, gone: (label: CardLabel) => boolean): Issu
   labels: status.labels.filter((label) => !gone(label)),
 })
 
+/** What a lost move's writes may do from any read: `Writes` of every read and target together. */
+type Writes = {
+  /** Each label an addition adds. */
+  readonly adds: Map<string, CardLabel>
+  /** The keys (`labelKey`) of each label a removal may take. */
+  readonly removable: Set<string>
+  /** Each state a close or reopen leaves the issue in. */
+  readonly states: Set<IssueStatus["state"]>
+}
+
 /**
- * The statuses a lost move's `steps` may leave the issue at from `now`, stopping anywhere, its
- * removals in any order: `now`, or `now` with the label added where the steps add one, without any
- * set of the labels `removable` keys, and closed or reopened where they close or reopen it. A
- * status's column is its first column label (`statusColumn`), so of those sets, exponentially many,
- * it takes for each column one may leave first the status without the fewest of them: linear in the
- * labels, each status a copy of them.
+ * The statuses a lost move's `writes` may leave the issue at from `now`, stopping anywhere, its
+ * removals in any order: `now`, or `now` with a label added, without any set of the labels a
+ * removal may take, and closed or reopened. A status's column is its first column label
+ * (`statusColumn`), so of those sets, exponentially many, it takes for each column one may leave
+ * first the status without the fewest of them: linear in the labels, each status a copy of them.
  */
 const reachable = (
   now: IssueStatus,
-  steps: ReadonlyArray<Step>,
-  removable: ReadonlySet<string>,
+  { adds, removable, states }: Writes,
 ): ReadonlyArray<IssueStatus> => {
-  const bases = [now, ...steps.flatMap((step) => (step._tag === "Add" ? [applied(now, step)] : []))]
+  const bases = [now, ...[...adds.values()].map((label) => applied(now, { _tag: "Add", label }))]
   const statuses = bases.flatMap((base) => {
     const each: Array<IssueStatus> = [base]
     const before = new Set<string>()
@@ -271,13 +279,9 @@ const reachable = (
     }
     return each
   })
-  const states = steps.flatMap(
-    (step): ReadonlyArray<IssueStatus["state"]> =>
-      step._tag === "Close" ? ["closed"] : step._tag === "Reopen" ? ["open"] : [],
-  )
   return statuses.flatMap((status) => [
     status,
-    ...states.map((state) => ({ state, labels: status.labels })),
+    ...[...states].map((state) => ({ state, labels: status.labels })),
   ])
 }
 
@@ -296,8 +300,10 @@ const reachable = (
  * `reachable` gives where those writes leave it. A drop may so rest on a status the worker never
  * leaves the issue at, and never misses a column it may from the labels the page has seen. Each
  * status is named now (`namedNow`), since Forgejo adds a label by its id, whatever name it had when
- * the worker took it. Each label's `removedBy`, each addition's labels of `moments`, and each set of
- * writes and labels it may remove are taken once, however many reads have them.
+ * the worker took it. Each label's `removedBy` and each addition's labels of `moments` are taken
+ * once, and the writes of every read and target together (`Writes`), however many there are: so a
+ * status one read's writes may reach with another's, which none of them reaches alone, rests a drop
+ * too.
  */
 export const lostMoveStatuses = (
   reads: ReadonlyArray<IssueStatus>,
@@ -330,33 +336,27 @@ export const lostMoveStatuses = (
     addedOnce.set(key, keys)
     return keys
   }
-  const replayed = new Set<string>()
+  const writes: Writes = { adds: new Map(), removable: new Set(), states: new Set() }
   for (const target of targets) {
     for (const read of reads.filter((each) => writesAt(each, target))) {
-      const steps = moveSteps(read, target)
-      const removable = new Set<string>()
-      for (const step of steps) {
-        if (step._tag === "Remove") for (const key of removed(step.label)) removable.add(key)
+      for (const step of moveSteps(read, target)) {
+        if (step._tag === "Close") writes.states.add("closed")
+        if (step._tag === "Reopen") writes.states.add("open")
+        if (step._tag === "Remove") for (const key of removed(step.label)) writes.removable.add(key)
         if (step._tag !== "Add") continue
-        for (const key of afterAdding(step.label)) removable.add(key)
-        for (const key of removableAfter(step.label, [read], removed)) removable.add(key)
-      }
-      const once = JSON.stringify([
-        steps.map((step) =>
-          "label" in step
-            ? [step._tag, step.label.id, step.label.name, step.label.exclusive, step.label.column]
-            : [step._tag],
-        ),
-        [...removable].sort(),
-      ])
-      if (replayed.has(once)) continue
-      replayed.add(once)
-      for (const status of reachable(now, steps, removable)) {
-        const each = namedNow(status, facts)
-        const key = statusKey(each)
-        if (!left.has(key)) left.set(key, each)
+        writes.adds.set(
+          `${labelKey(step.label)} ${step.label.exclusive} ${step.label.name}`,
+          step.label,
+        )
+        for (const key of afterAdding(step.label)) writes.removable.add(key)
+        for (const key of removableAfter(step.label, [read], removed)) writes.removable.add(key)
       }
     }
+  }
+  for (const status of reachable(now, writes)) {
+    const each = namedNow(status, facts)
+    const key = statusKey(each)
+    if (!left.has(key)) left.set(key, each)
   }
   return [...left.values()].slice(1)
 }
