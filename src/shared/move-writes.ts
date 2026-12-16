@@ -156,10 +156,31 @@ export type LabelsOf = {
 export const removedInstead = (
   label: RemovableLabel,
   labels: LabelsOf,
+): RemovableLabel | undefined => removedInsteadBy(label, byName(labels))
+
+/** The first label of each name, of the repository and of the organization (`LabelsOf`). */
+type LabelsByName = {
+  readonly repo: ReadonlyMap<string, LabelsOf["repo"][number]>
+  readonly org: ReadonlyMap<string, LabelsOf["org"][number]>
+}
+
+const byName = (labels: LabelsOf): LabelsByName => {
+  const first = (among: LabelsOf["repo"]) => {
+    const each = new Map<string, LabelsOf["repo"][number]>()
+    for (const label of among) if (!each.has(label.name)) each.set(label.name, label)
+    return each
+  }
+  return { repo: first(labels.repo), org: first(labels.org) }
+}
+
+/** `removedInstead`, of labels found by name (`byName`). */
+const removedInsteadBy = (
+  label: RemovableLabel,
+  labels: LabelsByName,
 ): RemovableLabel | undefined => {
   const identifier = removalIdentifier(label)
-  const named = (among: LabelsOf["repo"], org: boolean) => {
-    const found = among.find((each) => each.name === identifier)
+  const named = (among: LabelsByName["repo"], org: boolean) => {
+    const found = among.get(identifier)
     return found === undefined || (found.id === label.id && org === label.org)
       ? undefined
       : { id: found.id, name: found.name, org }
@@ -200,8 +221,9 @@ export const misdirectedRemoval = (
   target: MoveTarget<ColumnLabel>,
   labels: LabelsOf,
 ) => {
+  const named = byName(labels)
   for (const label of moveRemovals(read, target)) {
-    const instead = removedInstead(label, labels)
+    const instead = removedInsteadBy(label, named)
     if (instead !== undefined) return { label, instead }
   }
   return undefined

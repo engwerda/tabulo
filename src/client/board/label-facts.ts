@@ -365,9 +365,11 @@ export const knownLabels = (status: IssueStatus, repoId: number, facts: LabelFac
       labels.filter((label) => label.org || repo === repoId),
     ),
   ]
+  const listedName = new Map<number, string>()
+  for (const label of listed) if (!listedName.has(label.id)) listedName.set(label.id, label.name)
   const named = (ids: Iterable<number>) =>
     [...new Set(ids)].flatMap((id) => {
-      const name = facts.seen.get(id)?.name ?? listed.find((label) => label.id === id)?.name
+      const name = facts.seen.get(id)?.name ?? listedName.get(id)
       return name === undefined ? [] : [{ id, name }]
     })
   const of = (org: boolean) => listed.filter((label) => label.org === org).map((label) => label.id)
