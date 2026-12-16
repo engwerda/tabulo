@@ -11088,6 +11088,143 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each([
+    ["no other label took Review, so the worker reads api#1 in Todo", false],
+    ["Other/Thing, renamed to Review and shown in api#3's answer, keeps api#1 in Review", true],
+  ] as const)(
+    "shows api#1, with the repository's own Review, where its own edit's answer puts it once the organization's Review is renamed to QA, and its move to Done, when %s",
+    async (_, retaken) => {
+      // api#1 has the repository's own Status/Review, and api#3 the organization's Other/Thing.
+      // The page reads the default board; then Review becomes QA, and with `retaken` Other/Thing
+      // becomes Review. The member adds Bug to api#1, whose answer says whether its Review keys a
+      // column now, and with `retaken` to api#3, whose answer shows the new Review. No layout is
+      // read since, and no answer shows the organization's QA.
+      const own = repoLabel("api", 40, REVIEW, "00aabb", true)
+      const thing = label(62, "Other/Thing", "00aabb", true)
+      const { client, forgejo } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: [own],
+          issues: [
+            boardIssue("api", 1, { labels: [own] }),
+            boardIssue("api", 3, { labels: [thing] }),
+          ],
+        }),
+      ])
+      forgejo.addLabel("acme", thing)
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), REVIEW)).toEqual(["api#1"])
+      forgejo.renameLabel("acme", review.id, "Status/QA")
+      if (retaken) forgejo.renameLabel("acme", thing.id, REVIEW)
+      const ref = (number: number) => ({ owner: "acme", repo: "api", repoId: API, number }) as const
+      await client.label(ref(1), bug.id, true)
+      if (retaken) await client.label(ref(3), bug.id, true)
+      expect(column(client.views().boards.get("default"), retaken ? REVIEW : "todo")).toContain(
+        "api#1",
+      )
+      client.move("default", { key: "acme/api#1", toColumn: "done", target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), "done")).toContain("api#1")
+
+      expect(await client.settle()).toMatchObject([fulfilled])
+      expect(forgejo.issue("acme", "api", 1)?.state).toBe("closed")
+    },
+  )
+
+  it("shows a move into Review once an answer shows the repository's own Review a column's after the organization's Review left the name for a label the page knows not", async () => {
+    // api#1 has the repository's own Status/Review, api#2 the organization's, and api#4 none. The
+    // page reads the default board; then Review becomes QA, and Other/Thing becomes Review. The
+    // member adds Bug to api#2, whose answer shows QA, and then to api#1, whose answer shows its
+    // Review still a column's, held by an organization label the page has seen under no name.
+    const own = repoLabel("api", 40, REVIEW, "00aabb", true)
+    const thing = label(62, "Other/Thing", "00aabb", true)
+    const { client, forgejo } = await session([
+      boardRepo("api", {
+        id: API,
+        labels: [own],
+        issues: [
+          boardIssue("api", 1, { labels: [own] }),
+          issue("api", 2, REVIEW),
+          boardIssue("api", 4),
+        ],
+      }),
+    ])
+    forgejo.addLabel("acme", thing)
+    await client.readBoard("default")
+    forgejo.renameLabel("acme", review.id, "Status/QA")
+    forgejo.renameLabel("acme", thing.id, REVIEW)
+    const ref = (number: number) => ({ owner: "acme", repo: "api", repoId: API, number }) as const
+    await client.label(ref(2), bug.id, true)
+    await client.label(ref(1), bug.id, true)
+    expect(column(client.views().boards.get("default"), REVIEW)).toEqual(["api#1"])
+    client.move("default", { key: "acme/api#4", toColumn: REVIEW, target: BOTTOM_END })
+    expect(column(client.views().boards.get("default"), REVIEW)).toContain("api#4")
+
+    expect(await client.settle()).toMatchObject([fulfilled])
+    expect(forgejo.issue("acme", "api", 4)?.labels.map((each) => each.id)).toEqual([thing.id])
+  })
+
+  it.each([
+    ["made exclusive, so adding In Progress displaces it", true, inProgress.name, true],
+    [
+      "left nonexclusive, so it keys no column and nothing removes it",
+      false,
+      inProgress.name,
+      true,
+    ],
+    [
+      "made exclusive, but Status/Team/Ready is of another scope, so the move removes Review by the name the repository's own label has",
+      true,
+      "Status/Team/Ready",
+      false,
+    ],
+  ] as const)(
+    "shows a move of closed api#1, with the organization's once nonexclusive Review, from Done once a web-only board's read lays Review out, when Review is %s",
+    async (_, exclusive, toColumn, taken) => {
+      // api#1 is closed with the organization's Status/Review, which is not exclusive as the page
+      // reads the default board, and api#2 has the repository's own Status/Review. Then, with
+      // `exclusive`, Review becomes exclusive, and the page reads a board of web alone, whose
+      // layout lists Review a column's or not. The member moves api#1 to `toColumn`.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const own = repoLabel("api", 40, REVIEW, "00aabb", true)
+      const { client, forgejo, boardOver } = await session([
+        boardRepo("api", {
+          id: API,
+          labels: [own],
+          issues: [
+            boardIssue("api", 1, {
+              state: "closed",
+              closed_at: "2026-11-05T00:00:00Z",
+              labels: [review],
+            }),
+            boardIssue("api", 2, { labels: [own] }),
+          ],
+        }),
+        repo("web", WEB, []),
+      ])
+      forgejo.addLabel("acme", ready)
+      forgejo.setLabelExclusive("acme", review.id, false)
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), "done")).toEqual(["api#1"])
+      if (exclusive) forgejo.setLabelExclusive("acme", review.id, true)
+      const web = await boardOver("web", ["web"])
+      await client.readBoard(web)
+      expect(
+        client
+          .views()
+          .boards.get(web)
+          ?.columns.some((each) => each.key === REVIEW),
+      ).toBe(exclusive)
+      client.move("default", { key: "acme/api#1", toColumn, target: BOTTOM_END })
+      expect(column(client.views().boards.get("default"), toColumn)).toEqual(taken ? ["api#1"] : [])
+
+      expect(await client.settle()).toMatchObject([taken ? fulfilled : { status: "rejected" }])
+      // Adding In Progress drops Review only while it is exclusive.
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
+        !taken ? [review.id] : exclusive ? [inProgress.id] : [review.id, inProgress.id],
+      )
+    },
+  )
+
   /**
    * No read of a board, plan, history, or epics goes while a write's request is on its way
    * (`afterRequests`). Other's sprint `s` holds api#1, one list change on, and the default board's

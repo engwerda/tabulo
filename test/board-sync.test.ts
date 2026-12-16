@@ -285,7 +285,7 @@ const BLOCKED = {
   _tag: "Status",
   key: "Status/Blocked",
   title: "Blocked",
-  label: { id: 3, name: "Status/Blocked", color: "ef4444" },
+  label: { id: 3, name: "Status/Blocked", color: "ef4444", exclusive: true },
 } as const
 /** Blocked's label as a card has it. */
 const BLOCKED_ON_CARD = { ...BLOCKED.label, exclusive: true, org: true, column: true }

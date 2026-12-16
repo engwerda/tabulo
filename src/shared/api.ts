@@ -103,6 +103,13 @@ export const BoardLabel = Schema.Struct({
 export type BoardLabel = typeof BoardLabel.Type
 
 /**
+ * A Status column's label (`BoardColumn`): a `BoardLabel` with whether it is exclusive, so that
+ * Forgejo drops the issue's other labels of its scope on adding it, as the worker read it.
+ */
+export const ColumnLabel = Schema.Struct({ ...BoardLabel.fields, exclusive: Schema.Boolean })
+export type ColumnLabel = typeof ColumnLabel.Type
+
+/**
  * A label of an issue as a card answers it (`BoardCard.labels`), with what the worker knew of it
  * as it read the issue: its Forgejo id, by which Forgejo adds and removes it, an organization's
  * and a repository's label of one name being two; its name; its color; whether it is exclusive,
@@ -136,7 +143,7 @@ export const BoardColumn = Schema.Union([
     key: Schema.String,
     /** The label's name without the status scope. */
     title: Schema.String,
-    label: BoardLabel,
+    label: ColumnLabel,
   }),
   Schema.TaggedStruct("Done", { key: Schema.Literal("done"), title: Schema.Literal("Done") }),
 ])

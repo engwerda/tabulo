@@ -5,6 +5,7 @@ import { composerRepo, creatableRepos } from "../src/client/board/board-view.ts"
 import { repositoryLinks } from "../src/client/palette/repositories.ts"
 import {
   Board,
+  type BoardColumn,
   type CardLabel,
   type CardPlan,
   chipLabels,
@@ -134,19 +135,19 @@ describe("GET /api/board", () => {
         _tag: "Status",
         key: "Status/Backlog",
         title: "Backlog",
-        label: { id: 10, name: "Status/Backlog", color: "#c5def5" },
+        label: { id: 10, name: "Status/Backlog", color: "#c5def5", exclusive: true },
       },
       {
         _tag: "Status",
         key: "Status/In Progress",
         title: "In Progress",
-        label: { id: 11, name: "Status/In Progress", color: "#fbca04" },
+        label: { id: 11, name: "Status/In Progress", color: "#fbca04", exclusive: true },
       },
       {
         _tag: "Status",
         key: "Status/Review",
         title: "Review",
-        label: { id: 12, name: "Status/Review", color: "#5319e7" },
+        label: { id: 12, name: "Status/Review", color: "#5319e7", exclusive: true },
       },
       { _tag: "Done", key: "done", title: "Done" },
     ])
@@ -260,6 +261,29 @@ describe("GET /api/board", () => {
         readOnlyReason: null,
       },
     ])
+  })
+
+  it("answers each Status column's label as exclusive as Forgejo has it, and lays no column out of a label that is not", async () => {
+    const forgejo = createFakeForgejo({ orgs: [boardOrg()] })
+    const call = tabulo(forgejo.fetch, { clock: createFakeClock().clock })
+    const cookie = await signIn(call, forgejo)
+    const reviewLabel = async () => {
+      const response = await call("/api/board?org=acme", { headers: { cookie } })
+      expect(response.status).toBe(200)
+      const { allColumns } = (await response.json()) as { allColumns: Array<BoardColumn> }
+      const column = allColumns.find((each) => each.key === review.name)
+      return column?._tag === "Status" ? column.label : undefined
+    }
+
+    forgejo.setLabelExclusive("acme", review.id, false)
+    expect(await reviewLabel()).toBeUndefined()
+    forgejo.setLabelExclusive("acme", review.id, true)
+    expect(await reviewLabel()).toEqual({
+      id: review.id,
+      name: review.name,
+      color: "#5319e7",
+      exclusive: true,
+    })
   })
 
   it("follows every page when Forgejo leaves out X-Total-Count", async () => {

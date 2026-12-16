@@ -4,7 +4,7 @@
  * them to the status it has of the issue to show where a move puts it
  * (`src/client/board/move-replay.ts`).
  */
-import type { BoardLabel, CardLabel } from "./api.ts"
+import type { CardLabel, ColumnLabel } from "./api.ts"
 
 /**
  * A label as a status has it: its name, and whether it names a status column (`CardLabel.column`).
@@ -121,17 +121,17 @@ const sameId = (one: CardLabel, other: CardLabel) => one.id === other.id
  * The organization column labels of an issue read at `read` that a move to `target` removes, each
  * by its name (`labelIdentifier` in `src/worker/board.ts`), should nobody write the issue
  * meanwhile: into Todo, each `moveSteps` removes; into a status column, each Forgejo's answer to
- * the addition of the column's label (`withLabelAdded`), the organization's and exclusive as
- * `boardLayout` takes it, leaves beside it under another name (`leftoversAfterAdd`).
+ * the addition of the column's label (`withLabelAdded`), the organization's and as exclusive as
+ * the target has it, leaves beside it under another name (`leftoversAfterAdd`).
  */
 export const removedByName = (
   read: IssueStatus,
-  target: MoveTarget<BoardLabel>,
+  target: MoveTarget<ColumnLabel>,
 ): ReadonlyArray<CardLabel> =>
   moveSteps(read, target).flatMap((step) => {
     if (step._tag === "Remove") return step.label.org ? [step.label] : []
     if (step._tag !== "Add") return []
-    const label: CardLabel = { ...step.label, exclusive: true, org: true, column: true }
+    const label: CardLabel = { ...step.label, org: true, column: true }
     const answer = withLabelAdded(columnLabelsOf(read), label, sameId)
     return leftoversAfterAdd(label, answer, answer, sameId).filter((left) => left.org)
   })
@@ -145,6 +145,6 @@ export const removedByName = (
  */
 export const shadowedRemoval = (
   read: IssueStatus,
-  target: MoveTarget<BoardLabel>,
+  target: MoveTarget<ColumnLabel>,
   repoNames: ReadonlySet<string>,
 ) => removedByName(read, target).find((label) => repoNames.has(label.name))

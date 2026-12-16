@@ -434,18 +434,25 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     removing by id (`applied`), and every projected move takes its status from it, its column
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them
-    (`lostMoveStatuses`, `lostMoveLeaves`). `src/client/board/label-facts.ts` alone says what the page knows of a label, by its id
-    (`LabelFacts`, `labelFactsFrom` in `projection.ts`): each board's and plan's read's layout,
-    every status label of the organization, hidden ones too, kept for the session
-    (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), which gives a fact of
-    each organization label the page knows, a column's under its name for each it lists and none
-    for each it leaves out; and every label of each status a read or answer had
-    (`OrgReads.states`), a fact of each, with its name, whether that name keyed a column then, and
-    whose it is, which stays for its id (`org`, `repoOf`). As of a moment a label's newest fact by
-    then gives its name, a name keys a column while an organization label's newest fact by then
-    names it as a column's (`holderAt`), never as a whole layout or card has it, so a label's newer
-    facts take the name from it alone, and a label is a column's while its name keys one,
-    whoever's it is, so one renamed into the status scope counts. A write not sent yet or on its way takes the newest facts: a card's labels and
+    (`lostMoveStatuses`, `lostMoveLeaves`). `src/client/board/label-facts.ts` alone says what the
+    page knows of a label, by its id, and of a name (`LabelFacts`, `labelFactsFrom` in
+    `projection.ts`): each board's and plan's read's layout, every status label of the
+    organization, hidden ones too, each with whether it is exclusive (`ColumnLabel`), kept for the
+    session (`LayoutsSeen`, `learnLayout` in `keepLastSeen`, `OrgReads.layouts`), which keys
+    exactly the names it lists and gives a fact of each organization label the page knows, a
+    column's under its name for each it lists and none for each it leaves out; and every label of
+    each status a read or answer had (`OrgReads.states`), a fact of each, with its name, whether it
+    is exclusive, whether that name keyed a column then, a fact of the name whoever's the label is,
+    and whose it is, which stays for its id (`org`, `repoOf`). As of a moment each fact comes from
+    the newest source by then that states it: a label's name and exclusivity by its id
+    (`LabelFacts.seen`), and whether a name keys a column by the name (`keyedAt`), so a card's
+    `column: false` ends an older layout's column; when it keys one, so does the organization label
+    the same moment named under it, its holder, while that label's newest fact still names it so,
+    and none once each such label is renamed since; with no such label, as when only a
+    repository's label said so, it keys one whose holder the page knows not (`unreadLabel`,
+    `UNREAD_LABEL`, which `sameId` in `move-replay.ts` takes as one label per name). A label is a
+    column's while its name keys one, whoever's it is, so one renamed into the status scope counts.
+    A write not sent yet or on its way takes the newest facts: a card's labels and
     column from all its labels (`namedNow`, `columnNow`), before a move's writes
     and after (`movedCard`), in every check the worker makes of a column as it reads the issue,
     the column a move goes from (`sentFrom`), its neighbours' and the end it goes to
@@ -453,11 +460,13 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and the organization's label a name stands for (`labelsNamed`, of every organization label the
     page knows, a layout's or a card's), as the worker takes a column's
     key when it lays the board out and Forgejo an organization label's removal by name when it
-    comes (`labelIdentifier`): the one that has it now (`columnTarget`, `createdStatus`,
-    `movedStatus`, and `MoveAsSent.label` by `columnLabelAsRead` in `board-sync.ts`), none when
-    the newest facts give it to none. A lost move also takes the one that had it as it went and
-    each a read since had under it (`removedBy`, and `columnLabelsMaybe`, which takes each label
-    the page cannot tell from it where it knows none), and its addition under each name its label
+    comes (`labelIdentifier`): the one that holds it now (`columnTarget`, `createdStatus`,
+    `movedStatus`, and `MoveAsSent.label` by `columnLabelAsRead` in `board-sync.ts`), one the page
+    knows not when it cannot tell which, whose removal by name takes the label removed for a move
+    on its way (`removedBy`), and none when the newest facts key none. A lost move also takes the
+    one that held it as it went and each a read since had under it (`removedBy`, and
+    `columnLabelsMaybe`, which takes each label the page cannot tell from it where it knows none
+    or one it knows not), and its addition under each name its label
     had since it went and the one it had then (`namesSince`), since the worker may have laid out the
     board before the rename and then refuse the result, leaving the plan. The board the move was
     made on still decides whether it shows the column; places compare labels by id (`whereOf`). A

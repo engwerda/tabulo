@@ -8,7 +8,15 @@ import {
   moveSteps,
   withLabelAdded,
 } from "../../shared/move-writes.ts"
-import { type LabelFacts, labelsNamed, namedNow, namesSince, newestName } from "./label-facts.ts"
+import {
+  type LabelFacts,
+  labelsNamed,
+  namedNow,
+  namesSince,
+  newestName,
+  UNREAD_LABEL,
+  unreadLabel,
+} from "./label-facts.ts"
 
 /**
  * A move's Forgejo writes (`moveSteps`, `leftoversAfterAdd`) applied to an issue's status
@@ -17,16 +25,11 @@ import { type LabelFacts, labelsNamed, namedNow, namesSince, newestName } from "
  */
 
 /**
- * The id of an organization's status label that no read the page holds has, which the page takes
- * as a label other than every one it knows (`sameId`): Forgejo answers no negative id.
- */
-const UNREAD_LABEL = -1
-
-/**
  * The labels Forgejo may remove for a move's removal of `label`: a repository's by its id; an
  * organization's by the name the worker read it under, its newest for a move not sent yet or on its
  * way, else any it had since `sentAt` (`namesSince`), whichever label has that name as the removal
- * comes (`labelsNamed`), `label` itself among them while it had it. Never a repository's label of
+ * comes (`labelsNamed`), `label` itself among them while it had it, and in place of one the page
+ * knows not (`unreadLabel`) for a move on its way. Never a repository's label of
  * that name, which the worker refuses before any write once its read of the repository's labels
  * shows one (`shadowedRemoval`); a lost move still replays each write, so it may rest a drop on a
  * status the server never left, never miss one, but for a repository label made between that read
@@ -40,7 +43,7 @@ const removedBy = (
   if (!label.org) return [label]
   if (sentAt === undefined) {
     const now = labelsNamed(newestName(facts, label.id) ?? label.name, facts)
-    return now.length === 0 ? [label] : now
+    return now.length === 0 ? [label] : now.map((each) => (each.id === UNREAD_LABEL ? label : each))
   }
   const named = namesSince(label, facts, sentAt).flatMap(({ name }) =>
     labelsNamed(name, facts, sentAt),
@@ -50,8 +53,12 @@ const removedBy = (
   )
 }
 
-/** Whether two labels are one to Forgejo, which adds and removes a label by its id. */
-const sameId = (one: CardLabel, other: CardLabel) => one.id === other.id && one.id !== UNREAD_LABEL
+/**
+ * Whether two labels are one to Forgejo, which adds and removes a label by its id: of two the page
+ * knows not (`UNREAD_LABEL`), those of one name, as the worker takes a column's label by its name.
+ */
+const sameId = (one: CardLabel, other: CardLabel) =>
+  one.id === other.id && (one.id !== UNREAD_LABEL || one.name === other.name)
 
 /**
  * Whether two labels are one as a status has them: the same label, name, and scope, and a column's
@@ -95,8 +102,9 @@ const applied = ({ state, labels }: IssueStatus, step: Step): IssueStatus => {
 
 /**
  * The organization's labels the status column `key` of a move sent at `sentAt` whose answer was
- * lost may have: each `labelsNamed` gives; where the page knows none, each exclusive label of its
- * name one of `statuses` has, and another (`UNREAD_LABEL`), so a move is replayed with each.
+ * lost may have: each `labelsNamed` gives; where it gives none or one the page knows not, also
+ * each exclusive label of its name one of `statuses` has, and one the page knows not
+ * (`unreadLabel`), so a move is replayed with each.
  */
 export const columnLabelsMaybe = (
   key: string,
@@ -105,19 +113,12 @@ export const columnLabelsMaybe = (
   statuses: ReadonlyArray<IssueStatus>,
 ): ReadonlyArray<CardLabel> => {
   const read = labelsNamed(key, facts, sentAt)
-  if (read.length > 0) return read
+  if (read.length > 0 && read.every((label) => label.id !== UNREAD_LABEL)) return read
   const had = statuses.flatMap((status) =>
     columnLabelsOf(status).filter((label) => label.exclusive && label.name === key),
   )
-  const unread: CardLabel = {
-    id: UNREAD_LABEL,
-    name: key,
-    color: "",
-    exclusive: true,
-    org: true,
-    column: true,
-  }
-  return [...had.filter((label, at) => had.findIndex((each) => sameId(each, label)) === at), unread]
+  const all = [...read, ...had, unreadLabel(key)]
+  return all.filter((label, at) => all.findIndex((each) => each.id === label.id) === at)
 }
 
 /**

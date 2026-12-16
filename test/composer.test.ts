@@ -40,7 +40,7 @@ const BLOCKED: BoardColumn = {
   _tag: "Status",
   key: "Status/Blocked",
   title: "Blocked",
-  label: { id: 7, name: "Status/Blocked", color: "dc2626" },
+  label: { id: 7, name: "Status/Blocked", color: "dc2626", exclusive: true },
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 

@@ -666,27 +666,33 @@ the board.
     comes, a repository's label of that name first, and a repository's label by its id.
     Forgejo renames a label in place and keeps its id, and a label renamed out of the status scope,
     archived, or deleted names no column, and one renamed into it names one, so names change hands
-    and labels start and stop being columns. The page knows each label by its id, from dated facts:
-    each board's and plan's read this session lists every status label of the organization as a
-    column under its name, hidden ones too, so an organization label it leaves out is none as of
-    that read; each status a read or answer had an issue at names every label of it then, whether
-    its name keyed a column then, and whose it is, which stays for the label's id. As of any
-    moment, a label's newest fact by then gives its name, a name keys a column while some
-    organization label's newest fact by then names it as a column's, so a label renamed since
-    takes the name from it alone, and a label is a column's while its name keys one, whoever's it
-    is. A write not sent yet or on its way comes after every read, so the page checks it by the
-    newest facts: the column the server reads its card in, which a move's request names, its
-    neighbours' and the end it goes to, each card's labels before and after a move's writes, and a
-    column's key, which the server takes for the organization's label that has that name as it lays
-    the board out, of every organization label the page knows, and which names no column when no
-    label has it now. A move that would remove by name an organization column label (step 5 of
+    and labels start and stop being columns. The page knows each label by its id, and each name,
+    from dated facts: each board's and plan's read this session lists every status label of the
+    organization as a column under its name, with whether it is exclusive, hidden ones too, so it
+    keys exactly the names it lists, and an organization label it leaves out is none as of that
+    read; each status a read or answer had an issue at names every label of it then, whether it
+    was exclusive, whether its name keyed a column then, whoever's the label is, and whose it is,
+    which stays for the label's id. As of any moment, each fact comes from the newest source by
+    then that states it: a label's name and whether it is exclusive by its id, and whether a name
+    keys a column by the name, so a card whose label of a name keyed no column ends the column of
+    an older read. When the name keys one, so does the organization label the same source named
+    under it, its holder, until a newer fact names that label otherwise, as once renamed, and then
+    the name keys none; when no such label is known, as when only a repository's label of the name
+    said so, it keys one whose label the page does not know. A label is a column's while its name
+    keys one, whoever's it is. A write not sent yet or on its way comes after every read, so the
+    page checks it by the newest facts: the column the server reads its card in, which a move's
+    request names, its neighbours' and the end it goes to, each card's labels before and after a
+    move's writes, and a column's key, which the server takes for the organization's label that
+    holds that name as it lays the board out, of every organization label the page knows, or one
+    it does not know, which it adds and removes by the name, and which names no column when the
+    name keys none now. A move that would remove by name an organization column label (step 5 of
     `POST /api/board/move`) whose name a label of its repository the page knows of, the issue's own or
     another card's, has now shows nowhere, and the writes that rest on it as they would on any
     refused one, since the server refuses it before any write. One whose answer was lost
-    may come at any moment since it went, so a name also stands for the label that had it as the
-    move went and each one a read or answer since had under it; where the page knows none, for each
-    label it cannot tell from it. The board the move was made on still decides whether it shows
-    the column. A new issue on its way into a column whose key no label has now shows nowhere,
+    may come at any moment since it went, so a name also stands for the label that held it as the
+    move went and each one a read or answer since had under it; where the page knows none, or
+    knows not which, for each label it cannot tell from it. The board the move was made on still decides whether it shows
+    the column. A new issue on its way into a column whose key keys no column now shows nowhere,
     since the server refuses it. A lost move's addition may find its label under any name it had
     since the move went, or the one it had then, since the server may have laid the board out before the rename, and then, finding the
     issue in another column than the one the move names, answers that the move applied in part and
@@ -1144,6 +1150,11 @@ the board.
 | `GET /api/board/issue?org=&repo=&repoId=&number=` | The card's description and latest 20 comments as HTML, `{ key, bodyHtml, comments, commentCount }`. |
 | `GET /api/board/issue-pulls?org=&repo=&repoId=&number=` | The pull requests that reference the card's issue, `{ key, pullRequests, complete }`. |
 | `GET /api/board/issue-options?org=&repo=&repoId=` | The labels, open milestones, and assignable users a card of the repository can take, `{ labels, milestones, assignees }`. 409 `repo_replaced` when the repository, read before and after them, has another id than `repoId`. |
+
+A column in an answer, of a board's `columns` and `allColumns` and a plan's `columns`, is
+`{ _tag, key, title }`: Todo, Done, or a Status column, whose `label` is the organization's status
+label of its key, `{ id, name, color, exclusive }`, with whether it is exclusive as the server read
+it.
 
 A card in an answer names its issue's labels in `labels`: every label once, in the order Forgejo
 answers them, each `{ id, name, color, exclusive, org, column }`, where `org` says whether it is

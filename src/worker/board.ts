@@ -175,7 +175,7 @@ export const boardLayout = (
       _tag: "Status",
       key: slot.label.name,
       title: slot.label.name.slice(statusScope.length),
-      label: toBoardLabel(slot.label),
+      label: { ...toBoardLabel(slot.label), exclusive: slot.label.exclusive },
     }
   })
   const byKey = new Map(columns.map((column) => [column.key, column] as const))

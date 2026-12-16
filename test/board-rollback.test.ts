@@ -41,7 +41,7 @@ const REVIEW: BoardColumn = {
   _tag: "Status",
   key: "Status/Review",
   title: "Review",
-  label: { id: 2, name: "Status/Review", color: "8b5cf6" },
+  label: { id: 2, name: "Status/Review", color: "8b5cf6", exclusive: true },
 }
 const DONE: BoardColumn = { _tag: "Done", key: "done", title: "Done" }
 const NOW = "2026-11-09T12:00:00Z"

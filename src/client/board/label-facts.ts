@@ -1,31 +1,35 @@
-import type { BoardColumn, BoardLabel, CardLabel } from "../../shared/api.ts"
+import type { BoardColumn, CardLabel, ColumnLabel } from "../../shared/api.ts"
 import { type IssueStatus, statusColumn } from "../../shared/move-writes.ts"
 
 /**
- * What the page knows of the organization's labels and its repositories', by Forgejo id, dated on
- * the clock that dates reads: the one model every check of a column, a move's target, a removal
- * by name, and a repository label's shadow takes.
+ * What the page knows of the organization's labels and its repositories', by Forgejo id, and of
+ * the names that key a status column, dated on the clock that dates reads: the one model every
+ * check of a column, a move's target, a removal by name, and a repository label's shadow takes.
  *
  * - A board's or plan's read lays its columns out from every status label of the organization
- *   (`boardLayout`, hidden ones included), so its layout is complete (`LayoutSeen`): it gives a
- *   fact of each organization label the page knows, a column's under its name for each it lists,
- *   and none for each it leaves out, as once renamed out of the status scope, archived, or deleted.
+ *   (`boardLayout`, hidden ones included), so its layout is complete (`LayoutSeen`): it keys
+ *   exactly the names it lists, and gives a fact of each organization label the page knows, a
+ *   column's under its name, as exclusive as the worker read it, for each it lists, and none for
+ *   each it leaves out, as once renamed out of the status scope, archived, or deleted.
  * - Each card a read or answer had (`OrgReads.states`) has every label of its issue as the worker
- *   read it (`CardLabel`), a fact of each: its name then, whether that name keyed a status column
- *   then, and whether it is the organization's or the issue's repository's, which stays for its
- *   id: Forgejo keeps a label's owner and id, and renames it in place.
+ *   read it (`CardLabel`), a fact of each: its name and whether it was exclusive then, whether
+ *   that name keyed a status column then, which is a fact of the name whoever's the label is, and
+ *   whether it is the organization's or the issue's repository's, which stays for its id: Forgejo
+ *   keeps a label's owner and id, and renames it in place.
  *
- * At a moment, a label's newest fact at or before it decides its name then; a later read
- * overrides an earlier one, a layout's absence among them. A name keys a status column then while
- * an organization label's newest fact by then names it as a column's (`holderAt`), never as a
- * whole layout or card has it, so a label's newer facts take the name from it alone; and a label
- * is a column's while its name keys one, whoever's it is (`boardLayout`'s `isColumnLabel`). The
- * newest facts (no moment) answer a write not sent yet or on its way, which comes after every
- * read the views have; a lost write takes each moment since it was sent.
+ * At a moment, each fact comes from the newest source by then that states it: a label's name,
+ * and whether it is exclusive (`LabelFacts.seen`), by its id; whether a name keys a status column,
+ * by the name (`keyedAt`), and a label is a column's while its name keys one, whoever's it is
+ * (`boardLayout`'s `isColumnLabel`). The newest facts (no moment) answer a write not sent yet or
+ * on its way, which comes after every read the views have; a lost write takes each moment since
+ * it was sent.
  */
 
 /** A board's or plan's layout: each status column's label by its id, as read at `at`. */
-export type LayoutSeen = { readonly at: number; readonly columns: ReadonlyMap<number, BoardLabel> }
+export type LayoutSeen = {
+  readonly at: number
+  readonly columns: ReadonlyMap<number, ColumnLabel>
+}
 
 /**
  * The layouts the session's board and plan reads had, by when each was sent, the oldest first. Of
@@ -47,7 +51,10 @@ export const layoutOf = (columns: ReadonlyArray<BoardColumn>, at: number): Layou
 const sameLayout = (one: LayoutSeen, other: LayoutSeen | undefined) =>
   other !== undefined &&
   one.columns.size === other.columns.size &&
-  [...one.columns].every(([id, { name }]) => other.columns.get(id)?.name === name)
+  [...one.columns].every(([id, { name, exclusive }]) => {
+    const theirs = other.columns.get(id)
+    return theirs?.name === name && theirs.exclusive === exclusive
+  })
 
 /** `layouts` with `seen` among them: the same array when it adds nothing. */
 export const withLayoutSeen = (layouts: LayoutsSeen, seen: LayoutSeen): LayoutsSeen => {
@@ -65,10 +72,20 @@ export const withLayoutSeen = (layouts: LayoutsSeen, seen: LayoutSeen): LayoutsS
  */
 type LabelFact = { readonly at: number; readonly name: string | null; readonly column: boolean }
 
+/** One fact of a name at `at`: whether it keyed a status column then. */
+type NameFact = { readonly at: number; readonly keys: boolean }
+
 export type LabelFacts = {
   /** Each label's facts by its id, the newest first. */
   readonly byId: ReadonlyMap<number, ReadonlyArray<LabelFact>>
-  /** Each label as the newest layout or card that had it had it: its color and scope. */
+  /** Each name's facts from the cards' labels of it, the newest first. */
+  readonly byName: ReadonlyMap<string, ReadonlyArray<NameFact>>
+  /** The names each layout keyed, the newest layout first. */
+  readonly keyed: ReadonlyArray<{ readonly at: number; readonly names: ReadonlySet<string> }>
+  /**
+   * Each label as the newest layout or card that had it had it: its color and whether it is
+   * exclusive.
+   */
   readonly seen: ReadonlyMap<number, CardLabel>
   /** The organization's labels the page knows of. */
   readonly org: ReadonlySet<number>
@@ -82,6 +99,13 @@ export type StatusSeen = IssueStatus & { readonly at: number; readonly repoId: n
 /** How a fact ranks among those of its moment: a column's first, then a named one. */
 const rankAtMoment = ({ name, column }: LabelFact) => (column ? 0 : name === null ? 2 : 1)
 
+const newestFirst = <F extends { readonly at: number }>(
+  facts: Iterable<Array<F>>,
+  rank: (fact: F) => number,
+) => {
+  for (const each of facts) each.sort((one, other) => other.at - one.at || rank(one) - rank(other))
+}
+
 /**
  * The facts of `layouts` and of `statuses`, each status a read or answer had an issue at, with when
  * that read was sent or answer came (`OrgReads.states`).
@@ -90,10 +114,11 @@ export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen
   const org = new Set(layouts.flatMap(({ columns }) => [...columns.keys()]))
   const repoOf = new Map<number, number>()
   const byId = new Map<number, Array<LabelFact>>()
+  const byName = new Map<string, Array<NameFact>>()
   const seenAt = new Map<number, { readonly at: number; readonly label: CardLabel }>()
-  const learn = (id: number, fact: LabelFact) => {
-    const each = byId.get(id)
-    if (each === undefined) byId.set(id, [fact])
+  const learn = <K, F>(facts: Map<K, Array<F>>, key: K, fact: F) => {
+    const each = facts.get(key)
+    if (each === undefined) facts.set(key, [fact])
     else each.push(fact)
   }
   const saw = (label: CardLabel, at: number) => {
@@ -102,30 +127,34 @@ export const labelFactsOf = (layouts: LayoutsSeen, statuses: Iterable<StatusSeen
     }
   }
   for (const { at, columns } of layouts) {
-    for (const label of columns.values()) {
-      saw({ ...label, exclusive: true, org: true, column: true }, at)
-    }
+    for (const label of columns.values()) saw({ ...label, org: true, column: true }, at)
   }
   for (const { labels, at, repoId } of statuses) {
     for (const label of labels) {
       if (label.org) org.add(label.id)
       else repoOf.set(label.id, repoId)
-      learn(label.id, { at, name: label.name, column: label.column })
+      learn(byId, label.id, { at, name: label.name, column: label.column })
+      learn(byName, label.name, { at, keys: label.column })
       saw(label, at)
     }
   }
   for (const { at, columns } of layouts) {
     for (const id of org) {
       const label = columns.get(id)
-      learn(id, { at, name: label?.name ?? null, column: label !== undefined })
+      learn(byId, id, { at, name: label?.name ?? null, column: label !== undefined })
     }
   }
   // Of two facts at one moment, a column's comes first: one read keys no name both ways.
-  for (const each of byId.values()) {
-    each.sort((one, other) => other.at - one.at || rankAtMoment(one) - rankAtMoment(other))
-  }
+  newestFirst(byId.values(), rankAtMoment)
+  newestFirst(byName.values(), ({ keys }) => (keys ? 0 : 1))
+  const keyed = layouts
+    .map(({ at, columns }) => ({
+      at,
+      names: new Set([...columns.values()].map(({ name }) => name)),
+    }))
+    .reverse()
   const seen = new Map([...seenAt].map(([id, { label }]) => [id, label]))
-  return { byId, seen, org, repoOf }
+  return { byId, byName, keyed, seen, org, repoOf }
 }
 
 const atOrBefore =
@@ -138,31 +167,87 @@ const factAt = (facts: LabelFacts, id: number, until: number | undefined) =>
   facts.byId.get(id)?.find(atOrBefore(until))
 
 /**
- * The organization's label that had `name` as a status column's at `until`, or now when
- * undefined: of those whose newest fact by then names it so, the one named so last. A name keys a
- * status column then while one does, and none once each label's newer facts name it otherwise.
+ * The newest fact of `name` at or before `until`, or of all when undefined: of the newest layout,
+ * which keys it when it lists it, and of the newest card label of it, whoever's, which keys it as
+ * its `column` says; at one moment, a column's first.
  */
-const holderAt = (facts: LabelFacts, name: string, until: number | undefined) => {
-  let holder: { readonly id: number; readonly at: number } | undefined
-  for (const id of facts.org) {
-    const then = factAt(facts, id, until)
-    if (then?.name !== name || !then.column) continue
-    if (holder === undefined || then.at > holder.at) holder = { id, at: then.at }
+const nameFactAt = (facts: LabelFacts, name: string, until: number | undefined) => {
+  const card = facts.byName.get(name)?.find(atOrBefore(until))
+  const layout = facts.keyed.find(atOrBefore(until))
+  const laidOut = layout && { at: layout.at, keys: layout.names.has(name) }
+  if (card === undefined || laidOut === undefined) return card ?? laidOut
+  if (card.at !== laidOut.at) return card.at > laidOut.at ? card : laidOut
+  return { at: card.at, keys: card.keys || laidOut.keys }
+}
+
+/** Whether the label `id`'s facts at `at` name it `name` as a status column's. */
+const namedAt = (facts: LabelFacts, id: number, name: string, at: number) => {
+  for (const fact of facts.byId.get(id) ?? []) {
+    if (fact.at < at) return false
+    if (fact.at === at && fact.name === name && fact.column) return true
   }
-  return holder?.id
+  return false
 }
 
 /**
- * `label` as it is now, by its newest fact: under its newest name, a column's while an
- * organization label holds that name as a column's now (`holderAt`), and none once a layout left
- * the organization's label out; as it is when the page knows nothing of it.
+ * The id of an organization's status label that no read the page holds has, which the page takes
+ * as a label other than every one it knows: Forgejo answers no negative id.
+ */
+export const UNREAD_LABEL = -1
+
+/**
+ * The organization's label of `name` the page knows not: a status column's, as every label it
+ * holds by its name, and exclusive, as `boardLayout` lays a column out of an exclusive label alone.
+ */
+export const unreadLabel = (name: string): CardLabel => ({
+  id: UNREAD_LABEL,
+  name,
+  color: "",
+  exclusive: true,
+  org: true,
+  column: true,
+})
+
+/**
+ * Whether `name` keyed a status column at `until`, or now when undefined, and the organization's
+ * label that held it then, which a move or new issue into the column adds (`UNREAD_LABEL` when the
+ * page knows not which); undefined when it keyed none, or the page knows nothing of it. The newest
+ * fact of the name by then decides (`nameFactAt`). When it keys one, so does the label the same
+ * moment named under it, the name's holder (a layout's, or a card's organization label), while
+ * that label's newest fact by then still names it so; none once each such label's newer facts name
+ * it otherwise, as once renamed. With no such label, as when only a repository's label of the name
+ * said so, it keys one whose holder the page knows not.
+ */
+const keyedAt = (facts: LabelFacts, name: string, until: number | undefined) => {
+  const newest = nameFactAt(facts, name, until)
+  if (newest === undefined || !newest.keys) return undefined
+  let named = false
+  for (const id of facts.org) {
+    if (!namedAt(facts, id, name, newest.at)) continue
+    const then = factAt(facts, id, until)
+    if (then?.name === name && then.column) return { holder: id }
+    named = true
+  }
+  return named ? undefined : { holder: UNREAD_LABEL }
+}
+
+/**
+ * `label` as it is now: under its newest name, none once a layout left the organization's label
+ * out; a column's while that name keys one (`keyedAt`), else as the label says when the page knows
+ * nothing of the name; and as exclusive as the newest layout or card that had it had it.
  */
 const labelNow = (facts: LabelFacts, label: CardLabel): CardLabel => {
   const fact = factAt(facts, label.id, undefined)
-  if (fact === undefined) return label
-  const name = fact.name ?? label.name
-  const column = fact.name !== null && holderAt(facts, fact.name, undefined) !== undefined
-  return name === label.name && column === label.column ? label : { ...label, name, column }
+  const name = fact?.name ?? label.name
+  const column =
+    fact?.name !== null &&
+    (nameFactAt(facts, name, undefined) === undefined
+      ? label.column
+      : keyedAt(facts, name, undefined) !== undefined)
+  const exclusive = facts.seen.get(label.id)?.exclusive ?? label.exclusive
+  return name === label.name && column === label.column && exclusive === label.exclusive
+    ? label
+    : { ...label, name, column, exclusive }
 }
 
 /**
@@ -236,25 +321,27 @@ export const namesSince = (
  * removal by the name the worker read it under, when Forgejo comes to it (`labelIdentifier`):
  * names change hands as labels are renamed in place, keeping their ids. A write not sent yet or on
  * its way (`sentAt` undefined) comes after every read the views have, so it takes the label that
- * has the name now (`holderAt`), none when the newest facts give it to none; one sent at `sentAt`
- * whose answer was lost may come at any moment since, so it takes that one, the one that had it
- * then, and each one a read or answer since had under it. Each is a column's label, as the worker
- * adds it.
+ * holds the name now (`keyedAt`), one the page knows not (`unreadLabel`) when the name keys a
+ * column whose holder it cannot tell, and none when the newest facts key none; one sent at
+ * `sentAt` whose answer was lost may come at any moment since, so it takes that one, the one that
+ * held it then, and each one a read or answer since had under it. Each is a column's label, as
+ * the worker adds it, as exclusive as the newest layout or card that had it had it.
  */
 export const labelsNamed = (
   name: string,
   facts: LabelFacts,
   sentAt?: number,
 ): ReadonlyArray<CardLabel> => {
-  const ids = [holderAt(facts, name, undefined)]
+  const ids = [keyedAt(facts, name, undefined)?.holder]
   if (sentAt !== undefined) {
-    ids.push(holderAt(facts, name, sentAt))
+    ids.push(keyedAt(facts, name, sentAt)?.holder)
     for (const id of facts.org) {
       if (namedSince(facts, id, sentAt).includes(name)) ids.push(id)
     }
   }
   return [...new Set(ids)].flatMap((id) => {
+    if (id === UNREAD_LABEL) return [unreadLabel(name)]
     const seen = id === undefined ? undefined : facts.seen.get(id)
-    return seen === undefined ? [] : [{ ...seen, name, exclusive: true, org: true, column: true }]
+    return seen === undefined ? [] : [{ ...seen, name, org: true, column: true }]
   })
 }

@@ -29,7 +29,7 @@ const status = (title: string, id: number): BoardColumn => ({
   _tag: "Status",
   key: `Status/${title}`,
   title,
-  label: { id, name: `Status/${title}`, color: "8b5cf6" },
+  label: { id, name: `Status/${title}`, color: "8b5cf6", exclusive: true },
 })
 const PROGRESS = status("In Progress", 1)
 const REVIEW = status("Review", 2)
