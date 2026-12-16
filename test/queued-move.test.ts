@@ -10989,6 +10989,105 @@ describe("a write dropped beside an issue that a write on its way put at an end 
     },
   )
 
+  it.each([
+    ["a label named 40, so the worker removes nothing after the addition", true],
+    ["no label named 40, so the worker removes In progress by its id", false],
+  ] as const)(
+    "rests a drop on a placement of an issue a lost move to Ready may leave in Ready, once another member gave it the repository's In progress before the addition, only while api has %s",
+    async (_, named) => {
+      // The plans rank api#2, api#3, api#1, api#4, and api#5, all in the backlog; api#2 and api#3
+      // are in Status/Team/Ready, and api#1, with `named` the repository's label named 40, in
+      // Todo. The member moves api#1 to Ready. Another member gives api#1 the repository's own
+      // nonexclusive Status/In Progress, of id 40, before the addition, which leaves it, and a
+      // gateway gives up while the worker reads the issue back. The page reads the board and plan.
+      // The member places api#1 at the top of the backlog, moves api#4 to the bottom of Ready, and
+      // drops api#5 between api#3 and api#4.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const own = repoLabel("api", 40, inProgress.name, "00aabb", false)
+      const forty = repoLabel("api", 41, "40", "0075ca", false)
+      const reached = deferred()
+      const goOn = deferred()
+      let moving = false
+      let added = false
+      const { client, order, forgejo } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            labels: named ? [own, forty] : [own],
+            issues: [
+              boardIssue("api", 1, { labels: named ? [forty] : [] }),
+              ...[2, 3].map((n) => boardIssue("api", n, { labels: [ready] })),
+              ...[4, 5].map((n) => boardIssue("api", n)),
+            ],
+          }),
+        ],
+        async (method, path) => {
+          if (moving && method === "POST" && path === "/api/v1/repos/acme/api/issues/1/labels") {
+            moving = false
+            added = true
+            forgejo.issue("acme", "api", 1)?.labels.push(own)
+          } else if (added && method === "GET" && path === "/api/v1/repos/acme/api/issues/1") {
+            added = false
+            reached.resolve()
+            await goOn.promise
+          }
+          return undefined
+        },
+      )
+      forgejo.addLabel("acme", ready)
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"))).toEqual(["api#1", "api#4", "api#5"])
+      moving = true
+      client.move("default", { key: "acme/api#1", toColumn: ready.name, target: BOTTOM_END })
+      expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      await client.readBoard("default")
+      await client.readPlan("default")
+      expect(column(client.views().boards.get("default"), inProgress.name)).toEqual(["api#1"])
+
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: ready.name,
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: ready.name,
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      expect(column(client.views().boards.get("default"), ready.name)).toEqual([
+        "api#2",
+        "api#3",
+        "api#5",
+        "api#4",
+      ])
+      goOn.resolve()
+      const answers = await Promise.all(client.lateAnswers)
+      expect(answers.map((each) => each.status)).toEqual([named ? 502 : 200])
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((each) => each.id)).toEqual(
+        named ? [forty.id, own.id, ready.id] : [ready.id],
+      )
+
+      expect(await client.fail()).toMatchObject(REJECTED)
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = column(await client.fetchBoard("default"), ready.name)
+      if (!named) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(["api#2", "api#3", "api#5", "api#4"])
+    },
+  )
+
   /**
    * Labels someone renames in place before the member moves api#1 to Review on the default board,
    * whose read still has Review's label under that name, and the label the worker then takes for

@@ -431,14 +431,20 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `labelIdentifier`), as Forgejo 15+ finds it: a name among the repository's labels, then the
     organization's, then a repository label's id. `misdirectedRemoval` takes the first removal of a
     move it says so of, which the worker refuses before any write (403, `removalRefused`, reading
-    the repository's labels whenever a move removes one), the projection by the labels the page
+    the repository's labels whenever a move removes one). Every removal the worker makes, each
+    leftover after an addition included, goes through `columnWrites`' `remove`, which checks each
+    by `removedInstead` against the organization's labels and the repository's (`MoveLabels`,
+    read then if the move did not before) and removes none when one would hit another label,
+    which after the addition fails as partly applied (`ForgejoMovePartlyApplied`). The
+    projection refuses a move by the labels the page
     knows (`removalRefuses`, `misdirects` of `knownLabels`), each under the newest name a card or
     layout had it under (`LabelFacts.seen`), whatever a later layout leaves out, and those of each
     card panel's newest read of a repository's options, by whose each is (`IssueOptions`' `org`,
-    `OrgReads.options`, `learnOptions` in `keepLastSeen`), and a lost move's replay by dropping
-    each read it refuses (`lostMoveLeaves`); the card label edit refuses a removal by
-    `removedInstead` alike (`setLabel`). A lost move replays the other reads' removals whatever
-    they are (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
+    `OrgReads.options`, `learnOptions` in `keepLastSeen`); a lost move's replay drops each read
+    it refuses and ends a sequence with its addition where a leftover would hit another label, a
+    leftover the read lacked included (`lostMoveStatuses`, `writeSequences`); the card label edit refuses a removal by
+    `removedInstead` alike (`setLabel`). A lost move replays each other removal as any label it
+    may stand for (`removedBy`), so it may rest a drop on a status the server never left. `src/client/board/move-replay.ts` applies a move's writes to a status as Forgejo makes them, adding and
     removing by id (`applied`), and every projected move takes its status from it, its column
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them

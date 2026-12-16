@@ -3832,9 +3832,9 @@ const landsIn = (
  * after that column's. The organization's label of each column is each its key may stand for since
  * the move went (`labelsNamed`), or each the page cannot tell it from (`columnLabelsMaybe`). A
  * read where the worker refuses the move before any write, as Forgejo would remove another label
- * than one the move removes by the labels the page knows (`misdirects`), writes nothing, so when
- * every read is so, the move left the issue where it was. A move within its column writes only the
- * plan, which changes no card.
+ * than one the move removes by the labels the page knows, writes nothing, so when every read is so,
+ * the move left the issue where it was, and the removals after an addition stop where one would
+ * (`lostMoveStatuses`). A move within its column writes only the plan, which changes no card.
  */
 const lostMoveLeaves = (
   projecting: Projecting,
@@ -3876,8 +3876,6 @@ const lostMoveLeaves = (
       .flatMap((label) => namesSince(label, projecting.labels, asSent?.sentAt)),
   )
   const closes = closesAt(projecting, move.madeAt)
-  const writesAt = (read: IssueStatus, target: MoveTarget<CardLabel>) =>
-    !misdirects(projecting.labels, move.repoId, read, target)
   return lostMoveStatuses(
     reads,
     targets,
@@ -3885,7 +3883,7 @@ const lostMoveLeaves = (
     seen,
     projecting.labels,
     asSent?.sentAt,
-    writesAt,
+    move.repoId,
   ).map((status) => withStatus(card, status, closes))
 }
 

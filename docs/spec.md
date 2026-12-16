@@ -708,7 +708,8 @@ the board.
     issue in another column than the one the move names, answers that the move applied in part and
     leaves its plan as it was. A status the request may have read the issue at where the server
     refuses the move so, by the labels the page knows, writes nothing, so when every one is so, the
-    move left the issue where it was. The page
+    move left the issue where it was; and one whose addition leaves a label the server would refuse
+    to remove so, one the read lacked included, stops after the addition. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as
@@ -1341,7 +1342,10 @@ The server makes every check before it writes anything:
    <name>`, or `<org> has a label named <name>` for the organization's, `which Forgejo removes in
    place of the organization's` for a removal by name, or `in place of <label>, whose id is <id>`
    for one by id, `so Tabulo cannot remove it. Rename one of them in Forgejo`. The `labels` card
-   edit refuses a removal so too.
+   edit refuses a removal so too. Tabulo checks every removal so right before it, each label the
+   addition leaves included, as one someone gave the issue after Tabulo read it, reading the
+   repository's labels then if it had not; when one would remove another label, it removes none
+   and answers 502 saying Forgejo applied part of the move, with the refusal's words.
    It also reads the issue back after each removal and treats a label still there as a refusal. A
    Forgejo refusal of the first write answers with its status and changes nothing; a failure after
    an earlier write answers 502 saying Forgejo applied part of the move. A move that leaves the

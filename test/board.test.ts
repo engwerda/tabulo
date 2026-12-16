@@ -1508,6 +1508,65 @@ describe("POST /api/board/move", () => {
   )
 
   it.each([
+    ["removes nothing after the addition and answers that it applied part of the move", true],
+    ["removes the repository's In progress by its id", false],
+  ] as const)(
+    "a move of api#7 into a column of another scope, given the repository's own nonexclusive In progress of id 40 after the worker read the issue, %s while api has a label named 40",
+    async (_, named) => {
+      // The worker reads api#7 in Todo, which predicts no removal, so it reads none of the
+      // repository's labels then. Another member gives api#7 the repository's In progress before
+      // the addition of Status/Team/Ready, which leaves it, and Forgejo would take the removal of
+      // its id 40 as the label named 40.
+      const ready = label(61, "Status/Team/Ready", "0e8a16", true)
+      const own = repoLabel("api", 40, "Status/In Progress", "00aabb", false)
+      const forty = repoLabel("api", 41, "40", "0075ca", false)
+      const org = boardOrg()
+      org.labels = [...org.labels, ready]
+      const api = org.repos[0]
+      if (api === undefined) throw new Error("fixture has no api repository")
+      api.labels = named ? [own, forty] : [own]
+      api.issues.push(boardIssue("api", 7, { labels: named ? [forty] : [] }))
+      const { forgejo, move } = await boardSession({
+        orgs: [org],
+        intercept: (method, path) => {
+          if (method === "POST" && path === "/api/v1/repos/acme/api/issues/7/labels") {
+            forgejo.issue("acme", "api", 7)?.labels.push(own)
+          }
+          return undefined
+        },
+      })
+
+      const response = await move({ repo: "api", number: 7, toColumn: ready.name })
+
+      expect(response.status).toBe(named ? 502 : 200)
+      if (named) {
+        expect(((await response.json()) as { error: string }).error).toBe(
+          "Forgejo applied part of the move, then failed (acme/api has its own label named 40, which Forgejo removes in place of Status/In Progress, whose id is 40, so Tabulo cannot remove it. Rename one of them in Forgejo)",
+        )
+      }
+      expect(writes(forgejo)).toEqual([
+        {
+          method: "POST",
+          path: "/api/v1/repos/acme/api/issues/7/labels",
+          body: { labels: [ready.id] },
+        },
+        ...(named
+          ? []
+          : [
+              {
+                method: "DELETE",
+                path: "/api/v1/repos/acme/api/issues/7/labels/40",
+                body: undefined,
+              },
+            ]),
+      ])
+      expect(forgejo.issue("acme", "api", 7)?.labels.map((each) => each.id)).toEqual(
+        named ? [forty.id, own.id, ready.id] : [ready.id],
+      )
+    },
+  )
+
+  it.each([
     ["refuses it before any write when the repository has its own label of that name", true],
     ["removes it by name when the repository has no label of that name", false],
   ] as const)(

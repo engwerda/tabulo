@@ -5,11 +5,14 @@ import {
   leftoversAfterAdd,
   type MoveStep,
   type MoveTarget,
+  misdirectedRemoval,
   moveSteps,
+  removedInstead,
   sameLabel,
   withLabelAdded,
 } from "../../shared/move-writes.ts"
 import {
+  knownLabels,
   type LabelFacts,
   labelsNamed,
   namedNow,
@@ -32,8 +35,9 @@ import {
  * comes (`labelsNamed`), `label` itself among them while it had it, and in place of one the page
  * knows not (`unreadLabel`) for a move on its way. Never another label the identifier finds first,
  * as a repository's label of that name, which the worker refuses before any write once its read of
- * the repository's labels shows one (`misdirectedRemoval`); a lost move replays no read the page
- * knows the worker refused so (`lostMoveLeaves`), and every other one's writes, so it may rest a
+ * the repository's labels shows one (`misdirectedRemoval`), or after an addition removes none for;
+ * a lost move replays no read nor removal the page knows the worker refused so
+ * (`lostMoveStatuses`), and every other one's writes, so it may rest a
  * drop on a status the server never left, never miss one, but for a label made between that read
  * and the removal.
  */
@@ -194,26 +198,42 @@ export const movedStatus = (
  * Each sequence of writes a move to `target` that read the issue at `read` may make: `moveSteps`,
  * and after an addition either no removal, as when the issue read back lacks the label, or the
  * removals `removalsAfter` takes from the answers, which have the issue as it was at any of
- * `moments` with the label added.
+ * `moments` with the label added. Where Forgejo would remove another label for one of those
+ * removals (`removedInstead`) by the labels the page knows of the repository `repoId` and the
+ * organization (`knownLabels`), the worker removes none of them and fails, so the sequence ends
+ * with the addition.
  */
 const writeSequences = (
   read: IssueStatus,
   target: MoveTarget<CardLabel>,
   moments: ReadonlyArray<IssueStatus>,
+  repoId: number,
+  facts: LabelFacts,
 ): Array<ReadonlyArray<Step>> => {
   const steps = moveSteps(read, target)
   const at = steps.findIndex((step) => step._tag === "Add")
   const add = steps[at]
   if (add?._tag !== "Add") return [steps]
-  const removals = moments.map((moment) => removalsAfter(add.label, applied(moment, add)))
-  return [[], ...removals].map((removed) => steps.toSpliced(at + 1, 0, ...removed))
+  const removals = moments.map((moment) => {
+    const answer = applied(moment, add)
+    const removed = removalsAfter(add.label, answer)
+    const labels = knownLabels(answer, repoId, facts)
+    return removed.some(
+      (step) => step._tag === "Remove" && removedInstead(step.label, labels) !== undefined,
+    )
+      ? steps.slice(0, at + 1)
+      : steps.toSpliced(at + 1, 0, ...removed)
+  })
+  return [steps, ...removals]
 }
 
 /**
  * The statuses other than `now` that a move into one of `targets` whose answer was lost may leave
  * an issue at, which the views have at `now`. Should the move have read the issue at any of
- * `reads` where it `writesAt` the target, as the worker writes nothing into one it refuses
- * before any write, it makes the writes `writeSequences` gives, one at a time, and the page cannot tell how far it
+ * `reads` where the worker does not refuse it before any write, as Forgejo would remove another
+ * label for one it removes by the labels the page knows of the repository `repoId` and the
+ * organization (`misdirectedRemoval` of `knownLabels`; 403, `moveCard`), it makes the writes
+ * `writeSequences` gives, one at a time, and the page cannot tell how far it
  * got, nor where it stops, as a write fails, stalls, or finds the repository renamed: so from
  * `now`, any contiguous run of them, each write applied to the issue as it is then, a removal by
  * each label it may stand for since the move was sent at `sentAt` (`appliedEach`). `moments` are
@@ -228,12 +248,15 @@ export const lostMoveStatuses = (
   moments: ReadonlyArray<IssueStatus>,
   facts: LabelFacts,
   sentAt: number | undefined,
-  writesAt: (read: IssueStatus, target: MoveTarget<CardLabel>) => boolean,
+  repoId: number,
 ): Array<IssueStatus> => {
   const left: Array<IssueStatus> = [namedNow(now, facts)]
+  const writesAt = (read: IssueStatus, target: MoveTarget<CardLabel>) =>
+    misdirectedRemoval(read, target, knownLabels(read, repoId, facts)) === undefined
   for (const target of targets) {
     for (const read of reads.filter((each) => writesAt(each, target))) {
-      for (const writes of writeSequences(read, target, [read, ...moments, now])) {
+      const at = [read, ...moments, now]
+      for (const writes of writeSequences(read, target, at, repoId, facts)) {
         for (const start of writes.keys()) {
           let statuses: ReadonlyArray<IssueStatus> = [now]
           for (const step of writes.slice(start)) {

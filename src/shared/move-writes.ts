@@ -192,7 +192,7 @@ export const moveRemovals = (
  * Forgejo would not remove, removing the label of `labels` its identifier finds first in its place
  * (`removedInstead`), or nothing. The worker refuses such a move before any write (403,
  * `moveCard`), the page its projection (`removalRefuses`), and a lost move's replay the read
- * (`lostMoveLeaves`).
+ * (`lostMoveStatuses`).
  */
 export const misdirectedRemoval = (
   read: IssueStatus,

@@ -13,6 +13,7 @@ import {
   misdirectedRemoval,
   moveRemovals,
   moveSteps,
+  removedInstead,
 } from "../shared/move-writes.ts"
 import {
   answersAs,
@@ -240,27 +241,38 @@ const rankedIn = (
 /** A label as a move tells it apart, the one it adds among them. */
 type LabelRef = Pick<ForgejoLabel, "id" | "name">
 
+/**
+ * The labels a move checks each removal by (`removedInstead`): the organization's, and the
+ * repository's, which `moveCard` reads before any write when it predicts a removal, and otherwise
+ * the first removal reads, once.
+ */
+type MoveLabels = {
+  readonly org: ReadonlyArray<ForgejoLabel>
+  readonly repo: Effect.Effect<ReadonlyArray<ForgejoLabel>, ForgejoError>
+}
+
+/** Why a step of a move failed. */
+type StepError = ForgejoError | BoardWriteForbidden | IssueReplaced | OffBoard
+
 /** One Forgejo write of a move, given the issue as the previous write left it. */
 type IssueWrite = (
   issue: ForgejoRepoIssue,
-) => Effect.Effect<
-  ForgejoRepoIssue,
-  ForgejoError | ForgejoMovePartlyApplied | IssueReplaced | OffBoard,
-  ForgejoClient
->
+) => Effect.Effect<ForgejoRepoIssue, StepError | ForgejoMovePartlyApplied, ForgejoClient>
 
 /** Why a step of a move failed, for the notice of a move left half done. */
-const describeStepError = (error: ForgejoError | IssueReplaced | OffBoard) =>
+const describeStepError = (error: StepError) =>
   error._tag === "IssueReplaced"
     ? "another repository took its repository's name meanwhile"
     : error._tag === "OffBoard"
       ? "its repository was renamed meanwhile"
-      : describeForgejoError(error)
+      : error._tag === "BoardWriteForbidden"
+        ? error.message
+        : describeForgejoError(error)
 
 /**
  * A step that runs after a write Forgejo already applied: its failure leaves the move half done.
  */
-const afterApplied = <A, R>(step: Effect.Effect<A, ForgejoError | IssueReplaced | OffBoard, R>) =>
+const afterApplied = <A, R>(step: Effect.Effect<A, StepError, R>) =>
   step.pipe(
     Effect.mapError((error) => new ForgejoMovePartlyApplied({ reason: describeStepError(error) })),
   )
@@ -312,12 +324,13 @@ const chosenRepo = (token: AccessToken, ref: RepoRef, repoId: number) =>
 const columnWrites = (
   token: AccessToken,
   layout: BoardLayout,
-  orgLabels: ReadonlyArray<ForgejoLabel>,
+  labels: MoveLabels,
   repo: RepoRef,
   moved: { readonly repoId: number; readonly key: string },
   issue: ForgejoRepoIssue,
   target: BoardColumn,
 ): ReadonlyArray<IssueWrite> => {
+  const { org: orgLabels } = labels
   const guard = stillNamed(token, repo, moved)
   // An answer of another repository's issue, or of the repository under another name since a
   // rename or transfer after the read before the write.
@@ -340,21 +353,33 @@ const columnWrites = (
       )
   const readBack = (number: number) =>
     ForgejoClient.use((forgejo) => forgejo.issue(token, repo, number)).pipe(Effect.flatMap(ofMoved))
-  const remove = (number: number, label: LabelRef) =>
-    guard.pipe(
-      Effect.andThen(
-        ForgejoClient.use((forgejo) =>
+  // Every removal of the move: none unless Forgejo takes each one's identifier as that label
+  // (`removedInstead`), by the repository's labels `moveCard` read, else read now, and the
+  // organization's; then each, one write at a time.
+  const remove = (number: number, removals: ReadonlyArray<LabelRef>) =>
+    Effect.gen(function* () {
+      const among = { repo: yield* labels.repo, org: orgLabels }
+      for (const label of removals) {
+        const removed = { ...label, org: orgLabels.some((each) => each.id === label.id) }
+        const instead = removedInstead(removed, among)
+        if (instead !== undefined) {
+          return yield* removalRefused(`${repo.owner}/${repo.name}`, { label: removed, instead })
+        }
+      }
+      for (const label of removals) {
+        yield* guard
+        yield* ForgejoClient.use((forgejo) =>
           forgejo.removeIssueLabel(token, repo, number, labelIdentifier(orgLabels, label)),
-        ),
-      ),
-    )
+        )
+      }
+    })
   // Forgejo answers 204 even when the identifier finds another label than the one named, as one
   // made since the check in `moveCard`, so the issue is read back, and a label still there is a
   // refusal.
   const removeColumnLabel =
     (label: LabelRef): IssueWrite =>
     (current) =>
-      remove(current.number, label).pipe(
+      remove(current.number, [label]).pipe(
         Effect.andThen(afterApplied(readBack(current.number))),
         Effect.flatMap((after) =>
           after.labels.some((other) => other.id === label.id)
@@ -389,9 +414,9 @@ const columnWrites = (
               return leftovers.length === 0
                 ? Effect.succeed(after)
                 : afterApplied(
-                    Effect.forEach(leftovers, (other) => remove(current.number, other), {
-                      discard: true,
-                    }).pipe(Effect.andThen(readBack(current.number))),
+                    remove(current.number, leftovers).pipe(
+                      Effect.andThen(readBack(current.number)),
+                    ),
                   )
             }),
           ),
@@ -539,12 +564,15 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
     if (rank === undefined) return yield* new BoardChanged()
 
     // Forgejo finds the label a removal names by name before id, the repository's before the
-    // organization's, so a removal may remove another label, or nothing. Such a move is refused
-    // before anything is written (`misdirectedRemoval`).
+    // organization's, so a removal may remove another label, or nothing. A move whose read
+    // predicts such a removal is refused before anything is written (`misdirectedRemoval`); one
+    // found only after the addition, as a label someone gave the issue meanwhile leaves, fails
+    // there (`columnWrites`).
     const status = layout.statusOf(issue)
+    const repoLabels = yield* Effect.cached(forgejo.repoLabels(token, repoRef))
     if (moveRemovals(status, target).length > 0) {
-      const repoLabels = yield* forgejo.repoLabels(token, repoRef)
-      const misdirected = misdirectedRemoval(status, target, { repo: repoLabels, org: orgLabels })
+      const read = yield* repoLabels
+      const misdirected = misdirectedRemoval(status, target, { repo: read, org: orgLabels })
       if (misdirected !== undefined) return yield* removalRefused(repo.full_name, misdirected)
     }
 
@@ -557,7 +585,15 @@ export const moveCard = (token: AccessToken, login: string, request: MoveCardReq
         ? yield* stillNamed(token, repoRef, movedAs).pipe(Effect.as(issue))
         : yield* applyWrites(
             issue,
-            columnWrites(token, layout, orgLabels, repoRef, movedAs, issue, target),
+            columnWrites(
+              token,
+              layout,
+              { org: orgLabels, repo: repoLabels },
+              repoRef,
+              movedAs,
+              issue,
+              target,
+            ),
           )
     // Forgejo can leave a label in place without an error; a card answered in a column the
     // issue is not in would show there until the next board read.
