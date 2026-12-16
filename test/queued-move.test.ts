@@ -67,6 +67,7 @@ import {
   createFakeForgejo,
   type FakeForgejoFixtures,
   type FakeIssue,
+  type FakeLabel,
   type FakeRepo,
 } from "./fake-forgejo.ts"
 import {
@@ -10453,6 +10454,166 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           ? ["api#2", "api#3", "api#5", "api#4"]
           : ["api#1", "api#2", "api#3", "api#5", "api#4"],
       )
+    },
+  )
+
+  /** Review's new name, which Forgejo gives its label in place, keeping its id. */
+  const QA = "Status/QA"
+  /** In progress's new name, which Forgejo gives its label in place, keeping its id. */
+  const DOING = "Status/Doing"
+
+  /**
+   * How a row of `RENAMED_LABEL` goes. api#2 and api#3 are in Review, and api#1, api#4, and api#5
+   * in In progress. Someone renames `renamed`'s label to `to`, keeping its id: before the member
+   * moves api#1 to `toColumn` (`before`), or while the lost move waits to add its label. The drops
+   * go to `dropsIn`. The worker's answer is `late`: 502 when its layout, laid out before the
+   * rename, no longer names the label it added, which leaves the plan as it was. Then whether the
+   * placement fails, and whether the drop rests on it.
+   */
+  type RenamedLabel = {
+    readonly renamed: FakeLabel
+    readonly to: string
+    readonly before: boolean
+    readonly toColumn: string
+    readonly dropsIn: string
+    readonly late: number
+    readonly placementFails: boolean
+    readonly rests: boolean
+  }
+  const RENAMED_LABEL: Record<string, RenamedLabel> = {
+    "Review to QA while the move waits, which leaves api#1 in QA unranked, and the placement fails":
+      {
+        renamed: review,
+        to: QA,
+        before: false,
+        toColumn: REVIEW,
+        dropsIn: QA,
+        late: 502,
+        placementFails: true,
+        rests: true,
+      },
+    "Review to QA while the move waits, which leaves api#1 in QA unranked, and the placement is saved":
+      {
+        renamed: review,
+        to: QA,
+        before: false,
+        toColumn: REVIEW,
+        dropsIn: QA,
+        late: 502,
+        placementFails: false,
+        rests: false,
+      },
+    "Review to QA before the move, which names QA, and the placement fails": {
+      renamed: review,
+      to: QA,
+      before: true,
+      toColumn: QA,
+      dropsIn: QA,
+      late: 200,
+      placementFails: true,
+      rests: true,
+    },
+    "In progress to Doing while the move waits, a label the move does not add, and the placement fails":
+      {
+        renamed: inProgress,
+        to: DOING,
+        before: false,
+        toColumn: REVIEW,
+        dropsIn: REVIEW,
+        late: 200,
+        placementFails: true,
+        rests: true,
+      },
+  }
+
+  it.each(Object.keys(RENAMED_LABEL))(
+    "rests a drop on a placement of an issue a lost move may put beside it once someone renamed %s",
+    async (row) => {
+      // The plans rank api#2, api#3, api#1, api#4, and api#5, all in the backlog. The member moves
+      // api#1 to the bottom of `toColumn`, and a gateway gives up while the worker waits to add its
+      // label. The page reads the board and plan with the label renamed. The member places api#1
+      // at the top of the backlog, moves api#4 to the bottom of `dropsIn`, and drops api#5 between
+      // api#3 and api#4. Forgejo adds the label by its id, under the name it has now.
+      const paused = RENAMED_LABEL[row]
+      if (paused === undefined) throw new Error(row)
+      const { renamed, to, before, toColumn, dropsIn, late, placementFails, rests } = paused
+      const reached = deferred()
+      const goOn = deferred()
+      let holding = false
+      const labelled = (n: number, labels: FakeIssue["labels"]) => boardIssue("api", n, { labels })
+      const { client, order, forgejo } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            issues: [
+              ...[2, 3].map((n) => labelled(n, [review])),
+              ...[1, 4, 5].map((n) => labelled(n, [inProgress])),
+            ],
+          }),
+        ],
+        async (method, path) => {
+          if (
+            holding &&
+            method === "POST" &&
+            decodeURIComponent(path).endsWith("/issues/1/labels")
+          ) {
+            holding = false
+            reached.resolve()
+            await goOn.promise
+          }
+          return undefined
+        },
+      )
+      const rename = async () => {
+        forgejo.renameLabel("acme", renamed.id, to)
+        await client.readBoard("default")
+        await client.readPlan("default")
+      }
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      if (before) await rename()
+      else await client.readBoard("default")
+      holding = true
+      client.move("default", { key: "acme/api#1", toColumn, target: BOTTOM_END })
+      expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      if (!before) await rename()
+      expect(column(client.views().boards.get("default"), dropsIn)).toEqual(["api#2", "api#3"])
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", {
+        key: "acme/api#4",
+        toColumn: dropsIn,
+        target: BOTTOM_END,
+      })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: dropsIn,
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      const shown = column(client.views().boards.get("default"), dropsIn)
+      expect(shown.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3", "api#5", "api#4"])
+      goOn.resolve()
+      const answers = await Promise.all(client.lateAnswers)
+      expect(answers.map((each) => each.status)).toEqual([late])
+      // The label added displaces In progress's, of its exclusive scope, whatever either's name.
+      expect(forgejo.issue("acme", "api", 1)?.labels.map((label) => label.id)).toEqual([review.id])
+
+      expect(await (placementFails ? client.fail() : client.step())).toMatchObject(
+        placementFails ? REJECTED : fulfilled,
+      )
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = column(await client.fetchBoard("default"), dropsIn)
+      if (rests) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(["api#1", "api#2", "api#3", "api#5", "api#4"])
     },
   )
 

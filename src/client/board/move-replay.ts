@@ -19,6 +19,57 @@ import {
  */
 const UNREAD_LABEL = -1
 
+/** A name a read or answer had a label at, and when, on the clock that dates reads. */
+export type LabelName = { readonly name: string; readonly at: number }
+
+/**
+ * Each name the page has seen each label at, by its Forgejo id, the newest first: Forgejo renames a
+ * label in place, keeping its id, and a status column's key is its label's name, so the same label
+ * puts a card in another column once renamed.
+ */
+export type LabelNames = ReadonlyMap<number, ReadonlyArray<LabelName>>
+
+/** `LabelNames` of the labels `seen`, each with when a read or answer had it so. */
+export const labelNamesOf = (
+  seen: Iterable<{ readonly label: Pick<ColumnLabel, "id" | "name">; readonly at: number }>,
+): LabelNames => {
+  const names = new Map<number, Array<LabelName>>()
+  for (const { label, at } of seen) {
+    const each = names.get(label.id) ?? []
+    each.push({ name: label.name, at })
+    names.set(label.id, each)
+  }
+  for (const each of names.values()) each.sort((one, other) => other.at - one.at)
+  return names
+}
+
+/**
+ * `status` with each label under the newest name the page has seen it at (`LabelNames`), so in the
+ * column that name keys now (`statusColumn`).
+ */
+export const namedNow = (status: IssueStatus, names: LabelNames): IssueStatus => ({
+  state: status.state,
+  columnLabels: status.columnLabels.map((label) => {
+    const name = names.get(label.id)?.[0]?.name
+    return name === undefined || name === label.name ? label : { ...label, name }
+  }),
+})
+
+/**
+ * `label` under each name the page has seen it at since `sentAt` (`LabelNames`), the newest first,
+ * and under its own, which a request sent before a rename may still have taken it by.
+ */
+export const namesSince = (
+  label: ColumnLabel,
+  names: LabelNames,
+  sentAt: number | undefined,
+): ReadonlyArray<ColumnLabel> => {
+  const seen = names.get(label.id) ?? []
+  const since = seen.filter(({ at }) => sentAt === undefined || at > sentAt)
+  const all = [...(seen[0] === undefined ? [] : [seen[0].name]), ...since.map(({ name }) => name)]
+  return [...new Set([...all, label.name])].map((name) => ({ ...label, name }))
+}
+
 /** Whether two labels are one to Forgejo, which adds and removes a label by its id. */
 const sameId = (one: ColumnLabel, other: ColumnLabel) =>
   one.id === other.id && one.id !== UNREAD_LABEL
@@ -78,23 +129,23 @@ const applied = ({ state, columnLabels }: IssueStatus, step: Step): IssueStatus 
  * The organization's label of the status column `column`, as `boardLayout` takes it: exclusive,
  * with the column's key for its name.
  */
-const orgLabelOf = (column: Extract<BoardColumn, { _tag: "Status" }>): ColumnLabel => ({
+export const orgLabelOf = (column: Extract<BoardColumn, { _tag: "Status" }>): ColumnLabel => ({
   id: column.label.id,
   name: column.key,
   exclusive: true,
 })
 
 /**
- * The organization's labels the status column `key` may have, the label of `column`, a read's of
- * it; where no read has the column, each exclusive label of its name one of `statuses` has, and
- * another (`UNREAD_LABEL`), so a move is replayed with each.
+ * The organization's labels the status column `key` may have: `read`, each label a read has under
+ * that key; where no read has the column, each exclusive label of its name one of `statuses` has,
+ * and another (`UNREAD_LABEL`), so a move is replayed with each.
  */
 export const columnLabelsMaybe = (
   key: string,
-  column: BoardColumn | undefined,
+  read: ReadonlyArray<ColumnLabel>,
   statuses: ReadonlyArray<IssueStatus>,
 ): ReadonlyArray<ColumnLabel> => {
-  if (column?._tag === "Status") return [orgLabelOf(column)]
+  if (read.length > 0) return read
   const had = statuses.flatMap(({ columnLabels }) =>
     columnLabels.filter((label) => label.exclusive && label.name === key),
   )
@@ -118,17 +169,19 @@ export const createdStatus = (column: BoardColumn): IssueStatus => ({
   columnLabels: column._tag === "Status" ? [orgLabelOf(column)] : [],
 })
 
-/** The targets of a move into the column `key`, each label `columnLabelsMaybe` gives it. */
+/**
+ * The targets of a move into the column `key`, which the worker's layout names by `key` whatever
+ * the label it takes for it: a status column's with each of `labels`.
+ */
 export const moveTargets = (
   key: string,
-  column: BoardColumn | undefined,
-  statuses: ReadonlyArray<IssueStatus>,
+  labels: ReadonlyArray<ColumnLabel>,
 ): ReadonlyArray<MoveTarget<ColumnLabel>> =>
   key === "todo"
     ? [{ _tag: "Todo" }]
     : key === "done"
       ? [{ _tag: "Done" }]
-      : columnLabelsMaybe(key, column, statuses).map((label) => ({ _tag: "Status", key, label }))
+      : labels.map((label) => ({ _tag: "Status", key, label }))
 
 /**
  * The removals a move makes after it adds `label`, should both Forgejo's answer and the issue read
@@ -176,15 +229,18 @@ const writeSequences = (
  * `reads`, it makes the writes `writeSequences` gives, one at a time, and the page cannot tell how far it
  * got, nor where it stops, as a write fails, stalls, or finds the repository renamed: so from
  * `now`, any contiguous run of them, each write applied to the issue as it is then (`applied`).
- * `moments` are statuses the issue had since the move went, at which an addition may find it.
+ * `moments` are statuses the issue had since the move went, at which an addition may find it. Each
+ * status is named now (`namedNow`), since Forgejo adds and removes a label by its id, whatever
+ * name it had when the worker took it.
  */
 export const lostMoveStatuses = (
   reads: ReadonlyArray<IssueStatus>,
   targets: ReadonlyArray<MoveTarget<ColumnLabel>>,
   now: IssueStatus,
   moments: ReadonlyArray<IssueStatus>,
+  names: LabelNames,
 ): Array<IssueStatus> => {
-  const left: Array<IssueStatus> = [now]
+  const left: Array<IssueStatus> = [namedNow(now, names)]
   for (const target of targets) {
     for (const read of reads) {
       for (const writes of writeSequences(read, target, [read, ...moments, now])) {
@@ -192,7 +248,8 @@ export const lostMoveStatuses = (
           let status = now
           for (const step of writes.slice(start)) {
             status = applied(status, step)
-            if (!left.some((each) => sameStatus(each, status))) left.push(status)
+            const named = namedNow(status, names)
+            if (!left.some((each) => sameStatus(each, named))) left.push(named)
           }
         }
       }

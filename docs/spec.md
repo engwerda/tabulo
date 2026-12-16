@@ -660,8 +660,14 @@ the board.
     answer had; and either opens an issue it read in Done, last. Forgejo adds a label by its id:
     nothing when the issue has that label, else it drops the issue's other labels of its exclusive
     scope and puts it last; and it removes the label the move names, keeping the rest in order. The page
-    knows the organization's label of a column by any read of a board or plan, and where none has
-    the column, takes each label it cannot tell from it. The page
+    knows the organization's label of a column by every read of a board or plan, and the label a
+    lost move adds as the newest read had it as the move went, and where none has the column,
+    takes each label it cannot tell from it. Forgejo renames a label in place and keeps its id, so
+    the page takes each label by its id, in the column of the newest name it has seen it at; a lost
+    move's addition may find its label under any name it had since the move went, or the one it had
+    then, since the server may have laid the board out before the rename, and then, finding the
+    issue in another column than the one the move names, answers that the move applied in part and
+    leaves its plan as it was. The page
     cannot tell how far the move got, nor where it stops, and a request may reach the server
     between two of its writes, so from the issue as the views have it, the move may still make any
     run of those writes in order, from any of them to any later one, each applied to the issue as

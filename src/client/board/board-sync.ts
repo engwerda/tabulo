@@ -99,7 +99,7 @@ import {
   withCardPlan,
   withSprintEnded,
 } from "./board-view.ts"
-import { sameStatus } from "./move-replay.ts"
+import { orgLabelOf, sameStatus } from "./move-replay.ts"
 import type { SprintNow } from "./placement-outcome.ts"
 import {
   type ArchivedAsSeen,
@@ -2503,7 +2503,27 @@ const statusAsRead = (queryClient: QueryClient, org: string, id: string) => {
   return data === undefined ? null : { state: data.state, columnLabels: data.columnLabels }
 }
 
-/** What `statusAsRead` answered as each move whose answer was lost was sent, and when it went. */
+/**
+ * The organization's label of the status column `key` as the newest board or plan read that has
+ * that column has it, null for Todo, Done, or a column no read has: the label a move sent now into
+ * `key` adds, by its id (`MoveAsSent.label`).
+ */
+const columnLabelAsRead = (queryClient: QueryClient, org: string, key: string) => {
+  const { boards, plans } = orgReads(queryClient, org)
+  const column = [
+    ...[...boards.values()].map(({ data, readAt }) => ({ columns: data.allColumns, readAt })),
+    ...[...plans.values()].map(({ data, readAt }) => ({ columns: data.columns, readAt })),
+  ]
+    .sort((one, other) => other.readAt - one.readAt)
+    .flatMap(({ columns }) => columns)
+    .find((each) => each.key === key)
+  return column?._tag === "Status" ? orgLabelOf(column) : null
+}
+
+/**
+ * What `statusAsRead` and `columnLabelAsRead` answered as each move whose answer was lost was
+ * sent, and when it went.
+ */
 const movesWhenSent = new WeakMap<MoveWrite, MoveAsSent>()
 
 /**
@@ -2923,6 +2943,7 @@ export const moveWrites = (
     if (refused !== undefined) throw refused
     const request = sentMove(write, queue.created)
     const status = statusAsRead(queryClient, org, identityOf(write))
+    const label = columnLabelAsRead(queryClient, org, write.cardMove.toColumn)
     try {
       const answer = await sendTo(queryClient, write, () => send(request))
       return keepAnswerTime(answer, { ...answer, request })
@@ -2933,7 +2954,7 @@ export const moveWrites = (
       if (failedRequestAs(error) === "unknown") {
         // A request whose answer was lost went (`sendTo`).
         const went = sentWrites.get(write)
-        if (went !== undefined) movesWhenSent.set(write, { status, sentAt: went })
+        if (went !== undefined) movesWhenSent.set(write, { status, label, sentAt: went })
         keepUnsettled(queryClient, write)
         await readBoardsAgain(
           queryClient,

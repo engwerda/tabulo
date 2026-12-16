@@ -426,8 +426,15 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     following (`withStatus` in `board-view.ts`): a move on its way, saved or not, all its writes
     (`movedStatus`, `movedCard`), and one whose answer was lost any run of them
     (`lostMoveStatuses`, `lostMoveLeaves`). A move goes to the organization's label of its column
-    as a board's or plan's read has it (`columnTarget`, `orgColumn`); where none does, each label
-    the page cannot tell from it (`columnLabelsMaybe`). A new issue's status is the column's label
+    as each board's or plan's read has it, each label once by its id (`columnTarget`, `orgColumn`),
+    a lost one also to the label the newest read had as it went (`MoveAsSent.label`,
+    `columnLabelAsRead` in `board-sync.ts`); where no read does, each label the page cannot tell
+    from it (`columnLabelsMaybe`). Forgejo renames a label in place, keeping its id, so the page
+    takes each label by its id and its column by the newest name it has seen that id at
+    (`LabelNames`, `labelNamesFrom`, `namedNow`): every projected move's status, before its writes
+    and after, and a lost move's addition under each name its label had since it went and the one
+    it had then (`namesSince`), since the worker may have laid out the board before the rename and
+    then refuse the result, leaving the plan; places compare labels by id (`whereOf`). A new issue's status is the column's label
     alone (`createdStatus`). A move whose answer was lost read its card once, in the column it
     names: at the status the page knew as it went (`MoveAsSent`, `statusAsRead` in
     `board-sync.ts`) or one a read sent or answer that came since had (`OrgReads.states`,

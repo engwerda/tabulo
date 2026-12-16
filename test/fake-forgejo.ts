@@ -1159,6 +1159,19 @@ export const createFakeForgejo = (overrides: Partial<FakeForgejoFixtures> = {}) 
         }))
       }
     },
+    /**
+     * Renames the organization `owner`'s label `id` to `name` in place, keeping its id, as an
+     * admin's edit does: every issue that has it has it under the new name.
+     */
+    renameLabel: (owner: string, id: number, name: string) => {
+      const org = findOrg(owner)
+      if (org === undefined) throw new Error(`no organization ${owner}`)
+      const renamed = (label: FakeLabel) => (label.id === id ? { ...label, name } : label)
+      org.labels = org.labels.map(renamed)
+      for (const repo of org.repos) {
+        for (const issue of repo.issues) issue.labels = issue.labels.map(renamed)
+      }
+    },
     renameUser: (from: string, to: string) => {
       const index = users.findIndex((user) => user.login === from)
       const user = users[index]

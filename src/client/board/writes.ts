@@ -2,6 +2,7 @@ import {
   type BacklogPlace,
   type BoardCard,
   type CloseSprintResult,
+  type ColumnLabel,
   type CreateCardRequest,
   type InList,
   type IssueIdentity,
@@ -168,12 +169,15 @@ export type CloseAsSent = {
 /**
  * What a move of the member's whose answer was lost had of its card as it was sent: the issue's
  * state and column labels as the newest read or answer had them then (`status`), null when none
- * had the issue, and when its request was sent, on the clock that dates reads (`sentAt`), since
- * every read sent and answer that came after then had the issue as it was at a moment the move
- * may have read it (`OrgReads.states`).
+ * had the issue, the organization's label of the column it goes to as the newest read that had
+ * that column had it then (`label`), null for Todo, Done, or a column no read had, which Forgejo
+ * adds by its id under whatever name it has since, and when its request was sent, on the clock
+ * that dates reads (`sentAt`), since every read sent and answer that came after then had the issue
+ * as it was at a moment the move may have read it (`OrgReads.states`).
  */
 export type MoveAsSent = {
   readonly status: IssueStatus | null
+  readonly label: ColumnLabel | null
   readonly sentAt: number
 }
 

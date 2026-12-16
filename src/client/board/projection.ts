@@ -67,8 +67,12 @@ import {
   columnLabelsMaybe,
   columnTarget,
   createdStatus,
+  type LabelNames,
+  labelNamesOf,
   lostMoveStatuses,
   moveTargets,
+  namesSince,
+  orgLabelOf,
 } from "./move-replay.ts"
 import { type Ended, namedLists, placedFrom } from "./placed-from.ts"
 import {
@@ -2206,6 +2210,8 @@ type Projecting = {
   readonly movesAsSent: OrgQueue["movesAsSent"]
   /** Each status a read or answer had each issue at (`OrgReads.states`, `statusesSince`). */
   readonly states: OrgReads["states"]
+  /** Each name the page has seen each label at, by its id (`labelNamesFrom`). */
+  readonly labelNames: LabelNames
   /**
    * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
    * issue in when its request comes, should the views have the issue in `list` (`foundIn`).
@@ -2487,6 +2493,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
       columnTarget(into),
       rank,
       closing,
+      projecting.labelNames,
     )
     const moved = { ...unseen, column, columnLabels, plan, state, closedAt }
     plans.set(rankRef(moved), { key, plan })
@@ -2495,7 +2502,7 @@ const projectMove = (projecting: Projecting, write: MoveWrite, made: OrgWrite): 
     return "nowhere"
   }
   const fields = { ...card, plan: plans.get(rankRef(card))?.plan ?? null }
-  const moved = movedCard(fields, columnTarget(into), rank, closing)
+  const moved = movedCard(fields, columnTarget(into), rank, closing, projecting.labelNames)
   placeCard(projecting, moved, made, givesRank(projecting, card, place))
   return "shows"
 }
@@ -3527,7 +3534,7 @@ const whereOf = ({ card, list }: Place) =>
     card.column,
     card.state,
     card.closedAt,
-    card.columnLabels,
+    card.columnLabels.map(({ id }) => id),
     list.sprint,
     list.listChanges,
   ])
@@ -3756,22 +3763,59 @@ const lostMoveLeaves = (
               state: "open",
               columnLabels: [label, ...card.columnLabels.filter((each) => each.id !== label.id)],
             }))
-  const targets = moveTargets(toColumn, orgColumn(projecting, toColumn), [card, ...seen])
+  const labels = [
+    ...(asSent?.label == null ? [] : [asSent.label]),
+    ...columnLabelsMaybe(toColumn, orgColumn(projecting, toColumn), [card, ...seen]),
+  ]
+  const targets = moveTargets(
+    toColumn,
+    labels
+      .filter((label, at) => labels.findIndex((each) => each.id === label.id) === at)
+      .flatMap((label) => namesSince(label, projecting.labelNames, asSent?.sentAt)),
+  )
   const closes = closesAt(projecting, move.madeAt)
-  return lostMoveStatuses(reads, targets, card, seen).map((status) =>
+  return lostMoveStatuses(reads, targets, card, seen, projecting.labelNames).map((status) =>
     withStatus(card, status, closes),
   )
 }
 
 /**
- * The organization's column `key` as a board's or plan's read has it, hidden or not, with its
- * status label, which is the organization's whichever board reads it; undefined where none does.
+ * Each name the page has seen each label at (`LabelNames`): a status column's in each board's and
+ * plan's read, by when it was sent, and each column label's in each status a read or answer had an
+ * issue at (`OrgReads.states`).
  */
-const orgColumn = ({ boards, lists }: Pick<Projecting, "boards" | "lists">, key: string) =>
-  [...boards.values()]
+const labelNamesFrom = ({
+  boards,
+  plans,
+  states,
+}: Pick<OrgReads, "boards" | "plans" | "states">) => {
+  const columnsAt = (columns: ReadonlyArray<BoardColumn>, at: number) =>
+    columns.flatMap((column) =>
+      column._tag === "Status" ? [{ label: { id: column.label.id, name: column.key }, at }] : [],
+    )
+  return labelNamesOf([
+    ...[...boards.values()].flatMap(({ data, readAt }) => columnsAt(data.allColumns, readAt)),
+    ...[...plans.values()].flatMap(({ data, readAt }) => columnsAt(data.columns, readAt)),
+    ...[...states.values()].flatMap((seen) =>
+      seen.flatMap(({ columnLabels, at }) => columnLabels.map((label) => ({ label, at }))),
+    ),
+  ])
+}
+
+/**
+ * The organization's label of the status column `key` as each board's or plan's read has it,
+ * hidden or not, which is the organization's whichever board reads it, each label once by its id:
+ * reads made on either side of a rename may give the name to two labels. None where no read does.
+ */
+const orgColumn = ({ boards, lists }: Pick<Projecting, "boards" | "lists">, key: string) => {
+  const labels = [...boards.values()]
     .flatMap((board) => board.allColumns)
     .concat([...lists.values()].flatMap((plan) => plan.columns))
-    .find((column) => column.key === key)
+    .flatMap((column) =>
+      column._tag === "Status" && column.key === key ? [orgLabelOf(column)] : [],
+    )
+  return labels.filter((label, at) => labels.findIndex((each) => each.id === label.id) === at)
+}
 
 /**
  * The places the unsettled writes of the member's (`Elsewhere`) may send the issue to from `place`,
@@ -6392,6 +6436,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     closedWhenSent: queue.closedWhenSent,
     movesAsSent: queue.movesAsSent,
     states: reads.states,
+    labelNames: labelNamesFrom(reads),
     foundIn: foundInBy(endedLists, endedAt, (id) => {
       const known = ownPlaces.get(id)
       if (known !== undefined) return known
