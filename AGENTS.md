@@ -463,10 +463,12 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     and whose it is, which stays for its id (`org`, `repoOf`). As of a moment each fact comes from
     the newest source by then that states it: a label's name and exclusivity by its id
     (`LabelFacts.seen`), and whether a name keys a column by the name (`keyedAt`), so a card's
-    `column: false` ends an older layout's column; when it keys one, so does the organization label
-    the same moment named under it, its holder, while that label's newest fact still names it so,
-    and none once each such label is renamed since; with no such label, as when only a
-    repository's label said so, it keys one whose holder the page knows not (`unreadLabel`,
+    `column: false` ends an older layout's column; when it keys one, so does its holder
+    (`holdersAt`): the organization label whose newest fact names it so, the newest such, unless a
+    fact of the name since said it keyed none, which a repository label's or another card's fact
+    that it keys one never does; none once each such label is renamed since; with no such label,
+    as when a fact said the name keyed none since and only a repository's label said it keys one
+    again, it keys one whose holder the page knows not (`unreadLabel`,
     `UNREAD_LABEL`, negative; `sameLabel` in `src/shared/move-writes.ts` alone compares labels,
     one by id and such a label by its name too, for `withLabelAdded`, `leftoversAfterAdd`,
     `removedByName`, the replay, and each dedupe of labels). A label is a

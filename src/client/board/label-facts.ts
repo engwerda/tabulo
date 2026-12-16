@@ -191,13 +191,37 @@ const nameFactAt = (facts: LabelFacts, name: string, until: number | undefined) 
   return { at: card.at, keys: card.keys || laidOut.keys }
 }
 
-/** Whether the label `id`'s facts at `at` name it `name` as a status column's. */
-const namedAt = (facts: LabelFacts, id: number, name: string, at: number) => {
-  for (const fact of facts.byId.get(id) ?? []) {
-    if (fact.at < at) return false
-    if (fact.at === at && fact.name === name && fact.column) return true
+/**
+ * The newest moment at or before `until` at which `name` keyed no status column, by every fact of
+ * the name then (`nameFactAt`), if any.
+ */
+const unkeyedAt = (facts: LabelFacts, name: string, until: number) => {
+  const keys = new Map<number, boolean>()
+  const learn = (at: number, keyed: boolean) => {
+    if (at <= until) keys.set(at, keyed || (keys.get(at) ?? false))
   }
-  return false
+  for (const { at, keys: keyed } of facts.byName.get(name) ?? []) learn(at, keyed)
+  for (const { at, names } of facts.keyed) learn(at, names.has(name))
+  let newest: number | undefined
+  for (const [at, keyed] of keys) if (!keyed && (newest === undefined || at > newest)) newest = at
+  return newest
+}
+
+/**
+ * The organization's labels that held `name` at `at`, the newest first: each whose newest fact by
+ * then names it so, a status column's, since when no fact of the name said it keyed none. A fact
+ * that the name keyed one, a repository label's or a card's without that label, leaves it so.
+ */
+const holdersAt = (facts: LabelFacts, name: string, at: number) => {
+  const unkeyed = unkeyedAt(facts, name, at)
+  return [...facts.org]
+    .flatMap((id) => {
+      const fact = factAt(facts, id, at)
+      return fact?.name === name && fact.column && (unkeyed === undefined || fact.at > unkeyed)
+        ? [{ id, at: fact.at }]
+        : []
+    })
+    .sort((one, other) => other.at - one.at)
 }
 
 /**
@@ -223,23 +247,23 @@ export const unreadLabel = (name: string): CardLabel => ({
  * Whether `name` keyed a status column at `until`, or now when undefined, and the organization's
  * label that held it then, which a move or new issue into the column adds (`UNREAD_LABEL` when the
  * page knows not which); undefined when it keyed none, or the page knows nothing of it. The newest
- * fact of the name by then decides (`nameFactAt`). When it keys one, so does the label the same
- * moment named under it, the name's holder (a layout's, or a card's organization label), while
- * that label's newest fact by then still names it so; none once each such label's newer facts name
- * it otherwise, as once renamed. With no such label, as when only a repository's label of the name
- * said so, it keys one whose holder the page knows not.
+ * fact of the name by then decides (`nameFactAt`). When it keys one, so does the label that held
+ * the name at that fact (`holdersAt`), the newest such, while that label's newest fact by then
+ * still names it so; none once each such label's newer facts name it otherwise, as once renamed.
+ * With no such label, as when a fact said the name keyed none since each one's and only a
+ * repository's label of the name said it keys one again, it keys one whose holder the page knows
+ * not.
  */
 const keyedAt = (facts: LabelFacts, name: string, until: number | undefined) => {
   const newest = nameFactAt(facts, name, until)
   if (newest === undefined || !newest.keys) return undefined
-  let named = false
-  for (const id of facts.org) {
-    if (!namedAt(facts, id, name, newest.at)) continue
+  const held = holdersAt(facts, name, newest.at)
+  if (held.length === 0) return { holder: UNREAD_LABEL }
+  const still = held.find(({ id }) => {
     const then = factAt(facts, id, until)
-    if (then?.name === name && then.column) return { holder: id }
-    named = true
-  }
-  return named ? undefined : { holder: UNREAD_LABEL }
+    return then?.name === name && then.column
+  })
+  return still && { holder: still.id }
 }
 
 /**

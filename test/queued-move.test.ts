@@ -10344,20 +10344,46 @@ describe("a write dropped beside an issue that a write on its way put at an end 
    * api#5 in In progress. The lost move of api#1 to Review waits before Forgejo adds Review's
    * label, while someone gives api#1 the labels `meanwhile`, a Review first, which a read shows
    * in Review. Forgejo then adds the organization's Review by its id, and the worker's removal of
-   * api's Backlog fails. Then whether the placement fails, and whether the drop rests on it.
+   * api's Backlog fails. Before the move, edits' answers show api#6, which has api's own exclusive
+   * Review, as `edited` says. Then whether the placement fails, and whether the drop rests on it.
    */
   type PausedAddition = {
     readonly meanwhile: FakeIssue["labels"]
+    /**
+     * The edits' answers of api#6 before the move: none; one that shows its Review a column's; or
+     * one while the organization's Review is QA, which shows it a column's no more, and one once
+     * it is Review again, which shows it a column's.
+     */
+    readonly edited: "none" | "column" | "no column, then column"
     readonly placementFails: boolean
     readonly rests: boolean
   }
   const PAUSED_ADDITION: Record<string, PausedAddition> = {
     "api's own exclusive Review, which the addition displaces, leaving api#1 in Backlog, and the placement fails":
-      { meanwhile: [ownExclusiveReview, ownBacklog], placementFails: true, rests: true },
+      {
+        meanwhile: [ownExclusiveReview, ownBacklog],
+        edited: "none",
+        placementFails: true,
+        rests: true,
+      },
     "api's own exclusive Review, which the addition displaces, leaving api#1 in Backlog, and the placement is saved":
-      { meanwhile: [ownExclusiveReview, ownBacklog], placementFails: false, rests: false },
+      {
+        meanwhile: [ownExclusiveReview, ownBacklog],
+        edited: "none",
+        placementFails: false,
+        rests: false,
+      },
     "the organization's Review, which the addition finds there, leaving api#1 in Review, and the placement fails":
-      { meanwhile: [review, ownBacklog], placementFails: true, rests: false },
+      { meanwhile: [review, ownBacklog], edited: "none", placementFails: true, rests: false },
+    "the organization's Review, which the addition finds there, after an edit's answer showed api#6's own Review a column's, which leaves the organization's Review the name's, and the placement fails":
+      { meanwhile: [review, ownBacklog], edited: "column", placementFails: true, rests: false },
+    "the organization's Review, which the addition finds there, after edits' answers showed api#6's own Review a column's no more and then again, so the page knows not which label had the name, and the placement fails":
+      {
+        meanwhile: [review, ownBacklog],
+        edited: "no column, then column",
+        placementFails: true,
+        rests: true,
+      },
   }
 
   it.each(Object.keys(PAUSED_ADDITION))(
@@ -10368,10 +10394,11 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       // Review's label. Someone gives api#1 `meanwhile`, and the page reads it in Review. The member
       // places api#1 at the top of the backlog, moves api#4 to the bottom of Backlog, and drops
       // api#5 between api#3 and api#4. Forgejo adds Review's label by its id, dropping the other
-      // labels of its exclusive scope only when api#1 lacks that very label.
+      // labels of its exclusive scope only when api#1 lacks that very label. api#6 has api's own
+      // exclusive Review, and before the move the member adds Bug to it as `edited` says.
       const paused = PAUSED_ADDITION[row]
       if (paused === undefined) throw new Error(row)
-      const { meanwhile, placementFails, rests } = paused
+      const { meanwhile, edited, placementFails, rests } = paused
       const reached = deferred()
       const goOn = deferred()
       let holding = false
@@ -10384,6 +10411,7 @@ describe("a write dropped beside an issue that a write on its way put at an end 
             issues: [
               ...[2, 3].map((n) => labelled(n, [backlogLabel])),
               ...[1, 4, 5].map((n) => labelled(n, [inProgress])),
+              labelled(6, [ownExclusiveReview]),
             ],
           }),
         ],
@@ -10404,6 +10432,15 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       await client.readBoard("default")
       const backlog = backlogLabel.name
       expect(column(client.views().boards.get("default"), backlog)).toEqual(["api#2", "api#3"])
+      const apiSix = { owner: "acme", repo: "api", repoId: API, number: 6 } as const
+      if (edited === "no column, then column") {
+        forgejo.renameLabel("acme", review.id, "Status/QA")
+        await client.label(apiSix, bug.id, true)
+        expect(column(client.views().boards.get("default"), REVIEW)).not.toContain("api#6")
+        forgejo.renameLabel("acme", review.id, REVIEW)
+      }
+      if (edited !== "none") await client.label(apiSix, bug.id, edited === "column")
+      expect(column(client.views().boards.get("default"), REVIEW)).toContain("api#6")
       holding = true
       client.move("default", { key: "acme/api#1", toColumn: REVIEW, target: BOTTOM_END })
       expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
@@ -10446,7 +10483,9 @@ describe("a write dropped beside an issue that a write on its way put at an end 
           status: "rejected",
           reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
         })
-        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        expect(saved).toEqual(
+          displaced ? ["api#2", "api#3", "api#1", "api#4"] : ["api#2", "api#3", "api#4"],
+        )
         return
       }
       expect(dropped).toMatchObject(fulfilled)

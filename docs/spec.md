@@ -680,11 +680,14 @@ the board.
     which stays for the label's id. As of any moment, each fact comes from the newest source by
     then that states it: a label's name and whether it is exclusive by its id, and whether a name
     keys a column by the name, so a card whose label of a name keyed no column ends the column of
-    an older read. When the name keys one, so does the organization label the same source named
-    under it, its holder, until a newer fact names that label otherwise, as once renamed, and then
-    the name keys none; when no such label is known, as when only a repository's label of the name
-    said so, it keys one whose label the page does not know. A label is a column's while its name
-    keys one, whoever's it is. A write not sent yet or on its way comes after every read, so the
+    an older read. When the name keys one, so does its holder: the organization label a read or
+    answer last named under it as a column's, unless a fact of the name since said it keyed none;
+    a repository's label of the name, or another card, saying it keys one leaves the holder as it
+    was. Once a newer fact names that label otherwise, as once renamed, the name keys none; when
+    no such label is known, as when the name keyed none since and only a repository's label of it
+    said it keys one again, it keys one whose label the page does not know. A label is a column's
+    while its name keys one, whoever's it is. A write not sent yet or on its way comes after every
+    read, so the
     page checks it by the newest facts: the column the server reads its card in, which a move's
     request names, its neighbours' and the end it goes to, each card's labels before and after a
     move's writes, and a column's key, which the server takes for the organization's label that
