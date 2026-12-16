@@ -152,6 +152,7 @@ const item = (number: number, plan: CardPlan | null, createdAt = "2026-10-01T08:
     updatedAt: "2026-11-01T08:00:00Z",
     closedAt: null,
     column: "todo",
+    columnLabels: [],
     readOnlyReason: null,
     plan,
   }) satisfies PlanItem

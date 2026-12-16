@@ -273,6 +273,7 @@ export const toBoardCard = (
   updatedAt: issue.updated_at,
   closedAt: issue.closed_at,
   column: layout.columnOf(issue),
+  columnLabels: issue.labels.filter(layout.isColumnLabel).map((label) => label.name),
   readOnlyReason: repo.archived ? "archived" : null,
 })
 

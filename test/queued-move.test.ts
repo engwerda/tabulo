@@ -69,7 +69,16 @@ import {
   type FakeIssue,
   type FakeRepo,
 } from "./fake-forgejo.ts"
-import { acme, boardIssue, boardRepo, bug, inProgress, review } from "./fixtures.ts"
+import {
+  acme,
+  backlog as backlogLabel,
+  boardIssue,
+  boardRepo,
+  bug,
+  inProgress,
+  repoLabel,
+  review,
+} from "./fixtures.ts"
 import {
   defaultBoardRepos,
   historyRaceD1,
@@ -10048,6 +10057,129 @@ describe("a write dropped beside an issue that a write on its way put at an end 
       }
       expect(dropped).toMatchObject(fulfilled)
       expect(saved).toEqual(["api#2", "api#3", "api#5", "api#4"])
+    },
+  )
+
+  /**
+   * How a row of `PAUSED_MOVE` goes: the column the lost move of api#1 goes to (`to`); whether
+   * api#1 has In progress's label followed by api's own label named Review, not exclusive, and the
+   * worker waits before it removes that one, so a read shows api#1 in Review between the move's
+   * writes (`paused`), or has In progress's alone, and the move ends before someone gives api#1
+   * Review's label; whether the placement fails; and whether the drop rests on it.
+   */
+  const PAUSED_MOVE = {
+    "to Todo, paused after it removes In progress, and the placement fails": {
+      to: "todo",
+      paused: true,
+      placementFails: true,
+      rests: true,
+    },
+    "to Todo, paused after it removes In progress, and the placement is saved": {
+      to: "todo",
+      paused: true,
+      placementFails: false,
+      rests: false,
+    },
+    "to Todo, which ended before someone gave api#1 Review's label, and the placement fails": {
+      to: "todo",
+      paused: false,
+      placementFails: true,
+      rests: false,
+    },
+    "to Backlog, paused before it removes Review, and the placement fails": {
+      to: backlogLabel.name,
+      paused: true,
+      placementFails: true,
+      rests: true,
+    },
+  } as const
+
+  it.each(Object.keys(PAUSED_MOVE) as ReadonlyArray<keyof typeof PAUSED_MOVE>)(
+    "rests a drop beside an issue at the bottom of a column on a placement of an issue a lost move %s, where the move may still take it",
+    async (row) => {
+      // api#2 and api#3 are in `to`, and api#1, api#4, and api#5 in In progress; the plans
+      // rank api#2, api#3, api#1, api#4, and api#5, all in the backlog. The member moves api#1 to
+      // the bottom of `to`, and a gateway loses the request. The worker removes the column labels it
+      // read one at a time, or adds Backlog's, which drops In progress's, and then removes api's
+      // Review; a read between the two has api#1 in Review, which the move still takes to `to`.
+      // The member then places api#1 at the top of the backlog, moves api#4 to the bottom of `to`,
+      // and drops api#5 between api#3 and api#4. The worker finishes the move, and the placement
+      // fails, which leaves api#1 between api#3 and api#4 wherever the move took it.
+      const { to, paused, placementFails, rests } = PAUSED_MOVE[row]
+      const ownReview = repoLabel("api", 40, review.name, "5319e7", false)
+      const reached = deferred()
+      const goOn = deferred()
+      let holding = false
+      const labelled = (n: number, labels: FakeIssue["labels"]) => boardIssue("api", n, { labels })
+      const { client, order, forgejo } = await session(
+        [
+          boardRepo("api", {
+            id: API,
+            labels: [ownReview],
+            issues: [
+              ...[2, 3].map((n) => labelled(n, to === "todo" ? [] : [backlogLabel])),
+              labelled(1, paused ? [inProgress, ownReview] : [inProgress]),
+              ...[4, 5].map((n) => labelled(n, [inProgress])),
+            ],
+          }),
+        ],
+        async (method, path) => {
+          if (holding && method === "DELETE" && path.endsWith("/issues/1/labels/40")) {
+            holding = false
+            reached.resolve()
+            await goOn.promise
+          }
+          return undefined
+        },
+      )
+      await order([2, 3, 1, 4, 5].map((n) => `acme/api#${n}`))
+      await client.readBoard("default")
+      expect(column(client.views().boards.get("default"), to)).toEqual(["api#2", "api#3"])
+      holding = paused
+      client.move("default", { key: "acme/api#1", toColumn: to, target: BOTTOM_END })
+      if (paused) expect(await client.timeOut(reached.promise)).toMatchObject(REJECTED)
+      else {
+        expect(await client.lose()).toMatchObject(REJECTED)
+        Object.assign(forgejo.issue("acme", "api", 1) ?? {}, { labels: [review] })
+      }
+      await client.readBoard("default")
+      await client.readPlan("default")
+      expect(column(client.views().boards.get("default"), REVIEW)).toContain("api#1")
+      const first = client.place("default", { key: "acme/api#1", toSprint: null, target: TOP_END })
+      const toEnd = client.move("default", { key: "acme/api#4", toColumn: to, target: BOTTOM_END })
+      client.drop("default", {
+        key: "acme/api#5",
+        toColumn: to,
+        afterKey: "acme/api#3",
+        beforeKey: "acme/api#4",
+      })
+      const shown = column(client.views().boards.get("default"), to)
+      expect(shown.filter((key) => key !== "api#1")).toEqual(["api#2", "api#3", "api#5", "api#4"])
+      goOn.resolve()
+      const late = await Promise.all(client.lateAnswers)
+      expect(late.map((each) => each.status)).toEqual(paused ? [200] : [])
+
+      expect(await (placementFails ? client.fail() : client.step())).toMatchObject(
+        placementFails ? REJECTED : fulfilled,
+      )
+      expect(await client.step()).toMatchObject(fulfilled)
+      const dropped = await client.step()
+
+      const saved = column(await client.fetchBoard("default"), to)
+      if (rests) {
+        expect(dropped).toMatchObject({
+          status: "rejected",
+          reason: { neighbour: first, outcome: "unconfirmed", end: toEnd },
+        })
+        expect(saved).toEqual(["api#2", "api#3", "api#1", "api#4"])
+        return
+      }
+      expect(dropped).toMatchObject(fulfilled)
+      expect(saved).toEqual(
+        placementFails
+          ? ["api#2", "api#3", "api#5", "api#4"]
+          : ["api#1", "api#2", "api#3", "api#5", "api#4"],
+      )
     },
   )
 

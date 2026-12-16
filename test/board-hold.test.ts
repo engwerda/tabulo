@@ -69,6 +69,7 @@ const card = (number: number, column: string, rank: string): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: column === "done" ? "2026-11-08T00:00:00Z" : null,
   column,
+  columnLabels: column === "todo" || column === "done" ? [] : [column],
   plan: planned(rank),
   readOnlyReason: null,
 })

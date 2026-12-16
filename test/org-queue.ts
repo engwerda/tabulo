@@ -13,6 +13,7 @@ export const NO_WRITES: OrgQueue = {
   changedAsSent: new Set(),
   unsettled: [],
   closedWhenSent: new Map(),
+  movesAsSent: new Map(),
   sent: new Map(),
   sentFrom: new Map(),
 }

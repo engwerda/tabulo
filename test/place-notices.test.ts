@@ -98,6 +98,7 @@ const shownIn = (
   updatedAt: "2026-11-01T08:00:00Z",
   closedAt: null,
   column: "todo",
+  columnLabels: [],
   readOnlyReason: null,
   plan:
     list === "new"

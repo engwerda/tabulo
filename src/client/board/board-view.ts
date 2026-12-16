@@ -566,14 +566,24 @@ export const moveNeighbours = (
 }
 
 /**
+ * The column labels (`BoardCard.columnLabels`) a write that puts an issue with `columnLabels` in
+ * `toColumn` leaves it with, as `columnWrites` writes them: none in Todo, its own in Done, and
+ * that column's alone in a status column.
+ */
+export const columnLabelsIn = (columnLabels: ReadonlyArray<string>, toColumn: string) =>
+  toColumn === "todo" ? [] : toColumn === "done" ? columnLabels : [toColumn]
+
+/**
  * `card` in `toColumn` as a move puts it there: closed in Done, since `closesAt`, when the server
- * closes it, unless it was closed already, and open elsewhere.
+ * closes it, unless it was closed already, and open elsewhere, with the column labels it writes
+ * (`columnLabelsIn`).
  */
 export const inColumn = <C extends ShownCard>(card: C, toColumn: string, closesAt: string): C => {
   const closed = toColumn === "done"
   return {
     ...card,
     column: toColumn,
+    columnLabels: columnLabelsIn(card.columnLabels, toColumn),
     state: closed ? "closed" : "open",
     closedAt: closed ? (card.closedAt ?? closesAt) : null,
   }

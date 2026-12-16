@@ -45,7 +45,7 @@ import {
 } from "../plan/plan-view.ts"
 import { columnsInOrder } from "./board-settings.ts"
 import {
-  inColumn,
+  columnLabelsIn,
   isAnswered,
   type MovePlacement,
   movedCard,
@@ -162,13 +162,25 @@ export const refutedBy = (listing: ListedAt, death: LeftOut) =>
 export type ArchivedAsSeen = { readonly archived: boolean; readonly readAt: number }
 
 /**
- * When the last read this session that had an issue closed was sent, or the last answer that had
- * it closed came (`closed`), and the same of open (`open`), none while none had it so
- * (`OrgReads.states`). A write's request sent before then may have read the issue so
- * (`mayHaveRead`): a read has it as it was after it was sent, and an answer as it was after its own
- * request was sent, which the member's writes send one at a time.
+ * An issue's state and its labels that name a status column, in Forgejo's order
+ * (`BoardCard.columnLabels`): what a move reads of it and writes from (`lostMoveLeaves`).
  */
-export type StatesSeen = { readonly closed?: number; readonly open?: number }
+export type IssueStatus = Pick<BoardCard, "state" | "columnLabels">
+
+/** Whether two statuses are one: the same state, and the same column labels in the same order. */
+export const sameStatus = (one: IssueStatus, other: IssueStatus) =>
+  one.state === other.state &&
+  one.columnLabels.length === other.columnLabels.length &&
+  one.columnLabels.every((name, at) => other.columnLabels[at] === name)
+
+/**
+ * Each status a read this session had an issue at, or an answer had it at, once, with when the
+ * last such read was sent or the last such answer came (`at`) (`OrgReads.states`). A write's
+ * request sent before then may have read the issue so (`mayHaveRead`, `lostMoveLeaves`): a read
+ * has it as it was after it was sent, and an answer as it was after its own request was sent,
+ * which the member's writes send one at a time.
+ */
+export type StatesSeen = ReadonlyArray<IssueStatus & { readonly at: number }>
 
 /**
  * Two reads on their way together that disagree, either of which may have reached the server last:
@@ -299,7 +311,7 @@ export type OrgReads = {
    * had any issue of it had it (`keepLastSeen`), which no read that leaves that issue out takes away.
    */
   readonly archived: ReadonlyMap<number, ArchivedAsSeen>
-  /** When a read or answer this session last had each issue closed, and open, by identity. */
+  /** Each status a read or answer this session had each issue at, by identity (`StatesSeen`). */
   readonly states: ReadonlyMap<string, StatesSeen>
   readonly owners: NameOwners
   /**
@@ -2194,7 +2206,9 @@ type Projecting = {
   readonly sent: OrgQueue["sent"]
   /** What each close whose outcome no read may tell yet may have read of its issues (`mayHaveRead`). */
   readonly closedWhenSent: OrgQueue["closedWhenSent"]
-  /** When a read or answer last had each issue closed, and open (`OrgReads.states`, `readSince`). */
+  /** What each move whose answer was lost had of its card as it went (`lostMoveLeaves`). */
+  readonly movesAsSent: OrgQueue["movesAsSent"]
+  /** Each status a read or answer had each issue at (`OrgReads.states`, `statusesSince`). */
   readonly states: OrgReads["states"]
   /**
    * The lists a placement of the member's sent at `sentAt`, none while not sent, may find `card`'s
@@ -2557,6 +2571,7 @@ const projectCreate = (projecting: Projecting, write: CreateWrite): Shown => {
     updatedAt: write.madeAt,
     closedAt: null,
     column,
+    columnLabels: columnLabelsIn([], column),
     plan,
     readOnlyReason: null,
   }
@@ -3500,9 +3515,16 @@ type Place = { readonly card: ShownCard; readonly list: InList; readonly needs: 
  */
 type Places = { readonly places: ReadonlyArray<Place>; readonly at: number }
 
-/** Where `place` is: its card's column, state, and close, and its list with its count. */
+/** Where `place` is: its card's column, state, close, and column labels, and its list with its count. */
 const whereOf = ({ card, list }: Place) =>
-  JSON.stringify([card.column, card.state, card.closedAt, list.sprint, list.listChanges])
+  JSON.stringify([
+    card.column,
+    card.state,
+    card.closedAt,
+    card.columnLabels,
+    list.sprint,
+    list.listChanges,
+  ])
 
 /**
  * Whether the server's check of the issue passes for `write`, a move or a deletion or close of a
@@ -3582,6 +3604,21 @@ type ReadSince = {
 }
 
 /**
+ * The statuses a read sent, or an answer that came, after `sentAt` had the issue `id` at
+ * (`OrgReads.states`): each one a request sent then may have read it at, besides the one the page
+ * knew as it went. None without `sentAt`, as for a saved close, which read its issues before its
+ * answer came, while no read went.
+ */
+const statusesSince = (
+  states: OrgReads["states"],
+  id: string | undefined,
+  sentAt: number | undefined,
+): StatesSeen =>
+  sentAt === undefined || id === undefined
+    ? []
+    : (states.get(id) ?? []).filter(({ at }) => at > sentAt)
+
+/**
  * What a request of the member's sent at `sentAt`, whose outcome no read may tell yet, had of the
  * issue `id` (`ReadSince`), which the reads had closed at `closedWhenSent` as it went, null for
  * open: each read sent, and answer that came, after `sentAt` had the issue as it was at a moment
@@ -3594,9 +3631,9 @@ const readSince = (
   closedWhenSent: string | null,
   sentAt: number | undefined,
 ): ReadSince => {
-  const seen = id === undefined ? undefined : states.get(id)
-  const since = (at: number | undefined) => sentAt !== undefined && at !== undefined && at > sentAt
-  return { closedWhenSent, closedSince: since(seen?.closed), openSince: since(seen?.open) }
+  const since = statusesSince(states, id, sentAt)
+  const had = (state: IssueStatus["state"]) => since.some((each) => each.state === state)
+  return { closedWhenSent, closedSince: had("closed"), openSince: had("open") }
 }
 
 /**
@@ -3672,31 +3709,103 @@ const landsIn = (
     .map((each) => listMoved(each, toSprint))
 }
 
+/** The column an issue at `status` is in, as `boardLayout`'s `columnOf` puts it. */
+const statusColumn = ({ state, columnLabels }: IssueStatus) =>
+  state === "closed" ? "done" : (columnLabels[0] ?? "todo")
+
+/** `labels` without one of each name in `removed`, as Forgejo removes a label at a time. */
+const withoutLabels = (labels: ReadonlyArray<string>, removed: ReadonlyArray<string>) =>
+  removed.reduce((left, name) => {
+    const at = left.indexOf(name)
+    return at === -1 ? left : left.toSpliced(at, 1)
+  }, labels)
+
 /**
- * The card a move of the member's whose answer was lost leaves `place`'s card as, should it come
- * when the views have the issue there, or undefined where it changes nothing. The server checks
- * that the card is in the column the request names (`sentFrom`) when it reads the issue, and then
- * writes Forgejo by what that read had, checking only the repository's name again. The request may
- * have read the issue at any moment since it was sent, and the page had the card in that column
- * then: it sends a move only of a card it shows there, nothing it learns comes while a request is
- * on its way, and no move is sent after one of its card that failed (`MoveSkipped`). It writes as
- * `columnWrites` does from that column: a move within it writes only the plan, which changes no
- * card; one into Done closes the card; one into a status column gives it that column's label, which
- * drops the others of its scope, and reopens it out of Done; and one to Todo removes the column
- * labels it read and reopens it out of Done. So it puts a card there in its column (`takesIssue`,
- * `inColumn`, closed in Done once it lands, `closesAt`). Of one someone moved since, it closes one
- * open into Done and gives one open a status column's label, but reopens none it read open; it
- * puts one it read in Done in its column, which to Todo it may, since that read may have had the
- * label of the column someone reopened the card in; and to Todo out of a status column it removes
- * only that column's label.
+ * The statuses a move of the member's into `toColumn` writes its issue to, should it have read
+ * the issue at `read` and its writes still to come find it at `now`, from each write it may not
+ * have made yet: the one rule of what a move does, as `columnWrites` writes by its read, one write
+ * at a time. A move into Done closes the issue. One into Todo removes each column label it read,
+ * in the read's order, so the rest of them from any one on. One into a status column adds that
+ * column's label, which Forgejo answers by dropping the others of its exclusive scope, and then
+ * removes each other column label the issue has, so once the issue has the label it may have
+ * removed any of them; none when its read had that label first. Either then opens an issue it
+ * read closed.
  */
-const lostMoveLeaves = (projecting: Projecting, move: MoveWrite, place: Place) => {
+const lostMoveWrites = (
+  read: IssueStatus,
+  toColumn: string,
+  now: IssueStatus,
+): Array<IssueStatus> => {
+  if (toColumn === "done") return [{ ...now, state: "closed" }]
+  const remaining = (from: number) => read.columnLabels.slice(from)
+  const labels: Array<ReadonlyArray<string>> =
+    toColumn === "todo"
+      ? read.columnLabels.map((_, from) => withoutLabels(now.columnLabels, remaining(from)))
+      : read.columnLabels[0] === toColumn
+        ? []
+        : [
+            [toColumn],
+            ...(now.columnLabels.includes(toColumn)
+              ? now.columnLabels.map((_, from) =>
+                  now.columnLabels.filter((name, at) => at >= from || name === toColumn),
+                )
+              : []),
+          ]
+  const opens = read.state === "closed"
+  return [...labels, ...(opens ? [now.columnLabels] : [])].map((columnLabels) => ({
+    state: opens ? "open" : now.state,
+    columnLabels,
+  }))
+}
+
+/**
+ * The cards a move of the member's whose answer was lost may leave `place`'s card as, besides as
+ * it is, should it come when the views have the issue there: at each status it writes the issue
+ * to (`lostMoveWrites`) from a status it may have read. The server checks that the card is in the
+ * column the request names (`sentFrom`) as it reads the issue, and then writes Forgejo by what that
+ * read had, one write at a time, checking only the repository's name again, so a read between two
+ * of them has the issue at a status the move passes on its way. The request may have read the
+ * issue at any moment since it was sent: at the status the page knew as it went
+ * (`MoveAsSent.status`), or one a read sent or answer that came since had (`statusesSince`), where
+ * that status is in that column (`statusColumn`). Where the page knows of none, as when an earlier
+ * move on its way showed the card there, it takes the read that writes the most: one with every
+ * column label the card has now after that column's. A move within its column writes only the
+ * plan, which changes no card.
+ */
+const lostMoveLeaves = (
+  projecting: Projecting,
+  move: MoveWrite,
+  { card }: Place,
+): Array<ShownCard> => {
   const { toColumn } = move.cardMove
   const from = sentFrom(move)
-  if (from === toColumn) return undefined
-  const moved = inColumn(place.card, toColumn, closesAt(projecting, move.madeAt))
-  if (takesIssue(move, place) || from === "done") return moved
-  return toColumn === "todo" || place.card.state !== "open" ? undefined : moved
+  if (from === toColumn) return []
+  const asSent = projecting.movesAsSent.get(move)
+  const id = isAnswered(card) ? identityOf(card) : undefined
+  const known = [
+    ...(asSent?.status == null ? [] : [asSent.status]),
+    ...statusesSince(projecting.states, id, asSent?.sentAt),
+  ].filter((read) => statusColumn(read) === from)
+  const reads: ReadonlyArray<IssueStatus> =
+    known.length > 0
+      ? known
+      : [
+          from === "done"
+            ? { state: "closed", columnLabels: card.columnLabels }
+            : { state: "open", columnLabels: from === "todo" ? [] : [from, ...card.columnLabels] },
+        ]
+  const left: Array<IssueStatus> = [card]
+  for (const status of reads.flatMap((read) => lostMoveWrites(read, toColumn, card))) {
+    if (!left.some((each) => sameStatus(each, status))) left.push(status)
+  }
+  const closes = closesAt(projecting, move.madeAt)
+  return left.slice(1).map(({ state, columnLabels }) => ({
+    ...card,
+    state,
+    columnLabels,
+    column: statusColumn({ state, columnLabels }),
+    closedAt: state === "closed" ? (card.closedAt ?? closes) : null,
+  }))
 }
 
 /**
@@ -3743,10 +3852,9 @@ const unsettledFrom = (projecting: Projecting, place: Place): Array<Place> => {
   const endings = (list.sprint === null ? undefined : elsewhere.endings.get(list.sprint)) ?? []
   const endedAs = list.sprint === null ? undefined : ended.get(list.sprint)
   return [
-    ...moves.flatMap((move) => {
-      const moved = lostMoveLeaves(projecting, move, place)
-      return moved === undefined ? [] : by(move, moved, list)
-    }),
+    ...moves.flatMap((move) =>
+      lostMoveLeaves(projecting, move, place).flatMap((moved) => by(move, moved, list)),
+    ),
     ...placements.flatMap((placement) =>
       landsIn(projecting, placement.sent, placement.placement.toSprint, place, placement).map(
         (to) => ({ card, list: to, needs }),
@@ -6317,6 +6425,7 @@ export const project = (reads: OrgReads, queue: OrgQueue): OrgViews => {
     named: new Map(),
     sent: queue.sent,
     closedWhenSent: queue.closedWhenSent,
+    movesAsSent: queue.movesAsSent,
     states: reads.states,
     foundIn: foundInBy(endedLists, endedAt, (id) => {
       const known = ownPlaces.get(id)

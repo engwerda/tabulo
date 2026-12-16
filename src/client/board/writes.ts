@@ -120,6 +120,11 @@ export type OrgQueue = {
    */
   readonly closedWhenSent: ReadonlyMap<UnsettledWrite, CloseAsSent>
   /**
+   * What each move among them had of its card as it was sent (`MoveAsSent`): with the reads and
+   * answers since, what tells the statuses the move may have read the issue at (`lostMoveLeaves`).
+   */
+  readonly movesAsSent: ReadonlyMap<UnsettledWrite, MoveAsSent>
+  /**
    * When each write on its way that names a board was sent, on the clock that dates reads
    * (`sendTo`): a move, new issue, placement, settings save, or write of a sprint. One not sent
    * yet has none: it reaches the server after every time the page has now.
@@ -157,6 +162,18 @@ export type UnsettledWrite =
 export type CloseAsSent = {
   readonly closed: ReadonlyMap<string, string | null>
   readonly sentAt?: number
+}
+
+/**
+ * What a move of the member's whose answer was lost had of its card as it was sent: the issue's
+ * state and column labels as the newest read or answer had them then (`status`), null when none
+ * had the issue, and when its request was sent, on the clock that dates reads (`sentAt`), since
+ * every read sent and answer that came after then had the issue as it was at a moment the move
+ * may have read it (`OrgReads.states`).
+ */
+export type MoveAsSent = {
+  readonly status: Pick<BoardCard, "state" | "columnLabels"> | null
+  readonly sentAt: number
 }
 
 /**

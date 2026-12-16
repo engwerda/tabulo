@@ -415,13 +415,19 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     close counts no read since, as it read its issues before its answer came. A placement places only
     an issue it may have read open, and an issue someone closed since stays closed in its list, which
     a sprint lists by its window; a close finishes one it may have read closed (`endingSends`). A
-    move whose answer was lost read its card in the column it names, where the page had it as the
-    move went, and writes Forgejo by that read as `columnWrites` does, so of a card someone moved
-    since (`lostMoveLeaves`): within its column it writes only the plan, and moves no card; into Done
-    it closes an open card; into a status column it gives an open card that label, and opens one it
-    read in Done; and to Todo it removes the column labels it read, so it leaves one it read in a
-    status column, and may put one it read in Done in Todo, since it opens it and may have read the
-    label someone opened it under. One rule, `foundIn` in `projection.ts`, says
+    move whose answer was lost read its card once, in the column it names, at a status, the issue's
+    state and the labels that name a status column in Forgejo's order (`BoardCard.columnLabels`,
+    `IssueStatus`): the one the page knew as it went (`MoveAsSent`, `statusAsRead` in
+    `board-sync.ts`) or one a read sent or answer that came since had (`OrgReads.states`,
+    `statusesSince`), or, where the page knows of none there, one with every column label the card
+    has now after that column's. It writes Forgejo by that read one write at a time, as
+    `columnWrites` does, so a read between two writes has the issue on the move's way. One rule,
+    `lostMoveWrites`, says what its writes still to come make of the issue as the views have it, and
+    `lostMoveLeaves` the cards a lost move may leave: within its column it writes only the plan, and
+    moves no card; into Done it closes the issue; to Todo it removes each column label it read, in
+    order; into a status column it adds that label, and then removes the other column labels, any
+    of which it may have removed already once the issue has that label; and either opens an issue
+    it read closed, last. One rule, `foundIn` in `projection.ts`, says
     which lists a placement of the member's, unsettled or on its way, finds the issue in at a
     place the views have it in, and `landsIn` where it puts it (`unsettledFrom`, `writtenPlaces`,
     `projectPlacement`): an issue's places are its newest read's or answer's own and each one a
@@ -505,8 +511,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
     `afterChange`, and `unsettledFrom` all read.
     An unsettled write (`OrgQueue.unsettled`) may also have put issues where no read since shows
     them (`elsewhereBy`, `Elsewhere`), each only from a place it takes the issue from
-    (`unsettledFrom`, `takesIssue`, `mayHaveRead`, `landsIn`, `lostMoveLeaves`): a move in its column
-    (`inColumn`), a placement in its list, and a deletion or close where it sends the issue as it may
+    (`unsettledFrom`, `takesIssue`, `mayHaveRead`, `landsIn`, `lostMoveLeaves`): a move where
+    `lostMoveLeaves` says, a placement in its list, and a deletion or close where it sends the issue as it may
     have read it, open or closed, its board reading
     any repository, since the page keeps none of its settings from when it came (`endingSends`),
     each a list change later when it moves the issue to another list (`listMoved`). An unsettled move or
@@ -843,8 +849,8 @@ Read the installed declarations in `node_modules/effect/dist/*.d.ts` and
   its date; `storeComment` counts a saved comment on each listing kept (`countSeenComment`). It also keeps whether each
   repository is archived as the newest read or answer of any issue of it had it (`archived`),
   which no omission of that issue takes away, and every card of it shows so (`withRepoState`),
-  and when the last read or answer that had each issue closed, and open, was sent or came
-  (`states`), which `mayHaveRead` takes. `orgReads` answers them (`seen`, `dead`, `archived`,
+  and each status, state and column labels, a read or answer had each issue at, with when the
+  last such read was sent or answer came (`states`), which `mayHaveRead` and `lostMoveLeaves` take. `orgReads` answers them (`seen`, `dead`, `archived`,
   `states`), and `project` finds there each issue no read shows (`Projecting.hidden`). `useOrgViews` projects again whenever any part of `OrgReads`
   or the queue changes (`nextOrgViews` in `org-views.ts`, whose `SAME_READS` names each part).
 - `keepKnownSprints` in `board-sync.ts`, installed beside `keepNewestPlans`, keeps for the session,

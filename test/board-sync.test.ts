@@ -264,6 +264,7 @@ const issue = (number: number, rank: string | null): BoardCard => ({
   updatedAt: "2026-11-01T00:00:00Z",
   closedAt: null,
   column: "todo",
+  columnLabels: [],
   plan:
     rank === null
       ? null

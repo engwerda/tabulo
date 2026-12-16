@@ -47,6 +47,7 @@ describe("GET /api/plan", () => {
       updatedAt: "2026-11-01T08:00:00Z",
       closedAt: null,
       column: "Status/In Progress",
+      columnLabels: ["Status/In Progress"],
       readOnlyReason: null,
       plan: null,
     })

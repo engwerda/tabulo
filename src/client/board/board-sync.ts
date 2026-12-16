@@ -137,6 +137,7 @@ import {
   type SprintsSeen,
   type StatesSeen,
   saidAtOnce,
+  sameStatus,
   stillUnsettled,
   UNKNOWN_BOARD,
   withNameClaims,
@@ -151,6 +152,7 @@ import {
   endsSprint,
   isFieldWrite,
   type ListsChange,
+  type MoveAsSent,
   type MoveWrite,
   movedBy,
   type OrgQueue,
@@ -978,8 +980,9 @@ export const keepNewestPlans = (queryClient: QueryClient) => {
  * left out where it would show it, when that listing's read and the one that left it out were
  * sent, so that every listing sent no later and answered before says no more of where it is
  * (`dead`); whether each repository is archived, by its id, as the newest read or answer that
- * had any issue of it had it (`archived`), which no omission takes away; and when the last read or
- * answer that had each issue closed, and open, was sent or came (`states`) (`keepLastSeen`).
+ * had any issue of it had it (`archived`), which no omission takes away; and each status a read or
+ * answer had each issue at, with when the last such read was sent or answer came (`states`)
+ * (`keepLastSeen`).
  */
 type Sightings = {
   readonly cards: ReadonlyMap<string, ReadonlyArray<Sighting>>
@@ -1117,10 +1120,13 @@ const learnSeen = (
       archived.set(data.repoId, { archived: data.readOnlyReason !== null, readAt: at.readAt })
     }
     const id = identityOf(data)
-    const state = (states ?? kept.states).get(id)
-    if ((state?.[data.state] ?? Number.NEGATIVE_INFINITY) < at.readAt) {
+    const statuses = (states ?? kept.states).get(id) ?? []
+    const status = statuses.find((each) => sameStatus(each, data))
+    if ((status?.at ?? Number.NEGATIVE_INFINITY) < at.readAt) {
       states ??= new Map(kept.states)
-      states.set(id, { ...state, [data.state]: at.readAt })
+      const { state, columnLabels } = data
+      const others = statuses.filter((each) => each !== status)
+      states.set(id, [...others, { state, columnLabels, at: at.readAt }])
     }
     const listing: Sighting = { data, ...at }
     const place = JSON.stringify(data)
@@ -2488,6 +2494,19 @@ const closedAsRead = (queryClient: QueryClient, org: string): ReadonlyMap<string
   )
 
 /**
+ * The state and column labels of the issue `id` as the newest read or answer of it has them now,
+ * null while none has it: what a move sent now may read of it (`MoveAsSent.status`), as
+ * `closedAsRead` tells a placement's.
+ */
+const statusAsRead = (queryClient: QueryClient, org: string, id: string) => {
+  const data = resolveListings(orgReads(queryClient, org)).byIssue.get(id)?.data
+  return data === undefined ? null : { state: data.state, columnLabels: data.columnLabels }
+}
+
+/** What `statusAsRead` answered as each move whose answer was lost was sent, and when it went. */
+const movesWhenSent = new WeakMap<MoveWrite, MoveAsSent>()
+
+/**
  * What `closedAsRead` answered as each close was sent, and when a lost one was sent
  * (`OrgQueue.closedWhenSent`).
  */
@@ -2566,6 +2585,12 @@ export const orgQueue = (queryClient: QueryClient, org: string): OrgQueue => {
       unsettled.flatMap((write) => {
         const closed = write._tag === "SprintClose" ? closesWhenSent.get(write) : undefined
         return closed === undefined ? [] : [[write, closed] as const]
+      }),
+    ),
+    movesAsSent: new Map(
+      unsettled.flatMap((write) => {
+        const sent = write._tag === "Move" ? movesWhenSent.get(write) : undefined
+        return sent === undefined ? [] : [[write, sent] as const]
       }),
     ),
     sent,
@@ -2897,6 +2922,7 @@ export const moveWrites = (
     const refused = refusal(write, queue)
     if (refused !== undefined) throw refused
     const request = sentMove(write, queue.created)
+    const status = statusAsRead(queryClient, org, identityOf(write))
     try {
       const answer = await sendTo(queryClient, write, () => send(request))
       return keepAnswerTime(answer, { ...answer, request })
@@ -2905,6 +2931,9 @@ export const moveWrites = (
       // list under its repository's new name, or another repository's issue may hold. Its request
       // may still reach the server after those reads.
       if (failedRequestAs(error) === "unknown") {
+        // A request whose answer was lost went (`sendTo`).
+        const went = sentWrites.get(write)
+        if (went !== undefined) movesWhenSent.set(write, { status, sentAt: went })
         keepUnsettled(queryClient, write)
         await readBoardsAgain(
           queryClient,

@@ -643,15 +643,17 @@ the board.
     is now, and was in every read sent and answer that came since, each of which has the issue as
     it was at a moment since; or, for a check that needs the issue open, it was closed as the
     request went and is still closed at that close, since Forgejo dates each close anew. A saved write read its issue before its answer came, while no read went.
-    In the column of a move of its card, for the session, from the column the move names, and, since
-    the move may have read the card there, where the page had it as the move went, before someone
-    moved it, and writes Forgejo by that read, from any other column where that write puts it: a
-    move within its column writes only the plan, so from none; one into Done closes the open issue;
-    one into a status column gives the open issue that column's label, and opens an issue it read in
-    Done, though it opens none it read open; and one to Todo removes the column labels it read, and
-    opens an issue it read in Done, so it may put an issue it read in Done in Todo, as it may have
-    read the label of the column someone opened it in, but leaves one it read in a status column
-    where it is; and when the move closes the open
+    Where a move of its card may still leave it, for the session: the move read the issue once, in
+    the column it names, at its state and the labels that name a status column, in Forgejo's order,
+    as the page had them as the move went or as a read sent or answer that came since had them
+    there, or, where the page knows of none there, with every such label the issue has now after
+    that column's; and it writes Forgejo by that read one write at a time, so a read between two of
+    them has the issue on the move's way, and the writes still to come go on from wherever the
+    issue is: a move within its column writes only the plan, so it moves no card; one into Done
+    closes the issue; one to Todo removes each column label it read, in order; one into a status
+    column adds that column's label, and then removes the other column labels, any of which it may
+    have removed already once the issue has that label, and none when its read had that label
+    first; and either opens an issue it read in Done, last; and when the move closes the open
     issue, in Done and each
     sprint it may be in by every window, since the issue closes when the move comes (**Writes on
     their way**), which may be just before that later write; in the sprint or backlog of a

@@ -181,6 +181,13 @@ export const BoardCard = Schema.Struct({
   /** The key of the column the card is in. */
   column: Schema.String,
   /**
+   * The name of each of the issue's labels that names a status column, in the order Forgejo
+   * answers them, an organization's and a repository's label of one name each: `column` is the
+   * first while the issue is open, Todo when there is none. A move removes them, or adds one, one
+   * write at a time (`lostMoveLeaves` in `src/client/board/projection.ts`).
+   */
+  columnLabels: Schema.Array(Schema.String),
+  /**
    * The issue's place in the organization's one order, or null for a New issue; a column sorts
    * its cards with compareCardOrder in card-order.ts.
    */
